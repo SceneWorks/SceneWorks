@@ -3106,8 +3106,33 @@ fn bound_component_weights_source(path: PathBuf) -> WeightsSource {
 /// components (the base model's pinned `coRequisite`s and, for an Iris REPA run, the integrity-checked
 /// DINOv2 teacher TRAINING resource). Shared by the in-process trainer and every Iris rank process
 /// (sc-25689), so they can never load different inputs.
+/// Resolved FLUX.3 training base: either the dense pinned publisher snapshot, or — ONLY when
+/// `allow_quantized_base = true` (`SW-7436` / `OPT-9`) — a catalog-pinned locally-derived `q4`/`q8`
+/// package paired with the `text_encoder` and `autoencoder` staged from the verified publisher
+/// snapshot.
 #[cfg(native_lane)]
-fn flux3_trusted_training_base(settings: &Settings, weights_dir: &Path) -> WorkerResult<PathBuf> {
+#[derive(Debug, PartialEq, Eq)]
+enum Flux3TrustedTrainingBase {
+    PublisherDense(PathBuf),
+    DerivedPacked {
+        publisher_root: PathBuf,
+        quantize: gen_core::Quant,
+        package_dir: PathBuf,
+        text_encoder_dir: PathBuf,
+        autoencoder_file: PathBuf,
+    },
+}
+
+#[cfg(native_lane)]
+fn flux3_trusted_training_base(
+    settings: &Settings,
+    weights_dir: &Path,
+    allow_quantized_base: bool,
+    requested_tier: Option<&str>,
+    manifest_override: Option<&JsonObject>,
+    platform: &str,
+) -> WorkerResult<Flux3TrustedTrainingBase> {
+    use sceneworks_core::image_request::Flux3Tier;
     use sceneworks_core::training::flux3::{BASE_ID, BASE_REPO, BASE_REVISION};
     let trusted = settings
         .verified_revision_source(BASE_ID, BASE_REPO, BASE_REVISION)
@@ -3124,12 +3149,71 @@ fn flux3_trusted_training_base(settings: &Settings, weights_dir: &Path) -> Worke
         .map_err(|error| WorkerError::InvalidPayload(format!("FLUX.3 baseModelPath: {error}")))?;
     let expected = std::fs::canonicalize(&trusted)
         .map_err(|error| WorkerError::InvalidPayload(format!("FLUX.3 publisher base: {error}")))?;
-    if actual != expected {
+    if actual == expected {
+        return Ok(Flux3TrustedTrainingBase::PublisherDense(trusted));
+    }
+    if !allow_quantized_base {
         return Err(WorkerError::InvalidPayload(
             "FLUX.3 baseModelPath does not name the pinned publisher training base.".to_owned(),
         ));
     }
-    Ok(trusted)
+    // Explicit user opt-in QLoRA (`allow_quantized_base = true`): allow a verified catalog-pinned
+    // locally-derived q4/q8 package while still requiring the verified publisher snapshot for its
+    // external text encoder and autoencoder.
+    let builtin_entry;
+    let manifest_entry = match manifest_override {
+        Some(entry) => entry,
+        None => {
+            builtin_entry = builtin_model_manifest_entry(BASE_ID).ok_or_else(|| {
+                WorkerError::InvalidPayload(
+                    "FLUX.3 base model is missing from the builtin catalog.".to_owned(),
+                )
+            })?;
+            builtin_entry.as_object().ok_or_else(|| {
+                WorkerError::InvalidPayload("FLUX.3 builtin catalog entry is malformed.".to_owned())
+            })?
+        }
+    };
+    let candidates: &[Flux3Tier] = match requested_tier {
+        Some(tier) if tier.eq_ignore_ascii_case("q8") => &[Flux3Tier::Q8],
+        Some(tier) if tier.eq_ignore_ascii_case("q4") => &[Flux3Tier::Q4],
+        None => &[Flux3Tier::Q8, Flux3Tier::Q4],
+        Some(_) => &[],
+    };
+    for &tier in candidates {
+        let Ok(derived_dir) = crate::image_jobs::flux3_precision::flux3_derived_tier_dir(
+            &settings.data_dir,
+            manifest_entry,
+            tier,
+            platform,
+        ) else {
+            continue;
+        };
+        if std::fs::canonicalize(&derived_dir).ok() != Some(actual.clone()) {
+            continue;
+        }
+        let (package_dir, text_encoder_dir, autoencoder_file) =
+            crate::image_jobs::flux3_precision::resolve_flux3_package(
+                tier,
+                &trusted,
+                &derived_dir,
+            )?;
+        let quantize = match tier {
+            Flux3Tier::Q4 => gen_core::Quant::Q4,
+            Flux3Tier::Q8 => gen_core::Quant::Q8,
+            _ => unreachable!("FLUX.3 QLoRA derived candidates are q4/q8 only"),
+        };
+        return Ok(Flux3TrustedTrainingBase::DerivedPacked {
+            publisher_root: trusted,
+            quantize,
+            package_dir,
+            text_encoder_dir,
+            autoencoder_file,
+        });
+    }
+    Err(WorkerError::InvalidPayload(
+        "FLUX.3 QLoRA baseModelPath does not name the pinned publisher base or a verified derived q4/q8 package.".to_owned(),
+    ))
 }
 
 #[cfg(native_lane)]
@@ -3137,8 +3221,8 @@ pub(crate) struct TrainerLoadInputs {
     weights_dir: PathBuf,
     text_encoder: Option<WeightsSource>,
     components: std::collections::BTreeMap<String, WeightsSource>,
-    /// The staged tier's load quant (MiniMax-H3-Image's packed q8/q4 DiT, SW-7103); `None` for
-    /// every dense base.
+    /// The staged tier's load quant (MiniMax-H3-Image's packed q8/q4 DiT, SW-7103, or FLUX.3
+    /// QLoRA's derived q8/q4 package, SW-7436); `None` for every dense base.
     quantize: Option<gen_core::Quant>,
     /// Explicit user opt-in QLoRA flag (`SW-7436` / `OPT-9`): allows loading a packed Q4/Q8 frozen
     /// base on supported large DiT trainers. Always `false` by default and never auto-enabled.
@@ -3152,6 +3236,19 @@ impl TrainerLoadInputs {
         plan: &TrainingPlan,
         engine_id: &str,
     ) -> WorkerResult<Self> {
+        Self::resolve_inner(settings, plan, engine_id, None, std::env::consts::OS)
+    }
+
+    fn resolve_inner(
+        settings: &Settings,
+        plan: &TrainingPlan,
+        engine_id: &str,
+        flux3_manifest_override: Option<&JsonObject>,
+        platform: &str,
+    ) -> WorkerResult<Self> {
+        // Defense-in-depth gate (SW-7436 / OPT-9): require BOTH explicit user opt-in AND a
+        // target in the supported large-DiT QLoRA allowlist so raw/persisted plans for unsupported
+        // targets can never leak `allow_quantized_base = true`.
         let allow_quantized_base =
             sceneworks_core::resolved_options::TrainingExecutionOptions::for_config(
                 &plan.config,
@@ -3160,7 +3257,11 @@ impl TrainerLoadInputs {
             )
             .map_err(WorkerError::InvalidPayload)?
             .common
-            .qlora_quantized_base;
+            .qlora_quantized_base
+                && sceneworks_core::training::supports_qlora_quantized_base(
+                    &plan.target.kernel,
+                    &plan.target.base_model,
+                );
         // MiniMax-H3-Image (SW-7103): the base is a tier the catalog rows resolve — the upstream
         // snapshot root for bf16, the re-host's `{tier}/` for q8/q4 — plus MiniMax-H3's text encoder
         // at that tier, staged exactly as a render of the same tier stages them. The plan's
@@ -3183,15 +3284,52 @@ impl TrainerLoadInputs {
                 allow_quantized_base: false,
             });
         }
-        let weights_dir = resolve_app_managed_model_dir(
+        let mut weights_dir = resolve_app_managed_model_dir(
             settings,
             &plan.target.base_model_path,
             "Training baseModelPath",
         )?;
+        let mut quantize = None;
+        let mut flux3_staged_components: Option<(PathBuf, PathBuf)> = None;
         if engine_id == "flux3_klein_base" {
-            let trusted = flux3_trusted_training_base(settings, &weights_dir)?;
-            crate::flux3_runtime_bundle_check(&trusted, sceneworks_core::training::flux3::BASE_ID)
-                .map_err(WorkerError::InvalidPayload)?;
+            let requested_tier = if allow_quantized_base {
+                sceneworks_core::training::qlora_base_tier(&plan.config.advanced)
+                    .map_err(WorkerError::InvalidPayload)?
+            } else {
+                None
+            };
+            match flux3_trusted_training_base(
+                settings,
+                &weights_dir,
+                allow_quantized_base,
+                requested_tier,
+                flux3_manifest_override,
+                platform,
+            )? {
+                Flux3TrustedTrainingBase::PublisherDense(trusted) => {
+                    crate::flux3_runtime_bundle_check(
+                        &trusted,
+                        sceneworks_core::training::flux3::BASE_ID,
+                    )
+                    .map_err(WorkerError::InvalidPayload)?;
+                }
+                Flux3TrustedTrainingBase::DerivedPacked {
+                    publisher_root,
+                    quantize: derived_quant,
+                    package_dir,
+                    text_encoder_dir,
+                    autoencoder_file,
+                } => {
+                    crate::flux3_runtime_bundle_check(
+                        &publisher_root,
+                        sceneworks_core::training::flux3::BASE_ID,
+                    )
+                    .map_err(WorkerError::InvalidPayload)?;
+                    weights_dir = package_dir;
+                    quantize = Some(derived_quant);
+                    flux3_staged_components = Some((text_encoder_dir, autoencoder_file));
+                }
+            }
         }
         // LTX-2.3's Gemma-3 text encoder lives OUTSIDE `weights_dir` — thread the bundled sibling onto
         // the trainer `LoadSpec` so a self-contained install trains without a separate gemma download
@@ -3298,6 +3436,16 @@ impl TrainerLoadInputs {
         } else {
             crate::iris_curricula::repa_teacher_component(settings, plan)?
         };
+        if let Some((text_encoder_dir, autoencoder_file)) = flux3_staged_components {
+            components.insert(
+                gen_core_flux3::TEXT_ENCODER_COMPONENT.to_owned(),
+                WeightsSource::Dir(text_encoder_dir),
+            );
+            components.insert(
+                gen_core_flux3::AUTOENCODER_COMPONENT.to_owned(),
+                WeightsSource::File(autoencoder_file),
+            );
+        }
         if let Some(teacher) = teacher {
             components.insert(
                 gen_core_iris::train::repa::TEACHER_COMPONENT.to_owned(),
@@ -3308,7 +3456,7 @@ impl TrainerLoadInputs {
             weights_dir,
             text_encoder,
             components,
-            quantize: None,
+            quantize,
             allow_quantized_base,
         })
     }
@@ -3800,6 +3948,61 @@ async fn evict_training_resident_engines(job_id: &str) -> WorkerResult<()> {
     Ok(())
 }
 
+/// Pure pre-load gate shared by [`iris_training_preflight`] and unit tests: validates device
+/// topology and backend-specific optimizer-offload compatibility before evaluating the legacy
+/// memory floor, and ensures `InvalidPlan` refusals (`invalid_pricing_plan`) are never swallowed
+/// by the D4 `admitted_at_minimum` memory-floor override.
+#[cfg(any(test, native_lane))]
+fn evaluate_iris_preflight_gate(
+    lane: &'static str,
+    base_model: &str,
+    config: &sceneworks_core::training::TrainingConfig,
+    devices: u64,
+    capacity: Option<f64>,
+    admitted_at_minimum: bool,
+    job_id: &str,
+) -> WorkerResult<bool> {
+    if let Some(refusal) = sceneworks_core::training::iris::curricula::iris_topology_refusal(
+        config,
+        devices,
+        crate::iris_training::device_noun(lane),
+    ) {
+        return Err(WorkerError::InvalidPayload(refusal));
+    }
+    if let Some(objective) =
+        sceneworks_core::training::iris::IrisObjective::from_base_model(base_model)
+    {
+        if let Some(refusal) =
+            sceneworks_core::training::iris::iris_optimizer_offload_refusal(objective, lane, config)
+        {
+            return Err(WorkerError::InvalidPayload(refusal));
+        }
+    }
+    let mut d4_overrode_legacy_floor = false;
+    if let crate::admission::AdmissionDecision::Refuse(refusal) =
+        crate::admission::training::admit_iris_training_worker(
+            lane, base_model, config, devices, capacity,
+        )
+    {
+        if admitted_at_minimum && refusal.reason_code != "invalid_pricing_plan" {
+            // D4 / E5: live budget already covered the measured/derived minimum before the source
+            // guard, so no memory refusal happens at any phase; engage the optimized composition.
+            d4_overrode_legacy_floor = true;
+            tracing::info!(
+                event = "iris_training_preflight_d4_admitted_at_minimum",
+                job_id = %job_id,
+                base_model = %base_model,
+                lane,
+                legacy_refusal = %refusal.message,
+                "Iris training admitted at/above minimum (D4); skipping legacy floor refusal and engaging optimized composition"
+            );
+        } else {
+            return Err(crate::admission::refusal_to_worker_error(refusal));
+        }
+    }
+    Ok(d4_overrode_legacy_floor)
+}
+
 /// The Iris-only pre-load gate of [`run_training_execution_using`]: refuse a host under the
 /// declared memory floor (never admitted unbounded unless pre-guard already admitted at/above a
 /// measured minimum per `D4`), and report the trainer's unused-tail condition. Returns `(notes,
@@ -3831,39 +4034,15 @@ async fn iris_training_preflight(
     // the explicit `share_device` opt-in), then the declared floor of the busiest device — one
     // rank's floor (+ the REPA teacher) times the ranks sharing it.
     let devices = crate::iris_dist::visible_training_devices(settings);
-    if let Some(refusal) = sceneworks_core::training::iris::curricula::iris_topology_refusal(
+    let d4_overrode_legacy_floor = evaluate_iris_preflight_gate(
+        lane,
+        &plan.target.base_model,
         &plan.config,
         devices,
-        crate::iris_training::device_noun(lane),
-    ) {
-        return Err(WorkerError::InvalidPayload(refusal));
-    }
-    let mut d4_overrode_legacy_floor = false;
-    if let crate::admission::AdmissionDecision::Refuse(refusal) =
-        crate::admission::training::admit_iris_training_worker(
-            lane,
-            &plan.target.base_model,
-            &plan.config,
-            devices,
-            capacity,
-        )
-    {
-        if admission.admitted_at_minimum {
-            // D4 / E5: live budget already covered the measured/derived minimum before the source
-            // guard, so no memory refusal happens at any phase; engage the optimized composition.
-            d4_overrode_legacy_floor = true;
-            tracing::info!(
-                event = "iris_training_preflight_d4_admitted_at_minimum",
-                job_id = %job.id,
-                base_model = %plan.target.base_model,
-                lane,
-                legacy_refusal = %refusal.message,
-                "Iris training admitted at/above minimum (D4); skipping legacy floor refusal and engaging optimized composition"
-            );
-        } else {
-            return Err(crate::admission::refusal_to_worker_error(refusal));
-        }
-    }
+        capacity,
+        admission.admitted_at_minimum,
+        &job.id,
+    )?;
     // S7: a generation run needs the pinned root backbone AND the Qwen3-VL text encoder — repeated
     // here (cache-only, nothing downloads) so a job enqueued before an uninstall is refused with
     // the same words before anything loads. (Depth / restoration repeat theirs in
@@ -10088,7 +10267,7 @@ mod tests {
         std::fs::create_dir_all(&path).unwrap();
         std::fs::create_dir_all(&other).unwrap();
         let mut settings = test_settings(temp.path());
-        assert!(flux3_trusted_training_base(&settings, &path).is_err());
+        assert!(flux3_trusted_training_base(&settings, &path, false, None, None, "macos").is_err());
         settings.verified_revision_sources.push(
             crate::external_library_runtime::VerifiedRevisionSource {
                 model_id: BASE_ID.to_owned(),
@@ -10097,10 +10276,235 @@ mod tests {
                 path: path.clone(),
             },
         );
-        assert_eq!(flux3_trusted_training_base(&settings, &path).unwrap(), path);
-        assert!(flux3_trusted_training_base(&settings, &other).is_err());
+        assert_eq!(
+            flux3_trusted_training_base(&settings, &path, false, None, None, "macos").unwrap(),
+            Flux3TrustedTrainingBase::PublisherDense(path.clone())
+        );
+        assert!(
+            flux3_trusted_training_base(&settings, &other, false, None, None, "macos").is_err()
+        );
         settings.verified_revision_sources[0].revision = "wrong-revision".to_owned();
-        assert!(flux3_trusted_training_base(&settings, &path).is_err());
+        assert!(flux3_trusted_training_base(&settings, &path, false, None, None, "macos").is_err());
+    }
+
+    /// SW-7436 (OPT-9 / B3): FLUX.3 QLoRA accepts a catalog-pinned locally-derived `q4`/`q8`
+    /// package ONLY when `allow_quantized_base = true`, staging `text_encoder` and `autoencoder`
+    /// from the verified publisher snapshot onto `LoadSpec`. When `allow_quantized_base = false`
+    /// (the default), the exact same verified derived package is refused cleanly.
+    #[cfg(native_lane)]
+    #[test]
+    fn sw7436_flux3_qlora_accepts_verified_derived_tier_only_when_allow_quantized_base_is_true() {
+        use sceneworks_core::training::flux3::{BASE_ID, BASE_REPO, BASE_REVISION};
+        use sha2::{Digest, Sha256};
+
+        let temp = tempfile::tempdir().unwrap();
+        let publisher = temp.path().join("models/portable-attempts/flux3-publisher");
+        let te = publisher.join(gen_core_flux3::TEXT_ENCODER_COMPONENT);
+        std::fs::create_dir_all(&te).unwrap();
+        std::fs::write(publisher.join("config.json"), b"{}").unwrap();
+        std::fs::write(publisher.join("model.safetensors"), b"dense").unwrap();
+        std::fs::write(publisher.join("ae.safetensors"), b"ae").unwrap();
+        for name in gen_core_flux3::TEXT_ENCODER_REQUIRED_FILES {
+            std::fs::write(te.join(name), b"{}").unwrap();
+        }
+        std::fs::write(te.join("model.safetensors"), b"te").unwrap();
+
+        let weights_bytes = b"packed-q4-fixture";
+        let weights_sha = format!("{:x}", Sha256::digest(weights_bytes));
+        let conversion = if cfg!(target_os = "macos") {
+            "flux3-mlx-affine-q4-g64-v1"
+        } else {
+            "flux3-candle-ggml-q4_1-v1"
+        };
+        let platform = std::env::consts::OS;
+        let derived = temp
+            .path()
+            .join("models/derived")
+            .join(BASE_ID)
+            .join("q4")
+            .join(conversion);
+        std::fs::create_dir_all(&derived).unwrap();
+        std::fs::write(
+            derived.join("config.json"),
+            serde_json::to_vec(&json!({
+                "quantization": { "format": conversion },
+                "text_encoder": { "path": gen_core_flux3::TEXT_ENCODER_COMPONENT },
+                "vae": { "path": "ae.safetensors" }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        std::fs::write(derived.join("model.safetensors"), weights_bytes).unwrap();
+
+        let manifest: JsonObject = json!({
+            "id": BASE_ID,
+            "downloads": [
+                { "variant": "bf16" },
+                {
+                    "variant": "q4",
+                    "platforms": [platform],
+                    "localDerivation": {
+                        "fromVariant": "bf16",
+                        "conversion": conversion,
+                        "weightsFile": "model.safetensors",
+                        "weightsBytes": weights_bytes.len() as u64,
+                        "weightsSha256": weights_sha,
+                        "reason": "synthetic unit test pin"
+                    }
+                }
+            ]
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+
+        let mut settings = test_settings(temp.path());
+        settings.verified_revision_sources.push(
+            crate::external_library_runtime::VerifiedRevisionSource {
+                model_id: BASE_ID.to_owned(),
+                repository: BASE_REPO.to_owned(),
+                revision: BASE_REVISION.to_owned(),
+                path: publisher.clone(),
+            },
+        );
+        let image = temp.path().join("datasets/ds-1/x.png");
+
+        // 1. Default (`qloraQuantizedBase = false`): verified derived q4 package is REFUSED.
+        let mut default_val = plan_json(
+            temp.path(),
+            "flux3_klein_lora",
+            BASE_ID,
+            "lora",
+            &[&image.display().to_string()],
+        );
+        default_val["target"]["baseModelPath"] = json!(derived.display().to_string());
+        let default_plan = parse(default_val.clone());
+        let err = TrainerLoadInputs::resolve_inner(
+            &settings,
+            &default_plan,
+            BASE_ID,
+            Some(&manifest),
+            platform,
+        )
+        .err()
+        .expect("default FLUX.3 training must refuse derived q4 package");
+        assert!(
+            matches!(err, WorkerError::InvalidPayload(ref message) if message.contains("pinned publisher training base")),
+            "unexpected error: {err:?}"
+        );
+
+        // 2. Explicit opt-in (`qloraQuantizedBase = true`, `baseTier = "q4"`): ACCEPTED,
+        //    staging text_encoder and autoencoder from the verified publisher snapshot.
+        let mut opt_in_val = default_val;
+        opt_in_val["config"]["advanced"]["qloraQuantizedBase"] = json!(true);
+        opt_in_val["config"]["advanced"]["baseTier"] = json!("q4");
+        let opt_in_plan = parse(opt_in_val);
+        let inputs = TrainerLoadInputs::resolve_inner(
+            &settings,
+            &opt_in_plan,
+            BASE_ID,
+            Some(&manifest),
+            platform,
+        )
+        .expect("explicit QLoRA opt-in accepts verified derived FLUX.3 q4 package");
+        let spec = inputs.load_spec(BASE_ID, "bf16");
+        assert!(spec.allow_quantized_base);
+        assert_eq!(spec.quantize, Some(gen_core::Quant::Q4));
+        assert_eq!(
+            spec.weights,
+            WeightsSource::Dir(std::fs::canonicalize(&derived).unwrap())
+        );
+        assert_eq!(
+            spec.components.get(gen_core_flux3::TEXT_ENCODER_COMPONENT),
+            Some(&WeightsSource::Dir(std::fs::canonicalize(&te).unwrap()))
+        );
+        assert_eq!(
+            spec.components.get(gen_core_flux3::AUTOENCODER_COMPONENT),
+            Some(&WeightsSource::File(
+                std::fs::canonicalize(publisher.join("ae.safetensors")).unwrap()
+            ))
+        );
+
+        // 3. Tampered derived weights fail verification even with allow_quantized_base = true.
+        std::fs::write(derived.join("model.safetensors"), b"tampered").unwrap();
+        assert!(
+            TrainerLoadInputs::resolve_inner(
+                &settings,
+                &opt_in_plan,
+                BASE_ID,
+                Some(&manifest),
+                platform,
+            )
+            .is_err(),
+            "tampered derived FLUX.3 package must be refused even under QLoRA opt-in"
+        );
+    }
+
+    /// SW-7435 (NB1): MLX `optimizer_offload = "cpu"` is always refused by the Iris pre-load gate
+    /// even when `admitted_at_minimum == true` (D4 only overrides legacy memory-floor refusals,
+    /// never invalid-plan / unsupported-backend-option refusals).
+    #[test]
+    fn sw7435_iris_preflight_gate_refuses_mlx_optimizer_offload_even_under_d4_override() {
+        let targets = sceneworks_core::training::builtin_training_targets().targets;
+        let iris = targets
+            .iter()
+            .find(|t| t.id == "iris_3b_generation")
+            .expect("iris_3b_generation target");
+
+        let mut offload_cfg = iris.defaults.clone();
+        offload_cfg
+            .advanced
+            .insert("networkType".into(), json!("full"));
+        offload_cfg.advanced["iris"]["optimizer_offload"] = json!("cpu");
+
+        // MLX + optimizer_offload = "cpu" must refuse even with admitted_at_minimum = true and huge capacity.
+        let err = evaluate_iris_preflight_gate(
+            "mlx",
+            "iris_3b",
+            &offload_cfg,
+            1,
+            Some(256.0),
+            true,
+            "job_nb1_mlx",
+        )
+        .expect_err("MLX optimizer_offload=cpu must never be bypassed by D4");
+        assert!(
+            matches!(err, WorkerError::InvalidPayload(ref msg) if msg.contains("optimizer_offload")),
+            "unexpected error: {err:?}"
+        );
+
+        // Positive control: a genuine memory-floor shortfall on MLX (without optimizer_offload=cpu)
+        // still honors the D4 override when admitted_at_minimum = true, and refuses when false.
+        let mut valid_cfg = iris.defaults.clone();
+        valid_cfg
+            .advanced
+            .insert("networkType".into(), json!("full"));
+        assert!(
+            evaluate_iris_preflight_gate(
+                "mlx",
+                "iris_3b",
+                &valid_cfg,
+                1,
+                Some(8.0),
+                false,
+                "job_nb1_refuse"
+            )
+            .is_err(),
+            "undersized MLX run without D4 must refuse"
+        );
+        assert_eq!(
+            evaluate_iris_preflight_gate(
+                "mlx",
+                "iris_3b",
+                &valid_cfg,
+                1,
+                Some(8.0),
+                true,
+                "job_nb1_d4"
+            )
+            .expect("D4 admitted_at_minimum overrides genuine memory-floor refusal"),
+            true
+        );
     }
 
     #[cfg(native_lane)]
@@ -10801,6 +11205,27 @@ mod tests {
                     "E11 violation: {target_id} on {lane} auto-enabled int8 optimizer"
                 );
             }
+        }
+
+        // 6. NB2 defense-in-depth: raw/persisted plans for unsupported targets (e.g. SDXL) can
+        //    never leak `allow_quantized_base = true` onto `LoadSpec`.
+        let sdxl_dir = dir.path().join("models").join("sdxl");
+        std::fs::create_dir_all(&sdxl_dir).unwrap();
+        let mut sdxl_val = plan_json(
+            dir.path(),
+            "sdxl_lora",
+            "sdxl",
+            "lora",
+            &[&image.display().to_string()],
+        );
+        sdxl_val["target"]["baseModelPath"] = json!(sdxl_dir.display().to_string());
+        sdxl_val["config"]["advanced"]["qloraQuantizedBase"] = json!(true);
+        let sdxl_plan = parse(sdxl_val);
+        if let Ok(inputs) = TrainerLoadInputs::resolve(&settings, &sdxl_plan, "sdxl") {
+            assert!(
+                !inputs.load_spec("sdxl", "bf16").allow_quantized_base,
+                "unsupported target must never resolve allow_quantized_base = true"
+            );
         }
     }
 

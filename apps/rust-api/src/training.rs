@@ -2879,17 +2879,24 @@ async fn prepare_training_submission(
     let mut base_model_path = resolve_base_model_path(target, &data_dir);
     // Explicit user opt-in QLoRA (SW-7436 / OPT-9): when `qloraQuantizedBase = true` on a
     // supported large DiT trainer, allow selecting an installed packed Q8/Q4 tier directory
-    // instead of requiring the dense `bf16/` tier. Never runs when `qloraQuantizedBase = false`.
-    let qlora_packed_base_dir = if qlora_quantized_base
-        && sceneworks_core::training::supports_qlora_quantized_base(
-            &target.kernel,
-            &target.base_model,
-        ) {
+    // instead of requiring the dense `bf16/` tier. Freeze the resolved tier into
+    // `advanced.baseTier` (mirroring MiniMax-H3-Image below) so portable admission and the
+    // worker's source guard bind and verify the exact packed tier the trainer loads. Never runs
+    // when `qloraQuantizedBase = false`.
+    let qlora_supported = sceneworks_core::training::supports_qlora_quantized_base(
+        &target.kernel,
+        &target.base_model,
+    );
+    let qlora_packed_base = if qlora_quantized_base && qlora_supported {
         resolve_qlora_packed_base_dir(&data_dir, target, qlora_base_tier.as_deref())
     } else {
         None
     };
-    if let Some(ref packed_dir) = qlora_packed_base_dir {
+    if let Some((tier, ref packed_dir)) = qlora_packed_base {
+        payload.config.advanced.insert(
+            sceneworks_core::training::MINIMAX_H3_IMAGE_BASE_TIER_KEY.to_owned(),
+            Value::String(tier.to_owned()),
+        );
         base_model_path = packed_dir.display().to_string();
     }
     // MiniMax-H3-Image (SW-7103) trains over an installed tier, which may be a packed q8/q4
@@ -3052,11 +3059,13 @@ async fn prepare_training_submission(
             ) {
                 return Err(ApiError::bad_request(message));
             }
-        } else if qlora_packed_base_dir.is_some() {
+        } else if qlora_packed_base.is_some() {
             // Explicit user opt-in QLoRA resolved a complete packed Q4/Q8 tier on disk (SW-7436).
-        } else if let Some(message) = training_base_unavailable_message(
+        } else if let Some(message) = training_base_unavailable_message_with_qlora(
             training_base_model_status(&data_dir, target),
             &target.base_model,
+            qlora_quantized_base && qlora_supported,
+            qlora_base_tier.as_deref(),
         ) {
             return Err(ApiError::bad_request(message));
         }
@@ -3722,10 +3731,11 @@ fn bf16_component_tree_present(bf16: &FsPath) -> bool {
 }
 
 /// LTX is the packed-training exception to the dense-tier rule: both native trainers run QLoRA
-/// directly against the SceneWorks turnkey's `q4/` tier and its sibling Gemma encoder. Pin the exact
-/// LTX files so a partial, generation-only download cannot pass the run gate.
-fn ltx_q4_tier_files_present(snapshot: &FsPath) -> bool {
-    let q4 = snapshot.join("q4");
+/// directly against the SceneWorks turnkey's packed tier (`q4/` by default, or `q8/` under
+/// explicit QLoRA opt-in) and its sibling Gemma encoder. Pin the exact LTX files so a partial,
+/// generation-only download cannot pass the run gate.
+fn ltx_packed_tier_files_present(snapshot: &FsPath, tier: &str) -> bool {
+    let dir = snapshot.join(tier);
     [
         "quantize_config.json",
         "transformer.safetensors",
@@ -3734,7 +3744,11 @@ fn ltx_q4_tier_files_present(snapshot: &FsPath) -> bool {
         "vae_encoder.safetensors",
     ]
     .iter()
-    .all(|file| q4.join(file).is_file())
+    .all(|file| dir.join(file).is_file())
+}
+
+fn ltx_q4_tier_files_present(snapshot: &FsPath) -> bool {
+    ltx_packed_tier_files_present(snapshot, "q4")
 }
 
 /// Whether this target runs QLoRA against the FLAT packed `q4/` LTX-2.3 turnkey tier — as opposed to
@@ -3848,11 +3862,12 @@ fn ltx23_packed_training_status(snapshots: &[PathBuf]) -> TrainingBaseStatus {
     }
 }
 
-/// LTX-2.5 is also packed-Q4 training, but its undistilled training identity is nested under
-/// `dev/q4/` and self-contains its Gemma-4 text encoder. Pin the same complete component set
-/// the generation worker requires so a partial nested install cannot pass the training gate.
-fn ltx25_q4_training_tier_present(snapshot: &FsPath) -> bool {
-    let q4 = snapshot.join("dev").join("q4");
+/// LTX-2.5 is also packed-tier training, but its undistilled training identity is nested under
+/// `dev/{tier}/` (`dev/q4/` by default, or `dev/q8/` under explicit QLoRA opt-in) and self-contains
+/// its Gemma-4 text encoder. Pin the same complete component set the generation worker requires so
+/// a partial nested install cannot pass the training gate.
+fn ltx25_packed_tier_files_present(snapshot: &FsPath, tier: &str) -> bool {
+    let dir = snapshot.join("dev").join(tier);
     [
         "split_model.json",
         "transformer.safetensors",
@@ -3869,7 +3884,11 @@ fn ltx25_q4_training_tier_present(snapshot: &FsPath) -> bool {
         "duration_head.safetensors",
     ]
     .iter()
-    .all(|file| q4.join(file).is_file())
+    .all(|file| dir.join(file).is_file())
+}
+
+fn ltx25_q4_training_tier_present(snapshot: &FsPath) -> bool {
+    ltx25_packed_tier_files_present(snapshot, "q4")
 }
 
 /// The tier subdirectory training reads, as path segments so the caller joins them with the
@@ -4304,8 +4323,8 @@ pub(crate) fn quantized_generation_repos(base_model: &str) -> &'static [&'static
     }
 }
 
-/// Resolve an installed packed `q8`/`q4` base directory for an explicitly opted-in QLoRA DiT
-/// training run (`SW-7436` / `OPT-9`).
+/// Resolve an installed packed `q8`/`q4` base tier and directory for an explicitly opted-in QLoRA
+/// DiT training run (`SW-7436` / `OPT-9`).
 ///
 /// Only called when the user explicitly set `qloraQuantizedBase = true` on a supported large DiT
 /// trainer (`qwen_image_2_1`, `wan`, `ltx`, `sd3_5`, `krea`, `z_image`, `flux3`). Never called
@@ -4315,7 +4334,28 @@ pub(crate) fn resolve_qlora_packed_base_dir(
     data_dir: &FsPath,
     target: &TrainingTarget,
     preferred_tier: Option<&str>,
-) -> Option<PathBuf> {
+) -> Option<(&'static str, PathBuf)> {
+    resolve_qlora_packed_base_dir_for_os(data_dir, target, preferred_tier, std::env::consts::OS)
+}
+
+/// Platform-strict implementation of [`resolve_qlora_packed_base_dir`], parameterized by `os`
+/// (`"macos"`, `"windows"`, `"linux"`) so unit tests can prove both MLX and Candle GGML twin
+/// lookup on any host.
+///
+/// Resolves each candidate tier (`q8`/`q4`) strictly through the catalog's OS-visible source
+/// (`builtin_platform_tier_source` / `tier_download_for_os`) so Candle/CUDA on Windows/Linux
+/// matches `-candle` / `-candle-ggml` twin repos and macOS MLX matches `-mlx` repos only — never
+/// crossing `-mlx` <-> `-candle` — and verifies full family tier completeness before admitting.
+pub(crate) fn resolve_qlora_packed_base_dir_for_os(
+    data_dir: &FsPath,
+    target: &TrainingTarget,
+    preferred_tier: Option<&str>,
+    os: &str,
+) -> Option<(&'static str, PathBuf)> {
+    use sceneworks_core::model_artifacts::platform_tiers::{
+        builtin_platform_tier_source, tier_download_for_os,
+    };
+
     if !sceneworks_core::training::supports_qlora_quantized_base(&target.kernel, &target.base_model)
     {
         return None;
@@ -4323,86 +4363,130 @@ pub(crate) fn resolve_qlora_packed_base_dir(
     if preferred_tier.is_some_and(|tier| tier.eq_ignore_ascii_case("bf16")) {
         return None;
     }
-    let candidates: &[&str] = match preferred_tier {
+    let candidates: &[&'static str] = match preferred_tier {
         Some(tier) if tier.eq_ignore_ascii_case("q8") => &["q8"],
         Some(tier) if tier.eq_ignore_ascii_case("q4") => &["q4"],
         None => &["q8", "q4"],
         Some(_) => return None,
     };
 
-    // 1. Split-repo quantized models (e.g. Qwen Image 2.1): check the platform-matched quantized
-    //    re-host first, then the sibling re-host.
-    let split_repos = quantized_generation_repos(&target.base_model);
-    if !split_repos.is_empty() {
-        let mut ordered: Vec<&str> = split_repos.to_vec();
-        #[cfg(target_os = "macos")]
-        ordered.sort_by_key(|repo| if repo.ends_with("-mlx") { 0 } else { 1 });
-        #[cfg(not(target_os = "macos"))]
-        ordered.sort_by_key(|repo| if repo.ends_with("-candle") { 0 } else { 1 });
-        for repo in ordered {
-            if let Some(cache_path) = huggingface_repo_cache_path(data_dir, repo) {
-                for snapshot in huggingface_snapshot_dirs(&cache_path) {
-                    for tier in candidates {
-                        let dir = snapshot.join(tier);
-                        if has_backbone_dir(&dir) {
-                            return Some(dir);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // 2. macOS Wan MLX turnkeys (`SceneWorks/wan2.2-*-mlx`): check packed `q8/` or `q4/` subdirs.
-    #[cfg(target_os = "macos")]
-    if let Some(snapshot) = macos_wan_turnkey_snapshot(data_dir, &target.base_model) {
-        for tier in candidates {
-            let dir = snapshot.join(tier);
-            if sceneworks_core::mlx_tier_completeness::wan_tier_complete(&dir) {
-                return Some(dir);
-            }
-        }
-    }
-
-    // 3. LTX already resolves packed `q4/` (`dev/q4/` for 2.5) by default; only override if the
-    //    user explicitly asked for `q8` and it is present on disk.
-    if target.kernel == "ltx_mlx_lora" {
-        if preferred_tier.is_some_and(|tier| tier.eq_ignore_ascii_case("q8")) {
-            if let Some(repo) = target.base_model_repo.as_deref() {
-                if let Some(cache_path) = huggingface_repo_cache_path(data_dir, repo) {
-                    for snapshot in huggingface_snapshot_dirs(&cache_path) {
-                        let dir = if target.base_model == "ltx_2_5" {
-                            snapshot.join("dev").join("q8")
-                        } else {
-                            snapshot.join("q8")
-                        };
-                        if dir.join("transformer.safetensors").is_file() {
-                            return Some(dir);
-                        }
-                    }
-                }
+    // FLUX.3 (`flux3_klein_base`): packed `q8`/`q4` tiers are catalog-pinned local derivations
+    // paired with the verified pinned publisher snapshot's text encoder and autoencoder.
+    if target.base_model == sceneworks_core::training::flux3::BASE_ID {
+        for &tier in candidates {
+            if let Some(dir) =
+                sceneworks_worker::flux3_training_derived_tier_dir(data_dir, tier, os)
+            {
+                return Some((tier, dir));
             }
         }
         return None;
     }
 
-    // 4. Tiered-turnkey re-host repos (`krea_2_raw`, `sd3_5_*`, `z_image_turbo`, Candle `wan_*`):
-    //    check `q8/` or `q4/` tier subdirectories inside the resolved snapshot.
-    if let Some(repo) = target
+    let base_repo = target
         .base_model_repo
         .as_deref()
         .map(str::trim)
-        .filter(|repo| !repo.is_empty())
-    {
-        if let Some(cache_path) = huggingface_repo_cache_path(data_dir, repo) {
+        .unwrap_or_default();
+
+    for &tier in candidates {
+        // Resolve the single platform-strict repo (plus optional pinned revision/files) for
+        // `(target.base_model, tier, os)`. Never cross `-mlx` <-> `-candle` repos.
+        let (repo, pinned): (String, Option<(String, Vec<String>)>) = if let Some(source) =
+            builtin_platform_tier_source(&target.base_model, tier, os, base_repo)
+        {
+            (source.repo, Some((source.revision, source.files)))
+        } else if let Some(spec) = sceneworks_core::registry::builtin_model_spec(&target.base_model)
+        {
+            let Some(downloads) = spec.product.fields.get("downloads") else {
+                continue;
+            };
+            let entry = serde_json::json!({ "downloads": downloads });
+            let Some(row) = tier_download_for_os(&entry, tier, os) else {
+                continue;
+            };
+            let Some(repo) = row
+                .get("repo")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|repo| !repo.is_empty())
+            else {
+                continue;
+            };
+            let revision = row
+                .get("revision")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|rev| !rev.is_empty())
+                .map(str::to_owned);
+            let files = row
+                .get("files")
+                .and_then(Value::as_array)
+                .map(|files| {
+                    files
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default();
+            (repo.to_owned(), revision.map(|rev| (rev, files)))
+        } else if !base_repo.is_empty() {
+            (base_repo.to_owned(), None)
+        } else {
+            continue;
+        };
+
+        let mut snapshots = Vec::new();
+        if let Some((ref revision, ref files)) = pinned {
+            if let Some(pinned_snapshot) = sceneworks_worker::huggingface_pinned_tier_snapshot_dir(
+                data_dir, &repo, revision, files,
+            ) {
+                snapshots.push(pinned_snapshot);
+            }
+        }
+        if let Some(cache_path) = huggingface_repo_cache_path(data_dir, &repo) {
             for snapshot in huggingface_snapshot_dirs(&cache_path) {
-                if snapshot_is_tiered_turnkey(&snapshot) {
-                    for tier in candidates {
-                        let dir = snapshot.join(tier);
-                        if bf16_component_tree_present(&dir) {
-                            return Some(dir);
-                        }
-                    }
+                if !snapshots.contains(&snapshot) {
+                    snapshots.push(snapshot);
+                }
+            }
+        }
+
+        for snapshot in &snapshots {
+            if target.base_model == "ltx_2_5" {
+                if ltx25_packed_tier_files_present(snapshot, tier) {
+                    return Some((tier, snapshot.join("dev").join(tier)));
+                }
+            } else if target.kernel == "ltx_mlx_lora" {
+                let gemma_ready = ltx_gemma_co_requisite_present(&snapshots, snapshot)
+                    || sceneworks_worker::ltx_catalog_gemma_dir(data_dir).is_some();
+                if ltx_packed_tier_files_present(snapshot, tier) && gemma_ready {
+                    return Some((tier, snapshot.join(tier)));
+                }
+            } else if matches!(
+                target.base_model.as_str(),
+                "wan_2_2" | "wan_2_2_t2v_14b" | "wan_2_2_i2v_14b"
+            ) {
+                let dir = snapshot.join(tier);
+                let complete = if os == "macos" {
+                    sceneworks_core::mlx_tier_completeness::wan_tier_complete(&dir)
+                } else {
+                    let is_a14b = matches!(
+                        target.base_model.as_str(),
+                        "wan_2_2_t2v_14b" | "wan_2_2_i2v_14b"
+                    );
+                    bf16_component_tree_present(&dir)
+                        && dir.join("tokenizer").is_dir()
+                        && (!is_a14b || dir.join("transformer_2").is_dir())
+                };
+                if complete {
+                    return Some((tier, dir));
+                }
+            } else if snapshot_is_tiered_turnkey(snapshot) {
+                let dir = snapshot.join(tier);
+                if bf16_component_tree_present(&dir) {
+                    return Some((tier, dir));
                 }
             }
         }
@@ -4589,11 +4673,39 @@ pub(crate) fn training_base_unavailable_message(
     status: TrainingBaseStatus,
     base_model: &str,
 ) -> Option<String> {
+    training_base_unavailable_message_with_qlora(status, base_model, false, None)
+}
+
+/// QLoRA-aware sibling of [`training_base_unavailable_message`] (`SW-7436` / `OPT-9`):
+/// when `qlora_quantized_base = true` and `qlora_base_tier` explicitly names `"q4"` or `"q8"`
+/// (and that packed tier was not resolved on disk), refuse explicitly naming the missing packed
+/// tier — never silently falling back to dense `bf16` even if `bf16` is installed (`Ready`).
+pub(crate) fn training_base_unavailable_message_with_qlora(
+    status: TrainingBaseStatus,
+    base_model: &str,
+    qlora_quantized_base: bool,
+    qlora_base_tier: Option<&str>,
+) -> Option<String> {
+    if qlora_quantized_base {
+        if let Some(tier @ ("q4" | "q8")) = qlora_base_tier {
+            return Some(format!(
+                "The requested packed '{tier}' QLoRA tier for base model '{base_model}' is not \
+                 installed or is incomplete. Install the {tier} tier from the model catalog \
+                 before starting a real QLoRA training run (dry runs work without it)."
+            ));
+        }
+    }
     match status {
         TrainingBaseStatus::Ready => None,
         TrainingBaseStatus::TrainingTierMissing => {
             let tier = if matches!(base_model, "ltx_2_3" | "ltx_2_5") {
-                "packed q4"
+                if qlora_quantized_base {
+                    "packed q8 or q4"
+                } else {
+                    "packed q4"
+                }
+            } else if qlora_quantized_base {
+                "packed (q8/q4) or full-precision (bf16)"
             } else {
                 "full-precision (bf16)"
             };

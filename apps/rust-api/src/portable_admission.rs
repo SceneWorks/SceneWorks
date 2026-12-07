@@ -2281,14 +2281,18 @@ fn training_base_selection(
     }))
 }
 
-/// A builtin training path is allowed only inside the selected pinned snapshot. Rehash the exact
+/// A builtin training path is allowed only inside the selected pinned snapshot (or, for a
+/// catalog-pinned `localDerivation` QLoRA tier such as FLUX.3 `q4`/`q8`, its exact verified
+/// derived snapshot directory alongside the pinned publisher snapshot). Rehash the exact
 /// directory the native trainer will open and compare it to the publisher's immutable file tree.
 async fn verify_training_primary_path(
     state: &AppState,
-    selected_path: &Path,
+    model_id: &str,
+    training: &TrainingBaseSelection,
     download: &Value,
     members: &[PortableArtifactMember],
 ) -> Result<(), ApiError> {
+    let selected_path = &training.path;
     let repo = required_download_string(download, "repo")?;
     let revision = required_download_string(download, "revision")?;
     let library = sceneworks_core::hf_home::model_source_library(&state.settings.data_dir);
@@ -2303,6 +2307,35 @@ async fn verify_training_primary_path(
         })?;
     let snapshot = confine_artifact_path(&snapshot, &allowed)
         .map_err(|error| incomplete(error.to_string()))?;
+    if let Some(derivation) =
+        sceneworks_core::model_artifacts::artifact_selection::local_derivation(download)
+    {
+        use sceneworks_core::model_artifacts::artifact_selection::{
+            derived_snapshot_state, local_derivation_snapshot_dir, DerivedSnapshotState,
+        };
+        let expected_dir = local_derivation_snapshot_dir(
+            &state.settings.data_dir,
+            model_id,
+            &training.tier,
+            &derivation,
+        )
+        .ok_or_else(|| incomplete("training base local derivation names no plain path"))?;
+        let actual = std::fs::canonicalize(selected_path)
+            .map_err(|_| incomplete("training base derived path is unavailable"))?;
+        let expected = std::fs::canonicalize(&expected_dir)
+            .map_err(|_| incomplete("training base pinned derived snapshot is unavailable"))?;
+        if actual != expected {
+            return Err(incomplete(
+                "training base path does not match its pinned derived snapshot",
+            ));
+        }
+        if derived_snapshot_state(&actual, &derivation) != DerivedSnapshotState::Verified {
+            return Err(incomplete(
+                "training base derived snapshot does not verify against its catalog pin",
+            ));
+        }
+        return Ok(());
+    }
     let selected = confine_artifact_path(selected_path, &allowed)
         .map_err(|error| incomplete(error.to_string()))?;
     let prefix = selected
@@ -2649,7 +2682,7 @@ async fn capture_model_slot(
         }
         if !produced_training {
             if let Some(training) = &training {
-                verify_training_primary_path(state, &training.path, primary, &members).await?;
+                verify_training_primary_path(state, model_id, training, primary, &members).await?;
             }
         }
     }
