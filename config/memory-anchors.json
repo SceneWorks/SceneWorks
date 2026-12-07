@@ -18462,7 +18462,7 @@
       }
     },
     {
-      "id": "regime:minimax_h3_image:candle:bf16:base:base:optimized:minimax-h3-image-candle-estimated-ladder-2026-11-10-v2:imc-222d3f0e9b45c3fb5c60",
+      "id": "regime:minimax_h3_image:candle:bf16:base:base:optimized:minimax-h3-image-candle-estimated-ladder-2026-11-10-v2:imc-ee36de7651c9ca8dd41a",
       "modelQuantId": "minimax_h3_image:candle:bf16",
       "modelId": "minimax_h3_image",
       "modelFamily": "minimax-h3-image",
@@ -18491,11 +18491,11 @@
         "attentionChunked": true
       },
       "source": {
-        "path": "docs/calibration/sw-f363-candle/minimax-h3-image-bf16-candle-optimized-evidence.json",
-        "sha256": "353fe0f434c15fcc0f015660eafe427214f26420489b27be8ab32355b5cc5ce5",
-        "recordId": "imc-222d3f0e9b45c3fb5c60",
+        "path": "docs/calibration/sw-f398/minimax-h3-image-bf16-candle-optimized-evidence.json",
+        "sha256": "d886f3905dcf6eb1ea5be5cbaca39570935060ac24c3fe14366ed5b31203fd95",
+        "recordId": "imc-ee36de7651c9ca8dd41a",
         "calibrationFingerprint": "minimax-h3-image-candle-estimated-ladder-2026-11-10-v2",
-        "loaderClosureDigest": "d4cee148667f1381889de16d13d64e6893aec81729385c0941cd9879c6622299"
+        "loaderClosureDigest": "fcc31b9adcb27a91e9e595d9dfb5b9af9933c44c2cdbbe862706d29130939f85"
       },
       "geometry": {
         "width": 1024,
@@ -18504,16 +18504,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 3830448128,
-        "denoise": 3895459840,
-        "decode": 2454716416
+        "conditioning": 3916431360,
+        "denoise": 4017094656,
+        "decode": 2440036352
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 3830448128,
-        "denoise": 3895459840,
-        "decode": 2454716416
+        "conditioning": 3916431360,
+        "denoise": 4017094656,
+        "decode": 2440036352
       },
-      "overallAllocatorEnvelopeBytes": 3895459840,
+      "overallAllocatorEnvelopeBytes": 4017094656,
       "componentBytes": {
         "conditioning": 66726510529,
         "transformer": 66301884924,
