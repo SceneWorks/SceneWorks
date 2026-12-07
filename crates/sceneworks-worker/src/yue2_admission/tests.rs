@@ -888,7 +888,14 @@ fn partial_work_prices_only_the_stages_it_runs() {
     let (_, floor) = est.unified_floor();
     let sum: u64 = est.stages.iter().map(|s| s.total_bytes()).sum();
     assert!(floor < sum);
-    // A longer recording costs more, up to the fixed 300 s window.
+    // Every active recording zero-pads to the fixed 300 s SheetSage2 window
+    // (`estimate_pinned_window_memory`, OPT-21 / SW-7448): any positive duration prices the full
+    // padded 300 s window (strictly above an empty 0 s window) and caps at one window.
+    let empty = priced(
+        &transcription_shape(&entry, Yue2Tier::Q4, 0).unwrap(),
+        Yue2Backend::Metal,
+        Yue2Controls::production(),
+    );
     let longer = priced(
         &transcription_shape(&entry, Yue2Tier::Q4, 300).unwrap(),
         Yue2Backend::Metal,
@@ -899,12 +906,11 @@ fn partial_work_prices_only_the_stages_it_runs() {
         Yue2Backend::Metal,
         Yue2Controls::production(),
     );
-    assert!(
-        longer
-            .stage(Yue2Stage::Transcription)
-            .unwrap()
-            .total_bytes()
-            > stage.total_bytes()
+    assert!(stage.total_bytes() > empty.stage(Yue2Stage::Transcription).unwrap().total_bytes());
+    assert_eq!(
+        longer.stage(Yue2Stage::Transcription),
+        Some(stage),
+        "180 s and 300 s both pad to the fixed 300 s window"
     );
     assert_eq!(
         longer.stage(Yue2Stage::Transcription),
@@ -2966,4 +2972,178 @@ fn sw7423_yue2_anchor_mode_keys_align_between_minimum_and_check() {
         assert_eq!(from_check_inferred, Some(expected_peak));
         assert_eq!(from_check_explicit, Some(expected_peak));
     }
+}
+
+#[cfg(native_lane)]
+#[test]
+fn opt21_portable_transcription_window_formula_matches_sheetsage2_provider() {
+    use crate::inference_runtime::audio_providers::candle_audio_sheetsage2::provider::estimate_pinned_window_memory;
+
+    let weights = transcriber_bytes(&builtin_yue2_entry()).unwrap();
+    for seconds in [0, 1, 30, 180, 300, 900] {
+        let engine = estimate_pinned_window_memory(weights, seconds);
+        let portable = pinned_transcription_window_bytes_portable(weights, seconds);
+        assert_eq!(
+            portable,
+            (engine.weight_bytes, engine.peak_working_bytes()),
+            "portable formula diverged from candle-audio-sheetsage2 at {seconds} s"
+        );
+    }
+}
+
+#[test]
+fn opt21_transcription_terms_charge_zero_vram_on_cpu_and_full_window_on_gpu() {
+    let weights = transcriber_bytes(&builtin_yue2_entry()).unwrap();
+    let (w, peak) = pinned_transcription_window_bytes(weights, 300);
+    let total = w + peak;
+
+    let cpu_stage = Yue2StageResidency {
+        stage: Yue2Stage::Transcription,
+        terms: transcription_terms(300, weights, Yue2Backend::Cpu),
+    };
+    assert_eq!(cpu_stage.device_bytes(), 0, "CPU fallback uses 0 VRAM");
+    assert_eq!(cpu_stage.host_bytes(), total);
+
+    let cuda_stage = Yue2StageResidency {
+        stage: Yue2Stage::Transcription,
+        terms: transcription_terms(300, weights, Yue2Backend::Cuda),
+    };
+    assert_eq!(cuda_stage.device_bytes(), total);
+    assert_eq!(cuda_stage.host_bytes(), w);
+
+    let metal_stage = Yue2StageResidency {
+        stage: Yue2Stage::Transcription,
+        terms: transcription_terms(300, weights, Yue2Backend::Metal),
+    };
+    assert_eq!(metal_stage.device_bytes(), total);
+    assert_eq!(metal_stage.host_bytes(), 0);
+}
+
+#[test]
+fn opt21_droppable_gpu_rung_engages_when_ample_and_drops_to_cpu_when_tight_or_optimized() {
+    let weights = transcriber_bytes(&builtin_yue2_entry()).unwrap();
+    let (w, peak) = pinned_transcription_window_bytes(weights, 180);
+    let window_total = w + peak;
+    let source_bytes = 64 << 20;
+    let cpu_needed = window_total + source_bytes;
+    let cuda_reserve = dedicated_reserve_bytes();
+
+    // 1. Dedicated CUDA with ample VRAM + host RAM and not optimized -> engages GPU rung.
+    let cuda_ample = Yue2Budget::Dedicated {
+        free_bytes: window_total + cuda_reserve,
+        total_bytes: 24 << 30,
+        reclaimable_bytes: 0,
+        host_available_bytes: Some(cpu_needed),
+        gpu_id: "0".into(),
+        compute_cap: Some(8.9),
+    };
+    let gpu_plan =
+        plan_transcription_admission(weights, 180, source_bytes, &cuda_ample, 0, 0, None, false)
+            .expect("ample CUDA admits");
+    assert_eq!(gpu_plan.target, TranscriptionDeviceTarget::AcceleratorOrCpu);
+    assert_eq!(gpu_plan.leased_device_bytes, window_total);
+    assert_eq!(gpu_plan.leased_host_bytes, w + source_bytes);
+    assert!(!gpu_plan.optimized_composition);
+
+    // 2. Same ample CUDA budget in optimized composition -> drops GPU rung to CPU (0 VRAM).
+    let opt_plan =
+        plan_transcription_admission(weights, 180, source_bytes, &cuda_ample, 0, 0, None, true)
+            .expect("optimized composition admits on CPU");
+    assert_eq!(opt_plan.target, TranscriptionDeviceTarget::Cpu);
+    assert_eq!(opt_plan.leased_device_bytes, 0);
+    assert_eq!(opt_plan.leased_host_bytes, cpu_needed);
+    assert!(opt_plan.optimized_composition);
+
+    // 3. Tight CUDA VRAM (1 byte below GPU window + reserve, or 0 VRAM) + ample host RAM ->
+    //    never refuses a job that fits on CPU; drops cleanly to CPU with 0 discrete VRAM.
+    for free_bytes in [window_total + cuda_reserve - 1, 0] {
+        let cuda_tight = Yue2Budget::Dedicated {
+            free_bytes,
+            total_bytes: 8 << 30,
+            reclaimable_bytes: 0,
+            host_available_bytes: Some(cpu_needed),
+            gpu_id: "0".into(),
+            compute_cap: Some(8.9),
+        };
+        let cpu_fallback = plan_transcription_admission(
+            weights,
+            180,
+            source_bytes,
+            &cuda_tight,
+            0,
+            0,
+            None,
+            false,
+        )
+        .expect("tight VRAM still admits on CPU");
+        assert_eq!(cpu_fallback.target, TranscriptionDeviceTarget::Cpu);
+        assert_eq!(cpu_fallback.leased_device_bytes, 0);
+        assert_eq!(cpu_fallback.leased_host_bytes, cpu_needed);
+    }
+
+    // 4. D4 measured-minimum fallback (host RAM below analytic, above measured min) even with
+    //    ample VRAM -> forces optimized composition and drops GPU rung to CPU.
+    let measured_min = 2 << 30;
+    let cuda_d4 = Yue2Budget::Dedicated {
+        free_bytes: 24 << 30,
+        total_bytes: 24 << 30,
+        reclaimable_bytes: 0,
+        host_available_bytes: Some(measured_min + source_bytes),
+        gpu_id: "0".into(),
+        compute_cap: Some(8.9),
+    };
+    let d4_plan = plan_transcription_admission(
+        weights,
+        180,
+        source_bytes,
+        &cuda_d4,
+        0,
+        0,
+        Some(measured_min),
+        false,
+    )
+    .expect("D4 measured minimum admits on CPU");
+    assert_eq!(d4_plan.target, TranscriptionDeviceTarget::Cpu);
+    assert!(d4_plan.optimized_composition);
+    assert_eq!(d4_plan.leased_device_bytes, 0);
+    assert_eq!(d4_plan.leased_host_bytes, measured_min + source_bytes);
+
+    // 5. Metal unified memory: ample unified budget engages Metal GPU; tight exact-CPU budget or
+    //    optimized composition falls back cleanly to CPU.
+    let metal_ample = metal(cpu_needed + METAL_PROCESS_RESERVE_BYTES);
+    let metal_gpu =
+        plan_transcription_admission(weights, 180, source_bytes, &metal_ample, 0, 0, None, false)
+            .expect("ample Metal admits");
+    assert_eq!(
+        metal_gpu.target,
+        TranscriptionDeviceTarget::AcceleratorOrCpu
+    );
+    assert_eq!(
+        metal_gpu.leased_device_bytes,
+        window_total + METAL_PROCESS_RESERVE_BYTES
+    );
+    assert_eq!(metal_gpu.leased_host_bytes, source_bytes);
+
+    let metal_opt =
+        plan_transcription_admission(weights, 180, source_bytes, &metal_ample, 0, 0, None, true)
+            .expect("Metal optimized admits on CPU");
+    assert_eq!(metal_opt.target, TranscriptionDeviceTarget::Cpu);
+    assert_eq!(metal_opt.leased_device_bytes, 0);
+    assert_eq!(metal_opt.leased_host_bytes, cpu_needed);
+
+    let metal_exact_cpu = metal(cpu_needed);
+    let metal_tight = plan_transcription_admission(
+        weights,
+        180,
+        source_bytes,
+        &metal_exact_cpu,
+        0,
+        0,
+        None,
+        false,
+    )
+    .expect("tight Metal falls back to CPU");
+    assert_eq!(metal_tight.target, TranscriptionDeviceTarget::Cpu);
+    assert_eq!(metal_tight.leased_device_bytes, 0);
+    assert_eq!(metal_tight.leased_host_bytes, cpu_needed);
 }

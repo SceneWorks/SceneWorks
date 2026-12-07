@@ -186,14 +186,34 @@ const CUDA_FP32_LOAD_TRANSIENT_BYTES: u64 = 1 << 30;
 
 /// MERT-v2's encoder rate: frames per second of source audio (ConvNeXt subsampler to 25 Hz).
 const MERT_FRAMES_PER_SEC: u64 = 25;
-/// MERT-v2 hidden width.
+/// MERT-v2 hidden width (`candle_audio_sheetsage2::provider::PINNED_MERT_HIDDEN`).
+#[cfg_attr(all(native_lane, not(test)), allow(dead_code))]
 const MERT_HIDDEN: u64 = 1024;
-/// MERT-v2 attention heads.
+/// MERT-v2 attention heads (`candle_audio_sheetsage2::provider::PINNED_MERT_HEADS`).
+#[cfg_attr(all(native_lane, not(test)), allow(dead_code))]
 const MERT_HEADS: u64 = 16;
 /// `mert::ATTENTION_QUERY_CHUNK`.
+#[cfg_attr(all(native_lane, not(test)), allow(dead_code))]
 const MERT_QUERY_CHUNK: u64 = 512;
 /// MERT-v2's feed-forward inner width (`ffn{1,2}.w_1`: [4096, 1024]).
+#[cfg_attr(all(native_lane, not(test)), allow(dead_code))]
 const MERT_FFN: u64 = 4096;
+/// Simultaneous attention score/probability tiles live during MERT query-chunked self-attention
+/// (`candle_audio_sheetsage2::provider::ENCODER_SCORE_TILES_LIVE`).
+#[cfg_attr(all(native_lane, not(test)), allow(dead_code))]
+const MERT_ENCODER_SCORE_TILES_LIVE: u64 = 2;
+/// SheetSage2 BART decoder layers (`PINNED_DECODER_LAYERS`).
+#[cfg_attr(all(native_lane, not(test)), allow(dead_code))]
+const SHEETSAGE2_DECODER_LAYERS: u64 = 6;
+/// SheetSage2 BART decoder hidden width (`PINNED_DECODER_HIDDEN`).
+#[cfg_attr(all(native_lane, not(test)), allow(dead_code))]
+const SHEETSAGE2_DECODER_HIDDEN: u64 = 512;
+/// SheetSage2 BART decoder attention heads (`PINNED_DECODER_HEADS`).
+#[cfg_attr(all(native_lane, not(test)), allow(dead_code))]
+const SHEETSAGE2_DECODER_HEADS: u64 = 8;
+/// SheetSage2 BART decoder positional capacity (`PINNED_MAX_OUTPUT_SEQ_LEN`).
+#[cfg_attr(all(native_lane, not(test)), allow(dead_code))]
+const SHEETSAGE2_MAX_OUTPUT_SEQ_LEN: u64 = 5120;
 /// SheetSage2 transcribes one fixed 300 s context window at a time.
 const TRANSCRIPTION_WINDOW_SECS: u64 = 300;
 
@@ -1075,30 +1095,116 @@ fn waveform_bytes(frames: u64) -> u64 {
         + frames * LATENT_DIM * 4
 }
 
-/// SheetSage2 + MERT-v2 over one window: the weights (plus, on CUDA, their mapped files in host
-/// RAM while loading — see the load stage); in the encoder, one query chunk's score tiles over the
-/// whole window and its SwiGLU/residual activations.
+/// Portable mirror of `candle_audio_sheetsage2::provider::estimate_pinned_window_memory` for
+/// builds without a linked native audio lane (`not(native_lane)`) and parity-checked against the
+/// engine formula under `cfg(all(test, native_lane))`.
+#[cfg_attr(all(native_lane, not(test)), allow(dead_code))]
+pub(crate) fn pinned_transcription_window_bytes_portable(
+    weight_bytes: u64,
+    seconds: u64,
+) -> (u64, u64) {
+    let frames = if seconds == 0 {
+        0
+    } else {
+        TRANSCRIPTION_WINDOW_SECS.saturating_mul(MERT_FRAMES_PER_SEC)
+    };
+    let query_chunk = MERT_QUERY_CHUNK.min(frames);
+    let score_tiles = MERT_ENCODER_SCORE_TILES_LIVE
+        .saturating_mul(MERT_HEADS)
+        .saturating_mul(query_chunk)
+        .saturating_mul(frames)
+        .saturating_mul(4);
+    let conformer_activations = 4u64
+        .saturating_mul(MERT_HIDDEN)
+        .saturating_add(4u64.saturating_mul(MERT_FFN))
+        .saturating_mul(frames)
+        .saturating_mul(4);
+    let encoder_working_bytes = score_tiles.saturating_add(conformer_activations);
+    let head_dim = SHEETSAGE2_DECODER_HIDDEN / SHEETSAGE2_DECODER_HEADS.max(1);
+    let kv_bytes = |capacity: u64| {
+        if capacity == 0 {
+            0
+        } else {
+            SHEETSAGE2_DECODER_LAYERS
+                .saturating_mul(SHEETSAGE2_DECODER_HEADS)
+                .saturating_mul(head_dim.saturating_mul(2))
+                .saturating_mul(capacity)
+                .saturating_mul(4)
+        }
+    };
+    let decoder_static_kv_bytes = kv_bytes(SHEETSAGE2_MAX_OUTPUT_SEQ_LEN);
+    let decoder_cross_kv_bytes = kv_bytes(frames);
+    let encoder_memory_bytes = frames
+        .saturating_mul(SHEETSAGE2_DECODER_HIDDEN)
+        .saturating_mul(4);
+    let decoder_working_bytes = decoder_static_kv_bytes
+        .saturating_add(decoder_cross_kv_bytes)
+        .saturating_add(encoder_memory_bytes);
+    (
+        weight_bytes,
+        encoder_working_bytes.max(decoder_working_bytes),
+    )
+}
+
+/// Single-source SheetSage2 + MERT-v2 window footprint `(weight_bytes, peak_working_bytes)`
+/// (`OPT-21` / `SW-7448`), delegating directly to
+/// `candle_audio_sheetsage2::provider::estimate_pinned_window_memory` when a native lane is linked.
+pub(crate) fn pinned_transcription_window_bytes(weight_bytes: u64, seconds: u64) -> (u64, u64) {
+    #[cfg(native_lane)]
+    {
+        let est = crate::inference_runtime::audio_providers::candle_audio_sheetsage2::provider::estimate_pinned_window_memory(
+            weight_bytes,
+            seconds,
+        );
+        (est.weight_bytes, est.peak_working_bytes())
+    }
+    #[cfg(not(native_lane))]
+    {
+        pinned_transcription_window_bytes_portable(weight_bytes, seconds)
+    }
+}
+
+/// SheetSage2 + MERT-v2 over one fixed 300 s padded window (`OPT-21` / `SW-7448`):
+/// * `Yue2Backend::Cpu` (droppable-rung fallback / optimized composition): charges `0` discrete
+///   VRAM (`device_bytes == 0`) and prices the full model + peak window working set in host RAM.
+/// * `Yue2Backend::Cuda`: charges model weights + peak window working set to device VRAM and the
+///   mapped weights files to host RAM while loading.
+/// * `Yue2Backend::Metal`: charges model weights + peak window working set to the unified pool
+///   (`estimate()` adds `METAL_PROCESS_RESERVE_BYTES` on Metal).
 fn transcription_terms(secs: u64, transcriber_bytes: u64, backend: Yue2Backend) -> Vec<Yue2Term> {
-    let frames = secs.min(TRANSCRIPTION_WINDOW_SECS) * MERT_FRAMES_PER_SEC;
-    let encoder = SCORE_TILES_LIVE * MERT_HEADS * MERT_QUERY_CHUNK.min(frames) * frames * 4
-        + (4 * MERT_HIDDEN + 4 * MERT_FFN) * frames * 4;
-    vec![
-        Yue2Term {
-            what: "SheetSage2 + MERT-v2 weights (F32)",
-            device_bytes: transcriber_bytes,
-            host_bytes: 0,
-        },
-        Yue2Term {
-            what: "their mapped weights files while loading",
-            device_bytes: 0,
-            host_bytes: mapped_file_bytes(backend, transcriber_bytes),
-        },
-        Yue2Term {
-            what: "one 300 s encoder window",
-            device_bytes: encoder,
-            host_bytes: 0,
-        },
-    ]
+    let (weight_bytes, peak_working_bytes) =
+        pinned_transcription_window_bytes(transcriber_bytes, secs);
+    match backend {
+        Yue2Backend::Cpu => vec![
+            Yue2Term {
+                what: "SheetSage2 + MERT-v2 weights (F32)",
+                device_bytes: 0,
+                host_bytes: weight_bytes,
+            },
+            Yue2Term {
+                what: "one 300 s transcription window",
+                device_bytes: 0,
+                host_bytes: peak_working_bytes,
+            },
+        ],
+        Yue2Backend::Cuda | Yue2Backend::Metal => vec![
+            Yue2Term {
+                what: "SheetSage2 + MERT-v2 weights (F32)",
+                device_bytes: weight_bytes,
+                host_bytes: 0,
+            },
+            Yue2Term {
+                what: "their mapped weights files while loading",
+                device_bytes: 0,
+                host_bytes: mapped_file_bytes(backend, weight_bytes),
+            },
+            Yue2Term {
+                what: "one 300 s transcription window",
+                device_bytes: peak_working_bytes,
+                host_bytes: 0,
+            },
+        ],
+    }
 }
 
 /// CUDA charges the mapped source file to host RAM beside the device copy. Unified backends
@@ -2294,12 +2400,60 @@ pub(crate) fn live_residency_bytes() -> (u64, u64) {
         .fold((0, 0), |(d, h), &(dd, hh, _)| (d + dd, h + hh))
 }
 
-/// CPU transcription occupies the host pool until the model has been unloaded.  The same live
+/// Planned execution target for SheetSage2 transcription (`OPT-21` / `SW-7448`,
+/// `equiv-speed-droppable`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TranscriptionDeviceTarget {
+    /// Minimum-memory / optimized-composition baseline (`ExecutionMode::Cpu`, zero discrete VRAM).
+    Cpu,
+    /// Droppable GPU acceleration rung (`ExecutionMode::AcceleratorOrCpu`: CUDA or Metal when live
+    /// GPU headroom covers the SheetSage2 + MERT-v2 window working set, falling back cleanly to
+    /// `Device::Cpu` if GPU initialization fails).
+    AcceleratorOrCpu,
+}
+
+impl TranscriptionDeviceTarget {
+    pub(crate) fn planned_backend_label(self, host_backend: Yue2Backend) -> &'static str {
+        match self {
+            Self::Cpu => "cpu",
+            Self::AcceleratorOrCpu => host_backend.key(),
+        }
+    }
+}
+
+/// Admitted execution plan and pool reservation for a SheetSage2 transcription (`OPT-21`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TranscriptionExecutionPlan {
+    pub target: TranscriptionDeviceTarget,
+    pub host_backend: Yue2Backend,
+    pub weight_bytes: u64,
+    pub window_seconds: u64,
+    pub available_device_bytes: u64,
+    pub optimized_composition: bool,
+    pub leased_device_bytes: u64,
+    pub leased_host_bytes: u64,
+}
+
+impl TranscriptionExecutionPlan {
+    pub(crate) fn planned_backend_label(&self) -> &'static str {
+        self.target.planned_backend_label(self.host_backend)
+    }
+}
+
+/// Transcription residency lease held until the transcriber has been unloaded. The same live
 /// table is used by YuE2 admission, so a concurrent generator cannot borrow its memory on a
-/// unified host.  On CUDA the host's MemAvailable reading already includes this allocation.
+/// unified host or double-book device/host residency while transcription is active.
 #[derive(Debug)]
 pub(crate) struct TranscriptionLease {
     id: u64,
+    plan: Option<TranscriptionExecutionPlan>,
+}
+
+impl TranscriptionLease {
+    /// The admitted execution plan for this transcription lease (`None` for artifact-replay leases).
+    pub(crate) fn execution_plan(&self) -> Option<TranscriptionExecutionPlan> {
+        self.plan
+    }
 }
 
 impl Drop for TranscriptionLease {
@@ -2404,12 +2558,33 @@ pub(crate) fn transcription_measured_minimum_bytes(
     anchors.optimized?.scale_optimized_peak(&req)
 }
 
+/// Internal host-pool fit decision returning `(lease_bytes, used_measured_minimum)`.
+fn transcription_host_decision(
+    analytic_needed: u64,
+    source_bytes: u64,
+    budget: &Yue2Budget,
+    other_live: u64,
+    measured_minimum_bytes: Option<u64>,
+) -> Option<(u64, bool)> {
+    if transcription_host_fit(analytic_needed, budget, other_live) {
+        return Some((analytic_needed, false));
+    }
+    let min_bytes = measured_minimum_bytes?;
+    let measured_needed = min_bytes.saturating_add(source_bytes);
+    if transcription_host_fit(measured_needed, budget, other_live) {
+        Some((measured_needed, true))
+    } else {
+        None
+    }
+}
+
 /// Pure transcription admission decision honoring `D4` (`SW-7423`):
 /// - If the live host/unified budget covers the analytic estimate `analytic_needed`, admit it.
 /// - Otherwise, if a measured `"yue2_transcription"` anchor exists and the live host/unified
 ///   budget covers `measured_min + source_bytes`, admit without refusing after the source guard.
 ///
 /// Returns the lease bytes to reserve on admission, or `None` to refuse.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn transcription_admits_with_minimum(
     analytic_needed: u64,
     source_bytes: u64,
@@ -2417,33 +2592,165 @@ pub(crate) fn transcription_admits_with_minimum(
     other_live: u64,
     measured_minimum_bytes: Option<u64>,
 ) -> Option<u64> {
-    if transcription_host_fit(analytic_needed, budget, other_live) {
-        return Some(analytic_needed);
-    }
-    let min_bytes = measured_minimum_bytes?;
-    let measured_needed = min_bytes.saturating_add(source_bytes);
-    if transcription_host_fit(measured_needed, budget, other_live) {
-        Some(measured_needed)
-    } else {
-        None
-    }
+    transcription_host_decision(
+        analytic_needed,
+        source_bytes,
+        budget,
+        other_live,
+        measured_minimum_bytes,
+    )
+    .map(|(lease_bytes, _)| lease_bytes)
 }
 
+/// Pure transcription admission and droppable-GPU-rung planner (`OPT-21` / `SW-7448`, `D4`).
+///
+/// * **CPU baseline guarantee (never refuses a job that fits on CPU):** checks host/unified fit
+///   against the full analytic window (`window_total + source_bytes`) and, when needed, the
+///   measured optimized `"yue2_transcription"` anchor (`D4`). Fitting only via the measured
+///   minimum forces `optimized_composition = true`.
+/// * **Droppable GPU rung (`equiv-speed-droppable`):** when `!optimized_composition` and live
+///   GPU headroom covers the SheetSage2 + MERT-v2 window working set (via
+///   `candle_audio_sheetsage2::provider::plan_execution_mode`), admits
+///   [`TranscriptionDeviceTarget::AcceleratorOrCpu`] (CUDA or Metal). Under optimized composition
+///   or tight GPU memory, drops cleanly to [`TranscriptionDeviceTarget::Cpu`] with `0` discrete
+///   VRAM (`leased_device_bytes == 0`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn plan_transcription_admission(
+    weight_bytes: u64,
+    seconds: u64,
+    source_bytes: u64,
+    budget: &Yue2Budget,
+    other_device: u64,
+    other_host: u64,
+    measured_minimum_bytes: Option<u64>,
+    optimized_composition: bool,
+) -> Option<TranscriptionExecutionPlan> {
+    let (weight_bytes, peak_working_bytes) =
+        pinned_transcription_window_bytes(weight_bytes, seconds);
+    let window_total = weight_bytes.saturating_add(peak_working_bytes);
+    let analytic_cpu_needed = window_total.saturating_add(source_bytes);
+    let other_live_for_host = match budget {
+        Yue2Budget::Unified { .. } => other_device.saturating_add(other_host),
+        Yue2Budget::Dedicated { .. } => other_host,
+    };
+
+    let (cpu_lease_host_bytes, used_measured_minimum) = transcription_host_decision(
+        analytic_cpu_needed,
+        source_bytes,
+        budget,
+        other_live_for_host,
+        measured_minimum_bytes,
+    )?;
+    let effective_optimized = optimized_composition || used_measured_minimum;
+
+    let available_device_bytes = match budget {
+        Yue2Budget::Unified {
+            backend: Yue2Backend::Cpu,
+            ..
+        } => 0,
+        Yue2Budget::Unified {
+            backend: Yue2Backend::Metal,
+            capacity_bytes,
+            resident_bytes,
+            ..
+        } => capacity_bytes
+            .saturating_sub(*resident_bytes)
+            .saturating_sub(other_device)
+            .saturating_sub(other_host)
+            .saturating_sub(source_bytes)
+            .saturating_sub(METAL_PROCESS_RESERVE_BYTES),
+        Yue2Budget::Unified {
+            backend: Yue2Backend::Cuda,
+            capacity_bytes,
+            resident_bytes,
+            ..
+        } => capacity_bytes
+            .saturating_sub(*resident_bytes)
+            .saturating_sub(other_device)
+            .saturating_sub(other_host)
+            .saturating_sub(source_bytes),
+        Yue2Budget::Dedicated { free_bytes, .. } => free_bytes
+            .saturating_sub(other_device)
+            .saturating_sub(dedicated_reserve_bytes()),
+    };
+
+    #[cfg(native_lane)]
+    let target = {
+        use crate::inference_runtime::audio_providers::candle_audio_sheetsage2::provider::{
+            estimate_pinned_window_memory, plan_execution_mode, ExecutionMode,
+        };
+        let estimate = estimate_pinned_window_memory(weight_bytes, seconds);
+        match plan_execution_mode(&estimate, available_device_bytes, effective_optimized) {
+            ExecutionMode::Cpu => TranscriptionDeviceTarget::Cpu,
+            ExecutionMode::Accelerator | ExecutionMode::AcceleratorOrCpu => {
+                TranscriptionDeviceTarget::AcceleratorOrCpu
+            }
+        }
+    };
+    #[cfg(not(native_lane))]
+    let target = if effective_optimized || available_device_bytes < window_total {
+        TranscriptionDeviceTarget::Cpu
+    } else {
+        TranscriptionDeviceTarget::AcceleratorOrCpu
+    };
+
+    let (leased_device_bytes, leased_host_bytes) = match (target, budget) {
+        (TranscriptionDeviceTarget::Cpu, _) => (0, cpu_lease_host_bytes),
+        (TranscriptionDeviceTarget::AcceleratorOrCpu, Yue2Budget::Dedicated { .. }) => {
+            (window_total, weight_bytes.saturating_add(source_bytes))
+        }
+        (
+            TranscriptionDeviceTarget::AcceleratorOrCpu,
+            Yue2Budget::Unified {
+                backend: Yue2Backend::Metal,
+                ..
+            },
+        ) => (
+            window_total.saturating_add(METAL_PROCESS_RESERVE_BYTES),
+            source_bytes,
+        ),
+        (TranscriptionDeviceTarget::AcceleratorOrCpu, Yue2Budget::Unified { .. }) => {
+            (window_total, source_bytes)
+        }
+    };
+
+    Some(TranscriptionExecutionPlan {
+        target,
+        host_backend: budget.backend(),
+        weight_bytes,
+        window_seconds: seconds,
+        available_device_bytes,
+        optimized_composition: effective_optimized,
+        leased_device_bytes,
+        leased_host_bytes,
+    })
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) async fn check_transcription(
     entry: &Value,
     seconds: u64,
     gpu_id: &str,
     source_bytes: u64,
 ) -> Result<TranscriptionLease, WorkerError> {
+    check_transcription_with_policy(entry, seconds, gpu_id, source_bytes, false).await
+}
+
+pub(crate) async fn check_transcription_with_policy(
+    entry: &Value,
+    seconds: u64,
+    gpu_id: &str,
+    source_bytes: u64,
+    optimized_composition: bool,
+) -> Result<TranscriptionLease, WorkerError> {
     let weights = transcriber_bytes(entry).map_err(|why| {
         WorkerError::InvalidPayload(format!(
             "yue2: transcription memory admission cannot price the cover closure ({why})"
         ))
     })?;
-    let needed: u64 = transcription_terms(seconds, weights, Yue2Backend::Cpu)
-        .iter()
-        .map(|term| term.device_bytes + term.host_bytes)
-        .sum::<u64>()
+    let (weight_bytes, peak_working_bytes) = pinned_transcription_window_bytes(weights, seconds);
+    let needed = weight_bytes
+        .saturating_add(peak_working_bytes)
         .saturating_add(source_bytes);
     let budget = live_budget(gpu_id).await.ok_or_else(|| {
         WorkerError::InvalidPayload(
@@ -2453,25 +2760,38 @@ pub(crate) async fn check_transcription(
     let (other_device, other_host) = live_residency_bytes();
     let measured_minimum_bytes = sceneworks_core::memory_anchor::packaged_memory_anchors()
         .and_then(|store| transcription_measured_minimum_bytes(store, budget.backend(), seconds));
-    let Some(lease_bytes) = transcription_admits_with_minimum(
-        needed,
+    let Some(plan) = plan_transcription_admission(
+        weights,
+        seconds,
         source_bytes,
         &budget,
-        other_device + other_host,
+        other_device,
+        other_host,
         measured_minimum_bytes,
+        optimized_composition,
     ) else {
         return Err(WorkerError::InvalidPayload(format!(
-                "yue2: transcription needs {:.2} GiB of host memory for SheetSage2 + MERT-v2, one window and source buffers; the host pool cannot admit it",
-                gb(needed)
-            )));
+            "yue2: transcription needs {:.2} GiB of host memory for SheetSage2 + MERT-v2, one window and source buffers; the host pool cannot admit it",
+            gb(needed)
+        )));
     };
     static NEXT: AtomicU64 = AtomicU64::new(1 << 63);
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     live_leases()
         .lock()
         .unwrap_or_else(|poison| poison.into_inner())
-        .insert(id, (0, lease_bytes, std::thread::current().id()));
-    Ok(TranscriptionLease { id })
+        .insert(
+            id,
+            (
+                plan.leased_device_bytes,
+                plan.leased_host_bytes,
+                std::thread::current().id(),
+            ),
+        );
+    Ok(TranscriptionLease {
+        id,
+        plan: Some(plan),
+    })
 }
 
 /// A compressed source has no trustworthy frame count until ffmpeg decodes it. Reserve the model
@@ -2544,7 +2864,7 @@ pub(crate) async fn check_transcription_replay(
         .lock()
         .unwrap_or_else(|poison| poison.into_inner())
         .insert(id, (0, needed, std::thread::current().id()));
-    Ok(TranscriptionLease { id })
+    Ok(TranscriptionLease { id, plan: None })
 }
 
 /// The admitted residency of one render, held from admission until the render's generator is
