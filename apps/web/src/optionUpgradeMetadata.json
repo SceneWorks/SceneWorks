@@ -111,6 +111,22 @@
       "key": "ipAdapterScale",
       "location": "image",
       "numeric": false
+    },
+    {
+      "aliases": [
+        "qlora_quantized_base"
+      ],
+      "key": "qloraQuantizedBase",
+      "location": "training.config.advanced",
+      "numeric": false
+    },
+    {
+      "aliases": [
+        "optimizer_precision"
+      ],
+      "key": "optimizerPrecision",
+      "location": "training.config.advanced",
+      "numeric": false
     }
   ],
   "interleaveIndependentAdvancedKeys": [
