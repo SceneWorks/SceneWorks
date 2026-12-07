@@ -18299,6 +18299,74 @@
       }
     },
     {
+      "id": "regime:flux_schnell:candle:bf16:base:base:optimized:flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1:imc-55f52416ed44d3fa4837",
+      "modelQuantId": "flux_schnell:candle:bf16",
+      "modelId": "flux_schnell",
+      "modelFamily": "flux",
+      "route": "flux1_schnell",
+      "provider": "flux1_schnell",
+      "backend": "candle",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/flux-schnell-bf16-candle-optimized-evidence.json",
+        "sha256": "4419c77e86060a8ace3743785ef8e73bac2a2e36cc67d3c7c70a3280e8c008bc",
+        "recordId": "imc-55f52416ed44d3fa4837",
+        "calibrationFingerprint": "flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1",
+        "loaderClosureDigest": "99cbce9b7e6791ba58d1dc32df60e43db469e17bbe8cbfb9bf4b28816ebf9c99"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 10492051456,
+        "denoise": 10460594176,
+        "decode": 1031798784
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 10492051456,
+        "denoise": 10460594176,
+        "decode": 1031798784
+      },
+      "overallAllocatorEnvelopeBytes": 10492051456,
+      "componentBytes": {
+        "conditioning": 11409771286,
+        "transformer": 22148379556,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 57,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:krea_2_raw:candle:bf16:base:base:resident:krea-2-raw-bf16-cuda-staged-residency-v1:imc-596fc324bcdc2c01d6e0",
       "modelQuantId": "krea_2_raw:candle:bf16",
       "modelId": "krea_2_raw",
