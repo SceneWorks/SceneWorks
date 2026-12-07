@@ -19814,6 +19814,77 @@
       }
     },
     {
+      "id": "regime:sdxl:candle:q4:base:base:resident:sdxl-candle-sdxl-staged-decode-attention-v3:imc-ed157c866b8d8012fbd1",
+      "modelQuantId": "sdxl:candle:q4",
+      "modelId": "sdxl",
+      "modelFamily": "sdxl",
+      "route": "sdxl",
+      "provider": "sdxl",
+      "backend": "candle",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/sdxl-q4-candle-resident-evidence.json",
+        "sha256": "35946305c4bfbd3f13d8ae2dde8d061597e7bc55605cf259a5bffff591361b29",
+        "recordId": "imc-ed157c866b8d8012fbd1",
+        "calibrationFingerprint": "sdxl-candle-sdxl-staged-decode-attention-v3",
+        "loaderClosureDigest": "cc4bb7aab84c4a1ec5ab94819297bfcb35ce3933cd38b57b99011a9f47a960b8"
+      },
+      "geometry": {
+        "width": 768,
+        "height": 768,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 2739929088,
+        "denoise": 3144679424,
+        "decode": 6399459328
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 2739929088,
+        "denoise": 3144679424,
+        "decode": 6399459328
+      },
+      "overallAllocatorEnvelopeBytes": 6399459328,
+      "componentBytes": {
+        "conditioning": 583148879,
+        "transformer": 1952281029,
+        "decoder": 167772160
+      },
+      "modeComponentBytes": {
+        "character_image": 167772160,
+        "edit_image": 167772160,
+        "image_detail": 167772160,
+        "image_inpaint": 167772160
+      },
+      "architectureFacts": {
+        "headDim": 64,
+        "latentChannels": 4,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:supra2_img:candle:bf16:base:base:resident:supra2-img-candle-resident-v1:imc-720c45380d2ce4058aa0",
       "modelQuantId": "supra2_img:candle:bf16",
       "modelId": "supra2_img",
