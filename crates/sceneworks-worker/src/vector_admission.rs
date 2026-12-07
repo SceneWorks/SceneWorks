@@ -532,7 +532,18 @@ fn vector_admission_refusal(
     vector_admission_evaluate(model, backend, facts, None, None).err()
 }
 
-/// Minimum-aware pure vector admission decision over injected live facts (`SW-7419` / `MMA-3`).
+/// Outcome of minimum-aware vector admission (`SW-7419`, `SW-7428` / `OPT-1`): carries any
+/// below-minimum warning together with the residency policy (`Sequential` when admission selected
+/// the optimized composition, `Resident` when the resident anchor / floor fits).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct VectorAdmissionOutcome {
+    pub(crate) warning: Option<sceneworks_core::admission::MemoryWarning>,
+    pub(crate) offload_policy: gen_core::OffloadPolicy,
+}
+
+/// Minimum-aware pure vector admission decision over injected live facts (`SW-7419` / `MMA-3`,
+/// `SW-7428` / `OPT-1`).
+#[cfg_attr(not(test), allow(dead_code))]
 fn vector_admission_evaluate(
     model: &Value,
     backend: VectorBackend,
@@ -540,10 +551,24 @@ fn vector_admission_evaluate(
     minimum: Option<&crate::admission::ComputedMinimum>,
     exact_replay: Option<&sceneworks_core::admission::ExactReplayPin>,
 ) -> Result<Option<sceneworks_core::admission::MemoryWarning>, VectorAdmissionRefusal> {
+    vector_admission_evaluate_plan(model, backend, facts, minimum, exact_replay)
+        .map(|outcome| outcome.warning)
+}
+
+fn vector_admission_evaluate_plan(
+    model: &Value,
+    backend: VectorBackend,
+    facts: Option<&VectorDeviceFacts>,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+    exact_replay: Option<&sceneworks_core::admission::ExactReplayPin>,
+) -> Result<VectorAdmissionOutcome, VectorAdmissionRefusal> {
     // Preserve the manifest/provider availability refusal as the first authority. The defensive
     // 8B refusal below still prevents an accidental `available: true` edit from promoting it.
     if !provider_is_available(model, backend) {
-        return Ok(None);
+        return Ok(VectorAdmissionOutcome {
+            warning: None,
+            offload_policy: gen_core::OffloadPolicy::Resident,
+        });
     }
 
     let id = model_id(model);
@@ -657,7 +682,22 @@ fn vector_admission_evaluate(
                 available_bytes: facts.total_bytes,
             })
         }
-        _ => Ok(resolved.warning),
+        crate::admission::AdmissionDecision::Admit(plan) => {
+            let optimized = plan.strategy != gen_core::MemoryStrategy::Resident
+                || plan.binding_stage_id == "minimum_optimized_composition";
+            Ok(VectorAdmissionOutcome {
+                warning: resolved.warning,
+                offload_policy: if optimized {
+                    gen_core::OffloadPolicy::Sequential
+                } else {
+                    gen_core::OffloadPolicy::Resident
+                },
+            })
+        }
+        crate::admission::AdmissionDecision::NotRouted { .. } => Ok(VectorAdmissionOutcome {
+            warning: resolved.warning,
+            offload_policy: gen_core::OffloadPolicy::Resident,
+        }),
     }
 }
 
@@ -704,12 +744,13 @@ async fn live_device_facts(_gpu_id: &str) -> Option<VectorDeviceFacts> {
 }
 
 /// Read the active native lane's live device metadata and evaluate minimum-aware admission,
-/// returning `Ok(warning)` on admit or `Err(message)` on typed refusal (`SW-7419` / `MMA-3`).
+/// returning `Ok(outcome)` on admit or `Err(message)` on typed refusal (`SW-7419` / `MMA-3`,
+/// `SW-7428` / `OPT-1`).
 pub(crate) async fn vector_admission_check(
     model: &Value,
     payload: &serde_json::Map<String, Value>,
     gpu_id: &str,
-) -> Result<Option<sceneworks_core::admission::MemoryWarning>, String> {
+) -> Result<VectorAdmissionOutcome, String> {
     #[cfg(target_os = "macos")]
     let backend = VectorBackend::Mlx;
 
@@ -726,7 +767,7 @@ pub(crate) async fn vector_admission_check(
         store,
     );
     let cell_minimum = registry.compute(&lookup_ctx).resolved().cloned();
-    vector_admission_evaluate(model, backend, facts.as_ref(), cell_minimum.as_ref(), None)
+    vector_admission_evaluate_plan(model, backend, facts.as_ref(), cell_minimum.as_ref(), None)
         .map_err(|refusal| refusal.to_string())
 }
 
@@ -1020,5 +1061,54 @@ mod tests {
         .expect("premature 8B provider refuses");
         assert_eq!(terminal.code(), "vector_terminal_candidate_pending");
         assert!(terminal.to_string().starts_with(terminal.code()));
+    }
+
+    #[test]
+    fn vector_admission_selects_sequential_residency_in_optimized_composition_and_resident_above_floor(
+    ) {
+        let m = model("starvector_1b", FLOOR_1B, true);
+        let minimum = crate::admission::ComputedMinimum {
+            job_kind: crate::admission::MinimumJobKind::Image,
+            model_id: "starvector_1b".to_owned(),
+            tier: "bf16".to_owned(),
+            backend: "mlx".to_owned(),
+            domain: crate::admission::BudgetDomain::UnifiedMemory,
+            minimum_bytes: 2 * 1024 * 1024 * 1024,
+            basis: crate::admission::EvidenceBasis::Measured,
+            source_anchor_id: Some("starvector_1b:mlx:bf16:optimized".to_owned()),
+            reserve_rule: crate::admission::MinimumReserveRule::IncludedInMinimum,
+            exact_replay_pinned: false,
+            unpriced_overlay: false,
+            optimized_strategy: gen_core::MemoryStrategy::StagedResidency,
+            optimized_parameters: gen_core::MemoryStrategyParameters::default(),
+        };
+
+        // Live budget above static floor -> Resident.
+        let resident = vector_admission_evaluate_plan(
+            &m,
+            VectorBackend::Mlx,
+            Some(&facts(VectorBackend::Mlx, FLOOR_1B + 1024)),
+            Some(&minimum),
+            None,
+        )
+        .expect("above floor admits resident");
+        assert_eq!(resident.offload_policy, gen_core::OffloadPolicy::Resident);
+        assert!(resident.warning.is_none());
+
+        // Live budget between optimized minimum and static floor -> D4 admits optimized composition
+        // with Sequential residency.
+        let optimized = vector_admission_evaluate_plan(
+            &m,
+            VectorBackend::Mlx,
+            Some(&facts(VectorBackend::Mlx, 3 * 1024 * 1024 * 1024)),
+            Some(&minimum),
+            None,
+        )
+        .expect("between optimized minimum and static floor admits optimized");
+        assert_eq!(
+            optimized.offload_policy,
+            gen_core::OffloadPolicy::Sequential
+        );
+        assert!(optimized.warning.is_none());
     }
 }

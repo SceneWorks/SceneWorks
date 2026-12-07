@@ -1497,3 +1497,21 @@ async fn vector_attempt_publisher_builds_verified_receipt_and_preserves_non_publ
         .expect("non-publishable outcome succeeds");
     assert!(none_receipt.is_none());
 }
+
+#[test]
+fn starvector_load_spec_honors_resident_and_sequential_residency() {
+    let resident = starvector_load_spec(
+        Path::new("/hub/starvector-1b"),
+        gen_core::OffloadPolicy::Resident,
+    );
+    assert_eq!(resident.offload_policy, gen_core::OffloadPolicy::Resident);
+
+    let sequential = starvector_load_spec(
+        Path::new("/hub/starvector-1b"),
+        gen_core::OffloadPolicy::Sequential,
+    );
+    assert_eq!(
+        sequential.offload_policy,
+        gen_core::OffloadPolicy::Sequential
+    );
+}

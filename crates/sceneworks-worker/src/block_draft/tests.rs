@@ -4,8 +4,10 @@
 use std::path::{Path, PathBuf};
 
 use gen_core::core_llm::{
+    recommended_block_draft_verify, recommended_draft_lm_head_quantize, BlockDraftFamily,
     BlockDraftFormat, DecodeBackend, DecodeDraft, DecodeReport, DraftReport, LoadReport, LoadSpec,
-    ProposerKind, Quantize, TreeVerifyReport, AUTO_BLOCK_DRAFT_NOT_ADMITTED,
+    ProposerKind, Quantize, Speculative, SpeculativeVerify, TreeVerifyReport,
+    AUTO_BLOCK_DRAFT_NOT_ADMITTED, BATCH_SPECULATIVE_NOT_ADMITTED,
 };
 use sceneworks_core::dataset_batch_describe::{
     block_draft_rows, QWEN38_27B_BLOCK_DRAFT_REPOS, QWEN38_27B_DESCRIBER,
@@ -124,6 +126,8 @@ fn choice(precision: &'static str) -> BlockDraftChoice {
         precision,
         decided_for: format!("Mlx {precision}"),
         auto_keeps_mtp: None,
+        draft_lm_head_quantize: None,
+        verify: SpeculativeVerify::Linear,
     }
 }
 
@@ -359,6 +363,19 @@ fn the_on_check_requires_mtp_and_its_reason_where_auto_does_not_prefer_the_draft
     assert!(SmokeDraftCheck::On
         .check(&kept_mtp, Some(&choice("q8")))
         .is_err());
+    // Even if a non-preferred draft carries a Tree verify layout, `auto` keeps MTP and checks
+    // linearly, so `SmokeDraftCheck::On` must expect `"linear"` and reject `"tree"`.
+    let mut kept_with_tree = kept("q8");
+    kept_with_tree.verify = SpeculativeVerify::Tree { max_rows: 16 };
+    assert_eq!(
+        SmokeDraftCheck::On.check(&kept_mtp, Some(&kept_with_tree)),
+        Ok(())
+    );
+    let mut tree_mtp = kept_mtp;
+    tree_mtp["verify"] = json!("tree");
+    assert!(SmokeDraftCheck::On
+        .check(&tree_mtp, Some(&kept_with_tree))
+        .is_err());
 }
 
 /// When a request's own memory withdraws `auto`'s block draft, the engine resolves `auto` again
@@ -413,8 +430,22 @@ fn auto_keeps_mtp_except_where_the_engine_recorded_the_draft_faster() {
         auto_keeps_mtp(DecodeBackend::Mlx, dflash2, Some("q8")),
         None
     );
-    let bf16 = auto_keeps_mtp(DecodeBackend::Mlx, dflash2, Some("bf16")).unwrap();
-    assert!(bf16.contains("auto keeps MTP on Mlx bf16"), "{bf16}");
+    // SW-7430 (OPT-3): MLX Qwen3.8-27B DFlash2 bf16 is settled with `prefer: true` and
+    // `draft_lm_head_quantize: Some(Q8)`; MLX DSpine bf16 keeps MTP.
+    assert_eq!(
+        auto_keeps_mtp(DecodeBackend::Mlx, dflash2, Some("bf16")),
+        None
+    );
+    let mlx_bf16_dspine = auto_keeps_mtp(
+        DecodeBackend::Mlx,
+        Some(BlockDraftFormat::DSpine),
+        Some("bf16"),
+    )
+    .unwrap();
+    assert!(
+        mlx_bf16_dspine.contains("auto keeps MTP on Mlx bf16"),
+        "{mlx_bf16_dspine}"
+    );
     assert_eq!(
         auto_keeps_mtp(DecodeBackend::CandleCuda, dflash2, Some("bf16")),
         None
@@ -694,4 +725,191 @@ fn the_no_fit_probe_reads_the_targets_load_estimate() {
                  load-time conversions but only 1 bytes are available; free memory";
     assert_eq!(refused_load_estimate(error), Some(31_234_567_890));
     assert_eq!(refused_load_estimate("out of memory"), None);
+}
+
+/// SW-7430 (OPT-3): dense `bf16` targets receive `draft_lm_head_quantize = Some(Q8)` when the
+/// engine's measured table prefers the draft with a quantized shadow head, quantized `q4`/`q8`
+/// tiers leave `draft_lm_head_quantize = None`, and non-preferred drafts never attach a shadow
+/// head.
+#[test]
+fn bf16_targets_get_recommended_shadow_lm_head_and_quantized_tiers_leave_it_none() {
+    let (data, _guard) = isolated();
+    install(data.path(), DFLASH2, None);
+
+    let mlx_bf16 = installed_block_draft_on(
+        DecodeBackend::Mlx,
+        data.path(),
+        QWEN38_27B_DESCRIBER_MODEL_ID,
+        Some("bf16"),
+    )
+    .unwrap();
+    assert!(mlx_bf16.auto_runs());
+    assert_eq!(
+        mlx_bf16.draft_lm_head_quantize,
+        recommended_draft_lm_head_quantize(
+            DecodeBackend::Mlx,
+            BlockDraftFamily::Qwen35,
+            BlockDraftFormat::DFlash2,
+            "bf16",
+        )
+    );
+    assert_eq!(mlx_bf16.draft_lm_head_quantize, Some(Quantize::Q8));
+    assert_eq!(
+        mlx_bf16.verify,
+        recommended_block_draft_verify(
+            DecodeBackend::Mlx,
+            BlockDraftFamily::Qwen35,
+            BlockDraftFormat::DFlash2,
+            "bf16",
+        )
+    );
+    let mlx_bf16_spec = with_block_draft(LoadSpec::default(), Some(&mlx_bf16));
+    assert!(mlx_bf16_spec.draft_source.is_some());
+    assert_eq!(mlx_bf16_spec.draft_quantize, Some(Quantize::Q8));
+    assert_eq!(mlx_bf16_spec.draft_lm_head_quantize, Some(Quantize::Q8));
+
+    // Quantized tiers (`q4`/`q8`) always leave `draft_lm_head_quantize = None`.
+    for tier in ["q4", "q8"] {
+        for backend in [DecodeBackend::Mlx, DecodeBackend::CandleCuda] {
+            let draft = installed_block_draft_on(
+                backend,
+                data.path(),
+                QWEN38_27B_DESCRIBER_MODEL_ID,
+                Some(tier),
+            )
+            .unwrap();
+            assert_eq!(draft.draft_lm_head_quantize, None, "{backend:?} {tier}");
+            let spec = with_block_draft(LoadSpec::default(), Some(&draft));
+            assert_eq!(spec.draft_lm_head_quantize, None, "{backend:?} {tier}");
+        }
+    }
+
+    // DSpine on MLX/Candle bf16 has `prefer: false` even though its row records `Some(Q8)`:
+    // `with_block_draft` leaves the draft and shadow head completely unset.
+    let (dspine_data, _dspine_guard) = isolated();
+    install(dspine_data.path(), DSPINE, None);
+    for backend in [DecodeBackend::Mlx, DecodeBackend::CandleCuda] {
+        let dspine_bf16 = installed_block_draft_on(
+            backend,
+            dspine_data.path(),
+            QWEN38_27B_DESCRIBER_MODEL_ID,
+            Some("bf16"),
+        )
+        .unwrap();
+        assert!(!dspine_bf16.auto_runs(), "{backend:?} DSpine bf16");
+        let spec = with_block_draft(LoadSpec::default(), Some(&dspine_bf16));
+        assert_eq!(spec.draft_source, None);
+        assert_eq!(spec.draft_quantize, None);
+        assert_eq!(spec.draft_lm_head_quantize, None);
+    }
+}
+
+/// SW-7430 (OPT-3 / E11): optimized composition drops block draft, draft quantization, and
+/// shadow LM head cleanly so the target runs at minimum memory.
+#[test]
+fn optimized_composition_drops_block_draft_and_shadow_lm_head_cleanly() {
+    let mut bf16_draft = choice("q8");
+    bf16_draft.decided_for = "Mlx bf16".to_owned();
+    bf16_draft.draft_lm_head_quantize = Some(Quantize::Q8);
+
+    let resident =
+        with_block_draft_for_composition(LoadSpec::dense("/hub/bf16"), Some(&bf16_draft), true);
+    assert_eq!(resident.draft_source.as_deref(), Some("/hub/dflash2"));
+    assert_eq!(resident.draft_quantize, Some(Quantize::Q8));
+    assert_eq!(resident.draft_lm_head_quantize, Some(Quantize::Q8));
+
+    // Starting either from a clean spec or one that already carried draft fields, optimized
+    // composition (`allow_block_draft = false`) strips all three cleanly.
+    for base in [LoadSpec::dense("/hub/bf16"), resident] {
+        let optimized = with_block_draft_for_composition(base, Some(&bf16_draft), false);
+        assert_eq!(optimized.draft_source, None);
+        assert_eq!(optimized.draft_quantize, None);
+        assert_eq!(optimized.draft_lm_head_quantize, None);
+    }
+}
+
+/// SW-7430 (OPT-3): `request_speculation` selects `SpeculativeVerify` from the engine's measured
+/// decision table (`draft.verify` / `recommended_block_draft_verify`) and drops speculation &
+/// tree workspace cleanly in optimized composition.
+#[test]
+fn request_speculation_follows_decision_table_and_drops_in_optimized_composition() {
+    let (data, _guard) = isolated();
+    install(data.path(), DFLASH2, None);
+    let mlx_bf16 = installed_block_draft_on(
+        DecodeBackend::Mlx,
+        data.path(),
+        QWEN38_27B_DESCRIBER_MODEL_ID,
+        Some("bf16"),
+    )
+    .unwrap();
+    let expected_verify = recommended_block_draft_verify(
+        DecodeBackend::Mlx,
+        BlockDraftFamily::Qwen35,
+        BlockDraftFormat::DFlash2,
+        "bf16",
+    );
+    assert_eq!(
+        request_speculation(Some(Speculative::Auto), Some(&mlx_bf16), true),
+        (Some(Speculative::Auto), expected_verify)
+    );
+    assert_eq!(
+        expansion_speculation(Some(&mlx_bf16), true),
+        (Some(Speculative::Auto), expected_verify)
+    );
+
+    // When a measured decision table row selects Tree verification, `request_speculation`
+    // forwards it rather than hardcoding Linear; a non-preferred draft keeps Linear.
+    let tree_verify = SpeculativeVerify::Tree { max_rows: 16 };
+    let mut tree_choice = choice("q8");
+    tree_choice.verify = tree_verify;
+    assert_eq!(
+        request_speculation(Some(Speculative::Auto), Some(&tree_choice), true),
+        (Some(Speculative::Auto), tree_verify)
+    );
+    let mut non_preferred_tree = kept("q8");
+    non_preferred_tree.verify = tree_verify;
+    assert_eq!(
+        request_speculation(Some(Speculative::Auto), Some(&non_preferred_tree), true),
+        (Some(Speculative::Auto), SpeculativeVerify::Linear)
+    );
+
+    // Optimized composition (`allow_block_draft = false`) drops block draft & tree workspace.
+    assert_eq!(
+        request_speculation(Some(Speculative::Auto), Some(&tree_choice), false),
+        (Some(Speculative::Off), SpeculativeVerify::Linear)
+    );
+    assert_eq!(
+        expansion_speculation(Some(&tree_choice), false),
+        (Some(Speculative::Off), SpeculativeVerify::Linear)
+    );
+    assert_eq!(
+        request_speculation(None, Some(&tree_choice), false),
+        (None, SpeculativeVerify::Linear)
+    );
+}
+
+/// SW-7432 (OPT-5): `BATCH_SPECULATIVE_NOT_ADMITTED` from batched continuous decoding surfaces in
+/// `draftFallback`, `fallbacks`, and `batchSpeculativeFallbacks`.
+#[test]
+fn batch_speculative_not_admitted_surfaces_in_decode_tally_and_draft_fallback() {
+    let draft = choice("q8");
+    let load = LoadReport {
+        draft: Some(DraftReport::resident("/hub/dflash2")),
+        ..Default::default()
+    };
+    let batch_dropped = DecodeReport {
+        path: "continuous".to_owned(),
+        proposer: ProposerKind::None,
+        verify_steps: 12,
+        proposed_tokens: 0,
+        accepted_tokens: 12,
+        fallbacks: vec![BATCH_SPECULATIVE_NOT_ADMITTED.to_owned()],
+        ..Default::default()
+    };
+    let record = decode_record(Some(&batch_dropped), Some(&load), Some(&draft));
+    assert_eq!(record["proposer"], "none");
+    assert_eq!(record["draftFallback"], BATCH_SPECULATIVE_NOT_ADMITTED);
+    assert_eq!(record["fallbacks"], json!([BATCH_SPECULATIVE_NOT_ADMITTED]));
+    assert_eq!(record["batchSpeculativeFallbacks"], 1);
+    assert_eq!(record["proposedTokens"], 0);
 }

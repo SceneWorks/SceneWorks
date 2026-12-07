@@ -258,6 +258,10 @@ pub(crate) struct LoadIdentity {
     /// Candle SDXL retains its cold-load Sequential policy as a staging floor. A later Resident
     /// request cannot undo it, so switching residency must reload to execute the admitted shape.
     sdxl_cuda_offload_policy: Option<OffloadPolicy>,
+    /// StarVector (`SW-7428` / `OPT-1`) applies `spec.offload_policy` (`Resident` vs `Sequential`)
+    /// at decoder load time without warm policy rematerialization, so switching residency must
+    /// reload rather than collide on the warm cache entry.
+    starvector_offload_policy: Option<OffloadPolicy>,
 }
 
 /// Request-scoped residency and materialization intent, split from [`LoadIdentity`] so changing a
@@ -372,6 +376,7 @@ impl LoadIdentity {
             imported_h3,
             released_resident,
             sdxl_cuda_offload_policy,
+            starvector_offload_policy,
         } = self;
         let mut changed = Vec::new();
         macro_rules! field {
@@ -401,6 +406,7 @@ impl LoadIdentity {
         field!(imported_h3);
         field!(released_resident);
         field!(sdxl_cuda_offload_policy);
+        field!(starvector_offload_policy);
         changed
     }
 
@@ -549,6 +555,8 @@ impl LoadIdentity {
                 && spec.load_shape_declaration_result == LoadShapeDeclarationResult::Eligible
                 && spec.offload_policy == OffloadPolicy::Resident,
             sdxl_cuda_offload_policy: (candle && engine_id == "sdxl")
+                .then_some(spec.offload_policy),
+            starvector_offload_policy: matches!(engine_id, "starvector_1b" | "starvector_8b")
                 .then_some(spec.offload_policy),
         })
     }
@@ -3226,6 +3234,75 @@ mod tests {
                 "the CUDA SDXL exception must not alter generic Candle or MLX policy reuse",
             );
         }
+    }
+
+    // CI_IMPACT: pure cache-key/transition regression with no model load or GPU context.
+    #[test]
+    fn starvector_offload_policy_transitions_produce_distinct_cache_keys_and_reload() {
+        let weights = tempfile::tempdir().expect("StarVector cache identity fixture");
+        let base = LoadSpec::new(WeightsSource::Dir(weights.path().to_path_buf()));
+        let key = |engine_id, policy, candle| {
+            LoadIdentity::try_from_load_spec_for_backend(
+                engine_id,
+                &base.clone().with_offload_policy(policy),
+                candle,
+            )
+            .unwrap()
+        };
+
+        for engine_id in ["starvector_1b", "starvector_8b"] {
+            for candle in [false, true] {
+                let resident = key(engine_id, OffloadPolicy::Resident, candle);
+                let sequential = key(engine_id, OffloadPolicy::Sequential, candle);
+                assert_ne!(
+                    resident, sequential,
+                    "SW-7428: {engine_id} (candle={candle}) Resident and Sequential must not collide"
+                );
+                assert_eq!(
+                    resident.changed_fields(&sequential),
+                    vec!["starvector_offload_policy"],
+                    "only starvector_offload_policy should differ between Resident and Sequential"
+                );
+                assert_eq!(
+                    sequential,
+                    key(engine_id, OffloadPolicy::Sequential, candle),
+                    "identical Sequential policy must hit warm"
+                );
+            }
+        }
+
+        let mut cache = CacheThread::new(false);
+        let mut loads = 0;
+        for (policy, expected_access) in [
+            (OffloadPolicy::Resident, CacheAccess::Cold),
+            (OffloadPolicy::Resident, CacheAccess::Warm),
+            (OffloadPolicy::Sequential, CacheAccess::Cold),
+            (OffloadPolicy::Sequential, CacheAccess::Warm),
+            (OffloadPolicy::Resident, CacheAccess::Cold),
+        ] {
+            let access = cache
+                .with_model_access(
+                    key("starvector_8b", policy, false),
+                    || {
+                        loads += 1;
+                        Ok(policy)
+                    },
+                    |loaded_policy, access| {
+                        assert_eq!(
+                            *loaded_policy, policy,
+                            "cached StarVector policy must match requested residency"
+                        );
+                        Ok(access)
+                    },
+                    "StarVector pure cache entry disappeared",
+                )
+                .unwrap();
+            assert_eq!(access, expected_access);
+        }
+        assert_eq!(
+            loads, 3,
+            "Resident <-> Sequential transitions must reload; matching policy hits warm"
+        );
     }
 
     #[test]

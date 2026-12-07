@@ -123,17 +123,31 @@ fn explicit_max_new_tokens(payload: &serde_json::Map<String, Value>) -> Option<u
 /// The engine-built H3 expansion `request` (SW-7102) as the job runs it: the request
 /// [`adopt_prepared_request`] makes (the engine's messages, recipe, budget, reasoning knobs and
 /// reply schema, with this job's cancel flag, progress observer and KV opt-in), sending `auto`
-/// checked linearly (SW-7204: the engine runs a resident block draft where it measured faster,
-/// MTP otherwise).
+/// with the measured verify layout from `block_draft` (`SW-7430` / `OPT-3`), or dropping
+/// speculation cleanly in optimized composition (`allow_block_draft == false`).
 #[cfg(any(test, native_lane))]
+pub(crate) fn prepare_expansion_request_with_draft(
+    request: gen_core::core_llm::TextLlmRequest,
+    cancel: gen_core::core_llm::CancelFlag,
+    kv_compression: gen_core::core_llm::KvCompressionPolicy,
+    block_draft: Option<&crate::block_draft::BlockDraftChoice>,
+    allow_block_draft: bool,
+) -> gen_core::core_llm::TextLlmRequest {
+    let mut request = adopt_prepared_request(request, cancel, kv_compression);
+    (request.speculative, request.speculative_verify) =
+        crate::block_draft::expansion_speculation(block_draft, allow_block_draft);
+    request
+}
+
+/// Convenience wrapper over [`prepare_expansion_request_with_draft`] using the default resident
+/// expansion speculation (`allow_block_draft = true`, no custom draft verify override).
+#[cfg(test)]
 pub(crate) fn prepare_expansion_request(
     request: gen_core::core_llm::TextLlmRequest,
     cancel: gen_core::core_llm::CancelFlag,
     kv_compression: gen_core::core_llm::KvCompressionPolicy,
 ) -> gen_core::core_llm::TextLlmRequest {
-    let mut request = adopt_prepared_request(request, cancel, kv_compression);
-    (request.speculative, request.speculative_verify) = crate::block_draft::expansion_speculation();
-    request
+    prepare_expansion_request_with_draft(request, cancel, kv_compression, None, true)
 }
 
 /// Apply the reply's JSON constraint only when it cannot capture a reasoning model inside its
@@ -1107,6 +1121,32 @@ pub(crate) fn loop_refine_tier(payload: &JsonObject) -> Option<&'static str> {
     crate::loop_utility::job_tier(&payload).ok()
 }
 
+/// Apply minimum-aware admission composition (`SW-7421`, `SW-7428` / `OPT-1`, `SW-7430` / `OPT-3`)
+/// to a prompt-refine / expansion `LoadSpec` and optional `BlockDraftChoice`:
+/// - Sets `layer_residency` (`Sequential` in optimized composition on safetensors snapshots without
+///   LoRA adapters, `Resident` when the resident anchor fits).
+/// - Drops block draft, draft quantization, and shadow LM head cleanly when `!allow_block_draft`.
+/// - Drops optional MTP head when `!allow_mtp_head`.
+#[cfg(any(test, native_lane))]
+pub(crate) fn apply_refine_composition(
+    mut spec: gen_core::core_llm::LoadSpec,
+    mut block_draft: Option<crate::block_draft::BlockDraftChoice>,
+    composition: &crate::admission::utility::LlmVlmComposition,
+) -> (
+    gen_core::core_llm::LoadSpec,
+    Option<crate::block_draft::BlockDraftChoice>,
+) {
+    if !composition.allow_block_draft {
+        block_draft = None;
+        spec = crate::block_draft::with_block_draft_for_composition(spec, None, false);
+    }
+    if !composition.allow_mtp_head {
+        spec.mtp_head_source = None;
+    }
+    spec = crate::admission::utility::apply_llm_layer_residency(spec, composition.layer_residency);
+    (spec, block_draft)
+}
+
 #[cfg(native_lane)]
 pub(crate) async fn run_prompt_refine_job(
     api: &ApiClient,
@@ -1146,7 +1186,7 @@ pub(crate) async fn run_prompt_refine_job(
     } = parse_refine_request(settings, job).await?;
     // SW-7102: an expansion runs the request the engine assembled; only its reply contract travels
     // on to the completion.
-    let (prepared_request, h3_expand_reply, mut block_draft) = match h3_expand {
+    let (prepared_request, h3_expand_reply, block_draft) = match h3_expand {
         Some(H3Expand {
             request,
             reply,
@@ -1263,14 +1303,9 @@ pub(crate) async fn run_prompt_refine_job(
     if let Some(warning) = admitted_memory.warning.as_ref() {
         crate::progress::report_memory_warning(api, settings, &job.id, warning).await;
     }
-    if !admitted_memory.composition.allow_block_draft {
-        block_draft = None;
-        refine_spec.draft_source = None;
-        refine_spec.draft_quantize = None;
-    }
-    if !admitted_memory.composition.allow_mtp_head {
-        refine_spec.mtp_head_source = None;
-    }
+    let allow_block_draft = admitted_memory.composition.allow_block_draft;
+    let (refine_spec, block_draft) =
+        apply_refine_composition(refine_spec, block_draft, &admitted_memory.composition);
     let kv_compression = if admitted_memory.composition.optimized {
         admitted_memory.composition.kv_compression
     } else {
@@ -1345,8 +1380,13 @@ pub(crate) async fn run_prompt_refine_job(
                 // budget, reasoning knobs and reply schema; it gains this job's cancel flag,
                 // progress observer and KV opt-in, and (SW-7204) `auto` checked linearly.
                 let mut request = if let Some(request) = prepared_request {
-                    let mut request =
-                        prepare_expansion_request(request, blocking_cancel.clone(), kv_compression);
+                    let mut request = prepare_expansion_request_with_draft(
+                        request,
+                        blocking_cancel.clone(),
+                        kv_compression,
+                        block_draft.as_ref(),
+                        allow_block_draft,
+                    );
                     let policy = sceneworks_core::options::prompt_content::exclusion_instruction(
                         &prompt_exclusions,
                     );
@@ -1454,7 +1494,11 @@ pub(crate) async fn run_prompt_refine_job(
                 };
                 if let Some(speculative) = refine_speculation(&engine_label) {
                     (request.speculative, request.speculative_verify) =
-                        crate::block_draft::request_speculation(Some(speculative));
+                        crate::block_draft::request_speculation(
+                            Some(speculative),
+                            block_draft.as_ref(),
+                            allow_block_draft,
+                        );
                 }
                 emit_event(
                     "prompt_refine_load_complete",
@@ -2028,3 +2072,90 @@ fn refine_failure_result(
 #[cfg(test)]
 #[path = "prompt_refine_jobs_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+mod opt_tests {
+    use super::*;
+    use crate::admission::utility::LlmVlmComposition;
+    use crate::block_draft::BlockDraftChoice;
+    use gen_core::core_llm::{
+        CancelFlag, KvCompressionPolicy, LayerResidency, LoadSpec, Quantize, Speculative,
+        SpeculativeVerify, TextLlmRequest,
+    };
+
+    fn bf16_draft_choice(verify: SpeculativeVerify) -> BlockDraftChoice {
+        BlockDraftChoice {
+            repo: "SceneWorks/qwen3.8-27b-dflash2".to_owned(),
+            revision: "9030fabfb5e3ca0c5c180f84927af86aa9f9a2e9".to_owned(),
+            dir: PathBuf::from("/hub/dflash2"),
+            precision: "q8",
+            decided_for: "Mlx bf16".to_owned(),
+            auto_keeps_mtp: None,
+            draft_lm_head_quantize: Some(Quantize::Q8),
+            verify,
+        }
+    }
+
+    #[test]
+    fn apply_refine_composition_toggles_layer_residency_and_drops_draft_in_optimized_mode() {
+        let draft = bf16_draft_choice(SpeculativeVerify::Linear);
+        let mut base =
+            crate::block_draft::with_block_draft(LoadSpec::dense("/hub/qwen38-bf16"), Some(&draft));
+        base.mtp_head_source = Some("/hub/mtp".to_owned());
+
+        // Resident composition keeps Resident layer_residency, block draft, shadow LM head, and MTP head.
+        let (res_spec, res_draft) = apply_refine_composition(
+            base.clone(),
+            Some(draft.clone()),
+            &LlmVlmComposition::resident(KvCompressionPolicy::Off),
+        );
+        assert_eq!(res_spec.layer_residency, LayerResidency::Resident);
+        assert_eq!(res_spec.draft_source.as_deref(), Some("/hub/dflash2"));
+        assert_eq!(res_spec.draft_quantize, Some(Quantize::Q8));
+        assert_eq!(res_spec.draft_lm_head_quantize, Some(Quantize::Q8));
+        assert_eq!(res_spec.mtp_head_source.as_deref(), Some("/hub/mtp"));
+        assert!(res_draft.is_some());
+
+        // Optimized composition selects Sequential layer_residency and drops block draft + shadow head + MTP.
+        let (opt_spec, opt_draft) =
+            apply_refine_composition(base, Some(draft), &LlmVlmComposition::optimized(false));
+        assert_eq!(opt_spec.layer_residency, LayerResidency::Sequential);
+        assert_eq!(opt_spec.draft_source, None);
+        assert_eq!(opt_spec.draft_quantize, None);
+        assert_eq!(opt_spec.draft_lm_head_quantize, None);
+        assert_eq!(opt_spec.mtp_head_source, None);
+        assert!(opt_draft.is_none());
+
+        // GGUF files keep Resident layer_residency because engines refuse Sequential on GGUF.
+        let gguf = LoadSpec::dense("/hub/model.gguf");
+        let (gguf_opt, _) =
+            apply_refine_composition(gguf, None, &LlmVlmComposition::optimized(false));
+        assert_eq!(gguf_opt.layer_residency, LayerResidency::Resident);
+    }
+
+    #[test]
+    fn prepare_expansion_request_with_draft_honors_decision_table_and_optimized_drop() {
+        let tree_verify = SpeculativeVerify::Tree { max_rows: 16 };
+        let draft = bf16_draft_choice(tree_verify);
+
+        let resident = prepare_expansion_request_with_draft(
+            TextLlmRequest::default(),
+            CancelFlag::new(),
+            KvCompressionPolicy::Off,
+            Some(&draft),
+            true,
+        );
+        assert_eq!(resident.speculative, Some(Speculative::Auto));
+        assert_eq!(resident.speculative_verify, tree_verify);
+
+        let optimized = prepare_expansion_request_with_draft(
+            TextLlmRequest::default(),
+            CancelFlag::new(),
+            KvCompressionPolicy::Qualified,
+            Some(&draft),
+            false,
+        );
+        assert_eq!(optimized.speculative, Some(Speculative::Off));
+        assert_eq!(optimized.speculative_verify, SpeculativeVerify::Linear);
+    }
+}
