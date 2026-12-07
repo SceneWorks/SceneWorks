@@ -1507,6 +1507,10 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         ),
     ),
     (
+        "docs/calibration/sw-f398/krea-2-turbo-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/krea-2-turbo-q4-candle-evidence.json"),
+    ),
+    (
         "docs/generated/krea-candle-five-rung-sc-11045.json",
         include_str!("../../../docs/generated/krea-candle-five-rung-sc-11045.json"),
     ),
