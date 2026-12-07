@@ -725,7 +725,7 @@ impl ProjectStore {
             })?;
             asset["tags"] = json!(normalize_asset_tags(&tags)?);
         }
-        self.inherit_model_provenance(&project_path, &mut asset)?;
+        self.inherit_model_provenance(project_id, &mut asset)?;
         let media_path = project_path.join(media_rel);
         let sidecar_path = media_path.with_extension("sceneworks.json");
         // Cumulative progress can report the same image again after its tags were edited.
@@ -793,7 +793,7 @@ impl ProjectStore {
     /// commitments rather than recursively copying entire parent assets or mutable recipes.
     pub(super) fn inherit_model_provenance(
         &self,
-        project_path: &Path,
+        project_id: &str,
         asset: &mut Value,
     ) -> ProjectStoreResult<()> {
         let parents = asset
@@ -811,12 +811,11 @@ impl ProjectStore {
             inherited.insert(serde_json::to_string(provenance)?, provenance.clone());
         }
         for parent in parents.iter().filter_map(Value::as_str) {
-            let path = match self.find_asset_sidecar(project_path, parent) {
-                Ok(path) => path,
+            let source = match self.get_asset(project_id, parent) {
+                Ok(source) => source,
                 Err(ProjectStoreError::NotFound(_)) => continue,
                 Err(error) => return Err(error),
             };
-            let source: Value = read_json(&path)?;
             if let Some(provenance) = source.get("modelProvenance") {
                 inherited.insert(serde_json::to_string(provenance)?, provenance.clone());
             }
