@@ -2580,7 +2580,7 @@
       }
     },
     {
-      "id": "flux_dev:candle:bf16:base:base:flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1:imc-87f517952e8742223c16",
+      "id": "flux_dev:candle:bf16:base:base:flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1:imc-8e41851c2f2eb558948b",
       "modelQuantId": "flux_dev:candle:bf16",
       "modelId": "flux_dev",
       "modelFamily": "flux",
@@ -2608,11 +2608,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/flux-dev-bf16-candle-evidence.json",
-        "sha256": "3241d5fb670b9bcf72fa0a15207dc8e8be5bc10b3ddfba8f76a3d5bd31418c0f",
-        "recordId": "imc-87f517952e8742223c16",
+        "path": "docs/calibration/sw-f398/flux-dev-bf16-candle-evidence.json",
+        "sha256": "494991a5a9c68e7631e798a9f76e1599b59aeacf5f14e1e03aed829862b49626",
+        "recordId": "imc-8e41851c2f2eb558948b",
         "calibrationFingerprint": "flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1",
-        "loaderClosureDigest": "a1fea0f76ceef1c1f354462ca7491e32ef15baa20dd2d49db643405285b353ad"
+        "loaderClosureDigest": "ea927189495946a7b5ed1103281e8b09adfa6a02241d9c9940116dfcb9ece5b7"
       },
       "geometry": {
         "width": 1024,
@@ -2621,16 +2621,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 10606346240,
-        "denoise": 28155314176,
-        "decode": 35405168640
+        "conditioning": 10658775040,
+        "denoise": 25391267840,
+        "decode": 32907460608
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 10606346240,
-        "denoise": 28155314176,
-        "decode": 35405168640
+        "conditioning": 10658775040,
+        "denoise": 25391267840,
+        "decode": 32907460608
       },
-      "overallAllocatorEnvelopeBytes": 35405168640,
+      "overallAllocatorEnvelopeBytes": 32907460608,
       "componentBytes": {
         "conditioning": 11416734204,
         "transformer": 22161895809,
