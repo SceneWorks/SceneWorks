@@ -29,10 +29,14 @@ use sceneworks_memory_adapter::generic_runner::{
 use sceneworks_memory_adapter::native_boundary;
 use sceneworks_memory_adapter::registered_route::CatalogRef;
 use serde_json::{json, Value};
+use std::cell::RefCell;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::process::Command;
+use std::rc::Rc;
 use std::time::Duration;
+
+type SharedWatchdog = Rc<RefCell<Option<WatchdogSocketGuard>>>;
 
 #[derive(Debug, PartialEq, Eq)]
 struct WiredLimit {
@@ -76,22 +80,26 @@ impl PhaseMemory {
 
 struct MlxTelemetrySession {
     current_phase: MemoryPhase,
-    load_peak_bytes: Option<u64>,
+    load_sample: Option<PhaseMemory>,
     conditioning: Option<PhaseMemory>,
     denoise: Option<PhaseMemory>,
     decode: Option<PhaseMemory>,
     coherence_before: (u64, u64),
+    watchdog: Option<SharedWatchdog>,
+    progress_error: Option<String>,
 }
 
 impl MlxTelemetrySession {
-    fn new() -> Self {
+    fn with_watchdog(watchdog: Option<SharedWatchdog>) -> Self {
         Self {
             current_phase: MemoryPhase::Conditioning,
-            load_peak_bytes: None,
+            load_sample: None,
             conditioning: None,
             denoise: None,
             decode: None,
             coherence_before: gpu_view_retries(),
+            watchdog,
+            progress_error: None,
         }
     }
 
@@ -123,17 +131,21 @@ impl MlxTelemetrySession {
 
 impl CaptureTelemetrySession for MlxTelemetrySession {
     fn begin_load_window(&mut self) -> Result<(), String> {
+        if let Some(watchdog) = &self.watchdog {
+            if let Some(guard) = watchdog.borrow_mut().as_mut() {
+                guard.mark_phase_if_next("common_load")?;
+            }
+        }
         clear_cache();
         reset_peak_memory();
-        self.load_peak_bytes = None;
+        self.load_sample = None;
         Ok(())
     }
 
-    fn end_load_window(&mut self) -> Result<Option<u64>, String> {
+    fn end_load_window(&mut self) -> Result<Option<PhaseMemorySample>, String> {
         let captured = PhaseMemory::capture();
-        let peak = captured.allocator_bytes().max(captured.active);
-        self.load_peak_bytes = Some(peak);
-        Ok(Some(peak))
+        self.load_sample = Some(captured);
+        Ok(Some(captured.to_sample()))
     }
 
     fn begin_phase_window(&mut self) -> Result<(), String> {
@@ -143,18 +155,59 @@ impl CaptureTelemetrySession for MlxTelemetrySession {
         self.conditioning = None;
         self.denoise = None;
         self.decode = None;
+        self.progress_error = None;
         self.coherence_before = gpu_view_retries();
+        if let Some(watchdog) = &self.watchdog {
+            if let Some(guard) = watchdog.borrow_mut().as_mut() {
+                guard.mark_phase("primary_conditioning")?;
+            }
+        }
         Ok(())
     }
 
     fn on_progress(&mut self, progress: Progress) {
+        if self.progress_error.is_some() {
+            return;
+        }
         if let Some(next) = next_telemetry_phase(self.current_phase, progress) {
             self.record_current_phase();
             self.current_phase = next;
+            let phase_name = match next {
+                MemoryPhase::Conditioning => "primary_conditioning",
+                MemoryPhase::Denoise => "primary_denoise",
+                MemoryPhase::Decode => "primary_decode",
+            };
+            if let Some(watchdog) = &self.watchdog {
+                if let Some(guard) = watchdog.borrow_mut().as_mut() {
+                    if let Err(error) = guard.mark_phase(phase_name) {
+                        self.progress_error = Some(error);
+                    }
+                }
+            }
         }
     }
 
+    fn has_progress_error(&self) -> bool {
+        self.progress_error.is_some()
+    }
+
+    fn take_progress_error(&mut self) -> Option<String> {
+        self.progress_error.take()
+    }
+
+    fn on_execution_boundary(&mut self, boundary: &str) -> Result<(), String> {
+        if let Some(watchdog) = &self.watchdog {
+            if let Some(guard) = watchdog.borrow_mut().as_mut() {
+                guard.mark_phase_if_next(boundary)?;
+            }
+        }
+        Ok(())
+    }
+
     fn finish_phase_window(&mut self) -> Result<ObservedPhaseMemory, String> {
+        if let Some(error) = self.progress_error.take() {
+            return Err(error);
+        }
         self.record_current_phase();
         report_gpu_view_retries(self.coherence_before);
         let fallback = PhaseMemory::capture();
@@ -182,6 +235,7 @@ impl CaptureTelemetrySession for MlxTelemetrySession {
 struct MlxAdapterHooks<'a> {
     store: Option<&'a sceneworks_core::memory_anchor::MemoryAnchorStore>,
     closures: &'a sceneworks_core::memory_anchor::AnchorLoaderClosures,
+    watchdog: Option<SharedWatchdog>,
 }
 
 impl BackendAdapterHooks for MlxAdapterHooks<'_> {
@@ -208,7 +262,9 @@ impl BackendAdapterHooks for MlxAdapterHooks<'_> {
         &self,
         _request: &Value,
     ) -> Result<Box<dyn CaptureTelemetrySession>, String> {
-        Ok(Box::new(MlxTelemetrySession::new()))
+        Ok(Box::new(MlxTelemetrySession::with_watchdog(
+            self.watchdog.clone(),
+        )))
     }
 
     fn on_measured_video(
@@ -243,6 +299,7 @@ fn probe() -> Result<Value, String> {
     let hooks = MlxAdapterHooks {
         store: sceneworks_core::memory_anchor::packaged_memory_anchors(),
         closures: &closures,
+        watchdog: None,
     };
     let catalog = build_catalog()?;
     let view = catalog_ref(&catalog);
@@ -251,22 +308,37 @@ fn probe() -> Result<Value, String> {
 
 fn run(request: &Value) -> Result<Value, String> {
     let closures = packaged_anchor_loader_closures()?;
-    run_with(
+    run_with_watchdog(
         sceneworks_core::memory_anchor::packaged_memory_anchors(),
         &closures,
         request,
+        None,
     )
 }
 
 /// [`run`] over a caller-supplied store and declarations, so exceeded-bound refusal wiring can be
 /// tested deterministically without coupling to whatever the packaged store carries at the current
 /// pin.
+#[cfg_attr(not(test), allow(dead_code))]
 fn run_with(
     store: Option<&sceneworks_core::memory_anchor::MemoryAnchorStore>,
     closures: &sceneworks_core::memory_anchor::AnchorLoaderClosures,
     request: &Value,
 ) -> Result<Value, String> {
-    let hooks = MlxAdapterHooks { store, closures };
+    run_with_watchdog(store, closures, request, None)
+}
+
+fn run_with_watchdog(
+    store: Option<&sceneworks_core::memory_anchor::MemoryAnchorStore>,
+    closures: &sceneworks_core::memory_anchor::AnchorLoaderClosures,
+    request: &Value,
+    watchdog: Option<SharedWatchdog>,
+) -> Result<Value, String> {
+    let hooks = MlxAdapterHooks {
+        store,
+        closures,
+        watchdog,
+    };
     let catalog = build_catalog()?;
     let view = catalog_ref(&catalog);
     run_registered_route(&hooks, &view, request)
@@ -277,6 +349,7 @@ fn run_batch(request: &Value) -> Result<Value, String> {
     let hooks = MlxAdapterHooks {
         store: sceneworks_core::memory_anchor::packaged_memory_anchors(),
         closures: &closures,
+        watchdog: None,
     };
     let catalog = build_catalog()?;
     let view = catalog_ref(&catalog);

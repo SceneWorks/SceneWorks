@@ -649,3 +649,70 @@ fn pulid_flux_dev_plan_row_synthesizes_reference_conditioning_and_context_on_liv
     assert!(ctx.has_reference);
     assert!(ctx.geometry.reference_count >= 1);
 }
+
+#[test]
+fn scail2_animation_plan_rows_synthesize_typed_carrier_on_live_candle_catalog() {
+    let plan_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../config/memory-calibration-plan.json");
+    let plan_json: Value =
+        serde_json::from_str(&std::fs::read_to_string(&plan_path).unwrap()).unwrap();
+    let catalog = build_catalog().expect("build live runtime_cuda catalog");
+    let view = catalog_ref(&catalog);
+
+    for tier in ["bf16", "q4", "q8"] {
+        let key = format!("scail2_14b:{tier}:candle");
+        let row = &plan_json["anchors"][&key];
+        assert_eq!(row["provider"], "scail2_14b", "{key}");
+        assert_eq!(row["mode"], "animation", "{key}");
+
+        let request = json!({
+            "action": "run",
+            "hardware": {
+                "probe": "synthetic CUDA unit test",
+                "memoryBytes": 32_u64 * 1024 * 1024 * 1024,
+            },
+            "planned": {
+                "backend": "candle",
+                "loadShape": row["loadShape"],
+                "calibrationFingerprint": row["calibrationFingerprint"],
+                "fixture": row["fixture"],
+                "target": {
+                    "modelId": "scail2_14b",
+                    "provider": row["provider"],
+                    "tier": tier,
+                    "mode": row["mode"],
+                    "overlay": row["overlay"],
+                    "geometry": row["geometry"],
+                },
+                "strategy": {
+                    "rung": row["strategy"]["rung"],
+                    "engagedRungs": row["strategy"]["engagedRungs"],
+                    "parameters": {},
+                },
+            },
+        });
+        let resolved = resolve_planned_route_with_env(&view, &request, &empty_env)
+            .unwrap_or_else(|err| panic!("failed to resolve {key}: {err}"));
+        let gen_req = match &resolved.request {
+            Some(SynthesizedRequest::Generation(req)) => req,
+            other => panic!("expected GenerationRequest for {key}, got {other:?}"),
+        };
+        let carrier = gen_req
+            .scail2_animation_conditioning()
+            .unwrap_or_else(|err| panic!("{key} must pass scail2_animation_conditioning(): {err}"));
+        assert_eq!(gen_req.fps, Some(16), "{key}");
+        assert_eq!(carrier.driving_frames.len(), 77, "{key}");
+        assert_eq!(carrier.driving_masks.len(), 77, "{key}");
+        for plane in [carrier.character, carrier.character_mask] {
+            assert_eq!((plane.width, plane.height), (832, 480), "{key}");
+            assert_eq!(plane.pixels.len(), 832 * 480 * 3, "{key}");
+        }
+        let ctx = resolved.build_memory_run_context(
+            32_u64 * 1024 * 1024 * 1024,
+            runtime_cuda::gen_core::MemoryCacheState::Cold,
+            None,
+        );
+        assert!(ctx.has_reference, "{key}");
+        assert_eq!(ctx.geometry.reference_count, 1, "{key}");
+    }
+}

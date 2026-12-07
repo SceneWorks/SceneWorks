@@ -35,6 +35,25 @@ pub struct PhaseMemorySample {
 }
 
 impl PhaseMemorySample {
+    /// Construct a phase sample whose `allocator_bytes` satisfies the schema-v6 identity
+    /// `allocator_bytes == active_bytes + reclaimable_bytes`.
+    pub fn from_active_and_reclaimable(active_bytes: u64, reclaimable_bytes: u64) -> Self {
+        Self {
+            active_bytes,
+            allocator_bytes: active_bytes.saturating_add(reclaimable_bytes),
+            reclaimable_bytes,
+        }
+    }
+
+    /// Merge two phase samples by taking the independent peak of `active_bytes` and
+    /// `reclaimable_bytes`, then deriving `allocator_bytes = active_bytes + reclaimable_bytes`.
+    pub fn merge_peak(self, other: Self) -> Self {
+        Self::from_active_and_reclaimable(
+            self.active_bytes.max(other.active_bytes),
+            self.reclaimable_bytes.max(other.reclaimable_bytes),
+        )
+    }
+
     pub fn to_json(self) -> Value {
         json!({
             "activeBytes": self.active_bytes,
@@ -44,13 +63,13 @@ impl PhaseMemorySample {
     }
 
     pub fn max_of(samples: &[Self]) -> Self {
-        let mut out = Self::default();
+        let mut active = 0_u64;
+        let mut reclaimable = 0_u64;
         for sample in samples {
-            out.active_bytes = out.active_bytes.max(sample.active_bytes);
-            out.allocator_bytes = out.allocator_bytes.max(sample.allocator_bytes);
-            out.reclaimable_bytes = out.reclaimable_bytes.max(sample.reclaimable_bytes);
+            active = active.max(sample.active_bytes);
+            reclaimable = reclaimable.max(sample.reclaimable_bytes);
         }
-        out
+        Self::from_active_and_reclaimable(active, reclaimable)
     }
 }
 
@@ -146,13 +165,37 @@ pub trait CaptureTelemetrySession {
         Ok(())
     }
     /// Close the model-loading window immediately after `registry.load*`, returning the measured
-    /// load peak in bytes when the backend observes it separately from generation phases.
-    fn end_load_window(&mut self) -> Result<Option<u64>, String> {
+    /// load peak sample (`active_bytes`, `reclaimable_bytes`, `allocator_bytes`) when the backend
+    /// observes load memory separately from generation phases.
+    fn end_load_window(&mut self) -> Result<Option<PhaseMemorySample>, String> {
         Ok(None)
     }
     fn begin_phase_window(&mut self) -> Result<(), String>;
+    /// Optional pre-pass health check (used by owned-process accounting to fail closed before
+    /// permit reservation or generation starts if the collector/hardware monitor faulted).
+    fn check_health(&mut self) -> Result<(), String> {
+        Ok(())
+    }
     fn on_progress(&mut self, progress: Progress);
+    /// Return true when a fatal telemetry or watchdog boundary error has latched during
+    /// `on_progress`, signaling the runner to cancel generation immediately.
+    fn has_progress_error(&self) -> bool {
+        false
+    }
+    /// Take any fatal error latched during `on_progress`.
+    fn take_progress_error(&mut self) -> Option<String> {
+        None
+    }
     fn finish_phase_window(&mut self) -> Result<ObservedPhaseMemory, String>;
+    /// Return typed Windows WDDM owned-process accounting (`flux3_owned_process_memory_accounting_v1`)
+    /// when this session collected per-process accounting instead of residency/allocator telemetry.
+    fn take_owned_process_accounting(&mut self) -> Option<Value> {
+        None
+    }
+    /// Optional execution-boundary notification for external watchdogs (e.g. `lifecycle_warm_repeat`).
+    fn on_execution_boundary(&mut self, _boundary: &str) -> Result<(), String> {
+        Ok(())
+    }
     fn clear_cache(&mut self);
     fn settled_bytes(&self) -> Result<u64, String>;
 }
@@ -1122,7 +1165,7 @@ fn run_registered_batch_with_env_keys(
             return Err(format!("load registered generator {load_id:?}: {error}"));
         }
     };
-    let load_peak_bytes = telemetry.end_load_window()?;
+    let load_sample = telemetry.end_load_window()?;
 
     let mut noop_transport = |_: &Value| -> Result<Value, String> {
         Err("BLOCKED: run_batch does not support single-use resource permits".to_owned())
@@ -1139,7 +1182,7 @@ fn run_registered_batch_with_env_keys(
             per_rung_request,
             rung_plan,
             telemetry.as_mut(),
-            load_peak_bytes,
+            load_sample,
             None,
             None,
             None,
@@ -1297,7 +1340,7 @@ fn execute_loaded_plan(
                     return Err(format!("load registered generator {route_id:?}: {error}"));
                 }
             };
-            let load_peak_bytes = telemetry.end_load_window()?;
+            let load_sample = telemetry.end_load_window()?;
             execute_loaded_generator(
                 hooks,
                 registry,
@@ -1307,7 +1350,7 @@ fn execute_loaded_plan(
                 request,
                 plan,
                 telemetry,
-                load_peak_bytes,
+                load_sample,
                 actual_load_spec,
                 source_capture_plan,
                 permit_input,
@@ -1339,7 +1382,7 @@ fn execute_loaded_plan(
                     ));
                 }
             };
-            let load_peak_bytes = telemetry.end_load_window()?;
+            let load_sample = telemetry.end_load_window()?;
             execute_loaded_generator(
                 hooks,
                 registry,
@@ -1349,7 +1392,7 @@ fn execute_loaded_plan(
                 request,
                 plan,
                 telemetry,
-                load_peak_bytes,
+                load_sample,
                 actual_load_spec,
                 source_capture_plan,
                 permit_input,
@@ -1371,14 +1414,14 @@ fn execute_loaded_plan(
                     return Err(format!("load registered transform {route_id:?}: {error}"));
                 }
             };
-            let load_peak_bytes = telemetry.end_load_window()?;
+            let load_sample = telemetry.end_load_window()?;
             execute_loaded_transform(
                 hooks,
                 transform.as_ref(),
                 request,
                 plan,
                 telemetry,
-                load_peak_bytes,
+                load_sample,
             )
         }
         ResolvedDispatch::AudioTransform { route_id, .. } => {
@@ -1398,14 +1441,14 @@ fn execute_loaded_plan(
                     ));
                 }
             };
-            let load_peak_bytes = telemetry.end_load_window()?;
+            let load_sample = telemetry.end_load_window()?;
             execute_loaded_audio_transform(
                 hooks,
                 transform.as_ref(),
                 request,
                 plan,
                 telemetry,
-                load_peak_bytes,
+                load_sample,
             )
         }
         ResolvedDispatch::UtilityUnsupported { reason, .. } => Err(reason.clone()),
@@ -1521,7 +1564,7 @@ fn execute_loaded_generator(
     request: &Value,
     plan: &ResolvedRoutePlan<'_>,
     telemetry: &mut dyn CaptureTelemetrySession,
-    load_peak_bytes: Option<u64>,
+    load_sample: Option<PhaseMemorySample>,
     actual_load_spec: Option<Value>,
     source_capture_plan: Option<&SourceCapturePlan>,
     permit_input: Option<Value>,
@@ -1629,7 +1672,7 @@ fn execute_loaded_generator(
         &cold_context,
         video_plan.as_ref(),
         render_plan.as_ref(),
-        &mut |progress| telemetry.on_progress(progress),
+        Some(telemetry),
         if has_resource_permit {
             Some(&mut reserve_once)
         } else {
@@ -1638,13 +1681,16 @@ fn execute_loaded_generator(
     )?;
     hooks.after_render_notes();
     let mut observed = telemetry.finish_phase_window()?;
-    if let Some(load_peak) = load_peak_bytes {
-        observed.overall.active_bytes = observed.overall.active_bytes.max(load_peak);
-        observed.overall.allocator_bytes = observed.overall.allocator_bytes.max(load_peak);
+    let owned_accounting = telemetry.take_owned_process_accounting();
+    if owned_accounting.is_none() {
+        if let Some(load) = load_sample {
+            observed.overall = observed.overall.merge_peak(load);
+        }
     }
 
     let mut warm_outputs = Vec::new();
     if policy.warm_passes > 0 {
+        telemetry.on_execution_boundary("lifecycle_warm_repeat")?;
         let warm_context = plan.build_memory_run_context(
             total_bytes,
             MemoryCacheState::Warm,
@@ -1658,7 +1704,7 @@ fn execute_loaded_generator(
                 &warm_context,
                 video_plan.as_ref(),
                 render_plan.as_ref(),
-                &mut |_| {},
+                None,
                 None,
             )?;
             hooks.after_render_notes();
@@ -1696,6 +1742,7 @@ fn execute_loaded_generator(
         strategy_json,
         effective_load_shape,
         observed,
+        owned_accounting.as_ref(),
         predicted_peaks,
         admission,
         quality,
@@ -1730,6 +1777,8 @@ fn execute_loaded_generator(
             .pointer("/planned/strategy/parameters/flashAttn")
             .and_then(Value::as_bool)
             .unwrap_or(true);
+        let load_peak_bytes =
+            load_sample.map(|sample| sample.allocator_bytes.max(sample.active_bytes));
         fragment["_endpointExecution"] = json!({
             "offloadPolicy": offload_policy_key(loaded_spec.offload_policy),
             "loadPeakBytes": load_peak_bytes,
@@ -1776,7 +1825,7 @@ fn run_one_generator_pass(
     context: &MemoryRunContext,
     video_plan: Option<&VideoRenderPlan>,
     render_plan: Option<&RenderPlan>,
-    on_progress: &mut dyn FnMut(Progress),
+    mut telemetry: Option<&mut dyn CaptureTelemetrySession>,
     reserve_before_generate: Option<ReserveBeforeGenerate<'_>>,
 ) -> Result<(CompletedGeneration, GenerationRequest), String> {
     let handle = generator
@@ -1800,6 +1849,14 @@ fn run_one_generator_pass(
             };
         }
         let (execution, mut guard) = handle.into_parts();
+        if let Some(session) = telemetry.as_deref_mut() {
+            if let Err(error) = session.check_health() {
+                let _ = guard.finish(MemoryRunOutcome::Error {
+                    message: error.clone(),
+                });
+                return Err(error);
+            }
+        }
         if let Some(reserve) = reserve_before_generate {
             if let Err(error) = reserve(&req) {
                 let _ = guard.finish(MemoryRunOutcome::Error {
@@ -1807,33 +1864,63 @@ fn run_one_generator_pass(
                 });
                 return Err(error);
             }
+            // Reservation can block while an external telemetry monitor refuses coverage.
+            // The permit remains consumed, but no generation may start after that fault.
+            if let Some(session) = telemetry.as_deref_mut() {
+                if let Err(error) = session.check_health() {
+                    let _ = guard.finish(MemoryRunOutcome::Error {
+                        message: error.clone(),
+                    });
+                    return Err(error);
+                }
+            }
         }
-        let result = if let Some(video_plan) = video_plan {
-            video_plan
-                .bind_admission(load_spec, Some(context), &req)
-                .and_then(|bound| {
-                    generator.generate_video_planned_with_execution(
-                        &req,
-                        &bound,
-                        Some(&execution),
-                        None,
-                        on_progress,
-                    )
-                })
-        } else if let Some(render_plan) = render_plan {
-            generator.generate_planned_with_execution(
-                &req,
-                render_plan,
-                Some(&execution),
-                None,
-                on_progress,
-            )
-        } else if generator.descriptor().modality == Modality::Audio
-            && generator.descriptor().capabilities.supports_streaming
-        {
-            generator.generate_streaming_with_execution_report(&req, &mut |_| {}, on_progress)
-        } else {
-            generator.generate_with_memory_execution(&req, Some(&execution), None, on_progress)
+        let cancel = req.cancel.clone();
+        let result = {
+            let mut on_progress = |progress: Progress| {
+                if let Some(session) = telemetry.as_deref_mut() {
+                    session.on_progress(progress);
+                    if session.has_progress_error() {
+                        cancel.cancel();
+                    }
+                }
+            };
+            if let Some(video_plan) = video_plan {
+                video_plan
+                    .bind_admission(load_spec, Some(context), &req)
+                    .and_then(|bound| {
+                        generator.generate_video_planned_with_execution(
+                            &req,
+                            &bound,
+                            Some(&execution),
+                            None,
+                            &mut on_progress,
+                        )
+                    })
+            } else if let Some(render_plan) = render_plan {
+                generator.generate_planned_with_execution(
+                    &req,
+                    render_plan,
+                    Some(&execution),
+                    None,
+                    &mut on_progress,
+                )
+            } else if generator.descriptor().modality == Modality::Audio
+                && generator.descriptor().capabilities.supports_streaming
+            {
+                generator.generate_streaming_with_execution_report(
+                    &req,
+                    &mut |_| {},
+                    &mut on_progress,
+                )
+            } else {
+                generator.generate_with_memory_execution(
+                    &req,
+                    Some(&execution),
+                    None,
+                    &mut on_progress,
+                )
+            }
         };
 
         if matches!(result, Err(gen_core::Error::ProcessPoisoned(_))) {
@@ -1842,14 +1929,24 @@ fn run_one_generator_pass(
                 .map(|completed| (completed, req))
                 .map_err(|err| err.to_string());
         }
-        let outcome = match &result {
-            Ok(_) => MemoryRunOutcome::Complete,
-            Err(gen_core::Error::Canceled) => MemoryRunOutcome::Canceled,
-            Err(error) => MemoryRunOutcome::Error {
+        let progress_error = telemetry.and_then(CaptureTelemetrySession::take_progress_error);
+        let outcome = match (&result, &progress_error) {
+            (_, Some(message)) => MemoryRunOutcome::Error {
+                message: message.clone(),
+            },
+            (Ok(_), None) => MemoryRunOutcome::Complete,
+            (Err(gen_core::Error::Canceled), None) => MemoryRunOutcome::Canceled,
+            (Err(error), None) => MemoryRunOutcome::Error {
                 message: error.to_string(),
             },
         };
         let finish = guard.finish(outcome);
+        if let Some(error) = progress_error {
+            return match finish {
+                Ok(()) => Err(error),
+                Err(finish_err) => Err(format!("{error}; finish memory execution: {finish_err}")),
+            };
+        }
         match (result, finish) {
             (Ok(completed), Ok(())) => Ok((completed, req)),
             (Err(err), Ok(())) => Err(err.to_string()),
@@ -1859,30 +1956,60 @@ fn run_one_generator_pass(
             }
         }
     } else {
+        if let Some(session) = telemetry.as_deref_mut() {
+            session.check_health()?;
+        }
         if let Some(reserve) = reserve_before_generate {
             reserve(&req)?;
+            if let Some(session) = telemetry.as_deref_mut() {
+                session.check_health()?;
+            }
         }
-        let result = if let Some(video_plan) = video_plan {
-            video_plan
-                .bind_admission(load_spec, Some(context), &req)
-                .and_then(|bound| {
-                    generator.generate_video_planned_with_execution(
-                        &req,
-                        &bound,
-                        None,
-                        None,
-                        on_progress,
-                    )
-                })
-        } else if let Some(render_plan) = render_plan {
-            generator.generate_planned_with_execution(&req, render_plan, None, None, on_progress)
-        } else if generator.descriptor().modality == Modality::Audio
-            && generator.descriptor().capabilities.supports_streaming
-        {
-            generator.generate_streaming_with_execution_report(&req, &mut |_| {}, on_progress)
-        } else {
-            generator.generate_with_memory_execution(&req, None, None, on_progress)
+        let cancel = req.cancel.clone();
+        let result = {
+            let mut on_progress = |progress: Progress| {
+                if let Some(session) = telemetry.as_deref_mut() {
+                    session.on_progress(progress);
+                    if session.has_progress_error() {
+                        cancel.cancel();
+                    }
+                }
+            };
+            if let Some(video_plan) = video_plan {
+                video_plan
+                    .bind_admission(load_spec, Some(context), &req)
+                    .and_then(|bound| {
+                        generator.generate_video_planned_with_execution(
+                            &req,
+                            &bound,
+                            None,
+                            None,
+                            &mut on_progress,
+                        )
+                    })
+            } else if let Some(render_plan) = render_plan {
+                generator.generate_planned_with_execution(
+                    &req,
+                    render_plan,
+                    None,
+                    None,
+                    &mut on_progress,
+                )
+            } else if generator.descriptor().modality == Modality::Audio
+                && generator.descriptor().capabilities.supports_streaming
+            {
+                generator.generate_streaming_with_execution_report(
+                    &req,
+                    &mut |_| {},
+                    &mut on_progress,
+                )
+            } else {
+                generator.generate_with_memory_execution(&req, None, None, &mut on_progress)
+            }
         };
+        if let Some(error) = telemetry.and_then(CaptureTelemetrySession::take_progress_error) {
+            return Err(error);
+        }
         result
             .map(|completed| (completed, req))
             .map_err(|error| error.to_string())
@@ -1895,7 +2022,7 @@ fn execute_loaded_transform(
     request: &Value,
     plan: &ResolvedRoutePlan<'_>,
     telemetry: &mut dyn CaptureTelemetrySession,
-    load_peak_bytes: Option<u64>,
+    load_sample: Option<PhaseMemorySample>,
 ) -> Result<Value, String> {
     let req = match &plan.request {
         Some(SynthesizedRequest::Transform(req)) => req.clone(),
@@ -1912,9 +2039,8 @@ fn execute_loaded_transform(
         .map_err(|error| format!("apply transform: {error}"))?;
     hooks.after_render_notes();
     let mut observed = telemetry.finish_phase_window()?;
-    if let Some(load_peak) = load_peak_bytes {
-        observed.overall.active_bytes = observed.overall.active_bytes.max(load_peak);
-        observed.overall.allocator_bytes = observed.overall.allocator_bytes.max(load_peak);
+    if let Some(load) = load_sample {
+        observed.overall = observed.overall.merge_peak(load);
     }
 
     let mut warm_image = None;
@@ -1944,6 +2070,7 @@ fn execute_loaded_transform(
         strategy_json,
         plan.target.load_shape,
         observed,
+        None,
         predicted_peaks,
         admission,
         quality,
@@ -1957,7 +2084,7 @@ fn execute_loaded_audio_transform(
     request: &Value,
     plan: &ResolvedRoutePlan<'_>,
     telemetry: &mut dyn CaptureTelemetrySession,
-    load_peak_bytes: Option<u64>,
+    load_sample: Option<PhaseMemorySample>,
 ) -> Result<Value, String> {
     let req = match &plan.request {
         Some(SynthesizedRequest::AudioTransform(req)) => req.clone(),
@@ -1973,9 +2100,8 @@ fn execute_loaded_audio_transform(
         .map_err(|error| format!("apply audio transform: {error}"))?;
     hooks.after_render_notes();
     let mut observed = telemetry.finish_phase_window()?;
-    if let Some(load_peak) = load_peak_bytes {
-        observed.overall.active_bytes = observed.overall.active_bytes.max(load_peak);
-        observed.overall.allocator_bytes = observed.overall.allocator_bytes.max(load_peak);
+    if let Some(load) = load_sample {
+        observed.overall = observed.overall.merge_peak(load);
     }
 
     let policy = crate::CapturePolicy::for_lane(crate::CaptureLane::Video);
@@ -2005,6 +2131,7 @@ fn execute_loaded_audio_transform(
         strategy_json,
         plan.target.load_shape,
         observed,
+        None,
         predicted_peaks,
         admission,
         quality,
@@ -2190,6 +2317,7 @@ fn assemble_runtime_complete_fragment(
     strategy_json: Value,
     load_shape: LoadShape,
     observed: ObservedPhaseMemory,
+    owned_accounting: Option<&Value>,
     predicted_peaks: Value,
     admission: AdmissionProbeResults,
     quality: Value,
@@ -2245,17 +2373,74 @@ fn assemble_runtime_complete_fragment(
         }
     }
 
-    let (conditioning_key, denoise_key, decode_key) = if hooks.backend_name() == "mlx" {
-        (
-            "conditioningActivePeak",
-            "denoiseActivePeak",
-            "decodeActivePeak",
+    let diagnostics = if let Some(owned) = owned_accounting {
+        let peak = |phase: &str| {
+            owned["phases"][phase]["dedicatedPeakBytes"]
+                .as_u64()
+                .ok_or_else(|| {
+                    format!("owned process accounting omitted {phase}.dedicatedPeakBytes")
+                })
+        };
+        let mut owned_notes = vec![
+            "Sampled Windows own-process dedicated/shared/committed accounting; physical residency and CUDA allocator activity are unavailable; no exclusive throughput or idle-device delta claim".to_owned(),
+        ];
+        owned_notes.extend(notes);
+        crate::diagnostics(
+            hooks.adapter_name(),
+            "executed",
+            owned_notes,
+            [
+                (
+                    "conditioningOwnedDedicatedAccountingPeak",
+                    "bytes",
+                    peak("conditioning")?,
+                ),
+                (
+                    "denoiseOwnedDedicatedAccountingPeak",
+                    "bytes",
+                    peak("denoise")?,
+                ),
+                (
+                    "decodeOwnedDedicatedAccountingPeak",
+                    "bytes",
+                    peak("decode")?,
+                ),
+                ("registeredRouteExecuted", "count", 1),
+            ],
         )
     } else {
-        (
-            "conditioningDevicePeakDelta",
-            "denoiseDevicePeakDelta",
-            "decodeDevicePeakDelta",
+        let (conditioning_key, denoise_key, decode_key) = if hooks.backend_name() == "mlx" {
+            (
+                "conditioningActivePeak",
+                "denoiseActivePeak",
+                "decodeActivePeak",
+            )
+        } else {
+            (
+                "conditioningDevicePeakDelta",
+                "denoiseDevicePeakDelta",
+                "decodeDevicePeakDelta",
+            )
+        };
+        crate::diagnostics(
+            hooks.adapter_name(),
+            "executed",
+            notes,
+            [
+                (
+                    conditioning_key,
+                    "bytes",
+                    observed.conditioning.active_bytes,
+                ),
+                (denoise_key, "bytes", observed.denoise.active_bytes),
+                (decode_key, "bytes", observed.decode.active_bytes),
+                (
+                    "overallAllocatorEnvelope",
+                    "bytes",
+                    observed.overall.allocator_bytes,
+                ),
+                ("registeredRouteExecuted", "count", 1),
+            ],
         )
     };
     let mut fragment = json!({
@@ -2282,24 +2467,12 @@ fn assemble_runtime_complete_fragment(
             "result": "passed",
             "resolvedPathFingerprint": plan.artifact.loadability_fingerprint(&plan.target.tier),
         },
-        "diagnostics": crate::diagnostics(
-            hooks.adapter_name(),
-            "executed",
-            notes,
-            [
-                (conditioning_key, "bytes", observed.conditioning.active_bytes),
-                (denoise_key, "bytes", observed.denoise.active_bytes),
-                (decode_key, "bytes", observed.decode.active_bytes),
-                (
-                    "overallAllocatorEnvelope",
-                    "bytes",
-                    observed.overall.allocator_bytes,
-                ),
-                ("registeredRouteExecuted", "count", 1),
-            ],
-        ),
+        "diagnostics": diagnostics,
         "capturedAt": crate::captured_at(),
     });
+    if let Some(owned) = owned_accounting {
+        native_boundary::apply_typed_process_accounting(&mut fragment, owned)?;
+    }
     if plan.target.overlay == "none" {
         crate::settle_plain_overlay_scenario(request, &mut fragment, &execution_path)?;
     } else {
@@ -3401,17 +3574,8 @@ mod tests {
             evidence_revision: "test".to_owned(),
             low_res_start: None,
         };
-        let err = run_one_generator_pass(
-            &generator,
-            &spec,
-            req,
-            &context,
-            None,
-            None,
-            &mut |_| {},
-            None,
-        )
-        .unwrap_err();
+        let err = run_one_generator_pass(&generator, &spec, req, &context, None, None, None, None)
+            .unwrap_err();
         assert!(err.contains("injected apply_to_request failure"), "{err}");
         let recorded = outcomes.lock().unwrap();
         assert!(
@@ -5783,9 +5947,12 @@ console.log('VERIFIED_BOTH');
                 self.log.lock().unwrap().push("begin_load_window");
                 Ok(())
             }
-            fn end_load_window(&mut self) -> Result<Option<u64>, String> {
+            fn end_load_window(&mut self) -> Result<Option<PhaseMemorySample>, String> {
                 self.log.lock().unwrap().push("end_load_window");
-                Ok(Some(LOAD_PEAK_BYTES))
+                Ok(Some(PhaseMemorySample::from_active_and_reclaimable(
+                    LOAD_PEAK_BYTES,
+                    0,
+                )))
             }
             fn begin_phase_window(&mut self) -> Result<(), String> {
                 self.log.lock().unwrap().push("begin_phase_window");
@@ -5892,5 +6059,770 @@ console.log('VERIFIED_BOTH');
             "wholeRunPeakBytes must reflect load_peak.max(generation_overall)"
         );
         assert_eq!(em["wholeDevicePeakBytes"], BASELINE_BYTES + LOAD_PEAK_BYTES);
+    }
+
+    #[test]
+    fn mlx_load_peak_above_generation_with_nonzero_reclaimable_validates_through_core_loader() {
+        const GIB: u64 = 1024 * MIB;
+        const LOAD_ACTIVE: u64 = 6 * GIB;
+        const LOAD_RECLAIMABLE: u64 = 2 * GIB;
+        const COND_ACTIVE: u64 = 3 * GIB;
+        const COND_RECLAIMABLE: u64 = 512 * MIB;
+        const DENOISE_ACTIVE: u64 = 5 * GIB;
+        const DENOISE_RECLAIMABLE: u64 = GIB;
+        const DECODE_ACTIVE: u64 = 4 * GIB;
+        const DECODE_RECLAIMABLE: u64 = 3 * GIB;
+
+        struct FakeVideoGen {
+            desc: ModelDescriptor,
+            contract: MemoryProviderContract,
+        }
+        impl Generator for FakeVideoGen {
+            fn descriptor(&self) -> &ModelDescriptor {
+                &self.desc
+            }
+            fn validate(&self, _: &GenerationRequest) -> gen_core::Result<()> {
+                Ok(())
+            }
+            fn memory_strategy_contract(&self) -> Option<&MemoryProviderContract> {
+                Some(&self.contract)
+            }
+            fn memory_strategy_safety_check(&self, ctx: &MemoryRunContext) -> MemorySafetyDecision {
+                if ctx.budget.total_bytes == 0 {
+                    MemorySafetyDecision::Reject {
+                        reason: "zero budget".to_owned(),
+                    }
+                } else if ctx.calibration_fingerprint != "video-load-peak-fp-v1" {
+                    MemorySafetyDecision::Reject {
+                        reason: "stale fingerprint".to_owned(),
+                    }
+                } else {
+                    MemorySafetyDecision::Accept
+                }
+            }
+            fn generate(
+                &self,
+                req: &GenerationRequest,
+                progress: &mut dyn FnMut(Progress),
+            ) -> gen_core::Result<GenerationOutput> {
+                progress(Progress::ConditioningComplete);
+                progress(Progress::Step {
+                    current: 1,
+                    total: 2,
+                });
+                progress(Progress::Decoding);
+                let frame = Image {
+                    width: req.width,
+                    height: req.height,
+                    pixels: vec![128_u8; (req.width as usize) * (req.height as usize) * 3],
+                };
+                Ok(GenerationOutput::Video {
+                    frames: vec![frame; req.frames.unwrap_or(9) as usize],
+                    fps: req.fps.unwrap_or(24),
+                    audio: None,
+                })
+            }
+        }
+
+        fn video_desc() -> ModelDescriptor {
+            ModelDescriptor {
+                id: "mlx_load_peak_video",
+                family: "test-video",
+                backend: "mlx",
+                modality: Modality::Video,
+                capabilities: Capabilities {
+                    min_size: 64,
+                    max_size: 2048,
+                    max_count: 1,
+                    ..Default::default()
+                },
+                encoder_contract: None,
+                denoiser_output_latent_space: None,
+                required_components: &[],
+                control_kinds: None,
+            }
+        }
+        fn load_video(_: &LoadSpec) -> gen_core::Result<Box<dyn Generator>> {
+            let mut contract = MemoryProviderContract::compatibility_default(
+                "mlx_load_peak_video",
+                gen_core::MemoryBackendRealization::MlxMetal {
+                    bounded_wired_residency: true,
+                    lazy_or_mmap_materialization: true,
+                    explicit_evaluation_and_synchronization: true,
+                    cache_eviction: true,
+                },
+            );
+            contract.calibration = Some(gen_core::MemoryCalibrationIdentity::new(
+                "video-load-peak-fp-v1",
+                LoadShape::EagerMaterialization,
+            ));
+            Ok(Box::new(FakeVideoGen {
+                desc: video_desc(),
+                contract,
+            }))
+        }
+
+        let route = RouteRecord {
+            route_id: "mlx_load_peak_video",
+            family: "test-video",
+            backend: "mlx",
+            modality: Modality::Video,
+            mac_only: false,
+            structure: RouteStructure::default(),
+            limits: gen_core::ProductLimits {
+                min_size: 64,
+                max_size: 2048,
+                ..Default::default()
+            },
+            seed_and_batch: SeedAndBatchSemantics::default(),
+            defaults: RouteDefaults {
+                steps: Some(2),
+                dimensions: Some((64, 64)),
+                ..Default::default()
+            },
+            bindings: RouteBindings::generator(video_desc, load_video),
+        };
+        let media = ProviderRegistryBuilder::new()
+            .register_route(route)
+            .build()
+            .unwrap();
+        let catalog = CatalogRef {
+            backend: "mlx",
+            platform: "macos",
+            media: &media,
+            audio: None,
+        };
+
+        struct MlxLoadPeakTelemetry;
+        impl CaptureTelemetrySession for MlxLoadPeakTelemetry {
+            fn end_load_window(&mut self) -> Result<Option<PhaseMemorySample>, String> {
+                Ok(Some(PhaseMemorySample::from_active_and_reclaimable(
+                    LOAD_ACTIVE,
+                    LOAD_RECLAIMABLE,
+                )))
+            }
+            fn begin_phase_window(&mut self) -> Result<(), String> {
+                Ok(())
+            }
+            fn on_progress(&mut self, _: Progress) {}
+            fn finish_phase_window(&mut self) -> Result<ObservedPhaseMemory, String> {
+                let conditioning =
+                    PhaseMemorySample::from_active_and_reclaimable(COND_ACTIVE, COND_RECLAIMABLE);
+                let denoise = PhaseMemorySample::from_active_and_reclaimable(
+                    DENOISE_ACTIVE,
+                    DENOISE_RECLAIMABLE,
+                );
+                let decode = PhaseMemorySample::from_active_and_reclaimable(
+                    DECODE_ACTIVE,
+                    DECODE_RECLAIMABLE,
+                );
+                let overall = PhaseMemorySample::max_of(&[conditioning, denoise, decode]);
+                Ok(ObservedPhaseMemory {
+                    conditioning,
+                    denoise,
+                    decode,
+                    overall,
+                })
+            }
+            fn clear_cache(&mut self) {}
+            fn settled_bytes(&self) -> Result<u64, String> {
+                Ok(0)
+            }
+        }
+        struct MlxLoadPeakHooks;
+        impl BackendAdapterHooks for MlxLoadPeakHooks {
+            fn backend_name(&self) -> &'static str {
+                "mlx"
+            }
+            fn adapter_name(&self) -> &'static str {
+                "memory-mlx-adapter"
+            }
+            fn probe_hardware(&self) -> Result<Value, String> {
+                Ok(json!({ "hardware": { "memoryBytes": 128 * GIB } }))
+            }
+            fn check_exceeded_bound(&self, _: &Value) -> Result<Option<String>, String> {
+                Ok(None)
+            }
+            fn open_telemetry_session(
+                &self,
+                _: &Value,
+            ) -> Result<Box<dyn CaptureTelemetrySession>, String> {
+                Ok(Box::new(MlxLoadPeakTelemetry))
+            }
+        }
+
+        let temp_dir = tempfile::Builder::new()
+            .prefix("sw-f355-mlx-load-reclaim-")
+            .tempdir()
+            .unwrap();
+        let weights_dir = temp_dir.path().join("weights");
+        std::fs::create_dir_all(&weights_dir).unwrap();
+
+        let mut req = mock_request("mlx_load_peak_video", "text_to_video", &weights_dir);
+        req["planned"]["calibrationFingerprint"] = json!("video-load-peak-fp-v1");
+        req["planned"]["target"]["geometry"] = json!({
+            "width": 64,
+            "height": 64,
+            "batch": 1,
+            "frames": 9,
+        });
+        let env = |name: &str| match name {
+            "SCENEWORKS_ADAPTER_WEIGHTS_ROOT" => Some(weights_dir.to_string_lossy().into_owned()),
+            _ => None,
+        };
+        let fragment =
+            run_registered_route_with_env(&MlxLoadPeakHooks, &catalog, &req, &env).unwrap();
+        assert_eq!(fragment["status"], "runtime_complete");
+
+        let overall = &fragment["observedMemory"]["overall"];
+        assert_eq!(
+            overall["activeBytes"], LOAD_ACTIVE,
+            "load reclaimable cache must never inflate overall.activeBytes"
+        );
+        assert_eq!(
+            overall["reclaimableBytes"], DECODE_RECLAIMABLE,
+            "overall.reclaimableBytes must take the max of load and generation reclaimable cache"
+        );
+        assert_eq!(
+            overall["allocatorBytes"],
+            LOAD_ACTIVE + DECODE_RECLAIMABLE,
+            "overall.allocatorBytes must equal activeBytes + reclaimableBytes"
+        );
+
+        // MLX video uses ResidentActive basis: predicted overall ceiling derives from LOAD_ACTIVE
+        // (6 GiB), NOT LOAD_ACTIVE + LOAD_RECLAIMABLE (8 GiB) or overall.allocatorBytes (9 GiB).
+        let expected_predicted = (LOAD_ACTIVE + LOAD_ACTIVE / 20).div_ceil(64 * MIB) * (64 * MIB);
+        assert_eq!(
+            fragment["predictedPeakBytes"]["overall"],
+            expected_predicted
+        );
+
+        // Wrap the emitted fragment into a schema-v6 calibration bundle and validate through
+        // `sceneworks_core::memory_calibration::load_bundle` (including `validate_phase_metrics`).
+        let mut record = fragment;
+        record["id"] = json!("imc-0123456789abcdef0123");
+        record["logicalCaseId"] = json!("implan-0123456789abcdef0123");
+        record["evidenceScope"] = json!("authoritative");
+        record["backend"] = json!("mlx");
+        record["repositories"] = json!({
+            "sceneWorks": {
+                "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "dirty": false,
+                "matrixSourceRevision": "source-tree:1111111",
+            },
+            "inference": {
+                "revision": crate::INFERENCE_PIN,
+                "dirty": false,
+                "closureDigest": "b".repeat(64),
+            },
+        });
+        record["hardware"] = json!({
+            "probe": "sysctl",
+            "memoryBytes": 128 * GIB,
+            "model": "Mac16,5",
+            "chip": "Apple M4 Max",
+            "osVersion": "26.0",
+            "metalDevice": "Apple M4 Max",
+            "mlxMemoryLimitBytes": 96 * GIB,
+            "wiredLimitBytes": 64 * GIB,
+        });
+        record["target"] = req["planned"]["target"].clone();
+        record["fixture"] = req["planned"]["fixture"].clone();
+        record["calibrationFingerprint"] = json!("video-load-peak-fp-v1");
+        record["harnessVersion"] = json!("sceneworks-memory-v6");
+        let bundle = json!({
+            "schemaVersion": sceneworks_core::memory_calibration::MEMORY_CALIBRATION_SCHEMA_VERSION,
+            "harnessVersion": "sceneworks-memory-v6",
+            "records": [record],
+        });
+        let loaded = sceneworks_core::memory_calibration::load_bundle(&bundle.to_string()).expect(
+            "core memory_calibration loader must accept merged load+generation phase metrics",
+        );
+        assert_eq!(loaded.records.len(), 1);
+        let metrics = match &loaded.records[0].observed_memory {
+            sceneworks_core::memory_calibration::RequiredNullable::Value(observed) => {
+                observed.full().expect("full phase metrics")
+            }
+            sceneworks_core::memory_calibration::RequiredNullable::Null => {
+                panic!("expected non-null observed_memory")
+            }
+        };
+        assert_eq!(metrics.overall.active_bytes, LOAD_ACTIVE);
+        assert_eq!(metrics.overall.reclaimable_bytes, DECODE_RECLAIMABLE);
+        assert_eq!(
+            metrics.overall.allocator_bytes,
+            LOAD_ACTIVE + DECODE_RECLAIMABLE
+        );
+    }
+
+    #[test]
+    fn windows_owned_process_resource_capture_emits_typed_accounting_envelope_and_loads_in_core() {
+        const GIB: u64 = 1024 * MIB;
+        let temp_dir = tempfile::Builder::new()
+            .prefix("sw-f355-owned-accounting-")
+            .tempdir()
+            .unwrap();
+        let weights_dir = temp_dir.path().join("weights");
+        std::fs::create_dir_all(&weights_dir).unwrap();
+
+        struct FakeCandleResourceGen {
+            desc: ModelDescriptor,
+            contract: MemoryProviderContract,
+        }
+        impl Generator for FakeCandleResourceGen {
+            fn descriptor(&self) -> &ModelDescriptor {
+                &self.desc
+            }
+            fn validate(&self, _: &GenerationRequest) -> gen_core::Result<()> {
+                Ok(())
+            }
+            fn memory_strategy_contract(&self) -> Option<&MemoryProviderContract> {
+                Some(&self.contract)
+            }
+            fn memory_strategy_safety_check(&self, ctx: &MemoryRunContext) -> MemorySafetyDecision {
+                if ctx.budget.total_bytes == 0 || ctx.calibration_fingerprint.ends_with("-stale") {
+                    MemorySafetyDecision::Reject {
+                        reason: "rejected".to_owned(),
+                    }
+                } else {
+                    MemorySafetyDecision::Accept
+                }
+            }
+            fn generate(
+                &self,
+                req: &GenerationRequest,
+                progress: &mut dyn FnMut(Progress),
+            ) -> gen_core::Result<GenerationOutput> {
+                progress(Progress::ConditioningComplete);
+                progress(Progress::Step {
+                    current: 1,
+                    total: 2,
+                });
+                progress(Progress::Decoding);
+                Ok(GenerationOutput::Images(vec![Image {
+                    width: req.width,
+                    height: req.height,
+                    pixels: vec![42_u8; (req.width as usize) * (req.height as usize) * 3],
+                }]))
+            }
+        }
+
+        fn flux3_desc() -> ModelDescriptor {
+            ModelDescriptor {
+                id: "flux3_klein_base",
+                family: "flux3",
+                backend: "candle",
+                modality: Modality::Image,
+                capabilities: Capabilities {
+                    min_size: 64,
+                    max_size: 2048,
+                    max_count: 1,
+                    ..Default::default()
+                },
+                encoder_contract: None,
+                denoiser_output_latent_space: None,
+                required_components: &[],
+                control_kinds: None,
+            }
+        }
+        fn load_flux3(_: &LoadSpec) -> gen_core::Result<Box<dyn Generator>> {
+            let mut contract = MemoryProviderContract::compatibility_default(
+                "flux3_klein_base",
+                gen_core::MemoryBackendRealization::MlxMetal {
+                    bounded_wired_residency: true,
+                    lazy_or_mmap_materialization: true,
+                    explicit_evaluation_and_synchronization: true,
+                    cache_eviction: true,
+                },
+            );
+            contract.calibration = Some(gen_core::MemoryCalibrationIdentity::new(
+                "flux3-klein-base-candle-cfg-source-v1",
+                LoadShape::EagerMaterialization,
+            ));
+            Ok(Box::new(FakeCandleResourceGen {
+                desc: flux3_desc(),
+                contract,
+            }))
+        }
+
+        let route = RouteRecord {
+            route_id: "flux3_klein_base",
+            family: "flux3",
+            backend: "candle",
+            modality: Modality::Image,
+            mac_only: false,
+            structure: RouteStructure::default(),
+            limits: gen_core::ProductLimits {
+                min_size: 64,
+                max_size: 2048,
+                ..Default::default()
+            },
+            seed_and_batch: SeedAndBatchSemantics::default(),
+            defaults: RouteDefaults {
+                steps: Some(50),
+                dimensions: Some((64, 64)),
+                ..Default::default()
+            },
+            bindings: RouteBindings::generator(flux3_desc, load_flux3),
+        };
+        let media = ProviderRegistryBuilder::new()
+            .register_route(route)
+            .build()
+            .unwrap();
+        let catalog = CatalogRef {
+            backend: "candle",
+            platform: "windows",
+            media: &media,
+            audio: None,
+        };
+
+        let gpu_uuid = "GPU-b1a31911-c7b4-2901-3d8b-9a62e228bfc0";
+        let pci_bus_id = "00000000:21:00.0";
+        let luid = "0x00000000_0x0001f363";
+        let adapter_pid = std::process::id();
+
+        let owned_evidence = |include_pup: bool| -> Value {
+            let phase = |first: u64, last: u64, ded: u64| {
+                json!({
+                    "dedicatedPeakBytes": ded,
+                    "sharedPeakBytes": 16 * MIB,
+                    "totalCommittedPeakBytes": ded + 32 * MIB,
+                    "samples": 2,
+                    "firstSampleMs": first,
+                    "lastSampleMs": last,
+                    "maxGapMs": last - first,
+                })
+            };
+            let mut phases = serde_json::Map::new();
+            phases.insert("load".to_owned(), phase(0, 200, 4 * GIB));
+            let overall_last = if include_pup {
+                phases.insert("promptUpsampling".to_owned(), phase(200, 400, 5 * GIB));
+                phases.insert("conditioning".to_owned(), phase(400, 600, 6 * GIB));
+                phases.insert("denoise".to_owned(), phase(600, 800, 9 * GIB));
+                phases.insert("decode".to_owned(), phase(800, 1000, 7 * GIB));
+                1000
+            } else {
+                phases.insert("conditioning".to_owned(), phase(200, 400, 6 * GIB));
+                phases.insert("denoise".to_owned(), phase(400, 600, 9 * GIB));
+                phases.insert("decode".to_owned(), phase(600, 800, 7 * GIB));
+                800
+            };
+            json!({
+                "schemaVersion": 1,
+                "kind": native_boundary::OWNED_PROCESS_MEMORY_KIND,
+                "source": "Windows GPU Process Memory performance counters",
+                "semantics": "sampled per-process dedicated/shared/total-committed accounting; not physical residency or CUDA active/reserved allocator bytes",
+                "attribution": "own PID/start-time/executable and CUDA adapter LUID; includes any cross-process-shared allocations charged to this process",
+                "physicalResidencyClaim": false,
+                "allocatorActivityClaim": false,
+                "deviceTotalDeltaAttributionClaim": false,
+                "exclusiveThroughputClaim": false,
+                "unavailableMetrics": {
+                    "physicalResidentBytes": null,
+                    "activeBytes": null,
+                    "allocatorBytes": null,
+                },
+                "sampling": {
+                    "intervalMs": 200,
+                    "maxAllowedGapMs": 1500,
+                    "maxAllowedReadSkewMs": 250,
+                    "maxObservedReadSkewMs": 5,
+                    "losslessPeakClaim": false,
+                },
+                "identity": {
+                    "pid": adapter_pid,
+                    "startedAt": "2026-10-23T00:00:00.000Z",
+                    "executable": "D:\\DECLARED\\memory-candle-adapter.exe",
+                    "luid": luid,
+                    "physicalGpuId": "0",
+                    "gpuUuid": gpu_uuid,
+                    "pciBusId": pci_bus_id,
+                    "logicalCudaOrdinal": 0,
+                },
+                "physicalNodes": [0, 1],
+                "phases": Value::Object(phases),
+                "overall": {
+                    "dedicatedPeakBytes": 9 * GIB,
+                    "sharedPeakBytes": 16 * MIB,
+                    "totalCommittedPeakBytes": 9 * GIB + 32 * MIB,
+                    "samples": if include_pup { 6 } else { 5 },
+                    "firstSampleMs": 0,
+                    "lastSampleMs": overall_last,
+                    "maxGapMs": 200,
+                },
+            })
+        };
+
+        struct FakeOwnedTelemetry {
+            tracker: native_boundary::OwnedProcessPhaseTracker,
+            evidence_template: Value,
+            emitted: Option<Value>,
+            error: Option<String>,
+        }
+        impl CaptureTelemetrySession for FakeOwnedTelemetry {
+            fn begin_phase_window(&mut self) -> Result<(), String> {
+                let _ = self.tracker.begin_phase_window();
+                Ok(())
+            }
+            fn on_progress(&mut self, progress: Progress) {
+                if let Err(err) = self.tracker.on_progress(progress) {
+                    self.error = Some(err);
+                }
+            }
+            fn has_progress_error(&self) -> bool {
+                self.error.is_some()
+            }
+            fn take_progress_error(&mut self) -> Option<String> {
+                self.error.take()
+            }
+            fn finish_phase_window(&mut self) -> Result<ObservedPhaseMemory, String> {
+                self.tracker.finish_phase_window()?;
+                self.emitted = Some(self.evidence_template.clone());
+                Ok(ObservedPhaseMemory::default())
+            }
+            fn take_owned_process_accounting(&mut self) -> Option<Value> {
+                self.emitted.take()
+            }
+            fn clear_cache(&mut self) {}
+            fn settled_bytes(&self) -> Result<u64, String> {
+                Ok(0)
+            }
+        }
+        struct FakeOwnedHooks {
+            evidence_template: Value,
+        }
+        impl BackendAdapterHooks for FakeOwnedHooks {
+            fn backend_name(&self) -> &'static str {
+                "candle"
+            }
+            fn adapter_name(&self) -> &'static str {
+                "memory-candle-adapter"
+            }
+            fn probe_hardware(&self) -> Result<Value, String> {
+                Ok(json!({ "hardware": { "memoryBytes": 32 * GIB } }))
+            }
+            fn check_exceeded_bound(&self, _: &Value) -> Result<Option<String>, String> {
+                Ok(None)
+            }
+            fn open_telemetry_session(
+                &self,
+                request: &Value,
+            ) -> Result<Box<dyn CaptureTelemetrySession>, String> {
+                let pup = request
+                    .pointer("/resourceCase/generation/pup")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                Ok(Box::new(FakeOwnedTelemetry {
+                    tracker: native_boundary::OwnedProcessPhaseTracker::new(pup),
+                    evidence_template: self.evidence_template.clone(),
+                    emitted: None,
+                    error: None,
+                }))
+            }
+        }
+
+        // 1. Resource anchor capture (`resourceEnvelope: true`).
+        let mut anchor_req = mock_request("flux3_klein_base", "text_to_image", &weights_dir);
+        anchor_req["resourceEnvelope"] = json!(true);
+        anchor_req["planned"]["backend"] = json!("candle");
+        anchor_req["planned"]["calibrationFingerprint"] =
+            json!("flux3-klein-base-candle-cfg-source-v1");
+        anchor_req["planned"]["target"]["tier"] = json!("bf16");
+        anchor_req["planned"]["target"]["geometry"] = json!({
+            "width": 64,
+            "height": 64,
+            "batch": 1,
+            "frames": 1,
+        });
+        let anchor_plan =
+            crate::registered_route::resolve_planned_route_with_env(&catalog, &anchor_req, &|k| {
+                (k == "SCENEWORKS_ADAPTER_WEIGHTS_ROOT")
+                    .then(|| weights_dir.to_string_lossy().into_owned())
+            })
+            .unwrap();
+        let anchor_gen_req = match &anchor_plan.request {
+            Some(SynthesizedRequest::Generation(req)) => req,
+            other => panic!("expected GenerationRequest, got {other:?}"),
+        };
+        let anchor_digest = native_boundary::anchor_request_digest(
+            "candle",
+            "flux3_klein_base",
+            "bf16",
+            anchor_gen_req,
+        )
+        .unwrap();
+        let invocation_json = json!({
+            "approvalFile": "approval.json",
+            "admissionFile": "admission.json",
+            "sourceSha": "1".repeat(40),
+            "binarySha256": "2".repeat(64),
+            "ledgerRoot": "ledger",
+            "ledgerId": "ledger-1",
+            "approvedPlanSha256": "3".repeat(64),
+            "invocationId": "inv-anchor-1",
+            "backend": "candle",
+            "caseId": "candle.flux3_klein_base.anchor.bf16",
+            "kind": "resource_anchor",
+            "requestSha256": anchor_digest,
+        })
+        .to_string();
+        let env = |key: &str| match key {
+            "SCENEWORKS_ADAPTER_WEIGHTS_ROOT" => Some(weights_dir.to_string_lossy().into_owned()),
+            "SCENEWORKS_FLUX3_INVOCATION" => Some(invocation_json.clone()),
+            _ => None,
+        };
+        let mut transport = |input: &Value| -> Result<Value, String> {
+            let mut event = input.clone();
+            event["eventSha256"] = json!("e".repeat(64));
+            event["hardwareObservation"] = json!({
+                "kind": "flux3-resource-producer-hardware-observation",
+                "backend": "candle",
+                "adapterPid": input["adapterPid"],
+                "sourceSha": input["sourceSha"],
+                "binarySha256": input["binarySha256"],
+                "approvedPlanSha256": input["approvedPlanSha256"],
+                "invocationId": input["invocationId"],
+                "caseId": input["caseId"],
+                "requestSha256": input["requestSha256"],
+                "observedAt": "2026-10-23T00:00:01.000Z",
+                "proof": {
+                    "physicalGpuId": "0",
+                    "gpuUuid": gpu_uuid,
+                    "pciBusId": pci_bus_id,
+                    "logicalCudaOrdinal": 0,
+                    "ownComputePids": [input["adapterPid"]],
+                    "sharedPolicy": {
+                        "sharingMode": "bounded-shared",
+                        "exclusiveThroughputClaim": false,
+                        "deviceTotalAttributionClaim": false,
+                        "foreignProcessTypes": ["C", "C+G"],
+                        "computeActivityAssessment": "unsupported-dedicated-memory-only",
+                    },
+                    "gpuHeadroom": {
+                        "totalBytes": 32 * GIB,
+                        "freeBytes": 30 * GIB,
+                    },
+                    "foreignGraphics": {
+                        "luid": luid,
+                        "totalBytes": 256 * MIB,
+                        "maxProcessBytes": 256 * MIB,
+                        "processes": 1,
+                        "processLimitBytes": GIB,
+                        "totalLimitBytes": 3 * GIB,
+                    },
+                },
+            });
+            Ok(event)
+        };
+        let hooks = FakeOwnedHooks {
+            evidence_template: owned_evidence(false),
+        };
+        let envelope = run_registered_route_with_env_keys_and_reserve(
+            &hooks,
+            &catalog,
+            &anchor_req,
+            &env,
+            None,
+            &mut transport,
+        )
+        .unwrap();
+
+        assert_eq!(
+            envelope["evidenceKind"],
+            "flux3_native_resource_capture_envelope_v1"
+        );
+        assert_eq!(
+            envelope["measurementKind"],
+            native_boundary::OWNED_ACCOUNTING_KIND
+        );
+        assert!(envelope.get("observedMemory").is_none());
+        let fragment = &envelope["anchorFragment"];
+        assert_eq!(
+            fragment["measurementKind"],
+            native_boundary::OWNED_ACCOUNTING_KIND
+        );
+        assert!(fragment.get("observedMemory").is_none());
+        assert_eq!(
+            envelope["ownedProcessMemory"],
+            fragment["ownedProcessMemory"]
+        );
+        assert_eq!(
+            envelope["observedExecutionRecipe"],
+            fragment["observedExecutionRecipe"]
+        );
+        assert_eq!(
+            envelope["observedExecutionRecipeSha256"],
+            fragment["observedExecutionRecipeSha256"]
+        );
+        assert_eq!(
+            envelope["observedOperatingConditions"],
+            fragment["observedOperatingConditions"]
+        );
+        let measurements = fragment["diagnostics"]["measurements"].as_array().unwrap();
+        assert!(
+            !measurements.iter().any(|m| {
+                m["name"]
+                    .as_str()
+                    .is_some_and(|n| n.ends_with("DevicePeakDelta"))
+            }),
+            "owned accounting diagnostics must never alias *DevicePeakDelta"
+        );
+        assert_eq!(
+            envelope["anchorFragmentSha256"],
+            native_boundary::json_digest(b"flux3_canonical_anchor_fragment_v1\0", fragment)
+                .unwrap()
+        );
+        let mut without_binding = envelope.clone();
+        without_binding
+            .as_object_mut()
+            .unwrap()
+            .remove("captureBindingSha256");
+        assert_eq!(
+            envelope["captureBindingSha256"],
+            native_boundary::json_digest(b"flux3_native_capture_binding_v1\0", &without_binding)
+                .unwrap()
+        );
+
+        // Validate the extracted anchorFragment through `sceneworks_core::memory_calibration::load_bundle`:
+        // it must classify into `observed_accounting_records` (never fit `records`).
+        let mut record = fragment.clone();
+        record["id"] = json!("imc-11111111111111111111");
+        record["logicalCaseId"] = json!("implan-22222222222222222222");
+        record["evidenceScope"] = json!("authoritative");
+        record["backend"] = json!("candle");
+        record["repositories"] = json!({
+            "sceneWorks": {
+                "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "dirty": false,
+                "matrixSourceRevision": "source-tree:1111111",
+            },
+            "inference": {
+                "revision": crate::INFERENCE_PIN,
+                "dirty": false,
+                "closureDigest": "b".repeat(64),
+            },
+        });
+        record["hardware"] = json!({
+            "probe": "nvidia-smi",
+            "memoryBytes": 32 * GIB,
+            "deviceId": "0",
+            "name": "Fixture CUDA",
+            "computeCapability": "8.9",
+            "driverVersion": "560.0",
+            "runtimeVersion": "12.6",
+        });
+        record["target"] = anchor_req["planned"]["target"].clone();
+        record["fixture"] = anchor_req["planned"]["fixture"].clone();
+        record["calibrationFingerprint"] = json!("flux3-klein-base-candle-cfg-source-v1");
+        record["harnessVersion"] = json!("sceneworks-memory-v6");
+        let bundle = json!({
+            "schemaVersion": sceneworks_core::memory_calibration::MEMORY_CALIBRATION_SCHEMA_VERSION,
+            "harnessVersion": "sceneworks-memory-v6",
+            "records": [record],
+        });
+        let loaded = sceneworks_core::memory_calibration::load_bundle(&bundle.to_string())
+            .expect("core loader must validate typed owned-process accounting record");
+        assert!(loaded.records.is_empty());
+        assert_eq!(loaded.observed_accounting_records.len(), 1);
     }
 }

@@ -308,6 +308,7 @@ fn preflight_gated_fragment_matches_memory_calibration_schema_properties() {
     let hooks = MlxAdapterHooks {
         store: None,
         closures: &closures,
+        watchdog: None,
     };
     let catalog = build_catalog().unwrap();
     let view = catalog_ref(&catalog);
@@ -599,7 +600,7 @@ fn watchdog_socket_guard_completes_hello_ack_go_and_holds_lease_open_during_exec
         "action": "bounded_carrier_proof",
         "planned": { "_watchdog": { "maxFootprintBytes": 64_u64 * 1024 * 1024 * 1024 } },
     });
-    let guard = acquire_watchdog_attestation_from_path(&request, sock_path.to_str())
+    let mut guard = acquire_watchdog_attestation_from_path(&request, sock_path.to_str())
         .expect("handshake succeeds")
         .expect("guard returned");
 
@@ -611,15 +612,56 @@ fn watchdog_socket_guard_completes_hello_ack_go_and_holds_lease_open_during_exec
     );
     assert!(guard.attestation().get("nonce").is_none());
 
-    // Simulate execution while guard is held alive.
+    // Simulate execution while guard is held alive, then emit each declared phase at its
+    // execution boundary BEFORE calling `complete()`.
     mid_exec_tx.send(()).expect("signal mid-exec");
     assert!(
         still_open_rx.recv().expect("receive still_open"),
         "watchdog socket must stay open throughout execution"
     );
+    for phase in ["conditioning", "denoise", "decode"] {
+        guard
+            .mark_phase(phase)
+            .expect("mark declared phase at execution boundary");
+    }
 
     guard.complete().expect("complete handshake cleanly");
     server.join().expect("server thread completes cleanly");
+
+    // Verify `complete()` refuses to replay un-emitted declared phases.
+    let unemitted_sock_path = temp_dir.path().join("unemitted.sock");
+    let unemitted_listener =
+        UnixListener::bind(&unemitted_sock_path).expect("bind unemitted listener");
+    let unemitted_server = std::thread::spawn(move || {
+        let (mut stream, _) = unemitted_listener.accept().expect("accept");
+        writeln!(
+            stream,
+            "{}",
+            json!({
+                "protocol": "sceneworks-memory-watchdog-v1",
+                "nonce": nonce,
+                "providerPhases": ["common_load", "primary_conditioning"],
+            })
+        )
+        .expect("send hello");
+        let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+        let mut ack = String::new();
+        reader.read_line(&mut ack).expect("read ACK");
+        writeln!(stream, "GO {nonce}").expect("send GO");
+        let _ = stream.flush();
+    });
+    let unemitted_guard =
+        acquire_watchdog_attestation_from_path(&request, unemitted_sock_path.to_str())
+            .expect("handshake succeeds")
+            .expect("guard returned");
+    let err = unemitted_guard
+        .complete()
+        .expect_err("complete() must refuse when declared phases were not emitted at boundaries");
+    assert!(
+        err.contains("before all declared provider phases were emitted"),
+        "{err}"
+    );
+    unemitted_server.join().expect("unemitted server joins");
 
     // Verify malformed GO line fails closed.
     let bad_sock_path = temp_dir.path().join("bad-go.sock");
@@ -985,4 +1027,419 @@ fn pulid_flux_dev_plan_row_synthesizes_reference_conditioning_and_context_on_liv
     );
     assert!(ctx.has_reference);
     assert!(ctx.geometry.reference_count >= 1);
+}
+
+#[test]
+fn scail2_animation_plan_rows_synthesize_typed_carrier_on_live_mlx_catalog() {
+    let plan_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../config/memory-calibration-plan.json");
+    let plan_json: Value =
+        serde_json::from_str(&std::fs::read_to_string(&plan_path).unwrap()).unwrap();
+    let catalog = build_catalog().expect("build live runtime_macos catalog");
+    let view = catalog_ref(&catalog);
+
+    for tier in ["bf16", "q4", "q8"] {
+        let key = format!("scail2_14b:{tier}:mlx");
+        let row = &plan_json["anchors"][&key];
+        assert_eq!(row["provider"], "scail2_14b", "{key}");
+        assert_eq!(row["mode"], "animation", "{key}");
+
+        let request = json!({
+            "action": "run",
+            "hardware": {
+                "probe": "synthetic unit test",
+                "memoryBytes": 128_u64 * 1024 * 1024 * 1024,
+            },
+            "planned": {
+                "backend": "mlx",
+                "loadShape": row["loadShape"],
+                "calibrationFingerprint": row["calibrationFingerprint"],
+                "fixture": row["fixture"],
+                "target": {
+                    "modelId": "scail2_14b",
+                    "provider": row["provider"],
+                    "tier": tier,
+                    "mode": row["mode"],
+                    "overlay": row["overlay"],
+                    "geometry": row["geometry"],
+                },
+                "strategy": {
+                    "rung": "resident",
+                    "engagedRungs": ["resident"],
+                    "parameters": {},
+                },
+            },
+        });
+        let resolved = resolve_planned_route_with_env(&view, &request, &empty_env)
+            .unwrap_or_else(|err| panic!("failed to resolve {key}: {err}"));
+        let gen_req = match &resolved.request {
+            Some(SynthesizedRequest::Generation(req)) => req,
+            other => panic!("expected GenerationRequest for {key}, got {other:?}"),
+        };
+        let carrier = gen_req
+            .scail2_animation_conditioning()
+            .unwrap_or_else(|err| panic!("{key} must pass scail2_animation_conditioning(): {err}"));
+        assert_eq!(gen_req.fps, Some(16), "{key}");
+        assert_eq!(carrier.driving_frames.len(), 77, "{key}");
+        assert_eq!(carrier.driving_masks.len(), 77, "{key}");
+        for plane in [carrier.character, carrier.character_mask] {
+            assert_eq!((plane.width, plane.height), (832, 480), "{key}");
+            assert_eq!(plane.pixels.len(), 832 * 480 * 3, "{key}");
+        }
+        let ctx = resolved.build_memory_run_context(
+            128_u64 * 1024 * 1024 * 1024,
+            runtime_macos::gen_core::MemoryCacheState::Cold,
+            None,
+        );
+        assert!(ctx.has_reference, "{key}");
+        assert_eq!(ctx.geometry.reference_count, 1, "{key}");
+    }
+}
+
+#[test]
+fn watchdog_emits_provider_phases_at_real_boundaries_even_when_render_is_interrupted() {
+    use runtime_macos::gen_core::{
+        Capabilities, GenerationOutput, GenerationRequest, Generator, LoadSpec,
+        MemoryBackendRealization, MemoryCalibrationIdentity, MemoryProviderContract,
+        MemoryRunContext, MemorySafetyDecision, ModelDescriptor, ProviderRegistryBuilder,
+        RouteBindings, RouteDefaults, RouteRecord, RouteStructure, SeedAndBatchSemantics,
+    };
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::net::UnixListener;
+    use std::sync::{Arc, Mutex};
+
+    let temp_dir = tempfile::Builder::new()
+        .prefix("sw-f355-watchdog-interrupted-")
+        .tempdir()
+        .expect("create temp dir");
+    let weights_dir = temp_dir.path().join("weights");
+    std::fs::create_dir_all(&weights_dir).unwrap();
+
+    let nonce = "f0e1d2c3b4a5968778695a4b3c2d1e0ff0e1d2c3b4a5968778695a4b3c2d1e0f";
+    let expected_phases = [
+        "common_load",
+        "primary_conditioning",
+        "primary_denoise",
+        "primary_decode",
+        "cleanup",
+    ];
+
+    let spawn_watchdog = |sock_path: std::path::PathBuf| {
+        let listener = UnixListener::bind(&sock_path).expect("bind watchdog socket");
+        let events = Arc::new(Mutex::new(Vec::<String>::new()));
+        let recorded = Arc::clone(&events);
+        let handle = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().expect("accept client");
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .expect("set read timeout");
+            stream
+                .set_write_timeout(Some(Duration::from_secs(5)))
+                .expect("set write timeout");
+            let mut reader = BufReader::new(stream.try_clone().expect("clone stream"));
+            let mut writer = stream;
+            let hello = json!({
+                "protocol": "sceneworks-memory-watchdog-v1",
+                "nonce": nonce,
+                "providerPhaseProtocol": "sceneworks-provider-phase-v1",
+                "providerPhaseProfile": "bounded-carrier",
+                "providerPhases": expected_phases,
+            });
+            writeln!(writer, "{hello}").expect("send hello");
+            writer.flush().expect("flush hello");
+
+            let mut line = String::new();
+            reader.read_line(&mut line).expect("read ACK");
+            assert_eq!(line, format!("ACK {nonce}\n"));
+            writeln!(writer, "GO {nonce}").expect("send GO");
+            writer.flush().expect("flush GO");
+
+            loop {
+                line.clear();
+                match reader.read_line(&mut line) {
+                    Ok(0) => break,
+                    Ok(_) => {
+                        let trimmed = line.trim().to_owned();
+                        if let Some(rest) = trimmed.strip_prefix("PHASE ") {
+                            let parts: Vec<&str> = rest.split_whitespace().collect();
+                            assert_eq!(parts.len(), 3, "malformed PHASE: {trimmed}");
+                            assert_eq!(parts[0], nonce);
+                            recorded.lock().unwrap().push(parts[2].to_owned());
+                            writeln!(writer, "PHASE_ACK {} {} {}", parts[0], parts[1], parts[2])
+                                .expect("write PHASE_ACK");
+                            writer.flush().expect("flush PHASE_ACK");
+                        } else if trimmed == format!("DONE {nonce}") {
+                            recorded.lock().unwrap().push("DONE".to_owned());
+                            writeln!(writer, "BYE {nonce}").expect("write BYE");
+                            writer.flush().expect("flush BYE");
+                            break;
+                        } else {
+                            panic!("unexpected watchdog client line: {trimmed:?}");
+                        }
+                    }
+                    Err(err) => panic!("watchdog read error: {err}"),
+                }
+            }
+        });
+        (events, handle)
+    };
+
+    struct InterruptibleVideoGen {
+        desc: ModelDescriptor,
+        contract: MemoryProviderContract,
+        fail_in_denoise: bool,
+    }
+    impl Generator for InterruptibleVideoGen {
+        fn descriptor(&self) -> &ModelDescriptor {
+            &self.desc
+        }
+        fn validate(&self, _: &GenerationRequest) -> runtime_macos::gen_core::Result<()> {
+            Ok(())
+        }
+        fn memory_strategy_contract(&self) -> Option<&MemoryProviderContract> {
+            Some(&self.contract)
+        }
+        fn memory_strategy_safety_check(&self, ctx: &MemoryRunContext) -> MemorySafetyDecision {
+            if ctx.budget.total_bytes == 0 || ctx.calibration_fingerprint.ends_with("-stale") {
+                MemorySafetyDecision::Reject {
+                    reason: "rejected".to_owned(),
+                }
+            } else {
+                MemorySafetyDecision::Accept
+            }
+        }
+        fn generate(
+            &self,
+            req: &GenerationRequest,
+            progress: &mut dyn FnMut(Progress),
+        ) -> runtime_macos::gen_core::Result<GenerationOutput> {
+            progress(Progress::ConditioningComplete);
+            progress(Progress::Step {
+                current: 1,
+                total: 2,
+            });
+            if self.fail_in_denoise {
+                return Err(runtime_macos::gen_core::Error::Canceled);
+            }
+            progress(Progress::Decoding);
+            Ok(GenerationOutput::Video {
+                frames: vec![Image {
+                    width: req.width,
+                    height: req.height,
+                    pixels: vec![16_u8; (req.width as usize) * (req.height as usize) * 3],
+                }],
+                fps: req.fps.unwrap_or(24),
+                audio: None,
+            })
+        }
+    }
+
+    fn test_video_desc() -> ModelDescriptor {
+        ModelDescriptor {
+            id: "watched_test_video",
+            family: "ltx",
+            backend: "mlx",
+            modality: Modality::Video,
+            capabilities: Capabilities {
+                min_size: 64,
+                max_size: 2048,
+                max_count: 1,
+                ..Default::default()
+            },
+            encoder_contract: None,
+            denoiser_output_latent_space: None,
+            required_components: &[],
+            control_kinds: None,
+        }
+    }
+    fn build_test_contract() -> MemoryProviderContract {
+        let mut contract = MemoryProviderContract::compatibility_default(
+            "watched_test_video",
+            MemoryBackendRealization::MlxMetal {
+                bounded_wired_residency: true,
+                lazy_or_mmap_materialization: true,
+                explicit_evaluation_and_synchronization: true,
+                cache_eviction: true,
+            },
+        );
+        contract.calibration = Some(MemoryCalibrationIdentity::new(
+            "watched-test-video-fp-v1",
+            LoadShape::EagerMaterialization,
+        ));
+        contract
+    }
+
+    fn load_failing(_: &LoadSpec) -> runtime_macos::gen_core::Result<Box<dyn Generator>> {
+        Ok(Box::new(InterruptibleVideoGen {
+            desc: test_video_desc(),
+            contract: build_test_contract(),
+            fail_in_denoise: true,
+        }))
+    }
+    fn load_succeeding(_: &LoadSpec) -> runtime_macos::gen_core::Result<Box<dyn Generator>> {
+        Ok(Box::new(InterruptibleVideoGen {
+            desc: test_video_desc(),
+            contract: build_test_contract(),
+            fail_in_denoise: false,
+        }))
+    }
+
+    let make_registry = |fail_in_denoise: bool| {
+        let load: fn(&LoadSpec) -> runtime_macos::gen_core::Result<Box<dyn Generator>> =
+            if fail_in_denoise {
+                load_failing
+            } else {
+                load_succeeding
+            };
+        let route = RouteRecord {
+            route_id: "watched_test_video",
+            family: "ltx",
+            backend: "mlx",
+            modality: Modality::Video,
+            mac_only: false,
+            structure: RouteStructure::default(),
+            limits: runtime_macos::gen_core::ProductLimits {
+                min_size: 64,
+                max_size: 2048,
+                ..Default::default()
+            },
+            seed_and_batch: SeedAndBatchSemantics::default(),
+            defaults: RouteDefaults {
+                steps: Some(2),
+                dimensions: Some((64, 64)),
+                ..Default::default()
+            },
+            bindings: RouteBindings::generator(test_video_desc, load),
+        };
+        ProviderRegistryBuilder::new()
+            .register_route(route)
+            .build()
+            .unwrap()
+    };
+
+    let req = json!({
+        "action": "run",
+        "hardware": {
+            "probe": "synthetic unit test",
+            "memoryBytes": 128_u64 * 1024 * 1024 * 1024,
+        },
+        "planned": {
+            "backend": "mlx",
+            "loadShape": "eager_materialization",
+            "fixture": "watched-test-seed1-step2",
+            "calibrationFingerprint": "watched-test-video-fp-v1",
+            "_watchdog": { "maxFootprintBytes": 64_u64 * 1024 * 1024 * 1024 },
+            "target": {
+                "modelId": "watched_test_video",
+                "provider": "watched_test_video",
+                "tier": "q4",
+                "mode": "text_to_video",
+                "overlay": "none",
+                "geometry": { "width": 64, "height": 64, "batch": 1, "frames": 9 },
+            },
+            "strategy": {
+                "rung": "resident",
+                "engagedRungs": ["resident"],
+                "parameters": {},
+            },
+        },
+    });
+    let env = |key: &str| {
+        (key == "SCENEWORKS_ADAPTER_WEIGHTS_ROOT")
+            .then(|| weights_dir.to_string_lossy().into_owned())
+    };
+    let closures = packaged_anchor_loader_closures().unwrap();
+
+    // Case 1: Render interrupted mid-denoise. The watchdog MUST already have received
+    // `common_load`, `primary_conditioning`, and `primary_denoise` BEFORE the failure returned.
+    let interrupted_sock = temp_dir.path().join("interrupted.sock");
+    let (events, server) = spawn_watchdog(interrupted_sock.clone());
+    let guard = acquire_watchdog_attestation_from_path(&req, interrupted_sock.to_str())
+        .unwrap()
+        .unwrap();
+    let shared_watchdog: SharedWatchdog = Rc::new(RefCell::new(Some(guard)));
+    shared_watchdog
+        .borrow_mut()
+        .as_mut()
+        .unwrap()
+        .mark_phase("common_load")
+        .unwrap();
+    let media = make_registry(true);
+    let view = CatalogRef {
+        backend: "mlx",
+        platform: "macos",
+        media: &media,
+        audio: None,
+    };
+    let hooks = MlxAdapterHooks {
+        store: None,
+        closures: &closures,
+        watchdog: Some(Rc::clone(&shared_watchdog)),
+    };
+    let err = run_registered_route_with_env(&hooks, &view, &req, &env)
+        .expect_err("interrupted render must return an error");
+    assert!(err.to_lowercase().contains("cancel"), "{err}");
+    // Drop the hooks and watchdog guard without calling `complete()` (just like a crashed/aborted run).
+    drop(hooks);
+    drop(shared_watchdog);
+    server
+        .join()
+        .expect("watchdog server exits on socket close");
+    assert_eq!(
+        *events.lock().unwrap(),
+        vec!["common_load", "primary_conditioning", "primary_denoise"],
+        "interrupted render must already have emitted current boundary phases before failing"
+    );
+
+    // Case 2: Successful render emits all 5 phases at real boundaries BEFORE `DONE`.
+    let complete_sock = temp_dir.path().join("complete.sock");
+    let (ok_events, ok_server) = spawn_watchdog(complete_sock.clone());
+    let guard = acquire_watchdog_attestation_from_path(&req, complete_sock.to_str())
+        .unwrap()
+        .unwrap();
+    let shared_watchdog: SharedWatchdog = Rc::new(RefCell::new(Some(guard)));
+    shared_watchdog
+        .borrow_mut()
+        .as_mut()
+        .unwrap()
+        .mark_phase("common_load")
+        .unwrap();
+    let media = make_registry(false);
+    let view = CatalogRef {
+        backend: "mlx",
+        platform: "macos",
+        media: &media,
+        audio: None,
+    };
+    let hooks = MlxAdapterHooks {
+        store: None,
+        closures: &closures,
+        watchdog: Some(Rc::clone(&shared_watchdog)),
+    };
+    let fragment = run_registered_route_with_env(&hooks, &view, &req, &env).unwrap();
+    assert_eq!(fragment["status"], "runtime_complete");
+    shared_watchdog
+        .borrow_mut()
+        .as_mut()
+        .unwrap()
+        .mark_phase("cleanup")
+        .unwrap();
+    shared_watchdog
+        .borrow_mut()
+        .take()
+        .unwrap()
+        .complete()
+        .unwrap();
+    ok_server.join().expect("watchdog server exits cleanly");
+    assert_eq!(
+        *ok_events.lock().unwrap(),
+        vec![
+            "common_load",
+            "primary_conditioning",
+            "primary_denoise",
+            "primary_decode",
+            "cleanup",
+            "DONE",
+        ]
+    );
 }

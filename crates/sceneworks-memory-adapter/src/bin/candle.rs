@@ -174,7 +174,7 @@ struct CandleTelemetrySession {
     smi: NvidiaSmi,
     current_phase: MemoryPhase,
     load_closer: Option<VramWindowCloser>,
-    load_peak_bytes: Option<u64>,
+    load_sample: Option<PhaseMemorySample>,
     overall_closer: Option<VramWindowCloser>,
     phase_closer: Option<VramPhaseCloser>,
     conditioning_bytes: Option<u64>,
@@ -195,7 +195,7 @@ impl CandleTelemetrySession {
             smi,
             current_phase: MemoryPhase::Conditioning,
             load_closer: None,
-            load_peak_bytes: None,
+            load_sample: None,
             overall_closer: None,
             phase_closer: None,
             conditioning_bytes: None,
@@ -224,18 +224,18 @@ impl CandleTelemetrySession {
 
 impl CaptureTelemetrySession for CandleTelemetrySession {
     fn begin_load_window(&mut self) -> Result<(), String> {
-        self.load_peak_bytes = None;
+        self.load_sample = None;
         self.load_closer = Some(start_vram_load_phase(&self.vram));
         Ok(())
     }
 
-    fn end_load_window(&mut self) -> Result<Option<u64>, String> {
-        let bytes = self
+    fn end_load_window(&mut self) -> Result<Option<PhaseMemorySample>, String> {
+        let sample = self
             .load_closer
             .take()
-            .map(|closer| decimal_gb_to_bytes(closer(&mut self.vram)));
-        self.load_peak_bytes = bytes;
-        Ok(bytes)
+            .map(|closer| cuda_sample(decimal_gb_to_bytes(closer(&mut self.vram))));
+        self.load_sample = sample;
+        Ok(sample)
     }
 
     fn begin_phase_window(&mut self) -> Result<(), String> {
@@ -267,7 +267,7 @@ impl CaptureTelemetrySession for CandleTelemetrySession {
         let denoise = self.denoise_bytes.unwrap_or(conditioning);
         let decode = self.decode_bytes.unwrap_or(denoise);
         let overall = overall_bytes
-            .max(self.load_peak_bytes.unwrap_or(0))
+            .max(self.load_sample.map_or(0, |sample| sample.active_bytes))
             .max(conditioning)
             .max(denoise)
             .max(decode);
@@ -277,6 +277,138 @@ impl CaptureTelemetrySession for CandleTelemetrySession {
             decode: cuda_sample(decode),
             overall: cuda_sample(overall),
         })
+    }
+
+    fn clear_cache(&mut self) {}
+
+    fn settled_bytes(&self) -> Result<u64, String> {
+        self.smi.used_bytes()
+    }
+}
+
+#[cfg(target_os = "windows")]
+struct CandleOwnedProcessSession {
+    _device: Box<dyn std::any::Any>,
+    collector: Option<native_boundary::OwnedProcessMemory>,
+    smi: NvidiaSmi,
+    tracker: native_boundary::OwnedProcessPhaseTracker,
+    progress_error: Option<String>,
+    accounting_evidence: Option<Value>,
+}
+
+#[cfg(target_os = "windows")]
+impl CandleOwnedProcessSession {
+    fn open(request: &Value) -> Result<Self, String> {
+        let smi = NvidiaSmi::resolve()?;
+        // Acquire this process's CUDA context before counter READY so WDDM per-process
+        // GPU Process Memory counters exist before any weights are loaded.
+        let device = runtime_cuda::media::default_device()
+            .map_err(|error| format!("initialize owned CUDA context: {error}"))?;
+        let collector_script = std::env::var("SCENEWORKS_OWNED_MEMORY_COLLECTOR_SCRIPT")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../scripts/flux3-owned-process-memory.mjs")
+            });
+        let collector = native_boundary::OwnedProcessMemory::start(&collector_script)?;
+        let pup_enabled = request
+            .pointer("/resourceCase/generation/pup")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        Ok(Self {
+            _device: Box::new(device),
+            collector: Some(collector),
+            smi,
+            tracker: native_boundary::OwnedProcessPhaseTracker::new(pup_enabled),
+            progress_error: None,
+            accounting_evidence: None,
+        })
+    }
+}
+
+#[cfg(target_os = "windows")]
+impl CaptureTelemetrySession for CandleOwnedProcessSession {
+    fn begin_load_window(&mut self) -> Result<(), String> {
+        self.check_health()
+    }
+
+    fn end_load_window(&mut self) -> Result<Option<PhaseMemorySample>, String> {
+        self.check_health()?;
+        Ok(None)
+    }
+
+    fn begin_phase_window(&mut self) -> Result<(), String> {
+        self.progress_error = None;
+        let initial_phase = self.tracker.begin_phase_window();
+        let collector = self
+            .collector
+            .as_mut()
+            .ok_or_else(|| "owned memory collector already closed".to_owned())?;
+        collector.boundary(Some(initial_phase))?;
+        Ok(())
+    }
+
+    fn check_health(&mut self) -> Result<(), String> {
+        if let Some(error) = &self.progress_error {
+            return Err(error.clone());
+        }
+        if let Some(collector) = self.collector.as_mut() {
+            collector.check_health()?;
+        }
+        Ok(())
+    }
+
+    fn on_progress(&mut self, progress: Progress) {
+        if self.progress_error.is_some() {
+            return;
+        }
+        let Some(collector) = self.collector.as_mut() else {
+            self.progress_error = Some("owned memory collector already closed".to_owned());
+            return;
+        };
+        if let Err(error) = collector.check_health() {
+            self.progress_error = Some(error);
+            return;
+        }
+        match self.tracker.on_progress(progress) {
+            Ok(Some(phase)) => {
+                if let Err(error) = collector.boundary(Some(phase)) {
+                    self.progress_error = Some(error);
+                }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                self.progress_error = Some(error);
+            }
+        }
+    }
+
+    fn has_progress_error(&self) -> bool {
+        self.progress_error.is_some()
+    }
+
+    fn take_progress_error(&mut self) -> Option<String> {
+        self.progress_error.take()
+    }
+
+    fn finish_phase_window(&mut self) -> Result<ObservedPhaseMemory, String> {
+        if let Some(error) = self.progress_error.take() {
+            return Err(error);
+        }
+        self.tracker.finish_phase_window()?;
+        let collector = self
+            .collector
+            .take()
+            .ok_or_else(|| "owned memory collector already closed".to_owned())?;
+        let evidence = collector.finish()?;
+        self.accounting_evidence = Some(evidence);
+        Ok(ObservedPhaseMemory::default())
+    }
+
+    fn take_owned_process_accounting(&mut self) -> Option<Value> {
+        self.accounting_evidence.take()
     }
 
     fn clear_cache(&mut self) {}
@@ -315,6 +447,17 @@ impl BackendAdapterHooks for CandleAdapterHooks<'_> {
         &self,
         request: &Value,
     ) -> Result<Box<dyn CaptureTelemetrySession>, String> {
+        let use_owned = native_boundary::should_use_owned_process_accounting(
+            cfg!(target_os = "windows"),
+            request,
+            &|key| std::env::var(key).ok(),
+        );
+        #[cfg(target_os = "windows")]
+        if use_owned {
+            return Ok(Box::new(CandleOwnedProcessSession::open(request)?));
+        }
+        #[cfg(not(target_os = "windows"))]
+        let _ = use_owned;
         Ok(Box::new(CandleTelemetrySession::open(request)?))
     }
 

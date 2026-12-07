@@ -165,6 +165,7 @@ pub(super) struct WatchdogSocketGuard {
     nonce: String,
     attestation: Value,
     provider_phases: Vec<String>,
+    next_phase_index: usize,
 }
 
 fn read_watchdog_line(stream: &mut UnixStream) -> Result<String, String> {
@@ -242,6 +243,7 @@ impl WatchdogSocketGuard {
             nonce,
             attestation,
             provider_phases,
+            next_phase_index: 0,
         })
     }
 
@@ -249,20 +251,61 @@ impl WatchdogSocketGuard {
         &self.attestation
     }
 
+    /// Emit the next authenticated provider phase marker at its real execution boundary, waiting
+    /// for `PHASE_ACK` before allowing that phase's work to proceed.
+    pub(super) fn mark_phase(&mut self, phase: &str) -> Result<(), String> {
+        if self.provider_phases.is_empty() {
+            return Ok(());
+        }
+        let Some(expected) = self.provider_phases.get(self.next_phase_index) else {
+            return Err(format!(
+                "watchdog received unexpected extra provider phase {phase:?}"
+            ));
+        };
+        if expected != phase {
+            return Err(format!(
+                "watchdog provider phase out of order: expected {expected:?}, got {phase:?}"
+            ));
+        }
+        let sequence = self.next_phase_index + 1;
+        self.stream
+            .write_all(format!("PHASE {} {sequence} {phase}\n", self.nonce).as_bytes())
+            .and_then(|()| self.stream.flush())
+            .map_err(|error| format!("write watchdog provider phase {phase}: {error}"))?;
+        let ack = read_watchdog_line(&mut self.stream)?;
+        let expected_ack = format!("PHASE_ACK {} {sequence} {phase}", self.nonce);
+        if ack != expected_ack {
+            return Err(format!(
+                "watchdog rejected provider phase {sequence} {phase}: expected {expected_ack:?}, got {ack:?}"
+            ));
+        }
+        self.next_phase_index += 1;
+        Ok(())
+    }
+
+    /// Emit `phase` only when it is the next declared phase in this watchdog profile.
+    pub(super) fn mark_phase_if_next(&mut self, phase: &str) -> Result<(), String> {
+        if self
+            .provider_phases
+            .get(self.next_phase_index)
+            .map(String::as_str)
+            == Some(phase)
+        {
+            self.mark_phase(phase)?;
+        }
+        Ok(())
+    }
+
+    /// Complete the watched execution with `DONE <nonce>` -> `BYE <nonce>`.
+    ///
+    /// Never replays declared `providerPhases` at completion; every required phase must already
+    /// have been emitted at its real execution boundary via [`Self::mark_phase`].
     pub(super) fn complete(mut self) -> Result<(), String> {
-        for (index, phase) in self.provider_phases.iter().enumerate() {
-            let sequence = index + 1;
-            self.stream
-                .write_all(format!("PHASE {} {sequence} {phase}\n", self.nonce).as_bytes())
-                .and_then(|()| self.stream.flush())
-                .map_err(|error| format!("write watchdog provider phase {phase}: {error}"))?;
-            let ack = read_watchdog_line(&mut self.stream)?;
-            let expected_ack = format!("PHASE_ACK {} {sequence} {phase}", self.nonce);
-            if ack != expected_ack {
-                return Err(format!(
-                    "watchdog rejected provider phase {sequence} {phase}: expected {expected_ack:?}, got {ack:?}"
-                ));
-            }
+        if self.next_phase_index != self.provider_phases.len() {
+            let remaining = &self.provider_phases[self.next_phase_index..];
+            return Err(format!(
+                "watchdog completion refused before all declared provider phases were emitted at execution boundaries (remaining: {remaining:?})"
+            ));
         }
         self.stream
             .write_all(format!("DONE {}\n", self.nonce).as_bytes())
@@ -743,12 +786,17 @@ pub(super) fn assemble_watched_route_envelope(
 }
 
 /// Generic watched route execution: runs any registered route through `generic_runner` while
-/// holding the live watchdog socket lease and enforcing MLX footprint caps when requested.
+/// holding the live watchdog socket lease, emitting provider phase markers at each real execution
+/// boundary, and enforcing MLX footprint caps when requested.
 pub(super) fn run_watched_registered_route(action: &str, request: &Value) -> Result<Value, String> {
     let watchdog_guard = acquire_watchdog_attestation(request)?;
     let watchdog_attestation = watchdog_guard
         .as_ref()
         .map(|guard| guard.attestation().clone());
+    let shared_watchdog: SharedWatchdog = Rc::new(RefCell::new(watchdog_guard));
+    if let Some(guard) = shared_watchdog.borrow_mut().as_mut() {
+        guard.mark_phase("common_load")?;
+    }
     let mlx_limits = apply_watchdog_mlx_limits(request)?;
     clear_cache();
     let pre_provider_active_bytes = get_active_memory() as u64;
@@ -756,8 +804,17 @@ pub(super) fn run_watched_registered_route(action: &str, request: &Value) -> Res
 
     let mut run_request = request.clone();
     run_request["action"] = json!("run");
-    let fragment = run(&run_request)?;
+    let closures = packaged_anchor_loader_closures()?;
+    let fragment = run_with_watchdog(
+        sceneworks_core::memory_anchor::packaged_memory_anchors(),
+        &closures,
+        &run_request,
+        Some(Rc::clone(&shared_watchdog)),
+    )?;
 
+    if let Some(guard) = shared_watchdog.borrow_mut().as_mut() {
+        guard.mark_phase("cleanup")?;
+    }
     clear_cache();
     let post_cleanup_active_bytes = get_active_memory() as u64;
     let post_cleanup_cache_bytes = get_cache_memory() as u64;
@@ -777,7 +834,8 @@ pub(super) fn run_watched_registered_route(action: &str, request: &Value) -> Res
         cleanup,
     )?;
 
-    if let Some(guard) = watchdog_guard {
+    let guard = shared_watchdog.borrow_mut().take();
+    if let Some(guard) = guard {
         guard.complete()?;
     }
     Ok(response)

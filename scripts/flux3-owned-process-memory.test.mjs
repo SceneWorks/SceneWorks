@@ -6,6 +6,7 @@ import {EventEmitter} from 'node:events';
 import {OwnedProcessMemoryCapture,ownedProcessCounterScript} from './lib/flux3-owned-process-memory.mjs';
 import {declaredSyntheticOwnedAccounting} from './lib/flux3-owned-accounting-fixture.mjs';
 import {validateOwnedProcessAccountingRecord} from './lib/flux3-owned-accounting-contract.mjs';
+import {anchorCandidate,observedOperatingEnvelope} from './extract-memory-anchors.mjs';
 import {startFlux3OwnedHardwareMonitor,ownedMemoryFailure,createFlux3StartupProbeBudget} from './flux3-owned-process-memory.mjs';
 const identity={pid:12345,startedAt:'2026-10-23T00:00:00.000Z',executable:'D:\\DECLARED-fixture\\memory-candle-adapter.exe',luid:'0x00000000_0x0001f363',physicalGpuId:'0',gpuUuid:'GPU-b1a31911-c7b4-2901-3d8b-9a62e228bfc0',pciBusId:'00000000:21:00.0',logicalCudaOrdinal:0};
 function samples() {let sequence=0;return()=>({ ...identity,sequence:++sequence,elapsedMs:sequence*200,readStartedMs:sequence*200-5,expectedBefore:[0,1],expectedAfter:[1,0],
@@ -120,7 +121,7 @@ test('guard failures never serialize raw captions, tokens, process records, argu
   await tick();const output=JSON.stringify(records);assert(!output.includes(sentinel));assert.equal(records.at(-1).errorClass,'Error');assert.equal(records.at(-1).failureCode,'FLUX3_OWNED_MEMORY_CAPTURE_REFUSED');
   assert(!JSON.stringify(ownedMemoryFailure(error,sentinel)).includes(sentinel));
 });
-test('Windows native owned-process collector lives in generic native_boundary and never aliases accounting to old metrics',async()=>{
+test('Windows native owned-process collector lives in generic native_boundary, is wired into candle telemetry, and never aliases accounting to old metrics',async()=>{
   const nativeBoundary=await readFile(new URL('../crates/sceneworks-memory-adapter/src/native_boundary.rs',import.meta.url),'utf8');
   const production=nativeBoundary.split('#[cfg(test)]')[0];
   assert(production.includes('pub struct OwnedProcessMemory'));
@@ -129,6 +130,34 @@ test('Windows native owned-process collector lives in generic native_boundary an
   assert(production.includes('pub fn finish('));
   assert(production.includes('pub fn native_boundary_self_test('));
   assert(!/cuda_phase_metrics|DevicePeakDelta|certifying_vram_probe/.test(production));
+
+  const candleSource=await readFile(new URL('../crates/sceneworks-memory-adapter/src/bin/candle.rs',import.meta.url),'utf8');
+  const candleProduction=candleSource.split('#[path = "candle_registered_route_tests.rs"]')[0];
+  assert(candleProduction.includes('native_boundary::should_use_owned_process_accounting'));
+  assert(candleProduction.includes('native_boundary::OwnedProcessMemory::start'));
+  assert(candleProduction.includes('CandleOwnedProcessSession'));
+});
+test('Windows resource capture with owned-process accounting validates and extracts as accounting-only, never a residency anchor',()=>{
+  const record=declaredSyntheticOwnedAccounting({
+    id:'imc-11111111111111111111',
+    status:'runtime_complete',
+    evidenceScope:'authoritative',
+    target:{modelId:'flux3_klein_base',provider:'flux3_klein_base',tier:'bf16',mode:'text_to_image',overlay:'none',geometry:{width:1024,height:1024,batch:1,frames:1}},
+    strategy:{rung:'staged_residency',engagedRungs:['resident','staged_residency'],parameters:{stageResidency:true}},
+    diagnostics:{adapter:'memory-candle-adapter',execution:'executed',notes:['owned-process accounting'],measurements:[
+      {name:'conditioningOwnedDedicatedAccountingPeak',unit:'bytes',value:100},
+      {name:'denoiseOwnedDedicatedAccountingPeak',unit:'bytes',value:100},
+      {name:'decodeOwnedDedicatedAccountingPeak',unit:'bytes',value:100},
+    ]},
+  });
+  validateOwnedProcessAccountingRecord(record);
+  const corpus={path:'docs/calibration/declared-fixture.json',sha256:'d'.repeat(64)};
+  assert.equal(anchorCandidate(record,corpus),null,'owned-process accounting must never become a residency anchor');
+  const observation=observedOperatingEnvelope(record,corpus);
+  assert(observation!==null,'authoritative runtime_complete owned-process accounting must extract as an operating envelope');
+  assert.equal(observation.modelId,'flux3_klein_base');
+  assert.equal(observation.accounting.kind,'flux3_owned_process_memory_accounting_v1');
+  assert.equal(observation.operatingConditions.sharingMode,'bounded-shared');
 });
 test('collector script has one persistent process with complete independent metadata and process identity bracketing',()=>{
   const script=ownedProcessCounterScript(identity);for(const expected of ["'Dedicated Usage'","'Shared Usage'","'Total Committed'",'GetInstanceNames','ConcurrentQueue<string>','StartTime','MainModule.FileName','PdhGetRawCounterValue','CStatus','Get-Nodes','Read-Sample'])assert(script.includes(expected));

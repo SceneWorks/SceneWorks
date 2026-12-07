@@ -51,6 +51,10 @@ pub const LEGACY_FLUX3_RESOURCE_INPUT_ROOT_ENV: &str = "SCENEWORKS_FLUX3_RESOURC
 /// Canonical resource-anchor prompt shared with `scripts/lib/flux3-resource-contract.mjs`.
 pub const RESOURCE_ANCHOR_PROMPT: &str =
     "a portrait of a person in a sunlit studio, editorial photograph";
+/// Typed measurement kind for sampled Windows WDDM owned-process accounting.
+pub const OWNED_ACCOUNTING_KIND: &str = "windows-owned-process-accounting-v1";
+/// Payload `kind` discriminator emitted by `scripts/flux3-owned-process-memory.mjs`.
+pub const OWNED_PROCESS_MEMORY_KIND: &str = "flux3_owned_process_memory_accounting_v1";
 
 const MAX_SAFE_JSON_INTEGER: u64 = 9_007_199_254_740_991;
 const DEFAULT_RESOURCE_SEED: u64 = 26_243;
@@ -1125,6 +1129,107 @@ pub fn build_native_output_receipt(
     Ok(receipt)
 }
 
+/// Apply typed Windows WDDM owned-process accounting to a capture fragment or envelope,
+/// removing any legacy `observedMemory` alias so consumers never treat process accounting as
+/// physical residency or CUDA allocator telemetry.
+pub fn apply_typed_process_accounting(
+    target: &mut Value,
+    owned_memory: &Value,
+) -> Result<(), String> {
+    if owned_memory["kind"] != OWNED_PROCESS_MEMORY_KIND
+        || owned_memory["physicalResidencyClaim"] != false
+        || owned_memory["allocatorActivityClaim"] != false
+    {
+        return Err(blocked("owned collector typed accounting evidence missing"));
+    }
+    if let Some(object) = target.as_object_mut() {
+        object.remove("observedMemory");
+    }
+    target["measurementKind"] = json!(OWNED_ACCOUNTING_KIND);
+    target["ownedProcessMemory"] = owned_memory.clone();
+    Ok(())
+}
+
+fn attach_owned_operating_conditions(envelope: &mut Value) -> Result<(), String> {
+    let output = &envelope["nativeOutput"];
+    let hardware = &output["reservation"]["hardwareObservation"];
+    let proof = &hardware["proof"];
+    if proof["sharedPolicy"]["sharingMode"] != "bounded-shared" {
+        return Err(blocked(
+            "owned accounting requires explicit bounded-shared producer policy",
+        ));
+    }
+    let conditions = json!({
+        "schemaVersion": 1,
+        "sharingMode": "bounded-shared",
+        "physicalGpuId": proof["physicalGpuId"],
+        "gpuUuid": proof["gpuUuid"],
+        "pciBusId": proof["pciBusId"],
+        "observedAt": hardware["observedAt"],
+        "totalDeviceBytes": proof["gpuHeadroom"]["totalBytes"],
+        "freeDeviceBytes": proof["gpuHeadroom"]["freeBytes"],
+        "foreignDedicatedBytes": proof["foreignGraphics"]["totalBytes"],
+        "foreignProcessCount": proof["foreignGraphics"]["processes"],
+        "foreignMaxProcessBytes": proof["foreignGraphics"]["maxProcessBytes"],
+        "foreignProcessLimitBytes": proof["foreignGraphics"]["processLimitBytes"],
+        "foreignTotalLimitBytes": proof["foreignGraphics"]["totalLimitBytes"],
+        "observationScope": "producer-reservation-admission",
+        "fitAuthorization": false,
+        "exclusiveThroughputClaim": false,
+        "physicalResidencyClaim": false,
+    });
+    for field in [
+        "totalDeviceBytes",
+        "freeDeviceBytes",
+        "foreignDedicatedBytes",
+        "foreignProcessCount",
+        "foreignMaxProcessBytes",
+        "foreignProcessLimitBytes",
+        "foreignTotalLimitBytes",
+    ] {
+        if conditions[field].as_u64().is_none() {
+            return Err(blocked(format!(
+                "owned accounting operating condition {field} missing"
+            )));
+        }
+    }
+    let strategy = envelope
+        .get("anchorFragment")
+        .map(|value| &value["strategy"])
+        .unwrap_or(&envelope["strategy"]);
+    if !strategy.is_object() {
+        return Err(blocked("owned accounting measured strategy missing"));
+    }
+    let recipe = json!({
+        "schemaVersion": 1,
+        "backend": "candle",
+        "provider": envelope["actualLoadSpec"]["provider"],
+        "tier": envelope["actualLoadSpec"]["tier"],
+        "actualLoadSpecSha256": envelope["actualLoadSpec"]["sha256"],
+        "actualGenerationRequestSha256": json_digest(
+            b"flux3_observed_generation_request_v1\0",
+            &output["actualGenerationRequest"],
+        )?,
+        "measuredStrategySha256": json_digest(b"flux3_observed_memory_strategy_v1\0", strategy)?,
+        "invocationRequestSha256": output["reservation"]["requestSha256"],
+    });
+    let recipe_digest = json_digest(b"flux3_observed_execution_recipe_v1\0", &recipe)?;
+    envelope["observedOperatingConditions"] = conditions.clone();
+    envelope["observedExecutionRecipe"] = recipe.clone();
+    envelope["observedExecutionRecipeSha256"] = json!(recipe_digest);
+    if envelope.get("anchorFragment").is_some() {
+        envelope["anchorFragment"]["observedOperatingConditions"] = conditions;
+        envelope["anchorFragment"]["observedExecutionRecipe"] = recipe;
+        envelope["anchorFragment"]["observedExecutionRecipeSha256"] =
+            envelope["observedExecutionRecipeSha256"].clone();
+        envelope["anchorFragmentSha256"] = json!(json_digest(
+            b"flux3_canonical_anchor_fragment_v1\0",
+            &envelope["anchorFragment"],
+        )?);
+    }
+    Ok(())
+}
+
 /// Assemble the signed resource capture envelope verified by `verifyNativeResourceCapture` in
 /// `scripts/lib/flux3-resource-contract.mjs` (for both `resource_anchor` and
 /// `resource_supplemental` captures).
@@ -1157,6 +1262,12 @@ pub fn assemble_resource_capture_envelope(
         "provider": generator.descriptor().id,
         "backend": generator.descriptor().backend,
     });
+    let owned_accounting = (anchor_fragment
+        .get("measurementKind")
+        .and_then(Value::as_str)
+        == Some(OWNED_ACCOUNTING_KIND))
+    .then(|| anchor_fragment.get("ownedProcessMemory").cloned())
+    .flatten();
 
     let mut envelope = if let Some(bound) = bound_case {
         if case_id != bound.case_id || request_sha256 != bound.request_sha256 {
@@ -1164,7 +1275,7 @@ pub fn assemble_resource_capture_envelope(
                 "supplemental resource capture reservation identity differs from bound case",
             ));
         }
-        json!({
+        let mut observation = json!({
             "schemaVersion": 1,
             "evidenceKind": "flux3_supplemental_resource_observation_v1",
             "anchorEligible": false,
@@ -1208,11 +1319,16 @@ pub fn assemble_resource_capture_envelope(
                 "canonical calibration anchor",
                 "warm repeat/cancellation/error scenarios",
             ],
-        })
+        });
+        if let Some(owned) = &owned_accounting {
+            apply_typed_process_accounting(&mut observation, owned)?;
+            attach_owned_operating_conditions(&mut observation)?;
+        }
+        observation
     } else {
         let anchor_fragment_sha256 =
             json_digest(b"flux3_canonical_anchor_fragment_v1\0", &anchor_fragment)?;
-        json!({
+        let mut anchor_envelope = json!({
             "schemaVersion": 1,
             "evidenceKind": "flux3_native_resource_capture_envelope_v1",
             "anchorEligible": false,
@@ -1224,7 +1340,12 @@ pub fn assemble_resource_capture_envelope(
             "nativeOutput": native_output,
             "actualLoadSpec": actual_load_spec,
             "loadedGenerator": loaded_generator,
-        })
+        });
+        if let Some(owned) = &owned_accounting {
+            apply_typed_process_accounting(&mut anchor_envelope, owned)?;
+            attach_owned_operating_conditions(&mut anchor_envelope)?;
+        }
+        anchor_envelope
     };
 
     envelope["captureBindingSha256"] = json!(json_digest(
@@ -1987,6 +2108,100 @@ pub fn safe_protocol_refusal(response: &Value) -> String {
     format!("owned memory accounting refused: code={code} phase={phase} class={class}")
 }
 
+/// Return true when a Candle capture should use Windows WDDM owned-process memory accounting
+/// instead of device-delta `VramProbe` telemetry.
+pub fn should_use_owned_process_accounting(
+    is_windows: bool,
+    request: &Value,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> bool {
+    if !is_windows || request.get("endpoint").is_some() || request.get("sdxlEndpoint").is_some() {
+        return false;
+    }
+    request_requires_resource_permit(request) || active_invocation_env(env).is_some()
+}
+
+/// Pure phase-transition state machine for Windows owned-process memory accounting.
+///
+/// Tracks `promptUpsampling` (when requested), `conditioning`, `denoise`, and `decode` boundaries
+/// from `gen_core::Progress` events so both `memory-candle-adapter` on Windows and portable CPU
+/// unit tests enforce the exact same fail-closed boundary protocol.
+#[derive(Debug, Clone)]
+pub struct OwnedProcessPhaseTracker {
+    pup_enabled: bool,
+    pup_pending: bool,
+    pup_complete: bool,
+    current_phase: gen_core::MemoryPhase,
+}
+
+impl OwnedProcessPhaseTracker {
+    pub fn new(pup_enabled: bool) -> Self {
+        Self {
+            pup_enabled,
+            pup_pending: pup_enabled,
+            pup_complete: false,
+            current_phase: gen_core::MemoryPhase::Conditioning,
+        }
+    }
+
+    pub fn begin_phase_window(&mut self) -> &'static str {
+        self.current_phase = gen_core::MemoryPhase::Conditioning;
+        self.pup_pending = self.pup_enabled;
+        self.pup_complete = false;
+        if self.pup_enabled {
+            "promptUpsampling"
+        } else {
+            "conditioning"
+        }
+    }
+
+    pub fn on_progress(&mut self, progress: Progress) -> Result<Option<&'static str>, String> {
+        if matches!(progress, Progress::PromptUpsamplingComplete) {
+            if self.pup_pending {
+                self.pup_pending = false;
+                self.pup_complete = true;
+                return Ok(Some("conditioning"));
+            }
+            if !self.pup_complete {
+                return Err("unexpected_phase_boundary: PUP bypass emitted completion".to_owned());
+            }
+            return Ok(None);
+        }
+        if self.pup_pending
+            && matches!(
+                progress,
+                Progress::Loading(gen_core::LoadPhase::TextEncoder)
+                    | Progress::ConditioningComplete
+                    | Progress::Step { .. }
+                    | Progress::Decoding
+            )
+        {
+            return Err(
+                "missing_phase_boundary: PromptUpsamplingComplete required before text conditioning"
+                    .to_owned(),
+            );
+        }
+        if let Some(next) =
+            crate::generic_runner::next_telemetry_phase(self.current_phase, progress)
+        {
+            self.current_phase = next;
+            return Ok(Some(match next {
+                gen_core::MemoryPhase::Conditioning => "conditioning",
+                gen_core::MemoryPhase::Denoise => "denoise",
+                gen_core::MemoryPhase::Decode => "decode",
+            }));
+        }
+        Ok(None)
+    }
+
+    pub fn finish_phase_window(&self) -> Result<(), String> {
+        if self.current_phase != gen_core::MemoryPhase::Decode {
+            return Err("owned memory accounting omitted a measured phase boundary".to_owned());
+        }
+        Ok(())
+    }
+}
+
 /// Generic Windows owned-process memory accounting transport.
 pub struct OwnedProcessMemory {
     child: Child,
@@ -2118,7 +2333,8 @@ impl OwnedProcessMemory {
     pub fn finish(mut self) -> Result<Value, String> {
         let response = self.boundary(None)?;
         let evidence = response["evidence"].clone();
-        if evidence["physicalResidencyClaim"] != false
+        if evidence["kind"] != OWNED_PROCESS_MEMORY_KIND
+            || evidence["physicalResidencyClaim"] != false
             || evidence["allocatorActivityClaim"] != false
         {
             return Err("owned collector typed accounting evidence missing".to_owned());
@@ -2272,5 +2488,112 @@ mod tests {
             "errorClass": "DECLARED_PRIVATE_SENTINEL"
         });
         assert!(!safe_protocol_refusal(&hostile).contains("DECLARED_PRIVATE_SENTINEL"));
+    }
+
+    #[test]
+    fn owned_process_accounting_selection_and_phase_tracker_enforce_contract() {
+        let empty_env = |_: &str| None;
+        let active_env = |key: &str| {
+            (key == LEGACY_FLUX3_INVOCATION_ENV).then(|| "{\"invocationId\":\"inv-1\"}".to_owned())
+        };
+        let plain = json!({ "action": "run", "planned": { "backend": "candle" } });
+        let anchor = json!({
+            "action": "run",
+            "resourceEnvelope": true,
+            "planned": { "backend": "candle" },
+        });
+        let supplemental = json!({
+            "action": "run",
+            "resourceCase": { "caseId": "case-1" },
+            "planned": { "backend": "candle" },
+        });
+        let endpoint = json!({
+            "action": "endpoint_capture",
+            "endpoint": "resident",
+            "resourceEnvelope": true,
+        });
+
+        assert!(!should_use_owned_process_accounting(
+            true, &plain, &empty_env
+        ));
+        assert!(should_use_owned_process_accounting(
+            true,
+            &plain,
+            &active_env
+        ));
+        assert!(should_use_owned_process_accounting(
+            true, &anchor, &empty_env
+        ));
+        assert!(should_use_owned_process_accounting(
+            true,
+            &supplemental,
+            &empty_env
+        ));
+        assert!(!should_use_owned_process_accounting(
+            false,
+            &anchor,
+            &active_env
+        ));
+        assert!(!should_use_owned_process_accounting(
+            true,
+            &endpoint,
+            &active_env
+        ));
+
+        // Standard (non-PUP) phase tracker transitions cleanly across conditioning -> denoise -> decode.
+        let mut tracker = OwnedProcessPhaseTracker::new(false);
+        assert_eq!(tracker.begin_phase_window(), "conditioning");
+        assert_eq!(
+            tracker.on_progress(Progress::ConditioningComplete).unwrap(),
+            Some("denoise")
+        );
+        assert_eq!(
+            tracker.on_progress(Progress::Decoding).unwrap(),
+            Some("decode")
+        );
+        assert!(tracker.finish_phase_window().is_ok());
+
+        // Bypass PUP emitting PromptUpsamplingComplete must fail closed.
+        let mut bypass = OwnedProcessPhaseTracker::new(false);
+        assert_eq!(bypass.begin_phase_window(), "conditioning");
+        assert!(bypass
+            .on_progress(Progress::PromptUpsamplingComplete)
+            .is_err());
+
+        // PUP-enabled tracker requires PromptUpsamplingComplete before conditioning/denoise/decode.
+        let mut pup = OwnedProcessPhaseTracker::new(true);
+        assert_eq!(pup.begin_phase_window(), "promptUpsampling");
+        assert_eq!(
+            pup.on_progress(Progress::PromptUpsamplingComplete).unwrap(),
+            Some("conditioning")
+        );
+        assert_eq!(
+            pup.on_progress(Progress::Step {
+                current: 1,
+                total: 4
+            })
+            .unwrap(),
+            Some("denoise")
+        );
+        assert_eq!(pup.on_progress(Progress::Decoding).unwrap(), Some("decode"));
+        assert!(pup.finish_phase_window().is_ok());
+
+        // Missing PromptUpsamplingComplete before text encoder/conditioning fails closed.
+        let mut missing_pup = OwnedProcessPhaseTracker::new(true);
+        assert_eq!(missing_pup.begin_phase_window(), "promptUpsampling");
+        assert!(missing_pup
+            .on_progress(Progress::ConditioningComplete)
+            .is_err());
+
+        // Omitting Decode fails closed on finish.
+        let mut missing_decode = OwnedProcessPhaseTracker::new(false);
+        assert_eq!(missing_decode.begin_phase_window(), "conditioning");
+        assert_eq!(
+            missing_decode
+                .on_progress(Progress::ConditioningComplete)
+                .unwrap(),
+            Some("denoise")
+        );
+        assert!(missing_decode.finish_phase_window().is_err());
     }
 }

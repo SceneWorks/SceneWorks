@@ -18,9 +18,9 @@ use gen_core::{
     LoadSpec, MemoryBudget, MemoryCacheState, MemoryGeometry, MemoryMode, MemoryNumericTier,
     MemoryOptimizationAuthority, MemoryProviderContract, MemoryRunContext, MemorySelection,
     MemoryStrategy, MemoryStrategyParameters, Modality, ModelDescriptor, OffloadPolicy, Precision,
-    ProviderRegistry, Quant, RouteMemoryDerivationMode, RouteRecord, RouteStagedResidencyMode,
-    StepSupport, TargetSize, TransformDescriptor, TransformRequest, TransformerComponent,
-    VideoMode, WeightsSource,
+    ProviderRegistry, Quant, ReplacementMode, RouteMemoryDerivationMode, RouteRecord,
+    RouteStagedResidencyMode, StepSupport, TargetSize, TransformDescriptor, TransformRequest,
+    TransformerComponent, VideoMode, WeightsSource,
 };
 use sceneworks_core::registry::{builtin_memory_evidence, builtin_model_spec, ModelSpec};
 use serde_json::{json, Map, Value};
@@ -484,7 +484,25 @@ impl ResolvedRoutePlan<'_> {
             .map(|c| c.load_shape)
             .unwrap_or(self.target.load_shape);
         let mut reference_count = match &self.request {
-            Some(SynthesizedRequest::Generation(req)) => count_request_references(req),
+            Some(SynthesizedRequest::Generation(req)) => {
+                if self.target.mode == "animation"
+                    || req
+                        .conditioning
+                        .iter()
+                        .any(|c| matches!(c, Conditioning::ControlClip { .. }))
+                {
+                    u32::try_from(
+                        req.conditioning
+                            .iter()
+                            .filter(|c| matches!(c, Conditioning::Reference { .. }))
+                            .count(),
+                    )
+                    .unwrap_or(1)
+                    .max(1)
+                } else {
+                    count_request_references(req)
+                }
+            }
             _ => 0,
         };
         if self.target.mode == "character_image" && reference_count == 0 {
@@ -1814,6 +1832,43 @@ fn resolve_legal_steps(
     }
 }
 
+fn parse_fixture_fps(fixture: &str) -> Option<u32> {
+    fixture.split('-').find_map(|token| {
+        token
+            .strip_prefix("fps")
+            .and_then(|s| s.parse::<u32>().ok())
+            .filter(|fps| *fps > 0)
+    })
+}
+
+fn synthetic_animation_plane(width: u32, height: u32, salt: u32) -> Image {
+    let w = width.max(1);
+    let h = height.max(1);
+    let row_bytes = (w as usize) * 3;
+    let mut base_row = Vec::with_capacity(row_bytes);
+    for x in 0..w {
+        let base = x.wrapping_mul(7).wrapping_add(salt);
+        base_row.push((base % 251) as u8);
+        base_row.push((base.wrapping_mul(3) % 241) as u8);
+        base_row.push((base.wrapping_mul(5) % 239) as u8);
+    }
+    let mut pixels = vec![0_u8; row_bytes * (h as usize)];
+    for y in 0..(h as usize) {
+        let offset = (y % w as usize) * 3;
+        let dst = &mut pixels[y * row_bytes..(y + 1) * row_bytes];
+        let tail = row_bytes - offset;
+        dst[..tail].copy_from_slice(&base_row[offset..]);
+        if offset > 0 {
+            dst[tail..].copy_from_slice(&base_row[..offset]);
+        }
+    }
+    Image {
+        width: w,
+        height: h,
+        pixels,
+    }
+}
+
 fn synthetic_image(width: u32, height: u32) -> Image {
     let w = width.max(1);
     let h = height.max(1);
@@ -1959,15 +2014,21 @@ fn build_generation_request(
     let accepts = |kind: ConditioningKind| caps.conditioning.contains(&kind);
     let default_strength = route.and_then(|r| r.defaults.strength);
 
+    let resolved_video_fps = target
+        .geometry
+        .fps
+        .or_else(|| parse_fixture_fps(&target.fixture))
+        .unwrap_or(DEFAULT_VIDEO_FPS);
+
     match modality {
         Modality::Video => {
             req.frames = Some(target.geometry.frames);
-            req.fps = Some(target.geometry.fps.unwrap_or(DEFAULT_VIDEO_FPS));
+            req.fps = Some(resolved_video_fps);
             req.video_mode = Some(VideoMode::from_name(&target.mode));
         }
         Modality::Both if target.geometry.frames > 1 => {
             req.frames = Some(target.geometry.frames);
-            req.fps = Some(target.geometry.fps.unwrap_or(DEFAULT_VIDEO_FPS));
+            req.fps = Some(resolved_video_fps);
             req.video_mode = Some(VideoMode::from_name(&target.mode));
         }
         Modality::Audio => {
@@ -2035,6 +2096,30 @@ fn validate_spatial_bounds(
         ));
     }
     Ok(())
+}
+
+/// Attach the ordered `Reference(strength: None) + Mask + ControlClip(frames, mask)` carrier
+/// required by animation routes (`GenerationRequest::scail2_animation_conditioning()`).
+fn attach_animation_carrier(req: &mut GenerationRequest, width: u32, height: u32, frames: u32) {
+    let frame_count = frames.max(1);
+    req.conditioning.push(Conditioning::Reference {
+        image: synthetic_animation_plane(width, height, 2),
+        strength: None,
+    });
+    req.conditioning.push(Conditioning::Mask {
+        image: synthetic_animation_plane(width, height, 3),
+    });
+    req.conditioning.push(Conditioning::ControlClip {
+        frames: (0..frame_count)
+            .map(|index| synthetic_animation_plane(width, height, 100 + index))
+            .collect(),
+        mask: (0..frame_count)
+            .map(|index| synthetic_animation_plane(width, height, 5_000 + index))
+            .collect(),
+        masking_strength: 1.0,
+        start_frame: 0,
+        mode: ReplacementMode::default(),
+    });
 }
 
 fn attach_mode_conditioning(
@@ -2151,26 +2236,39 @@ fn attach_mode_conditioning(
                 });
             }
         }
+        "animation" => {
+            attach_animation_carrier(req, w, h, target.geometry.frames.max(1));
+        }
         "video_to_video" | "extend_clip" | "video_bridge" | "animate_character"
         | "replace_person" => {
-            let frames = vec![synthetic_image(w, h), synthetic_image(w, h)];
-            if accepts(ConditioningKind::VideoClip) {
-                req.conditioning.push(Conditioning::VideoClip {
-                    frames,
-                    frame_idx: 0,
-                    strength: 1.0,
-                });
-            } else if accepts(ConditioningKind::ReferenceVideo) {
-                req.conditioning.push(Conditioning::ReferenceVideo {
-                    frames,
-                    fps: target.geometry.fps.unwrap_or(DEFAULT_VIDEO_FPS) as f32,
-                    audio: None,
-                });
-            } else if accepts(ConditioningKind::Reference) {
-                req.conditioning.push(Conditioning::Reference {
-                    image: frames[0].clone(),
-                    strength: Some(1.0),
-                });
+            if matches!(target.mode.as_str(), "animate_character" | "replace_person")
+                && accepts(ConditioningKind::ControlClip)
+            {
+                attach_animation_carrier(req, w, h, target.geometry.frames.max(1));
+            } else {
+                let frames = vec![synthetic_image(w, h), synthetic_image(w, h)];
+                if accepts(ConditioningKind::VideoClip) {
+                    req.conditioning.push(Conditioning::VideoClip {
+                        frames,
+                        frame_idx: 0,
+                        strength: 1.0,
+                    });
+                } else if accepts(ConditioningKind::ReferenceVideo) {
+                    req.conditioning.push(Conditioning::ReferenceVideo {
+                        frames,
+                        fps: target
+                            .geometry
+                            .fps
+                            .or_else(|| parse_fixture_fps(&target.fixture))
+                            .unwrap_or(DEFAULT_VIDEO_FPS) as f32,
+                        audio: None,
+                    });
+                } else if accepts(ConditioningKind::Reference) {
+                    req.conditioning.push(Conditioning::Reference {
+                        image: frames[0].clone(),
+                        strength: Some(1.0),
+                    });
+                }
             }
         }
         "image_to_vector" if accepts(ConditioningKind::Reference) => {
@@ -3561,5 +3659,123 @@ mod tests {
             "MemoryRunContext.geometry.reference_count must be >= 1 for character_image, got {}",
             ctx.geometry.reference_count
         );
+    }
+
+    #[test]
+    fn scail2_animation_plan_row_synthesizes_typed_carrier_accepted_by_scail2_validator() {
+        let plan_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../config/memory-calibration-plan.json");
+        let plan_json: Value =
+            serde_json::from_str(&std::fs::read_to_string(&plan_path).unwrap()).unwrap();
+        let row = &plan_json["anchors"]["scail2_14b:q4:mlx"];
+        assert_eq!(row["provider"], "scail2_14b");
+        assert_eq!(row["mode"], "animation");
+
+        fn scail2_desc() -> ModelDescriptor {
+            ModelDescriptor {
+                id: "scail2_14b",
+                family: "wan",
+                backend: "mlx",
+                modality: Modality::Video,
+                capabilities: Capabilities {
+                    min_size: 256,
+                    max_size: 2048,
+                    max_count: 1,
+                    conditioning: vec![
+                        ConditioningKind::Reference,
+                        ConditioningKind::Mask,
+                        ConditioningKind::ControlClip,
+                    ],
+                    ..Default::default()
+                },
+                encoder_contract: None,
+                denoiser_output_latent_space: None,
+                required_components: &[],
+                control_kinds: None,
+            }
+        }
+        let mut structure = RouteStructure::default();
+        structure.conditioning.kinds = vec![
+            ConditioningKind::Reference,
+            ConditioningKind::Mask,
+            ConditioningKind::ControlClip,
+        ];
+        let route = RouteRecord {
+            route_id: "scail2_14b",
+            family: "wan",
+            backend: "mlx",
+            modality: Modality::Video,
+            mac_only: false,
+            structure,
+            limits: gen_core::ProductLimits {
+                min_size: 256,
+                max_size: 2048,
+                ..Default::default()
+            },
+            seed_and_batch: SeedAndBatchSemantics::default(),
+            defaults: RouteDefaults {
+                steps: Some(20),
+                dimensions: Some((832, 480)),
+                ..Default::default()
+            },
+            bindings: RouteBindings::generator(scail2_desc, dummy_load),
+        };
+        let media = ProviderRegistryBuilder::new()
+            .register_route(route)
+            .build()
+            .unwrap();
+        let catalog = CatalogRef {
+            backend: "mlx",
+            platform: "macos",
+            media: &media,
+            audio: None,
+        };
+
+        let request = json!({
+            "action": "run",
+            "hardware": { "memoryBytes": 128_u64 * 1024 * 1024 * 1024 },
+            "planned": {
+                "backend": "mlx",
+                "loadShape": row["loadShape"],
+                "calibrationFingerprint": row["calibrationFingerprint"],
+                "fixture": row["fixture"],
+                "target": {
+                    "modelId": "scail2_14b",
+                    "provider": row["provider"],
+                    "tier": "q4",
+                    "mode": row["mode"],
+                    "overlay": row["overlay"],
+                    "geometry": row["geometry"],
+                },
+                "strategy": {
+                    "rung": "resident",
+                    "engagedRungs": ["resident"],
+                    "parameters": {},
+                },
+            },
+        });
+
+        let resolved = resolve_planned_route_with_env(&catalog, &request, &|_| None).unwrap();
+        let gen_req = match &resolved.request {
+            Some(SynthesizedRequest::Generation(req)) => req,
+            other => panic!("expected synthesized GenerationRequest, got {other:?}"),
+        };
+        let carrier = gen_req
+            .scail2_animation_conditioning()
+            .expect("synthesized animation request must satisfy scail2_animation_conditioning()");
+        assert_eq!(gen_req.fps, Some(16));
+        assert_eq!(carrier.driving_frames.len(), 77);
+        assert_eq!(carrier.driving_masks.len(), 77);
+        for plane in [carrier.character, carrier.character_mask] {
+            assert_eq!((plane.width, plane.height), (832, 480));
+            assert_eq!(plane.pixels.len(), 832 * 480 * 3);
+        }
+        let ctx = resolved.build_memory_run_context(
+            128_u64 * 1024 * 1024 * 1024,
+            MemoryCacheState::Cold,
+            None,
+        );
+        assert!(ctx.has_reference);
+        assert_eq!(ctx.geometry.reference_count, 1);
     }
 }
