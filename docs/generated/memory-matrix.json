@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:bcf4f732b707d5484cca487a8bae0b72de988697e9bee77ff70552464c7b38ff",
+    "sceneWorksRevision": "source-tree:b790d6aae9cc28f7c07d043b2918a5da6de3c2b81c9db4294997b561786e7f30",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "3385b6774092dbe63970d9a8b33827ba6ea7eb3049d79a050c17fc942a30470e"
+        "sha256": "90eac6d86c2e065a32454ad58017578ce98aa716cdf425f8f2a3a365251c1f4e"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "9e6dd145d259a56ab0c76286e43365f1c42f877482520bea11edc2e01026a645"
+        "sha256": "1931942a7b85ac0830d52f32a279933d66bedb379b460e0e08b7826b1433cf5c"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -193,7 +193,7 @@
     "anchors": 218,
     "analyticOnlyCells": 113,
     "anchoredCells": 3735,
-    "staleAnchors": 197,
+    "staleAnchors": 196,
     "attestedAnchors": 0,
     "fullModels": 0
   },
@@ -8230,7 +8230,7 @@
       "cells": 20
     },
     {
-      "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
+      "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
       "modelId": "z_image_edit",
       "backend": "candle",
       "tier": "q8",
@@ -8242,8 +8242,8 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/z-image-edit-q8-candle-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/z-image-edit-q8-candle-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 20
     },
@@ -215724,10 +215724,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
+        "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
-        "current": false,
+        "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -215744,7 +215744,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0"
+            "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c"
           }
         ]
       }
@@ -215774,10 +215774,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
+        "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
-        "current": false,
+        "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -215794,7 +215794,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0"
+            "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c"
           }
         ]
       }
@@ -215844,10 +215844,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
+        "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
-        "current": false,
+        "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -215864,7 +215864,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0"
+            "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c"
           }
         ]
       }
@@ -215891,10 +215891,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
+        "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
-        "current": false,
+        "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -215911,7 +215911,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0"
+            "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c"
           }
         ]
       }
@@ -215944,10 +215944,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
+        "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
-        "current": false,
+        "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -215964,7 +215964,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0"
+            "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c"
           }
         ]
       }
@@ -215993,10 +215993,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
+        "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
-        "current": false,
+        "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -216013,7 +216013,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0"
+            "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c"
           }
         ]
       }
@@ -216043,10 +216043,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
+        "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
-        "current": false,
+        "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -216063,7 +216063,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0"
+            "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c"
           }
         ]
       }
@@ -216113,10 +216113,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
+        "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
-        "current": false,
+        "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -216133,7 +216133,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0"
+            "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c"
           }
         ]
       }
@@ -216160,10 +216160,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
+        "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
-        "current": false,
+        "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -216180,7 +216180,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0"
+            "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c"
           }
         ]
       }
@@ -216213,10 +216213,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
+        "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
-        "current": false,
+        "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -216233,7 +216233,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0"
+            "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c"
           }
         ]
       }
@@ -216262,10 +216262,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
+        "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
-        "current": false,
+        "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -216282,7 +216282,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0"
+            "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c"
           }
         ]
       }
@@ -216312,10 +216312,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
+        "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
-        "current": false,
+        "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -216332,7 +216332,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0"
+            "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c"
           }
         ]
       }
@@ -216382,10 +216382,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
+        "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
-        "current": false,
+        "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -216402,7 +216402,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0"
+            "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c"
           }
         ]
       }
@@ -216429,10 +216429,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
+        "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
-        "current": false,
+        "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -216449,7 +216449,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0"
+            "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c"
           }
         ]
       }
@@ -216482,10 +216482,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
+        "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
-        "current": false,
+        "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -216502,7 +216502,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0"
+            "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c"
           }
         ]
       }
@@ -216531,10 +216531,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
+        "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
-        "current": false,
+        "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -216551,7 +216551,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0"
+            "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c"
           }
         ]
       }
@@ -216581,10 +216581,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
+        "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
-        "current": false,
+        "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -216601,7 +216601,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0"
+            "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c"
           }
         ]
       }
@@ -216651,10 +216651,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
+        "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
-        "current": false,
+        "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -216671,7 +216671,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0"
+            "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c"
           }
         ]
       }
@@ -216698,10 +216698,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
+        "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
-        "current": false,
+        "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -216718,7 +216718,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0"
+            "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c"
           }
         ]
       }
@@ -216751,10 +216751,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
+        "id": "z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
         "tier": "q8",
-        "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
-        "current": false,
+        "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -216771,7 +216771,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0"
+            "source": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c"
           }
         ]
       }
@@ -241309,9 +241309,9 @@
       "residentPeakBytes": null,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
-      "minimumBytes": 5766074023,
+      "minimumBytes": 5464084135,
       "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-e331f361edcabbd304c0",
+      "minimumSource": "config/memory-anchors.json#z_image_edit:candle:q8:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-67354d82e318df6bed8c",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
