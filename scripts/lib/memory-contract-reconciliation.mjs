@@ -457,10 +457,9 @@ export function collectMemoryContractMismatches({
           row.rung === rung &&
           row.tiers.includes(tier)
         )) {
-          // No sub-cause is available here: WHY the manifest carries no declaration is a property of
-          // the projection (unhosted provider, tier not in the catalog, no route witness, MLX
-          // request-context lane), which lives in `scripts/lib/manifest-memory-declarations.mjs`.
-          // `triageMemoryContractMismatches` joins it back on.
+          // No sub-cause is available here: WHY the evidence carries no declaration (unhosted
+          // provider, tier not in the catalog, no route witness, or MLX request-context lane) is
+          // joined on by `triageMemoryContractMismatches`.
           out.push(because(mismatch({
             leg: "engine_manifest",
             direction: "engine_to_manifest",

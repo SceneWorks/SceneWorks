@@ -2653,8 +2653,8 @@ test("Rust Docker builders copy every production generated embed from sceneworks
     // sc-22738: a calibration campaign is carried as ONE directory COPY per stage, not one line per
     // corpus. The per-corpus form grew a layer per ingested anchor and took the `builder` stage to
     // 141 instructions — past Docker's overlay limit, so `parity-docker` died with `max depth
-    // exceeded` while preparing the build. `docs/generated/` stays per-file: that directory also
-    // holds the churning `memory-matrix.json`, which would invalidate the layer on unrelated edits.
+    // exceeded` while preparing the build. `docs/generated/` stays per-file so non-embedded
+    // generated reports do not invalidate the layer on unrelated edits.
     const copy = path.startsWith("docs/generated/ltx-mlx-")
       ? "COPY docs/generated/ltx-mlx-*.json ./docs/generated/"
       : path.startsWith("docs/calibration/")
@@ -2919,12 +2919,11 @@ test("generic adapter library preserves shared protocol overlay, comparison, and
   assert.match(genericRunner, /assemble_runtime_complete_fragment/);
 });
 
-test("the Rust gate verifies tier integrity without gating the epic-end memory matrix", async () => {
-  // `check:memory-matrix` remains an explicit command for epic-end measurement reconciliation. It
-  // must not ride `rust:check`: an inference pin bump otherwise invalidates historical provenance
-  // and fails every ordinary PR until somebody performs a provenance-only artifact restamp.
+test("the Rust gate verifies tier integrity and keeps retired memory-matrix scripts deleted", async () => {
   const scripts = JSON.parse(await source("package.json")).scripts;
   assert.equal(scripts["check:rust-derived-docs"], "npm run check:tier-integrity");
+  assert.equal(scripts["generate:memory-matrix"], undefined);
+  assert.equal(scripts["check:memory-matrix"], undefined);
   assert.doesNotMatch(scripts["check:rust-derived-docs"], /check:memory-matrix/);
   assert.match(scripts["rust:check"], /\bcheck:rust-derived-docs\b/);
 });
