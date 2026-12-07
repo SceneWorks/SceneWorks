@@ -14,6 +14,7 @@ import { isDesktop, isPageFullscreen, setViewerFullscreen } from "../runtime.js"
 import { usePreviewArrowNavigation } from "../hooks/usePreviewArrowNavigation.js";
 import { usePreviewImageVariant } from "../hooks/usePreviewImageVariant.js";
 import { useImageAiAnalysis } from "../hooks/useImageAiAnalysis.js";
+import { lazyInteraction } from "./LazyScreen.jsx";
 
 // Modal-only dialog; keep out of eager studio route chunks.
 const ImageAiAnalysisDialog = React.lazy(() =>
@@ -1043,12 +1044,20 @@ function PreviewContextMenu({ x, y, items, submenu, onClose }) {
 }
 
 // SW-7466: the dataset-mode side panel and thumbnail strip, loaded only when a dataset opens the
-// viewer.
-const DatasetPreviewPanel = React.lazy(() =>
-  import("../screens/training/DatasetPreviewPanel.jsx").then((mod) => ({ default: mod.DatasetPreviewPanel })),
+// viewer. Each is a retryable lazy interaction: a chunk that fails to load shows Try again in the
+// panel's or strip's place, and Try again (or reopening the viewer) imports it afresh rather than
+// replaying the failed import. The class puts the loading and failure notices in that grid area.
+const DatasetPreviewPanel = lazyInteraction(
+  () => import("../screens/training/DatasetPreviewPanel.jsx"),
+  "DatasetPreviewPanel",
+  "Dataset item",
+  { className: "preview-dataset-panel" },
 );
-const DatasetStrip = React.lazy(() =>
-  import("../screens/training/DatasetPreviewPanel.jsx").then((mod) => ({ default: mod.DatasetStrip })),
+const DatasetStrip = lazyInteraction(
+  () => import("../screens/training/DatasetPreviewPanel.jsx"),
+  "DatasetStrip",
+  "Dataset items",
+  { className: "preview-dataset-strip" },
 );
 const noDatasetSubscribe = () => () => {};
 const noDatasetSnapshot = () => null;
@@ -1578,9 +1587,7 @@ function FullscreenPreviewComponent({
           ) : null}
         </div>
         {datasetMode && datasetIndex >= 0 ? (
-          <React.Suspense fallback={null}>
-            <DatasetStrip currentIndex={datasetIndex} onSelect={showItem} scope={datasetItems} />
-          </React.Suspense>
+          <DatasetStrip currentIndex={datasetIndex} onSelect={showItem} scope={datasetItems} />
         ) : null}
         <footer>
           {datasetMode ? null : (
@@ -1711,9 +1718,7 @@ function FullscreenPreviewComponent({
           </div>
         </footer>
         {datasetMode ? (
-          <React.Suspense fallback={<aside aria-label="Dataset item" className="preview-dataset-panel" />}>
-            <DatasetPreviewPanel asset={asset} onRemove={removeFromDataset} state={datasetState} />
-          </React.Suspense>
+          <DatasetPreviewPanel asset={asset} onRemove={removeFromDataset} state={datasetState} />
         ) : null}
     </Modal>
     {analysisDialog ? (

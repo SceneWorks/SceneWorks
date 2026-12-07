@@ -11,10 +11,13 @@ export async function waitForLazyScreenImports() {
   }
 }
 
+// `className` puts an interaction's loading and failure notices where the loaded control would sit.
+const interactionBoundaryClass = (className) => ["lazy-interaction-boundary", className].filter(Boolean).join(" ");
+
 /** The compact "could not be loaded" notice of an interaction whose code failed to load or render. */
-export function InteractionLoadError({ label, onRetry }) {
+export function InteractionLoadError({ className, label, onRetry }) {
   return (
-    <div className="lazy-interaction-boundary" role="alert">
+    <div className={interactionBoundaryClass(className)} role="alert">
       <span>{label} could not be loaded.</span>
       <button onClick={onRetry} type="button">
         Try again
@@ -46,7 +49,9 @@ export class LazyLoadErrorBoundary extends React.Component {
       if (this.props.onClose) {
         return <InteractionModal label={this.props.label} onClose={this.props.onClose} onRetry={this.props.onRetry} />;
       }
-      return <InteractionLoadError label={this.props.label} onRetry={this.props.onRetry} />;
+      return (
+        <InteractionLoadError className={this.props.className} label={this.props.label} onRetry={this.props.onRetry} />
+      );
     }
 
     return (
@@ -74,9 +79,9 @@ function ScreenLoading({ label }) {
   );
 }
 
-function InteractionLoading({ label }) {
+function InteractionLoading({ className, label }) {
   return (
-    <span aria-busy="true" aria-live="polite" className="lazy-interaction-boundary" role="status">
+    <span aria-busy="true" aria-live="polite" className={interactionBoundaryClass(className)} role="status">
       Loading {label}…
     </span>
   );
@@ -162,7 +167,7 @@ export function lazyScreen(importScreen, exportName, label) {
 }
 
 /** Build a compact retryable lazy boundary for controls that appear only after an interaction. */
-export function lazyInteraction(importComponent, exportName, label, { modal = false } = {}) {
+export function lazyInteraction(importComponent, exportName, label, { modal = false, className } = {}) {
   const createLazyComponent = () => createLazyNamedComponent(importComponent, exportName);
 
   function LazyInteraction(props) {
@@ -179,6 +184,7 @@ export function lazyInteraction(importComponent, exportName, label, { modal = fa
 
     return (
       <LazyLoadErrorBoundary
+        className={className}
         interaction
         key={attempt}
         label={label}
@@ -187,7 +193,7 @@ export function lazyInteraction(importComponent, exportName, label, { modal = fa
       >
         <React.Suspense fallback={onClose
           ? <InteractionModal label={label} onClose={onClose} />
-          : <InteractionLoading label={label} />}>
+          : <InteractionLoading className={className} label={label} />}>
           <Component {...props} />
         </React.Suspense>
       </LazyLoadErrorBoundary>

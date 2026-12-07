@@ -44,7 +44,7 @@ describe("dataset viewer navigation", () => {
       if (path.endsWith("/jobs/events/ticket")) return response({ ticket: "t" });
       if (path.endsWith("/projects")) return response([{ id: "project-a", name: "Project A" }]);
       if (path.endsWith("/projects/project-a/assets")) {
-        return response(catalogReply(new URL(url).searchParams));
+        return response(catalogReply());
       }
       if (path.endsWith("/training/datasets/dataset-a")) return response(dataset);
       if (path.endsWith("/training/datasets")) {

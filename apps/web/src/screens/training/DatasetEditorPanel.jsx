@@ -266,9 +266,13 @@ export function DatasetEditorPanel({
     return filterPredicates[visibleFilter](asset);
   }), [memberAssets, focusedCaptionId, visibleFilter, filterPredicates]);
   // Only derivable once the report exists — an item with no entry is "not assessed yet",
-  // never silently ready (sc-6534).
+  // never silently ready (sc-6534). That includes an image added since the report, which has no entry
+  // until the dataset is saved and checked again.
   const readyCount = React.useMemo(
-    () => readiness ? memberAssets.filter((asset) => !hasActiveFlags(readinessByKey?.get(asset.id))).length : 0,
+    () => readiness ? memberAssets.filter((asset) => {
+      const entry = readinessByKey?.get(asset.id);
+      return Boolean(entry) && !hasActiveFlags(entry);
+    }).length : 0,
     [readiness, memberAssets, readinessByKey],
   );
   // Re-caption mismatched images… targets the same caption-mismatch findings as the Doctor readout's own

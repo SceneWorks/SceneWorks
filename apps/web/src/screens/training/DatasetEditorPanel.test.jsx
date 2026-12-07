@@ -1018,6 +1018,16 @@ describe("DatasetEditorPanel header, toolbar and health tiles (SW-7467)", () => 
     expect(container.querySelector(".dataset-doctor")).toBeNull();
   });
 
+  // An image added since the report has no readiness entry until the dataset is saved and checked
+  // again; it is not assessed, so the summary must not count it as ready.
+  it("leaves an unsaved image the report never assessed out of the ready count", async () => {
+    const added = { id: "asset-new", type: "image", displayName: "new.png", file: { path: "one/new.png" } };
+    const props = populated({ memberAssets: [...members, added], health: { itemCount: 5, missingCaptions: 1, duplicateFilenames: 1, valid: true } });
+    await render(props);
+    const line = container.querySelector('[aria-label="Dataset Doctor summary"]');
+    expect(line.textContent).toContain("2 of 5 ready");
+  });
+
   it("says the Doctor is checking before its first report arrives", async () => {
     const props = populated({ withReport: false });
     props.doctorSession.datasetDoctor = { report: null, loading: true, progress: { checked: 1, total: 4 } };
