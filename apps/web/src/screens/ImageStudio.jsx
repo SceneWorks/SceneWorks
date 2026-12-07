@@ -3552,7 +3552,7 @@ export function ImageStudio() {
             {mode === "edit_image" || orderedCharacterActive ? (
               <>
                 {datasetBatchMode ? null : mossEdit ? <>
-                  <div className="span-full"><MossReferencePicker assets={editImageAssets} characters={characters} projectId={activeProject?.id} importAsset={importAsset} assetIds={referenceAssetIds} onChange={setReferenceAssetIds} max={maxStudioReferences} /></div>
+                  <div className="span-full"><MossReferencePicker assets={editImageAssets} characters={characters} projectId={activeProject?.id} importAsset={importAsset} assetIds={referenceAssetIds} onChange={setReferenceAssetIds} max={maxStudioReferences} reuseDatasetSources /></div>
                   <GeneratedOptionControl
                     binding={{
                       className: "span-full",
@@ -3595,6 +3595,7 @@ export function ImageStudio() {
                     onChange={changeReferenceAssetIds}
                     projectId={activeProject?.id}
                     values={referenceAssetIds}
+                    reuseDatasetSources
                   /></div>
                 ) : null}
                 {/* sc-24113: the ORDER of these references is part of the request for a model whose
@@ -3625,6 +3626,7 @@ export function ImageStudio() {
                       onChange={changeSourceAssetId}
                       projectId={activeProject?.id}
                       value={sourceAssetId}
+                      reuseDatasetSources
                     /></div>
                     {/* Optional second source for a two-reference edit (epic 10871 P1.3). Any two
                         images in a fixed order: the source above is image 1 (required); this is
@@ -3642,6 +3644,7 @@ export function ImageStudio() {
                           onChange={changeEditSecondAssetId}
                           projectId={activeProject?.id}
                           value={editSecondAssetId}
+                          reuseDatasetSources
                         /></div>
                         {editReferences.secondaryHint ? (
                           <p className="field-hint span-2">{editReferences.secondaryHint}</p>

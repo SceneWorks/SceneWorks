@@ -7,6 +7,8 @@ import { DatasetAddDialog } from "./DatasetAddDialog.jsx";
 import { trainingApi } from "../api/trainingResources.js";
 import { projectFileBlob } from "../api/datasetPickerResources.js";
 import { assetsApi } from "../api/assetsResources.js";
+import { VideoSourcePanel } from "../screens/videoStudio/VideoSourcePanel.jsx";
+import { useVideoReferences } from "../screens/videoStudio/useVideoReferences.js";
 
 vi.mock("../api/trainingResources.js", () => ({ trainingApi: { datasets: vi.fn(), dataset: vi.fn() } }));
 vi.mock("../api/datasetPickerResources.js", () => ({ projectFileBlob: vi.fn() }));
@@ -63,10 +65,59 @@ afterEach(async () => {
 });
 
 describe("Dataset sources across the shared picker family", () => {
+  it("preserves Video Studio dataset-backed frames and references after a restart", async () => {
+    const noop = () => {};
+    let uploads = 0;
+    function VideoSession({ saved = { assets: [library], first: "", last: "", references: [] } }) {
+      const [assets, setAssets] = React.useState(saved.assets);
+      const [first, setFirst] = React.useState(saved.first);
+      const [last, setLast] = React.useState(saved.last);
+      const [references, setReferences] = React.useState(saved.references);
+      useVideoReferences({
+        hasRestoredSource: true, selectedAssetId: null, selectedAsset: null, launchRequest: null,
+        assets, assetCatalogComplete: true, personTracks: [], selectedModel: null,
+        sourceAssetId: first, lastFrameAssetId: last, mode: "reference_to_video",
+        setSourceAssetId: setFirst, setLastFrameAssetId: setLast, setReferenceAssetIds: setReferences,
+        setSourceClipAssetId: noop, setBridgeRightClipAssetId: noop,
+        setReferenceClipAssetId: noop, setSourceClipAssetIds: noop, setPersonTrackId: noop,
+      });
+      return <>
+        <VideoSourcePanel mode="reference_to_video" h3Keyframes imageAssets={assets} characters={[]}
+          activeProject={{ id: "p1" }} sourceAssetId={first} lastFrameAssetId={last} referenceAssetIds={references}
+          setSourceAssetId={setFirst} setSourceAssetOrigin={noop} setLastFrameAssetId={setLast} setReferenceAssetIds={setReferences}
+          importAsset={async (file) => {
+            const asset = { id: `video-dataset-import-${++uploads}`, projectId: "p1", type: "image", origin: "upload", displayName: file.name };
+            setAssets((current) => [...current, asset]);
+            return asset;
+          }} />
+        <output>{JSON.stringify({ assets, first, last, references })}</output>
+      </>;
+    }
+    await render(<VideoSession key="initial" />);
+    for (const label of ["First frame", "Last frame", "Reference images"]) {
+      const field = [...container.querySelectorAll(".asset-picker-field")].find((node) => node.querySelector(".asset-picker-label").textContent === label);
+      await click(field.querySelector('button[aria-haspopup="dialog"]'));
+      await click(tab("Dataset"));
+      await vi.waitFor(async () => {
+        await act(async () => {});
+        expect(cards()).toHaveLength(2);
+      });
+      await click(cards()[0]);
+      await click(button("Use Selection"));
+    }
+    const snapshot = JSON.parse(container.querySelector("output").textContent);
+    expect(uploads).toBe(3);
+    expect(snapshot).toMatchObject({ first: "video-dataset-import-1", last: "video-dataset-import-2", references: ["video-dataset-import-3"] });
+    await render(<VideoSession key="restarted" saved={snapshot} />);
+    expect(JSON.parse(container.querySelector("output").textContent)).toEqual(snapshot);
+    expect(container.querySelectorAll(".asset-preview-chip")).toHaveLength(3);
+    expect(assetsApi.item).not.toHaveBeenCalled();
+  });
+
   it("restores a saved dataset source preview without adding it to the Assets tab", async () => {
     const id = "dataset-item:d1:one";
     assetsApi.item.mockResolvedValue({ id, projectId: "p1", type: "image", datasetOwned: true, origin: "dataset_source", displayName: "Edited portrait" });
-    await render(<ImageEditSourcePickerField assets={[library]} value={id} onChange={vi.fn()} />);
+    await render(<ImageEditSourcePickerField assets={[library]} value={id} onChange={vi.fn()} reuseDatasetSources />);
     await vi.waitFor(() => expect(container.textContent).toContain("Edited portrait"));
     expect(assetsApi.item).toHaveBeenCalledWith("p1", id, "secret", { signal: expect.any(AbortSignal) });
     await click(button("Change"));
@@ -112,7 +163,7 @@ describe("Dataset sources across the shared picker family", () => {
   it.each([false, true])("reuses saved image sources without importing them (multiple=%s)", async (multiple) => {
     const onChange = vi.fn();
     const importAsset = vi.fn(async (file) => ({ id: `imported-${file.name}` }));
-    await openDataset(<ImageEditSourcePickerField assets={[library]} importAsset={importAsset} multiple={multiple} projectId="p1" onChange={onChange} />);
+    await openDataset(<ImageEditSourcePickerField assets={[library]} importAsset={importAsset} multiple={multiple} projectId="p1" onChange={onChange} reuseDatasetSources />);
     await click(cards()[0]);
     await click(cards()[1]);
     expect(cards().filter((node) => node.getAttribute("aria-selected") === "true")).toHaveLength(multiple ? 2 : 1);
@@ -139,7 +190,7 @@ describe("Dataset sources across the shared picker family", () => {
   it("resolves dataset selections when a later File Upload confirms a mixed multi-selection", async () => {
     const onChange = vi.fn();
     const importAsset = vi.fn(async (file) => ({ id: `imported-${file.name}`, type: "image" }));
-    await openDataset(<ImageEditSourcePickerField assets={[]} importAsset={importAsset} multiple projectId="p1" onChange={onChange} />);
+    await openDataset(<ImageEditSourcePickerField assets={[]} importAsset={importAsset} multiple projectId="p1" onChange={onChange} reuseDatasetSources />);
     await click(cards()[0]);
     await click(tab("File Upload"));
     await act(async () => {

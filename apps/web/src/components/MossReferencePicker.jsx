@@ -3,7 +3,7 @@ import { OrderedReferenceList } from "./OrderedReferenceList.jsx";
 import { ImageEditSourcePickerField } from "./AssetPicker.jsx";
 
 // Each pick is a slot, not membership in a set. The same asset can occupy several ordinals.
-export function MossReferencePicker({ assets = [], assetIds = [], onChange, characters = [], importAsset, projectId, max = 4, firstOrdinal = 1 }) {
+export function MossReferencePicker({ assets = [], assetIds = [], onChange, characters = [], importAsset, projectId, max = 4, firstOrdinal = 1, reuseDatasetSources = false }) {
   const labelFor = (id) => assets.find((asset) => asset.id === id)?.displayName ?? `Missing reference: ${id}`;
   return <fieldset><legend>Ordered MOSS references ({firstOrdinal}–{max + firstOrdinal - 1})</legend>
     {assetIds.map((id, index) => <div key={index}>
@@ -12,6 +12,7 @@ export function MossReferencePicker({ assets = [], assetIds = [], onChange, char
         characters={characters}
         importAsset={importAsset}
         projectId={projectId}
+        reuseDatasetSources={reuseDatasetSources}
         label={`Image ${index + firstOrdinal}`}
         buttonLabel="Select image"
         emptyLabel={id ? labelFor(id) : "No reference image selected"}

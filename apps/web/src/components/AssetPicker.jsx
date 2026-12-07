@@ -251,6 +251,8 @@ export function ImageEditSourcePickerField({
   multiple = false,
   onChange,
   projectId,
+  // Callers must resolve dataset IDs outside the catalog before opting in.
+  reuseDatasetSources = false,
   value = "",
   values = [],
 }) {
@@ -266,7 +268,7 @@ export function ImageEditSourcePickerField({
       importAsset={importAsset}
       label={label}
       mediaKind="image"
-      reuseDatasetSources
+      reuseDatasetSources={reuseDatasetSources}
       multiple={multiple}
       onChange={onChange}
       projectId={projectId}
