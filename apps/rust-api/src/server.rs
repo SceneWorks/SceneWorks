@@ -471,6 +471,11 @@ pub struct AppState {
     /// idempotent catalog/project writes. A retry re-checks the DB after taking
     /// this lock, so two overlapping terminal reports cannot duplicate work.
     pub(crate) progress_side_effects_lock: Arc<AsyncMutex<()>>,
+    /// In-flight terminal-commit tails (side effects + completion publication), keyed by job id.
+    /// Each tail runs as a detached task so a client that disconnects mid-commit cannot cancel
+    /// promotion part-way, and a redelivery of the same terminal report joins the running tail
+    /// instead of starting the side effects over (`jobs::run_terminal_commit_tail`).
+    pub(crate) terminal_commit_tails: Arc<Mutex<HashMap<String, crate::jobs::TerminalCommitTail>>>,
     /// Owns, deduplicates, cancels, and drains background catalog scans.
     pub(crate) catalog_scan_supervisor: Arc<CatalogScanSupervisor>,
     /// Preserves only active Film controller ownership across this API process's graceful exit.

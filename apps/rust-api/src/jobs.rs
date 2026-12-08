@@ -3741,8 +3741,6 @@ pub(crate) async fn update_job_progress(
     let status_changed = accepted.previous_status != accepted.job.status;
     let terminal_side_effects_pending = accepted.side_effects_pending;
     let defer_completion_event = accepted.completion_event_pending;
-    let accepted_job = accepted.job.clone();
-    let mut publish_job_update = accepted.applied && !defer_completion_event;
     let mut job = accepted.job;
 
     // Model workers mutate install receipts, imported manifests, or converted
@@ -3762,59 +3760,173 @@ pub(crate) async fn update_job_progress(
         crate::models::spawn_retired_tier_reclaim(state.clone(), job.payload.clone());
     }
 
-    if terminal_side_effects_pending {
-        // The request that accepted the terminal state gets the first chance to
-        // drain its durable handoff. If it errors or the process dies, the
-        // production recovery loop below discovers the same pending row without
-        // depending on a worker retry.
-        job = match process_pending_terminal_progress_side_effects(&state, &job_id).await {
-            Ok(Some(job)) => job,
-            Ok(None) => {
-                store_call(state.clone(), {
-                    let job_id = job_id.clone();
-                    move |store, _timeout| store.get_job(&job_id)
-                })
-                .await?
-            }
-            Err(error) => {
-                // For generation-lane completions (`defer_completion_event == true`, SW-7059 / §4.4),
-                // NEVER emit a premature terminal `"job.updated"` if promotion/indexing fails:
-                // both `progress_side_effects_pending` and `completion_event_pending` remain durable
-                // until recovery completes promotion + indexing.
-                // For non-generation jobs (e.g. `LoraTrain`), preserve existing behavior so
-                // training tests observing immediate terminal transitions remain green.
-                if !defer_completion_event && status_changed {
-                    publish(&state, "job.updated", &public_job_snapshot(job.clone()));
-                    request_queue_publish(&state);
-                }
-                return Err(error);
-            }
-        };
-        if !defer_completion_event {
-            publish_job_update |= job != accepted_job;
-        }
-    } else if accepted.applied {
-        job = apply_progress_side_effects(&state, job, false).await?;
+    if terminal_side_effects_pending || defer_completion_event {
+        // The durable terminal handoff (promotion/indexing, then the deferred completion event)
+        // runs to completion in a detached task: a worker whose 30 s commit timeout fires drops
+        // this handler, and that must not cancel promotion part-way. A redelivery of the same
+        // report joins the running tail rather than restarting it behind the global lock.
+        let job = run_terminal_commit_tail(
+            &state,
+            &job_id,
+            TerminalCommitAcceptance {
+                accepted_job: job,
+                applied: accepted.applied,
+                status_changed,
+                defer_completion_event,
+            },
+        )
+        .await?;
+        return Ok(Json(public_job_snapshot(job)));
     }
-    if defer_completion_event {
-        if let Some(published_job) = publish_pending_completion_event(&state, &job_id).await? {
-            job = published_job;
-        }
-    } else {
-        if publish_job_update {
-            publish(&state, "job.updated", &public_job_snapshot(job.clone()));
-        }
-        // sc-4203 (F-API-5): workers POST progress per inference step. The queue summary
-        // is a full SQLite aggregation plus a stale-worker sweep, serialized and
-        // broadcast to every SSE subscriber — but the queue composition only changes when
-        // a job's status transitions (queued/running/terminal), not on a percentage tick.
-        // Skip the refresh on pure ticks; the stale sweep still runs on worker heartbeats
-        // and on every status transition.
-        if status_changed {
-            request_queue_publish(&state);
-        }
+
+    if accepted.applied {
+        job = apply_progress_side_effects(&state, job, false).await?;
+        publish(&state, "job.updated", &public_job_snapshot(job.clone()));
+    }
+    // sc-4203 (F-API-5): workers POST progress per inference step. The queue summary
+    // is a full SQLite aggregation plus a stale-worker sweep, serialized and
+    // broadcast to every SSE subscriber — but the queue composition only changes when
+    // a job's status transitions (queued/running/terminal), not on a percentage tick.
+    // Skip the refresh on pure ticks; the stale sweep still runs on worker heartbeats
+    // and on every status transition.
+    if status_changed {
+        request_queue_publish(&state);
     }
     Ok(Json(public_job_snapshot(job)))
+}
+
+/// One in-flight terminal-commit tail: a detached task's outcome that every request for the same
+/// job (the accepting request and any redelivery that arrives while it runs) awaits.
+pub(crate) type TerminalCommitTail = futures_util::future::Shared<
+    futures_util::future::BoxFuture<'static, Result<JobSnapshot, ApiError>>,
+>;
+
+/// What the request that started a terminal-commit tail learned from its acceptance CAS.
+struct TerminalCommitAcceptance {
+    accepted_job: JobSnapshot,
+    applied: bool,
+    status_changed: bool,
+    defer_completion_event: bool,
+}
+
+/// Join the job's in-flight terminal-commit tail, or start one as a detached task.
+///
+/// The tail is spawned rather than awaited inline so it owns its own lifetime: when the reporting
+/// client disconnects (hyper drops this handler's future), promotion, indexing, and the completion
+/// event still run to completion exactly once. A redelivery that arrives while the tail runs awaits
+/// that same tail and returns its committed snapshot; one that arrives after it finished starts a
+/// fresh tail, which finds nothing pending and returns the stored snapshot. The process-wide
+/// `progress_side_effects_lock` and the durable pending bits still serialize the tail against the
+/// recovery loop, so recovery behavior is unchanged.
+async fn run_terminal_commit_tail(
+    state: &AppState,
+    job_id: &str,
+    acceptance: TerminalCommitAcceptance,
+) -> Result<JobSnapshot, ApiError> {
+    use futures_util::FutureExt;
+
+    let tail = {
+        let mut tails = state.terminal_commit_tails.lock();
+        if let Some(existing) = tails.get(job_id) {
+            existing.clone()
+        } else {
+            let handle = tokio::spawn({
+                let state = state.clone();
+                let job_id = job_id.to_owned();
+                async move {
+                    // Deregister on every exit, panics included, so a later redelivery never joins
+                    // a finished tail. Registration happens under the same lock before this task
+                    // can observe it, so the entry removed here is always this tail's own.
+                    let _deregister = TerminalCommitTailRegistration {
+                        state: state.clone(),
+                        job_id: job_id.clone(),
+                    };
+                    finish_terminal_commit(&state, &job_id, acceptance).await
+                }
+            });
+            let tail: TerminalCommitTail = async move {
+                handle.await.unwrap_or_else(|error| {
+                    Err(ApiError::internal(format!(
+                        "terminal progress side effects did not finish: {error}"
+                    )))
+                })
+            }
+            .boxed()
+            .shared();
+            tails.insert(job_id.to_owned(), tail.clone());
+            tail
+        }
+    };
+    tail.await
+}
+
+struct TerminalCommitTailRegistration {
+    state: AppState,
+    job_id: String,
+}
+
+impl Drop for TerminalCommitTailRegistration {
+    fn drop(&mut self) {
+        self.state.terminal_commit_tails.lock().remove(&self.job_id);
+    }
+}
+
+/// Drain the durable terminal handoff for one accepted terminal report, then publish its update:
+/// the deferred completion event for generation-lane jobs (strictly after promotion/indexing), or
+/// the ordinary `job.updated` for everything else.
+async fn finish_terminal_commit(
+    state: &AppState,
+    job_id: &str,
+    acceptance: TerminalCommitAcceptance,
+) -> Result<JobSnapshot, ApiError> {
+    let TerminalCommitAcceptance {
+        accepted_job,
+        applied,
+        status_changed,
+        defer_completion_event,
+    } = acceptance;
+    let mut publish_job_update = applied && !defer_completion_event;
+    // The request that accepted the terminal state gets the first chance to
+    // drain its durable handoff. If it errors or the process dies, the
+    // production recovery loop discovers the same pending row without
+    // depending on a worker retry.
+    let mut job = match process_pending_terminal_progress_side_effects(state, job_id).await {
+        Ok(Some(job)) => job,
+        Ok(None) => {
+            store_call(state.clone(), {
+                let job_id = job_id.to_owned();
+                move |store, _timeout| store.get_job(&job_id)
+            })
+            .await?
+        }
+        Err(error) => {
+            // For generation-lane completions (`defer_completion_event == true`, SW-7059 / §4.4),
+            // NEVER emit a premature terminal `"job.updated"` if promotion/indexing fails:
+            // both `progress_side_effects_pending` and `completion_event_pending` remain durable
+            // until recovery completes promotion + indexing.
+            // For non-generation jobs (e.g. `LoraTrain`), preserve existing behavior so
+            // training tests observing immediate terminal transitions remain green.
+            if !defer_completion_event && status_changed {
+                publish(state, "job.updated", &public_job_snapshot(accepted_job));
+                request_queue_publish(state);
+            }
+            return Err(error);
+        }
+    };
+    if defer_completion_event {
+        if let Some(published_job) = publish_pending_completion_event(state, job_id).await? {
+            job = published_job;
+        }
+        return Ok(job);
+    }
+    publish_job_update |= job != accepted_job;
+    if publish_job_update {
+        publish(state, "job.updated", &public_job_snapshot(job.clone()));
+    }
+    if status_changed {
+        request_queue_publish(state);
+    }
+    Ok(job)
 }
 
 pub(crate) fn terminal_model_job_changes_catalog(job_type: &JobType, status: &JobStatus) -> bool {
@@ -3852,6 +3964,15 @@ async fn apply_progress_side_effects(
     )
     .await;
     let job_id = job.id.clone();
+    #[cfg(test)]
+    if clear_terminal_side_effects {
+        *state
+            .test_hooks
+            .terminal_side_effect_runs
+            .lock()
+            .entry(job_id.clone())
+            .or_default() += 1;
+    }
     // Start from the store's accepted result because it may have merged
     // accumulated training-sample history into the submitted object.
     let accepted_result = job.result.clone();
@@ -3905,6 +4026,20 @@ async fn apply_progress_side_effects(
         // (SW-6056). Self-gates on the job type, so it never fires beside the three above.
         if let Some(status) = crate::refmods::register_completed_ref_mod(state, &job).await {
             result.extend(status);
+        }
+    }
+    // Park a terminal drain mid-way (after catalog registration, before asset promotion) so a
+    // test can drop the reporting request while the side effects are in flight.
+    #[cfg(test)]
+    if clear_terminal_side_effects {
+        let pause = state
+            .test_hooks
+            .terminal_side_effects_pause_once
+            .lock()
+            .take();
+        if let Some(barrier) = pause {
+            barrier.wait().await;
+            barrier.wait().await;
         }
     }
     // Fail after catalog registration but before project persistence/CAS so

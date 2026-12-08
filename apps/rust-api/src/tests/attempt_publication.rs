@@ -1180,6 +1180,143 @@ async fn m11_s7_post_commit_lost_ack_redelivery_returns_exact_snapshot_rejects_c
     );
 }
 
+/// A worker's terminal commit times out (30 s) while promotion is still running, and hyper drops
+/// the handler. The detached terminal-commit tail must still finish promotion + indexing exactly
+/// once and emit one completion event; a redelivery that arrives while the tail runs joins it, and
+/// one that arrives after it finished returns the committed snapshot without re-running anything.
+#[tokio::test]
+async fn terminal_commit_survives_client_disconnect_and_redelivery_joins_without_rerun() {
+    let (_temp, app, state) = setup_app();
+    let (project_id, project_path) = create_test_project(app.clone(), "Disconnect Project").await;
+
+    let job_id = create_generation_job(&state, &project_id, JobType::ImageGenerate).await;
+    let claim = register_and_claim(
+        &app,
+        &state,
+        "worker-dc",
+        &[
+            "image_generate",
+            "gpu",
+            if cfg!(target_os = "macos") {
+                "mlx"
+            } else {
+                "candle"
+            },
+        ],
+        &job_id,
+    )
+    .await;
+    let (staged, sha) = stage_file(
+        &project_path,
+        &job_id,
+        &claim.attempt_id,
+        "worker-dc",
+        "assets/images/gs_dc/img_0.png",
+        &minimal_png_bytes(90),
+    );
+    let receipt = unavailable_receipt_for(vec![(0, vec!["asset_dc_0".into()], vec![sha])]);
+    let terminal_body = json!({
+        "status": "completed",
+        "stage": "completed",
+        "progress": 1.0,
+        "message": "Generated 1 output.",
+        "workerId": "worker-dc",
+        ATTEMPT_ID_KEY: claim.attempt_id,
+        ATTEMPT_TOKEN_KEY: claim.attempt_token,
+        FINALIZATION_KEY_KEY: "fin-dc-stable",
+        "executionClaimCapability": claim.capability,
+        "executionReceipt": receipt,
+        "result": {
+            "generationSetId": "gs_dc",
+            "expectedCount": 1,
+            "assetWrites": [image_asset_write(
+                "asset_dc_0",
+                0,
+                "assets/images/gs_dc/img_0.png",
+                &staged,
+            )],
+        }
+    });
+    let progress_uri = format!("/api/v1/jobs/{job_id}/progress");
+    let mut events = state.events.subscribe();
+
+    // Park the side-effect drain mid-way, then drop the reporting request (the client timed out).
+    let pause = std::sync::Arc::new(tokio::sync::Barrier::new(2));
+    *state.test_hooks.terminal_side_effects_pause_once.lock() = Some(pause.clone());
+    let first = tokio::spawn({
+        let (app, uri, body) = (app.clone(), progress_uri.clone(), terminal_body.clone());
+        async move { request(app, "POST", &uri, body).await }
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(30), pause.wait())
+        .await
+        .expect("terminal side effects reached the mid-drain pause");
+    first.abort();
+    assert!(
+        first.await.unwrap_err().is_cancelled(),
+        "the reporting request was dropped mid-side-effect"
+    );
+    assert!(
+        state.terminal_commit_tails.lock().contains_key(&job_id),
+        "the terminal-commit tail outlives the dropped request"
+    );
+    assert!(state.jobs_store.completion_event_pending(&job_id).unwrap());
+    assert!(
+        !project_path.join("assets/images/gs_dc/img_0.png").exists(),
+        "promotion has not run yet"
+    );
+
+    // The worker redelivers while the tail is still parked: it joins the running tail.
+    let redelivery = tokio::spawn({
+        let (app, uri, body) = (app.clone(), progress_uri.clone(), terminal_body.clone());
+        async move { request(app, "POST", &uri, body).await }
+    });
+    for _ in 0..64 {
+        tokio::task::yield_now().await;
+    }
+    pause.wait().await;
+    let (joined_status, joined_snapshot) =
+        tokio::time::timeout(std::time::Duration::from_secs(30), redelivery)
+            .await
+            .expect("joined redelivery finished")
+            .unwrap();
+    assert_eq!(joined_status, StatusCode::OK, "{joined_snapshot}");
+    assert_eq!(joined_snapshot["status"], "completed");
+    assert_eq!(joined_snapshot["result"]["assetIds"], json!(["asset_dc_0"]));
+    assert!(joined_snapshot["result"].get("assetWrites").is_none());
+
+    assert!(project_path.join("assets/images/gs_dc/img_0.png").exists());
+    assert_eq!(project_db_asset_count(&state, &project_id), 1);
+    assert!(!state.jobs_store.completion_event_pending(&job_id).unwrap());
+    assert!(!state.terminal_commit_tails.lock().contains_key(&job_id));
+
+    // A later redelivery returns the committed snapshot and runs nothing again.
+    let (late_status, late_snapshot) =
+        request(app.clone(), "POST", &progress_uri, terminal_body).await;
+    assert_eq!(late_status, StatusCode::OK, "{late_snapshot}");
+    assert_eq!(late_snapshot["result"], joined_snapshot["result"]);
+
+    assert_eq!(
+        state
+            .test_hooks
+            .terminal_side_effect_runs
+            .lock()
+            .get(&job_id)
+            .copied(),
+        Some(1),
+        "promotion ran exactly once across the dropped commit and both redeliveries"
+    );
+    assert_eq!(project_db_asset_count(&state, &project_id), 1);
+    let emitted = drain_event_names(&mut events).await;
+    assert_eq!(
+        emitted
+            .iter()
+            .filter(|name| name.as_str() == "job.updated")
+            .count(),
+        1,
+        "exactly one completion notification across the dropped commit and redeliveries: {emitted:?}"
+    );
+}
+
 /// Startup orphan staging reclamation removes abandoned directories while preserving active and
 /// pending-promotion attempts.
 #[tokio::test]
