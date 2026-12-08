@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:23ff5afaa4b6c8f232e8339a70b73f9dede1fce2890472cb2211552276e4d301",
+    "sceneWorksRevision": "source-tree:f06ab138971b272b29640b39d2a2c78bf0f3597ea26341af9fdf9fa2e160ca7b",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "f24cbbc1b7025793c80fecac480a95f2694b7b72b3e912e05658924b92f0816d"
+        "sha256": "837b4f79c4eaaaf4d938b7c99cee78b42add8e086bbca3425f4f43416286292b"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "87e2c9bdd91bd56c8c8a2610a45d112dc1e34977951f36cdc002658c810a353c"
+        "sha256": "93ede6ef505d22098a076abb69046dcd74fea30819d257e923160db6ef485b17"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -236981,13 +236981,13 @@
       "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": null,
-      "residentPeakBytes": null,
+      "residentAnchorId": "regime:ideogram_4_turbo:candle:bf16:base:base:resident:ideogram4-candle-request-scoped-staged-residency-v1-turbo-bf16:imc-24870ec9b4fce5de0002",
+      "residentPeakBytes": 50053775360,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
-      "minimumBytes": 24686624768,
+      "minimumBytes": 40188772352,
       "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#ideogram_4_turbo:candle:bf16:base:base:ideogram4-candle-request-scoped-staged-residency-v1-turbo-bf16:imc-809dfa79cda8fb5d3938",
+      "minimumSource": "config/memory-anchors.json#regime:ideogram_4_turbo:candle:bf16:base:base:resident:ideogram4-candle-request-scoped-staged-residency-v1-turbo-bf16:imc-24870ec9b4fce5de0002",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
