@@ -811,7 +811,7 @@ async fn typed_http_admission_freezes_catalog_authority_before_asset_persistence
     let connection = rusqlite::Connection::open(&state.settings.jobs_db_path).unwrap();
     let original_claims: String = connection
         .query_row(
-            "select portable_source_claims_json from workers where id = 'authority-mlx-worker'",
+            "select claims_json from worker_source_claims where worker_id = 'authority-mlx-worker'",
             [],
             |row| row.get(0),
         )
@@ -819,7 +819,7 @@ async fn typed_http_admission_freezes_catalog_authority_before_asset_persistence
     register_authority_import_worker_from(&state, &copy);
     let copied_claims: String = connection
         .query_row(
-            "select portable_source_claims_json from workers where id = 'authority-mlx-worker'",
+            "select claims_json from worker_source_claims where worker_id = 'authority-mlx-worker'",
             [],
             |row| row.get(0),
         )

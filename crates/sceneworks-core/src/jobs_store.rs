@@ -1129,15 +1129,24 @@ impl JobsStore {
             "source_proof_authenticated",
             "integer not null default 0",
         )?;
-        // A change token per worker claim set, so admission can reuse a parsed set until it
-        // changes instead of re-reading and re-parsing MBs of claim JSON per worker on every
-        // submission (`portable_source_claim_sets_for_route_with_facts`). It lives in its own
-        // table so bumping it never rewrites the `workers` row and its claim text, and triggers
-        // maintain it on every write path (register upsert, heartbeat, offline/cleanup writes,
-        // deletes) without each statement having to remember it. A heartbeat that re-sends the
-        // stored claims (or omits them) leaves the token alone. The triggers upsert rather than
-        // `insert or replace`: an outer statement's conflict policy (the register UPSERT's ABORT)
-        // overrides a trigger's `or replace`.
+        // A change token per worker claim set, so admission and claims can reuse a parsed set until
+        // it changes instead of re-reading and re-parsing MBs of claim JSON per worker on every
+        // submission or poll (`JobsStore::worker_claim_set`). Triggers on `worker_source_claims`
+        // maintain it on every write path (register, heartbeat, offline, cleanup, deletes) without
+        // each statement having to remember it. A heartbeat that re-sends the stored claims (or
+        // omits them) leaves the token alone. The triggers upsert rather than `insert or replace`:
+        // an outer statement's conflict policy (an UPSERT's ABORT) overrides a trigger's
+        // `or replace`.
+        //
+        // The claim text itself lives in `worker_source_claims`, never in the `workers` row. SQLite
+        // rewrites a whole record on any UPDATE, overflow pages included, so a multi-MB inventory in
+        // the row made every heartbeat (and every `last_seen_at` or proof-flag write) read and
+        // rewrite it under the store's write lock: ~8 MB per heartbeat. With both GPU workers loading
+        // weights, the API spent its write lock on that churn while a finished job's terminal commit
+        // waited behind it past the worker's 90s liveness window. The legacy `workers` column stays
+        // (older databases have it) but is always NULL; startup moves any value it still holds.
+        // Taking a worker offline drops its claims (a claim set only means something for a live
+        // worker; see `JobsStoreError::PortableSourceClaimsRequired`).
         transaction.execute_batch(
             "
             create table if not exists worker_claim_versions (
@@ -1155,20 +1164,55 @@ impl JobsStore {
                 on conflict(worker_id) do update set token = excluded.token;
             end;
             drop trigger if exists workers_claim_version_after_update;
-            create trigger workers_claim_version_after_update
-            after update of portable_source_claims_json on workers
-            when new.portable_source_claims_json is not old.portable_source_claims_json
+            create table if not exists worker_source_claims (
+              worker_id text primary key,
+              claims_json text not null
+            );
+            drop trigger if exists worker_source_claims_version_after_insert;
+            create trigger worker_source_claims_version_after_insert
+            after insert on worker_source_claims
             begin
               insert into worker_claim_versions (worker_id, token)
-                values (new.id, randomblob(16))
+                values (new.worker_id, randomblob(16))
                 on conflict(worker_id) do update set token = excluded.token;
+            end;
+            drop trigger if exists worker_source_claims_version_after_update;
+            create trigger worker_source_claims_version_after_update
+            after update of claims_json on worker_source_claims
+            when new.claims_json is not old.claims_json
+            begin
+              insert into worker_claim_versions (worker_id, token)
+                values (new.worker_id, randomblob(16))
+                on conflict(worker_id) do update set token = excluded.token;
+            end;
+            drop trigger if exists worker_source_claims_version_after_delete;
+            create trigger worker_source_claims_version_after_delete
+            after delete on worker_source_claims
+            begin
+              insert into worker_claim_versions (worker_id, token)
+                values (old.worker_id, randomblob(16))
+                on conflict(worker_id) do update set token = excluded.token;
+            end;
+            drop trigger if exists workers_offline_drops_source_claims;
+            create trigger workers_offline_drops_source_claims
+            after update of status on workers
+            when new.status = 'offline'
+            begin
+              delete from worker_source_claims where worker_id = new.id;
             end;
             drop trigger if exists workers_claim_version_after_delete;
             create trigger workers_claim_version_after_delete
             after delete on workers
             begin
+              delete from worker_source_claims where worker_id = old.id;
               delete from worker_claim_versions where worker_id = old.id;
             end;
+            insert into worker_source_claims (worker_id, claims_json)
+              select id, portable_source_claims_json from workers
+               where typeof(portable_source_claims_json) != 'null'
+              on conflict(worker_id) do update set claims_json = excluded.claims_json;
+            update workers set portable_source_claims_json = null
+             where typeof(portable_source_claims_json) != 'null';
             ",
         )?;
         // Unknown historical provenance is NULL, not a reconstruction from today's catalog.
@@ -1756,8 +1800,7 @@ impl JobsStore {
             // something for a live worker (see `JobsStoreError::PortableSourceClaimsRequired`).
             &format!(
                 "update workers
-                    set status = 'offline', current_job_id = null, status_reason = null,
-                        portable_source_claims_json = null
+                    set status = 'offline', current_job_id = null, status_reason = null
                   where status != 'offline'
                     and not exists (
                         select 1 from jobs
@@ -3615,10 +3658,10 @@ impl JobsStore {
             "
             insert into workers (
               id, gpu_id, gpu_name, status, current_job_id, capabilities_json,
-              loaded_models_json, utilization_json, platform, portable_source_claims_json,
+              loaded_models_json, utilization_json, platform,
               source_proof_authenticated,
               registered_at, last_seen_at
-            ) values (?1, ?2, ?3, 'idle', null, ?4, ?5, ?6, ?7, ?8, 0, ?9, ?9)
+            ) values (?1, ?2, ?3, 'idle', null, ?4, ?5, ?6, ?7, 0, ?8, ?8)
             on conflict(id) do update set
               gpu_id = excluded.gpu_id,
               gpu_name = excluded.gpu_name,
@@ -3634,7 +3677,6 @@ impl JobsStore {
               loaded_models_json = excluded.loaded_models_json,
               utilization_json = excluded.utilization_json,
               platform = excluded.platform,
-              portable_source_claims_json = excluded.portable_source_claims_json,
               source_proof_authenticated = 0,
               last_seen_at = excluded.last_seen_at
             ",
@@ -3646,9 +3688,13 @@ impl JobsStore {
                 dumps(&request.loaded_models)?,
                 optional_dumps(request.utilization.as_ref())?,
                 platform,
-                dumps(portable_source_claims)?,
                 now,
             ],
+        )?;
+        put_worker_source_claims(
+            &transaction,
+            &request.worker_id,
+            &dumps(portable_source_claims)?,
         )?;
         let worker = self.get_worker_on_connection(&transaction, &request.worker_id)?;
         transaction.commit()?;
@@ -3704,13 +3750,8 @@ impl JobsStore {
         // already acknowledged them to us) would otherwise be revived with none, and every
         // portable route would stop seeing its local sources. Refuse before writing anything; the
         // worker answers this code by republishing its full inventory in the same heartbeat.
-        // `typeof` reads only the record header, never the multi-MB claim text.
         if portable_source_claims.is_none() && !going_offline {
-            let claims_dropped: bool = transaction.query_row(
-                "select typeof(portable_source_claims_json) = 'null' from workers where id = ?1",
-                params![request.worker_id],
-                |row| row.get(0),
-            )?;
+            let claims_dropped = !worker_has_source_claims(&transaction, &request.worker_id)?;
             if claims_dropped {
                 return Err(JobsStoreError::PortableSourceClaimsRequired {
                     worker_id: request.worker_id,
@@ -3761,14 +3802,8 @@ impl JobsStore {
                    loaded_models_json = ?3,
                    utilization_json = ?4,
                    status_reason = ?5,
-                   -- A graceful `offline` heartbeat drops the claims like every other path that
-                   -- takes a worker offline: a claim set only means something for a live worker.
-                   portable_source_claims_json = case
-                       when ?1 = 'offline' then null
-                       else coalesce(?6, portable_source_claims_json)
-                   end,
-                   last_seen_at = ?7
-             where id = ?8
+                   last_seen_at = ?6
+             where id = ?7
             ",
             params![
                 request.status.as_str(),
@@ -3779,11 +3814,16 @@ impl JobsStore {
                 // very next heartbeat rather than carrying a stale remedy for a fixed host
                 // (sc-16260 AC 4). `None` on every non-unhealthy heartbeat.
                 request.status_reason,
-                portable_source_claims.map(dumps).transpose()?,
                 now,
                 request.worker_id,
             ],
         )?;
+        // A graceful `offline` heartbeat drops the claims like every other path that takes a
+        // worker offline (`workers_offline_drops_source_claims`); otherwise only a heartbeat that
+        // carries claims writes them.
+        if let Some(claims) = portable_source_claims.filter(|_| !going_offline) {
+            put_worker_source_claims(&transaction, &request.worker_id, &dumps(claims)?)?;
+        }
         if let Some(job_id) = request.current_job_id {
             // Verify ownership before letting a heartbeat refresh the job's
             // liveness timestamps (sc-8873 / F-071). The progress path was
@@ -3902,13 +3942,7 @@ impl JobsStore {
         )?;
         let mut ids = Vec::new();
         for worker in workers {
-            // `typeof` reads only the record header, never the claim text.
-            let has_claims: bool = connection.query_row(
-                "select typeof(portable_source_claims_json) != 'null' from workers where id = ?1",
-                params![worker.id],
-                |row| row.get(0),
-            )?;
-            if has_claims {
+            if worker_has_source_claims(&connection, &worker.id)? {
                 ids.push(worker.id);
             }
         }
@@ -3936,53 +3970,67 @@ impl JobsStore {
         )?;
         let mut claims = Vec::new();
         for worker in workers {
-            // `typeof` reads only the record header, never the multi-MB claim text.
-            let Some(token) = connection
-                .query_row(
-                    "select v.token from workers w
-                       left join worker_claim_versions v on v.worker_id = w.id
-                      where w.id = ?1 and typeof(w.portable_source_claims_json) != 'null'",
-                    params![worker.id],
-                    |row| row.get::<_, Option<Vec<u8>>>(0),
-                )
-                .optional()?
-            else {
-                continue;
-            };
-            let cached = token.as_ref().and_then(|token| {
-                self.portable_claim_cache
-                    .lock()
-                    .get(&worker.id)
-                    .filter(|(cached_token, _)| cached_token == token)
-                    .map(|(_, claims)| claims.clone())
-            });
-            if let Some(worker_claims) = cached {
+            if let Some(worker_claims) = self.worker_claim_set(&connection, &worker.id)? {
                 claims.push((worker.id, worker_claims));
-                continue;
             }
-            let raw: String = connection.query_row(
-                "select portable_source_claims_json from workers where id = ?1",
-                params![worker.id],
-                |row| row.get(0),
-            )?;
-            let worker_claims: Vec<PortableSourceClaim> = serde_json::from_str(&raw)?;
-            validate_portable_source_claims(&worker_claims)
-                .map_err(|error| JobsStoreError::InvalidStatus(error.to_string()))?;
-            self.portable_claim_parses
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let worker_claims = PortableClaimSet::new(worker_claims);
-            if let Some(token) = token {
-                let mut cache = self.portable_claim_cache.lock();
-                // Worker incarnations are not reused, so drop the dead ones wholesale
-                // rather than growing with every app launch.
-                if cache.len() >= PORTABLE_CLAIM_CACHE_MAX_WORKERS {
-                    cache.clear();
-                }
-                cache.insert(worker.id.clone(), (token, worker_claims.clone()));
-            }
-            claims.push((worker.id, worker_claims));
         }
         Ok(claims)
+    }
+
+    /// The claim set `worker_id` last published, or `None` when it holds none (never published,
+    /// or dropped when the worker went offline). A parsed set is reused until the worker's
+    /// `worker_claim_versions` token changes, so admission and every claim poll pay for the
+    /// multi-MB parse once per published inventory rather than once per call. Read the token and
+    /// the text on the same connection (one snapshot), so a set is always cached under the token
+    /// it was written with.
+    fn worker_claim_set(
+        &self,
+        connection: &Connection,
+        worker_id: &str,
+    ) -> JobsStoreResult<Option<PortableClaimSet>> {
+        let Some(token) = connection
+            .query_row(
+                "select v.token from worker_source_claims c
+                   left join worker_claim_versions v on v.worker_id = c.worker_id
+                  where c.worker_id = ?1",
+                params![worker_id],
+                |row| row.get::<_, Option<Vec<u8>>>(0),
+            )
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        let cached = token.as_ref().and_then(|token| {
+            self.portable_claim_cache
+                .lock()
+                .get(worker_id)
+                .filter(|(cached_token, _)| cached_token == token)
+                .map(|(_, claims)| claims.clone())
+        });
+        if cached.is_some() {
+            return Ok(cached);
+        }
+        let raw: String = connection.query_row(
+            "select claims_json from worker_source_claims where worker_id = ?1",
+            params![worker_id],
+            |row| row.get(0),
+        )?;
+        let worker_claims: Vec<PortableSourceClaim> = serde_json::from_str(&raw)?;
+        validate_portable_source_claims(&worker_claims)
+            .map_err(|error| JobsStoreError::InvalidStatus(error.to_string()))?;
+        self.portable_claim_parses
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let worker_claims = PortableClaimSet::new(worker_claims);
+        if let Some(token) = token {
+            let mut cache = self.portable_claim_cache.lock();
+            // Worker incarnations are not reused, so drop the dead ones wholesale
+            // rather than growing with every app launch.
+            if cache.len() >= PORTABLE_CLAIM_CACHE_MAX_WORKERS {
+                cache.clear();
+            }
+            cache.insert(worker_id.to_owned(), (token, worker_claims.clone()));
+        }
+        Ok(Some(worker_claims))
     }
 
     /// How many worker claim sets admission has parsed (rather than reused) so far.
@@ -4072,7 +4120,6 @@ impl JobsStore {
                    set status = 'offline',
                        current_job_id = null,
                        status_reason = null,
-                       portable_source_claims_json = null,
                        last_seen_at = ?1
                  where id in ({worker_placeholders})
                 "
@@ -4194,7 +4241,6 @@ impl JobsStore {
                set status = 'offline',
                    current_job_id = null,
                    status_reason = null,
-                   portable_source_claims_json = null,
                    last_seen_at = ?1
              where id = ?2
             ",
@@ -4642,18 +4688,11 @@ impl JobsStore {
             }
             _ => None,
         };
-        let worker_claims_raw: Option<String> = transaction.query_row(
-            "select portable_source_claims_json from workers where id = ?1",
-            params![worker_id],
-            |row| row.get(0),
-        )?;
-        let worker_claims: Vec<PortableSourceClaim> = worker_claims_raw
-            .as_deref()
-            .map(serde_json::from_str)
-            .transpose()?
+        // Every idle worker polls this. Reuse the parsed set instead of reading and parsing the
+        // worker's multi-MB inventory on each poll.
+        let worker_claims = self
+            .worker_claim_set(&transaction, worker_id)?
             .unwrap_or_default();
-        validate_portable_source_claims(&worker_claims)
-            .map_err(|error| JobsStoreError::InvalidStatus(error.to_string()))?;
         let worker_gpu_id = worker.gpu_id.clone();
         let has_active_gpu_job = active_gpu_job_exists(&transaction, &worker.gpu_id)?;
         let mut hydration = ClaimHydrationStats::default();
@@ -5227,17 +5266,10 @@ impl JobsStore {
         if worker.platform.as_deref() != Some(route_platform) {
             return Err(unavailable("device_changed", "device"));
         }
-        // NULL once the row went offline (claims are dropped then). A worker revived by a claim
+        // None once the row went offline (claims are dropped then). A worker revived by a claim
         // before its next heartbeat republishes them has no proven sources yet.
-        let worker_claims_json: Option<String> = transaction.query_row(
-            "select portable_source_claims_json from workers where id = ?1",
-            params![receipt.worker_id],
-            |row| row.get(0),
-        )?;
-        let worker_claims: Vec<PortableSourceClaim> = worker_claims_json
-            .as_deref()
-            .map(serde_json::from_str)
-            .transpose()?
+        let worker_claims = self
+            .worker_claim_set(&transaction, &receipt.worker_id)?
             .unwrap_or_default();
         if !candidate_matches_portable_worker_sources(
             &transaction,
@@ -7228,10 +7260,34 @@ const OFFLINE_WORKER_RETENTION_DAYS: i64 = 30;
 /// freelist for reuse; inside this transaction there is deliberately no VACUUM. The API compacts
 /// the file afterwards only when the freelist is a large share of it
 /// (`JobsStore::compact_if_fragmented` with `CompactionPolicy::STARTUP`).
+/// Store `claims_json` as `worker_id`'s published claim set. Unchanged text leaves its version
+/// token alone (`worker_source_claims_version_after_update`).
+fn put_worker_source_claims(
+    connection: &Connection,
+    worker_id: &str,
+    claims_json: &str,
+) -> JobsStoreResult<()> {
+    connection.execute(
+        "insert into worker_source_claims (worker_id, claims_json) values (?1, ?2)
+         on conflict(worker_id) do update set claims_json = excluded.claims_json",
+        params![worker_id, claims_json],
+    )?;
+    Ok(())
+}
+
+/// Whether `worker_id` holds a published claim set, without reading its text.
+fn worker_has_source_claims(connection: &Connection, worker_id: &str) -> JobsStoreResult<bool> {
+    Ok(connection.query_row(
+        "select exists (select 1 from worker_source_claims where worker_id = ?1)",
+        params![worker_id],
+        |row| row.get(0),
+    )?)
+}
+
 fn release_dead_worker_rows(connection: &Connection, now_unix: i64) -> JobsStoreResult<()> {
     connection.execute(
-        "update workers set portable_source_claims_json = null
-          where status = 'offline' and typeof(portable_source_claims_json) != 'null'",
+        "delete from worker_source_claims
+          where worker_id in (select id from workers where status = 'offline')",
         [],
     )?;
     let cutoff = format_unix_seconds(now_unix - OFFLINE_WORKER_RETENTION_DAYS * 86_400);
@@ -7245,8 +7301,8 @@ fn release_dead_worker_rows(connection: &Connection, now_unix: i64) -> JobsStore
 /// The `workers` columns [`row_to_worker`] reads — and only those. Every query that maps rows
 /// through `row_to_worker` selects this list instead of `*`.
 ///
-/// `select *` also pulls `portable_source_claims_json`, a worker's private source-claim inventory
-/// (several MB per live worker), which `WorkerSnapshot` never carries. With an `order by`, SQLite
+/// `select *` also pulls the legacy `portable_source_claims_json` column (always NULL now; the
+/// inventory lives in `worker_source_claims`), which `WorkerSnapshot` never carries. With an `order by`, SQLite
 /// reads and sorts every row's full record, so on a database with hundreds of worker incarnations
 /// `list_workers` — run by every queue publish — took seconds where the named list takes
 /// milliseconds. Callers that genuinely need the claims (route lookup, claim, replay) read that one
@@ -7962,11 +8018,18 @@ fn portable_worker_can_claim_job(
     {
         return Ok(false);
     }
-    let (claims_raw, authenticated): (Option<String>, bool) = connection.query_row(
-        "select portable_source_claims_json, source_proof_authenticated from workers where id = ?1",
+    let authenticated: bool = connection.query_row(
+        "select source_proof_authenticated from workers where id = ?1",
         params![worker.id],
-        |row| Ok((row.get(0)?, row.get::<_, i64>(1)? != 0)),
+        |row| Ok(row.get::<_, i64>(0)? != 0),
     )?;
+    let claims_raw: Option<String> = connection
+        .query_row(
+            "select claims_json from worker_source_claims where worker_id = ?1",
+            params![worker.id],
+            |row| row.get(0),
+        )
+        .optional()?;
     let claims: Vec<PortableSourceClaim> = claims_raw
         .as_deref()
         .map(serde_json::from_str)
