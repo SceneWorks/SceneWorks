@@ -17865,6 +17865,74 @@
       }
     },
     {
+      "id": "regime:chroma1_base:candle:bf16:base:base:resident:chroma1-base-bf16-cuda-request-scoped-staged-residency-v1:imc-8287992582c71c53ab63",
+      "modelQuantId": "chroma1_base:candle:bf16",
+      "modelId": "chroma1_base",
+      "modelFamily": "chroma",
+      "route": "chroma1_base",
+      "provider": "chroma1_base",
+      "backend": "candle",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/chroma1-base-bf16-candle-resident-evidence.json",
+        "sha256": "69ef4ae74e63554fadb4f57344b136d2e2f481d45c47c4b6e074da49f9d5946c",
+        "recordId": "imc-8287992582c71c53ab63",
+        "calibrationFingerprint": "chroma1-base-bf16-cuda-request-scoped-staged-residency-v1",
+        "loaderClosureDigest": "773f92bc6f5e7685f25b2593cc03bd1739d1d931adb2c0ad6170039390c1437b"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 51528073216,
+        "denoise": 56798216192,
+        "decode": 57871958016
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 51528073216,
+        "denoise": 56798216192,
+        "decode": 57871958016
+      },
+      "overallAllocatorEnvelopeBytes": 57871958016,
+      "componentBytes": {
+        "conditioning": 12296516041,
+        "transformer": 15029075161,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 57,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
       "id": "regime:chroma1_base:candle:q4:base:base:resident:chroma1-base-q4-cuda-request-scoped-staged-residency-v1:imc-717a85a341cbdeaafacf",
       "modelQuantId": "chroma1_base:candle:q4",
       "modelId": "chroma1_base",
