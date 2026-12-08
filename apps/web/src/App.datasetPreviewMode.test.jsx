@@ -178,10 +178,20 @@ describe("dataset-mode large viewer", () => {
     expect(viewer().textContent).not.toContain("Holdout (validation only)");
 
     const dismiss = [...findings.querySelectorAll("button")].find((b) => b.textContent === "Dismiss finding");
+    const readinessFetches = () =>
+      global.fetch.mock.calls.filter(([u]) => new URL(u).pathname.endsWith("/datasets/dataset-a/readiness")).length;
+    const readinessBefore = readinessFetches();
     await act(async () => dismiss.click());
+    // The ack request waits on the caption's SHA-256 (crypto.subtle), which resolves on a later
+    // event-loop turn rather than in the microtasks `settle` flushes; wait for the request itself,
+    // then for the readiness refetch it triggers, so no update lands after the test.
+    const ack = await vi.waitFor(() => {
+      const call = global.fetch.mock.calls.find(([u]) => new URL(u).pathname.endsWith("/items/owned-b/quality-ack"));
+      expect(call).toBeTruthy();
+      return call;
+    });
+    await vi.waitFor(() => expect(readinessFetches()).toBeGreaterThan(readinessBefore));
     await settle();
-    const ack = global.fetch.mock.calls.find(([u]) => new URL(u).pathname.endsWith("/items/owned-b/quality-ack"));
-    expect(ack).toBeTruthy();
     expect(JSON.parse(ack[1].body)).toEqual(expect.objectContaining({ checks: ["blur"], expectedContentHash: "hash-b" }));
   });
 
