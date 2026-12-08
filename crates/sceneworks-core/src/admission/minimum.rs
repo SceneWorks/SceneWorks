@@ -4231,10 +4231,13 @@ mod tests {
                         "MLX always-staging minimax_h3_image must have a resident anchor"
                     );
                 } else {
-                    assert!(
-                        pair.resident.is_none(),
-                        "Candle staged lane-default row is NOT the resident anchor (§2)"
-                    );
+                    if let Some(res) = pair.resident {
+                        assert_eq!(
+                            res.anchor_role,
+                            Some(crate::memory_anchor::AnchorRole::Resident),
+                            "Candle resident anchor must be an explicit :resident capture, never the staged lane-default row (§2)"
+                        );
+                    }
                     assert!(pair.interim_source.is_some());
                 }
             }
@@ -4842,7 +4845,14 @@ mod tests {
             .resolved()
             .expect("flux2_dev edit_image derives D5 interim minimum from t2i anchor without files")
             .clone();
-        assert_eq!(flux_t2i_min.basis, EvidenceBasis::AnchorDerived);
+        assert!(
+            matches!(
+                flux_t2i_min.basis,
+                EvidenceBasis::Measured | EvidenceBasis::AnchorDerived
+            ),
+            "flux2_dev t2i basis must be measured (once optimized anchor is captured) or anchor_derived, got {:?}",
+            flux_t2i_min.basis
+        );
         assert_eq!(flux_edit_min.basis, EvidenceBasis::AnchorDerived);
         assert!(
             flux_edit_min.minimum_bytes > flux_t2i_min.minimum_bytes,
