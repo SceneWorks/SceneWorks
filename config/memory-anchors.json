@@ -8587,7 +8587,7 @@
       }
     },
     {
-      "id": "qwen_image_edit_2511:candle:q4:base:base:qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-51d214b50624a3def614",
+      "id": "qwen_image_edit_2511:candle:q4:base:base:qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-990bdbffbfd3ba300c66",
       "modelQuantId": "qwen_image_edit_2511:candle:q4",
       "modelId": "qwen_image_edit_2511",
       "modelFamily": "qwen-image",
@@ -8615,11 +8615,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/qwen-image-edit-2511-q4-candle-evidence.json",
-        "sha256": "6339b5bb9ab69f5783dc8f840c3f976a8022e40fdc746d6495edb7d0f22718d8",
-        "recordId": "imc-51d214b50624a3def614",
+        "path": "docs/calibration/sw-f398/qwen-image-edit-2511-q4-candle-evidence.json",
+        "sha256": "ed2d37845c49fb4b86d2f575ccbfd765093b7e45d53d7496b3893947799aa6d9",
+        "recordId": "imc-990bdbffbfd3ba300c66",
         "calibrationFingerprint": "qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
-        "loaderClosureDigest": "e9372e3b358bc392075c21613a99cc46f938e2396b0cdd5417499b24ebc50480"
+        "loaderClosureDigest": "cf8a3e041aa8cebf0a5f97fc7445104292fdd2e247670b573fd7132a12e3f661"
       },
       "geometry": {
         "width": 1024,
@@ -8628,16 +8628,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 32451330048,
-        "denoise": 32117882880,
-        "decode": 32117882880
+        "conditioning": 33276559360,
+        "denoise": 32404144128,
+        "decode": 32404144128
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 32451330048,
-        "denoise": 32117882880,
-        "decode": 32117882880
+        "conditioning": 33276559360,
+        "denoise": 32404144128,
+        "decode": 32404144128
       },
-      "overallAllocatorEnvelopeBytes": 32451330048,
+      "overallAllocatorEnvelopeBytes": 33276559360,
       "componentBytes": {
         "conditioning": 10807972324,
         "transformer": 20071948601,
