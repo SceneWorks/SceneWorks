@@ -2221,6 +2221,7 @@
         "referenceAssetIds": [
           "baseline-image"
         ],
+        "fitMode": "crop",
         "loras": [],
         "advanced": {
           "resolution": "512x512",
@@ -4209,6 +4210,7 @@
         "referenceAssetIds": [
           "baseline-image"
         ],
+        "fitMode": "crop",
         "loras": [],
         "advanced": {
           "resolution": "512x512",

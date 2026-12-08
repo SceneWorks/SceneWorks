@@ -504,11 +504,7 @@ pub(super) fn resolve_identity_init(
         asset_id,
         project_path,
     )?;
-    let image = if request.fit_mode == "stretch" {
-        image
-    } else {
-        fit_engine_image(image, request.width, request.height, &request.fit_mode)?
-    };
+    let image = fit_reference_image(image, request.width, request.height, &request.fit_mode)?;
     Ok(Some((image, strength)))
 }
 
@@ -551,11 +547,7 @@ pub(super) fn resolve_img2img_init_generic(
         asset_id,
         project_path,
     )?;
-    let image = if request.fit_mode == "stretch" {
-        image
-    } else {
-        fit_engine_image(image, request.width, request.height, &request.fit_mode)?
-    };
+    let image = fit_reference_image(image, request.width, request.height, &request.fit_mode)?;
     let strength = super::sampling::resolved_f32_clamped(request, "strength", 0.5, 0.0..=1.0);
     Ok(Some((image, strength)))
 }
@@ -1041,11 +1033,9 @@ pub(super) fn resolve_qwen_image_2_1_edit(
             )?;
             let (image, plane) = split_rgba_reference(&fitted)?;
             (image, Some(plane))
-        } else if request.fit_mode == "stretch" {
-            (source, None)
         } else {
             (
-                fit_engine_image(source, request.width, request.height, &request.fit_mode)?,
+                fit_reference_image(source, request.width, request.height, &request.fit_mode)?,
                 None,
             )
         };
@@ -1720,11 +1710,7 @@ pub(super) fn resolve_ordinary_img2img_source(
         source_id,
         project_path,
     )?;
-    let image = if request.fit_mode == "stretch" {
-        image
-    } else {
-        fit_engine_image(image, request.width, request.height, &request.fit_mode)?
-    };
+    let image = fit_reference_image(image, request.width, request.height, &request.fit_mode)?;
     let strength = request
         .resolved_authored_img2img_strength()
         .map_err(WorkerError::InvalidPayload)?
