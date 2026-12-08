@@ -29,7 +29,7 @@
 import { execFileSync } from "node:child_process";
 import { SECURITY_BACKPORT } from "./ci/zip9-source-overrides.mjs";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -742,13 +742,68 @@ export function stageSgaCapabilityExports(repo, io = {}) {
       const freshPath = join(dir, entry.file);
       exportProfile(entry, freshPath);
       const raw = readFileSync(freshPath, "utf8");
-      return { file: entry.file, raw, doc: validateSgaCapabilitiesExport(JSON.parse(raw), freshPath) };
+      const doc = validateSgaCapabilitiesExport(JSON.parse(raw), freshPath);
+      if (doc.feature_set !== entry.featureSet || doc.backend !== entry.backend || doc.platform !== entry.platform) {
+        throw new Error(`bump-inference: capability profile mismatch in ${freshPath}`);
+      }
+      return { file: entry.file, raw, doc };
     });
     return { dir, files };
   } catch (error) {
     rmSync(dir, { recursive: true, force: true });
     throw error;
   }
+}
+
+/**
+ * Windows cannot build Apple exporters. Accept the inference CI's real native exports instead,
+ * checking their exact commit/tree and every file hash before the normal staging/apply workflow.
+ * Download the two sga-capabilities artifacts from the exact source run into candle/ and mlx/.
+ */
+export function stageVerifiedSgaCapabilityArtifacts(repo, sha, root) {
+  if (!SHA_RE.test(sha)) throw new Error("bump-inference: capability source must be an exact SHA");
+  const tree = execFileSync("git", ["-C", repo, "rev-parse", `${sha}^{tree}`], { encoding: "utf8" }).trim();
+  const requireDirectory = (path) => {
+    const stat = lstatSync(path);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) {
+      throw new Error(`bump-inference: capability artifact directory must be a real directory: ${path}`);
+    }
+  };
+  const readFile = (path) => {
+    const stat = lstatSync(path);
+    if (!stat.isFile() || stat.isSymbolicLink()) {
+      throw new Error(`bump-inference: capability artifact must be a regular file: ${path}`);
+    }
+    return readFileSync(path);
+  };
+  requireDirectory(root);
+  const files = new Map();
+  for (const backend of ["candle", "mlx"]) {
+    const dir = join(root, backend);
+    requireDirectory(dir);
+    const provenance = JSON.parse(readFile(join(dir, "provenance.json")).toString("utf8"));
+    if (provenance.commit !== sha || provenance.tree !== tree) {
+      throw new Error(`bump-inference: ${backend} capability provenance does not match ${sha} and its source tree`);
+    }
+    if (![provenance.rustc, provenance.cargo].every((value) => typeof value === "string" && value.trim())) {
+      throw new Error(`bump-inference: ${backend} capability provenance is missing compiler identity`);
+    }
+    const expected = SGA_CAPABILITY_EXPORTS.filter((entry) =>
+      backend === "mlx" ? entry.backend === "mlx" : entry.backend === "candle");
+    if (!isDeepStrictEqual(Object.keys(provenance.sha256 ?? {}).sort(), expected.map((entry) => entry.file).sort())) {
+      throw new Error(`bump-inference: ${backend} capability provenance has an incomplete file set`);
+    }
+    for (const entry of expected) {
+      const raw = readFile(join(dir, entry.file));
+      if (createHash("sha256").update(raw).digest("hex") !== provenance.sha256[entry.file]) {
+        throw new Error(`bump-inference: capability artifact hash mismatch: ${entry.file}`);
+      }
+      files.set(entry.file, raw);
+    }
+  }
+  return stageSgaCapabilityExports(repo, {
+    exportProfile: (entry, outPath) => writeFileSync(outPath, files.get(entry.file)),
+  });
 }
 
 export function discardStagedSgaExports(staged) {
@@ -1571,7 +1626,7 @@ source = "git+${INFERENCE_GIT}?rev=${SHA}#${CURRENT_COMMIT}"
 // inference SHA (that is how one agent started a bump it never asked for), and so did a typo
 // (`--halp`) or a SHA passed positionally instead of after `--sha` — the worst case, because the
 // caller naming a revision got the newest one instead.
-const VALUE_FLAGS = new Set(["--sha", "--repo"]);
+const VALUE_FLAGS = new Set(["--sha", "--repo", "--capability-artifacts"]);
 const KNOWN_FLAGS = new Set(["--help", "-h", "--dry-run", "--self-test", "--no-deps", ...VALUE_FLAGS]);
 
 const USAGE = [
@@ -1579,6 +1634,7 @@ const USAGE = [
   "",
   "  --sha <sha40>   pin a specific inference revision (default: latest inference main)",
   "  --repo <path>   derive from an existing inference checkout instead of a shallow fetch",
+  "  --capability-artifacts <path>  use exact-source inference CI exports in candle/ and mlx/",
   "  --dry-run       print the target SHA and any refusal; write nothing",
   "  --no-deps       skip the cargo dependency refresh",
   "  --self-test     exercise the pin rewrite and the facts checks",
@@ -1621,6 +1677,8 @@ function main() {
   // An inference checkout to derive from. Optional — one is shallow-fetched otherwise (sc-19758).
   const repoIdx = args.indexOf("--repo");
   const explicitRepo = repoIdx >= 0 ? resolve(args[repoIdx + 1] ?? "") : null;
+  const artifactsIdx = args.indexOf("--capability-artifacts");
+  const capabilityArtifacts = artifactsIdx >= 0 ? resolve(args[artifactsIdx + 1] ?? "") : null;
 
   // Three files the tool can safely rewrite: the worker's direct deps, the root's Candle
   // [patch], and the worker's semantic-provenance stamp. They must land on the same rev, so bump
@@ -1715,8 +1773,11 @@ function main() {
     // and every capability-changing bump refreshed the exports by hand; `verifyEngineCapabilityFacts`
     // below only checks their shape, not that they match the new pin. They are EXPORTED here, before
     // anything in the tree is written, so a missing export binary leaves the bump unapplied; they
-    // are written after the lockfile, touching only semantic diffs (M8).
-    const stagedSga = withRevisionWorktree(repo, sha, (checkout) => stageSgaCapabilityExports(checkout));
+    // are written after the lockfile, touching only semantic diffs (M8). Exact-source CI artifacts
+    // provide the same staged inputs on a host that cannot build the Apple binaries.
+    const stagedSga = capabilityArtifacts
+      ? stageVerifiedSgaCapabilityArtifacts(repo, sha, capabilityArtifacts)
+      : withRevisionWorktree(repo, sha, (checkout) => stageSgaCapabilityExports(checkout));
     try {
       const producerManifest = execFileSync("git", ["-C", repo, "show", `${sha}:Cargo.toml`], { encoding: "utf8" });
       const root = manifests.find((entry) => entry.path === ROOT_MANIFEST);

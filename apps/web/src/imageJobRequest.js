@@ -272,9 +272,9 @@ export function buildImageJobRequest(state) {
     // Only sent in edit_image mode for a multiReference model; the worker routes a non-empty list
     // to Conditioning::MultiReference (one image ⇒ a normal single-reference edit). The Krea
     // two-reference edit (epic 10871 P1.3) reuses this channel with the ordered [image1, image2] pair.
-    // Fit mode applies to edits only; coerced so a stale "outpaint" never reaches a
-    // non-inpaint model (epic 2551). Omitted for non-edit modes (worker default crop).
-    fitMode: mode === "edit_image" && !mossEdit ? effectiveFitMode(fitMode, editInpaintCapable) : undefined,
+    // Edit and Character share the Fit selector. Coerce stale "outpaint" so only an
+    // inpaint-capable edit receives it; modes without the selector use the worker default.
+    fitMode: (mode === "edit_image" || mode === "character_image") ? effectiveFitMode(fitMode, mode === "edit_image" && editInpaintCapable) : undefined,
     // character_image: the IP-Adapter identity reference. Otherwise, on an img2img-capable model
     // (Krea 2 Turbo, sc-8593), the reference picked in the "Start from an image" panel — sent so the
     // worker's krea arm routes it to img2img latent-init (advanced.strength below).

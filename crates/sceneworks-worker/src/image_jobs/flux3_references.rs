@@ -63,6 +63,7 @@ pub(crate) struct ResolvedReferences {
     pub(crate) conditioning: Vec<Conditioning>,
     pub(crate) bindings: Vec<OwnedReferenceBinding>,
     pub(crate) output_size: ReferenceOutputSize,
+    pub(crate) reference_fit: Option<gen_core::imageops::fit::FitMode>,
     pub(crate) plan: ReferencePlan,
     pub(crate) resources: MemoryReferenceResourceFacts,
 }
@@ -93,6 +94,7 @@ pub(crate) fn render_reference_request(
         })?;
     request.conditioning = references.conditioning.clone();
     request.extensions.flux3_mut().reference_output = Some(references.output_size);
+    request.extensions.flux3_mut().reference_fit = references.reference_fit;
     crate::memory_strategy::generate_with_scope_execution_report(
         generator,
         request,
@@ -117,6 +119,10 @@ impl ResolvedReferences {
             "rectangleConvention": "xyxy_exclusive",
             "references": self.bindings,
             "geometry": self.plan.geometry.iter().map(|geometry| serde_json::json!({
+                "inputFit": geometry.input_fit.map(|fit| serde_json::json!({
+                    "canvas": fit.canvas, "resized": fit.resized,
+                    "sourceRegion": fit.source_region, "canvasRegion": fit.canvas_region,
+                })),
                 "sourceSize": geometry.source_size,
                 "fittedSize": geometry.fitted_size,
                 "sourceRegion": geometry.source_region,
@@ -348,7 +354,9 @@ pub(crate) fn resolve_owned_references(
         width: authored.width,
         height: authored.height,
     };
-    let plan = gen_core_flux3::references::plan(&dimensions, output_size).map_err(|error| {
+    let reference_fit = super::geometry::fit_mode(&request.fit_mode);
+    let plan = gen_core_flux3::references::plan_with_fit(&dimensions, output_size, reference_fit)
+        .map_err(|error| {
         crate::provider_error(error, |error| {
             WorkerError::InvalidPayload(error.to_string())
         })
@@ -362,6 +370,7 @@ pub(crate) fn resolve_owned_references(
         conditioning,
         bindings,
         output_size,
+        reference_fit,
         plan,
         resources,
     }))
@@ -410,7 +419,7 @@ mod tests {
         }
 
         fn request(&self, extra: serde_json::Value) -> ImageRequest {
-            let mut payload = json!({"projectId":self.project_id,"model":"flux3_klein","mode":"edit_image","referenceAssetId":self.id}).as_object().unwrap().clone();
+            let mut payload = json!({"projectId":self.project_id,"model":"flux3_klein","mode":"edit_image","fitMode":"stretch","referenceAssetId":self.id}).as_object().unwrap().clone();
             payload.extend(extra.as_object().unwrap().clone());
             ImageRequest::from_resolved(&payload, &payload).expect("resolved reference request")
         }
@@ -419,6 +428,68 @@ mod tests {
             resolve_owned_references(request, self.data.path(), &self.project_path)
                 .unwrap()
                 .unwrap()
+        }
+    }
+
+    #[test]
+    fn crop_pad_keeps_raw_bindings_and_prices_the_fitted_conditioning() {
+        let fixture = Fixture::new();
+        for mode in ["crop", "pad"] {
+            let request = fixture.request(json!({"width":64,"height":32,"fitMode":mode}));
+            let resolved = fixture.resolve(&request);
+            assert_eq!(resolved.bindings[0].oriented_size, (83, 67));
+            assert_eq!(resolved.plan.geometry[0].source_size, (83, 67));
+            let fit = resolved.plan.geometry[0].input_fit.unwrap();
+            assert_eq!(fit.canvas, (64, 32));
+            let mut native = gen_core::GenerationRequest {
+                width: 64,
+                height: 32,
+                conditioning: resolved.conditioning.clone(),
+                ..Default::default()
+            };
+            native.extensions.flux3_mut().reference_output = Some(resolved.output_size);
+            native.extensions.flux3_mut().reference_fit = resolved.reference_fit;
+            let engine_plan = gen_core_flux3::references::request_plan(&native)
+                .unwrap()
+                .unwrap();
+            assert_eq!(resolved.resources, engine_plan.memory_resources().unwrap());
+            let prepared = gen_core_flux3::references::prepare_request(&native)
+                .unwrap()
+                .unwrap();
+            assert_eq!(prepared.geometry, resolved.plan.geometry);
+            assert_eq!(
+                resolved.image_fact((64, 32))["geometry"][0]["inputFit"]["canvas"],
+                json!([64, 32])
+            );
+            let plan =
+                super::super::ImagePlan::with_count_and_adapter(&request, 1, "candle_flux3", None);
+            let fact = super::super::write_image_asset(
+                &plan,
+                0,
+                7,
+                64,
+                32,
+                vec![93; 64 * 32 * 3],
+                "candle_flux3",
+                serde_json::Map::new(),
+                &fixture.project_path,
+            )
+            .unwrap();
+            ProjectStore::new(fixture.data.path().to_path_buf(), "worker")
+                .persist_generated_asset(
+                    &fixture.project_id,
+                    "fit-roundtrip",
+                    &plan.genset_id,
+                    &serde_json::Value::Object(fact.clone()),
+                )
+                .unwrap();
+            let recipe = fixture
+                .project_path
+                .join("recipes")
+                .join(format!("{}.recipe.json", fact["assetId"].as_str().unwrap()));
+            let recipe: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(recipe).unwrap()).unwrap();
+            assert_eq!(recipe["rawAdapterSettings"]["fitMode"], mode);
         }
     }
 

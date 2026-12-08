@@ -119,6 +119,21 @@ it.each([
   expect(request.referenceAssetId).toBeFalsy();
 });
 
+it.each(["crop", "pad"])("preserves %s for Edit, ordered Character and dataset requests", (fitMode) => {
+  for (const model of ["minimax_h3_image", "qwen_image_2_1", "flux3_klein", "moss_image_sft", "krea_2"]) {
+    const settings = img2imgPidState({ mode: "edit_image", model, selectedModel: { id: model },
+      sourceAssetId: "source", referenceAssetIds: ["source"], multiReference: true,
+      fitMode, mossImageEdit: {}, supportsImg2img: false });
+    expect(buildImageJobRequest(settings).fitMode).toBe(fitMode);
+    const builder = createImageRequestBuilder({ settings, mossEdit: model === "moss_image_sft",
+      composeJobPrompt: (prompt) => prompt });
+    expect(builder.buildBatchJobRequest("edit", { editSourceAssetId: "dataset-image" }).fitMode).toBe(fitMode);
+  }
+  expect(buildImageJobRequest(img2imgPidState({ mode: "character_image", model: "flux3_klein",
+    selectedModel: { id: "flux3_klein" }, orderedCharacterReferences: true,
+    referenceAssetIds: ["character"], fitMode })).fitMode).toBe(fitMode);
+});
+
 describe("buildImageJobRequest", () => {
   it("sends original layout and attachment ids identically for single and batch overrides", () => {
     const flux3Layout = { version: 1, boxes: [{ id: "remove", desc: "vase", from: "ref_image_0",

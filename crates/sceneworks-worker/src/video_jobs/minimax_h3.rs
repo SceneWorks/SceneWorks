@@ -1800,11 +1800,23 @@ pub(super) async fn resolve_minimax_h3_conditioning(
             project_path,
         )
     };
-    let first_frame = request.source_asset_id.as_deref().map(load).transpose()?;
+    let load_frame = |asset_id: &str| {
+        crate::image_jobs::fit_engine_image(
+            load(asset_id)?,
+            request.width,
+            request.height,
+            &request.fit_mode,
+        )
+    };
+    let first_frame = request
+        .source_asset_id
+        .as_deref()
+        .map(load_frame)
+        .transpose()?;
     let last_frame = request
         .last_frame_asset_id
         .as_deref()
-        .map(load)
+        .map(load_frame)
         .transpose()?;
     let mut reference_images = Vec::with_capacity(request.reference_asset_ids.len());
     for asset_id in &request.reference_asset_ids {

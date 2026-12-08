@@ -737,7 +737,16 @@ fn load_qwen_edit_references(
         ));
     }
     ids.iter()
-        .map(|id| load_reference_image(&settings.data_dir, &request.project_id, id, project_path))
+        .map(|id| {
+            let image =
+                load_reference_image(&settings.data_dir, &request.project_id, id, project_path)?;
+            super::geometry::fit_reference_image(
+                image,
+                request.width,
+                request.height,
+                &request.fit_mode,
+            )
+        })
         .collect()
 }
 

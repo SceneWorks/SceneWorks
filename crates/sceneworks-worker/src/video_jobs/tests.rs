@@ -21056,6 +21056,72 @@ async fn minimax_h3_reference_clip_frames_keep_source_order() {
     );
 }
 
+/// Real owned keyframes must obey the same selector on Windows and macOS, before H3 encoding.
+#[cfg(native_lane)]
+#[tokio::test]
+async fn minimax_h3_keyframe_resolver_honors_crop_and_pad() {
+    let data = tempfile::tempdir().unwrap();
+    let mut settings = crate::test_env::offline_settings();
+    settings.data_dir = data.path().to_path_buf();
+    let store = ProjectStore::new(settings.data_dir.clone(), "worker");
+    let project = store.create_project("h3-fit").unwrap();
+    let file = data.path().join("source.png");
+    image::RgbImage::from_pixel(12, 8, image::Rgb([31, 97, 201]))
+        .save(&file)
+        .unwrap();
+    let asset = store
+        .import_asset(
+            &project.id,
+            sceneworks_core::project_store::UploadAsset {
+                filename: "source.png".into(),
+                content_type: Some("image/png".into()),
+                source_path: file,
+                source_asset_id: None,
+                provenance: None,
+            },
+        )
+        .unwrap();
+    for fit in ["crop", "pad"] {
+        let request = minimax_h3_request(
+            "minimax_h3",
+            json!({"projectId":project.id,
+            "mode":"first_last_frame", "width":256,"height":256,"fitMode":fit,
+            "sourceAssetId":asset["id"],"lastFrameAssetId":asset["id"]}),
+        );
+        let conditioning = super::minimax_h3::resolve_minimax_h3_conditioning(
+            &ApiClient::new(&settings),
+            &settings,
+            &reference_audio_job_snapshot("h3-fit"),
+            &request,
+            Path::new(&project.path),
+            22,
+        )
+        .await
+        .unwrap();
+        assert_eq!(conditioning.len(), 2);
+        for (slot, condition) in conditioning.iter().enumerate() {
+            match condition {
+                Conditioning::Keyframe {
+                    image, frame_idx, ..
+                } => {
+                    assert_eq!(*frame_idx, if slot == 0 { 0 } else { 21 });
+                    assert_eq!((image.width, image.height), (256, 256));
+                    assert_eq!(
+                        &image.pixels[..3],
+                        if fit == "crop" {
+                            &[31, 97, 201]
+                        } else {
+                            &[0, 0, 0]
+                        }
+                    );
+                    assert_eq!(&image.pixels[(128 * 256 + 128) * 3..][..3], &[31, 97, 201]);
+                }
+                other => panic!("expected fitted keyframe, got {other:?}"),
+            }
+        }
+    }
+}
+
 /// Keyframes anchor the FIRST and LAST frame, and references keep the caller's order (sc-19508).
 ///
 /// Both are invisible in the output when wrong. A keyframe at any index other than the two ends is
