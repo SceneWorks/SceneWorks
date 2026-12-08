@@ -59,6 +59,7 @@ export function buildEditJobBody({
       seed: mossEditSettings.mossImageAdvanced?.noise || seed == null || seed === "" ? null : Number(seed), count: 1,
       width: mossEditSettings.width ?? width ?? 512, height: mossEditSettings.height ?? height ?? 512,
       referenceAssetIds: refs,
+      fitMode,
       advanced: buildMossEditJobAdvanced({ mossImageEdit,
         mossImage: { max_sequence_length: mossEditSettings.max_sequence_length ?? 4096, training_shift: mossEditSettings.training_shift ?? 1 },
         mossImageAdvanced: mossEditSettings.mossImageAdvanced,

@@ -12,7 +12,7 @@ use super::conditioning::stage_likeness;
 use super::conditioning::EditGrouping;
 use super::conditioning::PoseInput;
 use super::events::consume_gen_events;
-use super::geometry::fit_engine_image;
+use super::geometry::fit_edit_references;
 use super::is_dense_te_tier;
 use super::load_policy::release_declared_sequential_for_request;
 use super::load_spec::attach_manifest_text_encoder;
@@ -176,37 +176,6 @@ pub(super) fn plan_edit_batch(
         score_likeness,
     }
 }
-
-/// Pre-fit every resolved edit reference — the character `referenceAssetId`, the multi-image
-/// `referenceAssetIds`, or the Image-Edit `sourceAssetId` alike — to the conditioning `width`×
-/// `height` before it reaches the engine, unless the fit mode is `stretch` (which keeps the legacy
-/// non-aspect resize). Mirrors the candle edit lane (`load_flux2_edit_references`), which fits every
-/// reference the same way.
-///
-/// Unlike [`should_fit_edit_source`] — the edit-*source* gate that deliberately excludes character
-/// references — this fits the character reference too. sc-8253: a non-square character reference was
-/// previously left at native aspect and squished into the square (e.g. 1024²) latent by the
-/// klein/qwen/sensenova edit engines, distorting face geometry and losing identity (measured on
-/// klein: a 2400×1744 landscape reference → ArcFace 0.47 vs a square crop of the same photo → 0.60,
-/// ≈ −0.13). Crop/pad-fitting the reference to the output aspect (cover+center-crop for `crop`,
-/// letterbox for `pad`/`outpaint`) lets the engine's 1:1 latent mapping preserve the face.
-pub(super) fn fit_edit_references(
-    references: Vec<Image>,
-    request: &ImageRequest,
-    width: u32,
-    height: u32,
-) -> WorkerResult<Vec<Image>> {
-    if request.fit_mode == "stretch" {
-        return Ok(references);
-    }
-    references
-        .into_iter()
-        .map(|reference| fit_engine_image(reference, width, height, &request.fit_mode))
-        .collect()
-}
-
-// `contain_box` / `fit_rgb` / `fit_engine_image` moved to image_jobs/base.rs (sc-6231) so they
-// resolve on the candle lane too (video_jobs.rs + the candle edit handlers call `fit_engine_image`).
 
 // ---------------------------------------------------------------------------
 // FLUX.2-klein edit / reference (macOS MLX, sc-3029): the `flux2_klein_9b_edit` and

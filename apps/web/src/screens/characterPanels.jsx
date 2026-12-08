@@ -26,6 +26,7 @@ import {
   extractFamilies,
 } from "../presetUtils.js";
 import { resolveJobResultAssets } from "../jobResultAssets.js";
+import { datasetCoverAsset } from "../training/datasetPaths.js";
 import { ValidationSummary } from "../validation/Validation.jsx";
 import { issue } from "../validation/issues.js";
 import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
@@ -1280,8 +1281,7 @@ export function CharacterDatasets({
   if (!selectedCharacter) {
     return null;
   }
-  const coverAsset = (dataset) =>
-    dataset?.coverPath ? { projectId, type: "image", file: { path: dataset.coverPath } } : null;
+  const coverAsset = (dataset) => datasetCoverAsset(dataset, projectId);
   return (
     <section className="character-section character-datasets">
       <div className="section-heading">

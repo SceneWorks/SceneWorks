@@ -223,6 +223,165 @@ fn platform_reachability_video_job_types_sql() -> &'static str {
     })
 }
 
+/// Covering partial index over the queued claim header.
+///
+/// Every column the claim scan and its stale-facts probe read lives in this index, so those
+/// scans never open the `jobs` b-tree. That matters on SQLite: the routing columns were added
+/// by `ALTER TABLE` after `payload_json` / `result_json`, and reading a later column walks the
+/// row's whole overflow chain, so a scan of the table itself pulled every queued job's full
+/// record (~6.9 MB for 129 queued image edits) on each idle-worker poll. Rename the index when
+/// its column list changes: `create index if not exists` keeps an older definition in place.
+const CLAIM_HEADER_INDEX: &str = "idx_jobs_queued_claim_header_v1";
+
+fn claim_header_index_sql() -> String {
+    format!(
+        "
+        create index if not exists {CLAIM_HEADER_INDEX}
+          on jobs(queue_rank desc, created_at, type, requested_gpu,
+                  claim_facts_version, claim_payload_revision, payload_revision,
+                  claim_mlx_eligible, claim_candle_eligible, claim_candle_pose_reject,
+                  claim_training_mlx_only, claim_seedvr2_upscale,
+                  claim_required_capability, claim_real_training, claim_requires_nvfp4,
+                  claim_model_key_1, claim_model_key_2, claim_model_key_3,
+                  claim_model_key_4, id)
+         where status = 'queued';
+        "
+    )
+}
+
+/// The projection that keeps `job_claim_routes` in step with a `jobs` row named `row`.
+///
+/// A route row exists exactly while its job is queued and carries a portable binding or an
+/// exact-replay expectation; every other queued job is unbound and replay-free, so it needs no
+/// row. `route_keys_json` is the JSON array of the binding's `$.routes` keys (NULL when the job
+/// has no binding), which is what the claim scan matches the worker's `backend:platform` against.
+/// A binding or replay record that is not valid JSON projects as unclaimable rather than
+/// failing the write or the startup rebuild.
+fn job_claim_routes_insert_sql(row: &str, from: &str) -> String {
+    format!(
+        "
+        insert into job_claim_routes (job_id, route_keys_json, exact_replay, replay_worker_id)
+        select {row}.id,
+               case when {row}.portable_model_binding_json is null then null
+                    when json_valid({row}.portable_model_binding_json) then
+                      (select json_group_array(key)
+                         from json_each({row}.portable_model_binding_json, '$.routes'))
+                    else '[]' end,
+               {row}.exact_replay_expected_json is not null,
+               case when json_valid({row}.exact_replay_expected_json)
+                    then json_extract({row}.exact_replay_expected_json, '$.workerId') end
+          {from}
+         where {row}.status = 'queued'
+           and ({row}.portable_model_binding_json is not null
+                or {row}.exact_replay_expected_json is not null)
+        "
+    )
+}
+
+/// Narrow side table for the claim scan's portable-route and exact-replay filters, maintained by
+/// triggers on every write path (enqueue, rebind, replay arming, requeue, claim, terminal,
+/// delete, and out-of-band SQL alike) and rebuilt at startup.
+///
+/// The side table, not extra `jobs` columns, because a trigger that updated `jobs` would bump
+/// `revision` a second time through `jobs_revision_after_update`.
+fn job_claim_routes_schema_sql() -> String {
+    let insert_new = job_claim_routes_insert_sql("new", "");
+    format!(
+        "
+        create table if not exists job_claim_routes (
+          job_id text primary key,
+          route_keys_json text,
+          exact_replay integer not null,
+          replay_worker_id
+        ) without rowid;
+        drop trigger if exists jobs_claim_routes_after_insert;
+        create trigger jobs_claim_routes_after_insert
+        after insert on jobs
+        begin
+          delete from job_claim_routes where job_id = new.id;
+          {insert_new};
+        end;
+        drop trigger if exists jobs_claim_routes_after_update;
+        create trigger jobs_claim_routes_after_update
+        after update of id, status, portable_model_binding_json, exact_replay_expected_json
+        on jobs
+        when old.status = 'queued' or new.status = 'queued'
+        begin
+          delete from job_claim_routes where job_id = old.id;
+          {insert_new};
+        end;
+        drop trigger if exists jobs_claim_routes_after_delete;
+        create trigger jobs_claim_routes_after_delete
+        after delete on jobs
+        when old.status = 'queued'
+        begin
+          delete from job_claim_routes where job_id = old.id;
+        end;
+        delete from job_claim_routes;
+        {rebuild};
+        ",
+        rebuild = job_claim_routes_insert_sql("jobs", "from jobs"),
+    )
+}
+
+/// The claim transaction's guard for queued rows whose persisted routing header is stale.
+/// Served entirely by [`CLAIM_HEADER_INDEX`].
+fn stale_claim_facts_probe_sql() -> &'static str {
+    static SQL: OnceLock<String> = OnceLock::new();
+    SQL.get_or_init(|| {
+        format!(
+            "select id, claim_facts_version, payload_revision, claim_payload_revision
+               from jobs indexed by {CLAIM_HEADER_INDEX}
+              where status = 'queued'
+                and (claim_facts_version != ?1
+                     or claim_payload_revision != payload_revision)
+              order by queue_rank desc, created_at asc, rowid asc
+              limit 1"
+        )
+    })
+}
+
+/// The claim candidate scan. It reads only [`CLAIM_HEADER_INDEX`] and `job_claim_routes`, never
+/// a queued job's record, so an idle worker polling behind any number of jobs it cannot run pays
+/// for their compact headers alone. `indexed by` makes a plan that cannot use the covering index
+/// a prepare-time error instead of a silent full-record scan.
+///
+/// Parameters: ?1 worker GPU id, ?2 has-active-GPU-job flag, ?3 claim-facts version, ?4 the
+/// worker's portable `backend:platform` route key (NULL when it has none), ?5 worker id, ?6
+/// authenticated-for-dynamic-source flag, ?7 API-local proof flag.
+fn claim_candidates_sql() -> &'static str {
+    static SQL: OnceLock<String> = OnceLock::new();
+    SQL.get_or_init(|| {
+        format!(
+            "
+            select jobs.id, jobs.type, jobs.queue_rank, jobs.requested_gpu,
+                   jobs.claim_mlx_eligible, jobs.claim_candle_eligible,
+                   jobs.claim_candle_pose_reject, jobs.claim_training_mlx_only,
+                   jobs.claim_seedvr2_upscale, jobs.claim_required_capability,
+                   jobs.claim_real_training, jobs.claim_requires_nvfp4,
+                   jobs.claim_model_key_1, jobs.claim_model_key_2,
+                   jobs.claim_model_key_3, jobs.claim_model_key_4
+              from jobs indexed by {CLAIM_HEADER_INDEX}
+              left join job_claim_routes as routes on routes.job_id = jobs.id
+             where jobs.status = 'queued'
+               and (jobs.type != 'image_ai_analysis' or ?7 = 1)
+               and (coalesce(routes.exact_replay, 0) = 0
+                    or (routes.replay_worker_id = ?5 and ?6 = 1))
+               and (routes.route_keys_json is null or
+                    (?4 is not null and exists (
+                        select 1 from json_each(routes.route_keys_json) where value = ?4)))
+               and (jobs.type in ({list}) or jobs.requested_gpu = 'auto'
+                    or jobs.requested_gpu = ?1)
+               and (?2 = 0 or jobs.type in ({list}))
+               and jobs.claim_facts_version = ?3
+               and jobs.claim_payload_revision = jobs.payload_revision
+             order by jobs.queue_rank desc, jobs.created_at asc, jobs.rowid asc
+            ",
+            list = non_gpu_job_types_sql()
+        )
+    })
+}
+
 /// The sole queued-to-failed sweep transition. Callers own eligibility, grace
 /// windows and diagnostics; this helper owns guarded writes and affected IDs.
 fn fail_queued_jobs(
@@ -970,15 +1129,24 @@ impl JobsStore {
             "source_proof_authenticated",
             "integer not null default 0",
         )?;
-        // A change token per worker claim set, so admission can reuse a parsed set until it
-        // changes instead of re-reading and re-parsing MBs of claim JSON per worker on every
-        // submission (`portable_source_claim_sets_for_route_with_facts`). It lives in its own
-        // table so bumping it never rewrites the `workers` row and its claim text, and triggers
-        // maintain it on every write path (register upsert, heartbeat, offline/cleanup writes,
-        // deletes) without each statement having to remember it. A heartbeat that re-sends the
-        // stored claims (or omits them) leaves the token alone. The triggers upsert rather than
-        // `insert or replace`: an outer statement's conflict policy (the register UPSERT's ABORT)
-        // overrides a trigger's `or replace`.
+        // A change token per worker claim set, so admission and claims can reuse a parsed set until
+        // it changes instead of re-reading and re-parsing MBs of claim JSON per worker on every
+        // submission or poll (`JobsStore::worker_claim_set`). Triggers on `worker_source_claims`
+        // maintain it on every write path (register, heartbeat, offline, cleanup, deletes) without
+        // each statement having to remember it. A heartbeat that re-sends the stored claims (or
+        // omits them) leaves the token alone. The triggers upsert rather than `insert or replace`:
+        // an outer statement's conflict policy (an UPSERT's ABORT) overrides a trigger's
+        // `or replace`.
+        //
+        // The claim text itself lives in `worker_source_claims`, never in the `workers` row. SQLite
+        // rewrites a whole record on any UPDATE, overflow pages included, so a multi-MB inventory in
+        // the row made every heartbeat (and every `last_seen_at` or proof-flag write) read and
+        // rewrite it under the store's write lock: ~8 MB per heartbeat. With both GPU workers loading
+        // weights, the API spent its write lock on that churn while a finished job's terminal commit
+        // waited behind it past the worker's 90s liveness window. The legacy `workers` column stays
+        // (older databases have it) but is always NULL; startup moves any value it still holds.
+        // Taking a worker offline drops its claims (a claim set only means something for a live
+        // worker; see `JobsStoreError::PortableSourceClaimsRequired`).
         transaction.execute_batch(
             "
             create table if not exists worker_claim_versions (
@@ -996,20 +1164,55 @@ impl JobsStore {
                 on conflict(worker_id) do update set token = excluded.token;
             end;
             drop trigger if exists workers_claim_version_after_update;
-            create trigger workers_claim_version_after_update
-            after update of portable_source_claims_json on workers
-            when new.portable_source_claims_json is not old.portable_source_claims_json
+            create table if not exists worker_source_claims (
+              worker_id text primary key,
+              claims_json text not null
+            );
+            drop trigger if exists worker_source_claims_version_after_insert;
+            create trigger worker_source_claims_version_after_insert
+            after insert on worker_source_claims
             begin
               insert into worker_claim_versions (worker_id, token)
-                values (new.id, randomblob(16))
+                values (new.worker_id, randomblob(16))
                 on conflict(worker_id) do update set token = excluded.token;
+            end;
+            drop trigger if exists worker_source_claims_version_after_update;
+            create trigger worker_source_claims_version_after_update
+            after update of claims_json on worker_source_claims
+            when new.claims_json is not old.claims_json
+            begin
+              insert into worker_claim_versions (worker_id, token)
+                values (new.worker_id, randomblob(16))
+                on conflict(worker_id) do update set token = excluded.token;
+            end;
+            drop trigger if exists worker_source_claims_version_after_delete;
+            create trigger worker_source_claims_version_after_delete
+            after delete on worker_source_claims
+            begin
+              insert into worker_claim_versions (worker_id, token)
+                values (old.worker_id, randomblob(16))
+                on conflict(worker_id) do update set token = excluded.token;
+            end;
+            drop trigger if exists workers_offline_drops_source_claims;
+            create trigger workers_offline_drops_source_claims
+            after update of status on workers
+            when new.status = 'offline'
+            begin
+              delete from worker_source_claims where worker_id = new.id;
             end;
             drop trigger if exists workers_claim_version_after_delete;
             create trigger workers_claim_version_after_delete
             after delete on workers
             begin
+              delete from worker_source_claims where worker_id = old.id;
               delete from worker_claim_versions where worker_id = old.id;
             end;
+            insert into worker_source_claims (worker_id, claims_json)
+              select id, portable_source_claims_json from workers
+               where typeof(portable_source_claims_json) != 'null'
+              on conflict(worker_id) do update set claims_json = excluded.claims_json;
+            update workers set portable_source_claims_json = null
+             where typeof(portable_source_claims_json) != 'null';
             ",
         )?;
         // Unknown historical provenance is NULL, not a reconstruction from today's catalog.
@@ -1150,6 +1353,10 @@ impl JobsStore {
             end;
             ",
         )?;
+        // The claim scan reads only this covering header index plus the narrow route table,
+        // never a queued job's record (see `CLAIM_HEADER_INDEX`). Both need every column above.
+        transaction.execute_batch(&claim_header_index_sql())?;
+        transaction.execute_batch(&job_claim_routes_schema_sql())?;
         // Durable handoff between terminal progress acceptance and the API's
         // idempotent catalog/project writes. The bit is set in the same
         // transaction as terminal acceptance and cleared only by the guarded
@@ -1593,8 +1800,7 @@ impl JobsStore {
             // something for a live worker (see `JobsStoreError::PortableSourceClaimsRequired`).
             &format!(
                 "update workers
-                    set status = 'offline', current_job_id = null, status_reason = null,
-                        portable_source_claims_json = null
+                    set status = 'offline', current_job_id = null, status_reason = null
                   where status != 'offline'
                     and not exists (
                         select 1 from jobs
@@ -3452,10 +3658,10 @@ impl JobsStore {
             "
             insert into workers (
               id, gpu_id, gpu_name, status, current_job_id, capabilities_json,
-              loaded_models_json, utilization_json, platform, portable_source_claims_json,
+              loaded_models_json, utilization_json, platform,
               source_proof_authenticated,
               registered_at, last_seen_at
-            ) values (?1, ?2, ?3, 'idle', null, ?4, ?5, ?6, ?7, ?8, 0, ?9, ?9)
+            ) values (?1, ?2, ?3, 'idle', null, ?4, ?5, ?6, ?7, 0, ?8, ?8)
             on conflict(id) do update set
               gpu_id = excluded.gpu_id,
               gpu_name = excluded.gpu_name,
@@ -3471,7 +3677,6 @@ impl JobsStore {
               loaded_models_json = excluded.loaded_models_json,
               utilization_json = excluded.utilization_json,
               platform = excluded.platform,
-              portable_source_claims_json = excluded.portable_source_claims_json,
               source_proof_authenticated = 0,
               last_seen_at = excluded.last_seen_at
             ",
@@ -3483,9 +3688,13 @@ impl JobsStore {
                 dumps(&request.loaded_models)?,
                 optional_dumps(request.utilization.as_ref())?,
                 platform,
-                dumps(portable_source_claims)?,
                 now,
             ],
+        )?;
+        put_worker_source_claims(
+            &transaction,
+            &request.worker_id,
+            &dumps(portable_source_claims)?,
         )?;
         let worker = self.get_worker_on_connection(&transaction, &request.worker_id)?;
         transaction.commit()?;
@@ -3541,13 +3750,8 @@ impl JobsStore {
         // already acknowledged them to us) would otherwise be revived with none, and every
         // portable route would stop seeing its local sources. Refuse before writing anything; the
         // worker answers this code by republishing its full inventory in the same heartbeat.
-        // `typeof` reads only the record header, never the multi-MB claim text.
         if portable_source_claims.is_none() && !going_offline {
-            let claims_dropped: bool = transaction.query_row(
-                "select typeof(portable_source_claims_json) = 'null' from workers where id = ?1",
-                params![request.worker_id],
-                |row| row.get(0),
-            )?;
+            let claims_dropped = !worker_has_source_claims(&transaction, &request.worker_id)?;
             if claims_dropped {
                 return Err(JobsStoreError::PortableSourceClaimsRequired {
                     worker_id: request.worker_id,
@@ -3598,14 +3802,8 @@ impl JobsStore {
                    loaded_models_json = ?3,
                    utilization_json = ?4,
                    status_reason = ?5,
-                   -- A graceful `offline` heartbeat drops the claims like every other path that
-                   -- takes a worker offline: a claim set only means something for a live worker.
-                   portable_source_claims_json = case
-                       when ?1 = 'offline' then null
-                       else coalesce(?6, portable_source_claims_json)
-                   end,
-                   last_seen_at = ?7
-             where id = ?8
+                   last_seen_at = ?6
+             where id = ?7
             ",
             params![
                 request.status.as_str(),
@@ -3616,11 +3814,16 @@ impl JobsStore {
                 // very next heartbeat rather than carrying a stale remedy for a fixed host
                 // (sc-16260 AC 4). `None` on every non-unhealthy heartbeat.
                 request.status_reason,
-                portable_source_claims.map(dumps).transpose()?,
                 now,
                 request.worker_id,
             ],
         )?;
+        // A graceful `offline` heartbeat drops the claims like every other path that takes a
+        // worker offline (`workers_offline_drops_source_claims`); otherwise only a heartbeat that
+        // carries claims writes them.
+        if let Some(claims) = portable_source_claims.filter(|_| !going_offline) {
+            put_worker_source_claims(&transaction, &request.worker_id, &dumps(claims)?)?;
+        }
         if let Some(job_id) = request.current_job_id {
             // Verify ownership before letting a heartbeat refresh the job's
             // liveness timestamps (sc-8873 / F-071). The progress path was
@@ -3739,13 +3942,7 @@ impl JobsStore {
         )?;
         let mut ids = Vec::new();
         for worker in workers {
-            // `typeof` reads only the record header, never the claim text.
-            let has_claims: bool = connection.query_row(
-                "select typeof(portable_source_claims_json) != 'null' from workers where id = ?1",
-                params![worker.id],
-                |row| row.get(0),
-            )?;
-            if has_claims {
+            if worker_has_source_claims(&connection, &worker.id)? {
                 ids.push(worker.id);
             }
         }
@@ -3773,53 +3970,67 @@ impl JobsStore {
         )?;
         let mut claims = Vec::new();
         for worker in workers {
-            // `typeof` reads only the record header, never the multi-MB claim text.
-            let Some(token) = connection
-                .query_row(
-                    "select v.token from workers w
-                       left join worker_claim_versions v on v.worker_id = w.id
-                      where w.id = ?1 and typeof(w.portable_source_claims_json) != 'null'",
-                    params![worker.id],
-                    |row| row.get::<_, Option<Vec<u8>>>(0),
-                )
-                .optional()?
-            else {
-                continue;
-            };
-            let cached = token.as_ref().and_then(|token| {
-                self.portable_claim_cache
-                    .lock()
-                    .get(&worker.id)
-                    .filter(|(cached_token, _)| cached_token == token)
-                    .map(|(_, claims)| claims.clone())
-            });
-            if let Some(worker_claims) = cached {
+            if let Some(worker_claims) = self.worker_claim_set(&connection, &worker.id)? {
                 claims.push((worker.id, worker_claims));
-                continue;
             }
-            let raw: String = connection.query_row(
-                "select portable_source_claims_json from workers where id = ?1",
-                params![worker.id],
-                |row| row.get(0),
-            )?;
-            let worker_claims: Vec<PortableSourceClaim> = serde_json::from_str(&raw)?;
-            validate_portable_source_claims(&worker_claims)
-                .map_err(|error| JobsStoreError::InvalidStatus(error.to_string()))?;
-            self.portable_claim_parses
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let worker_claims = PortableClaimSet::new(worker_claims);
-            if let Some(token) = token {
-                let mut cache = self.portable_claim_cache.lock();
-                // Worker incarnations are not reused, so drop the dead ones wholesale
-                // rather than growing with every app launch.
-                if cache.len() >= PORTABLE_CLAIM_CACHE_MAX_WORKERS {
-                    cache.clear();
-                }
-                cache.insert(worker.id.clone(), (token, worker_claims.clone()));
-            }
-            claims.push((worker.id, worker_claims));
         }
         Ok(claims)
+    }
+
+    /// The claim set `worker_id` last published, or `None` when it holds none (never published,
+    /// or dropped when the worker went offline). A parsed set is reused until the worker's
+    /// `worker_claim_versions` token changes, so admission and every claim poll pay for the
+    /// multi-MB parse once per published inventory rather than once per call. Read the token and
+    /// the text on the same connection (one snapshot), so a set is always cached under the token
+    /// it was written with.
+    fn worker_claim_set(
+        &self,
+        connection: &Connection,
+        worker_id: &str,
+    ) -> JobsStoreResult<Option<PortableClaimSet>> {
+        let Some(token) = connection
+            .query_row(
+                "select v.token from worker_source_claims c
+                   left join worker_claim_versions v on v.worker_id = c.worker_id
+                  where c.worker_id = ?1",
+                params![worker_id],
+                |row| row.get::<_, Option<Vec<u8>>>(0),
+            )
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        let cached = token.as_ref().and_then(|token| {
+            self.portable_claim_cache
+                .lock()
+                .get(worker_id)
+                .filter(|(cached_token, _)| cached_token == token)
+                .map(|(_, claims)| claims.clone())
+        });
+        if cached.is_some() {
+            return Ok(cached);
+        }
+        let raw: String = connection.query_row(
+            "select claims_json from worker_source_claims where worker_id = ?1",
+            params![worker_id],
+            |row| row.get(0),
+        )?;
+        let worker_claims: Vec<PortableSourceClaim> = serde_json::from_str(&raw)?;
+        validate_portable_source_claims(&worker_claims)
+            .map_err(|error| JobsStoreError::InvalidStatus(error.to_string()))?;
+        self.portable_claim_parses
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let worker_claims = PortableClaimSet::new(worker_claims);
+        if let Some(token) = token {
+            let mut cache = self.portable_claim_cache.lock();
+            // Worker incarnations are not reused, so drop the dead ones wholesale
+            // rather than growing with every app launch.
+            if cache.len() >= PORTABLE_CLAIM_CACHE_MAX_WORKERS {
+                cache.clear();
+            }
+            cache.insert(worker_id.to_owned(), (token, worker_claims.clone()));
+        }
+        Ok(Some(worker_claims))
     }
 
     /// How many worker claim sets admission has parsed (rather than reused) so far.
@@ -3909,7 +4120,6 @@ impl JobsStore {
                    set status = 'offline',
                        current_job_id = null,
                        status_reason = null,
-                       portable_source_claims_json = null,
                        last_seen_at = ?1
                  where id in ({worker_placeholders})
                 "
@@ -4031,7 +4241,6 @@ impl JobsStore {
                set status = 'offline',
                    current_job_id = null,
                    status_reason = null,
-                   portable_source_claims_json = null,
                    last_seen_at = ?1
              where id = ?2
             ",
@@ -4479,18 +4688,11 @@ impl JobsStore {
             }
             _ => None,
         };
-        let worker_claims_raw: Option<String> = transaction.query_row(
-            "select portable_source_claims_json from workers where id = ?1",
-            params![worker_id],
-            |row| row.get(0),
-        )?;
-        let worker_claims: Vec<PortableSourceClaim> = worker_claims_raw
-            .as_deref()
-            .map(serde_json::from_str)
-            .transpose()?
+        // Every idle worker polls this. Reuse the parsed set instead of reading and parsing the
+        // worker's multi-MB inventory on each poll.
+        let worker_claims = self
+            .worker_claim_set(&transaction, worker_id)?
             .unwrap_or_default();
-        validate_portable_source_claims(&worker_claims)
-            .map_err(|error| JobsStoreError::InvalidStatus(error.to_string()))?;
         let worker_gpu_id = worker.gpu_id.clone();
         let has_active_gpu_job = active_gpu_job_exists(&transaction, &worker.gpu_id)?;
         let mut hydration = ClaimHydrationStats::default();
@@ -4501,13 +4703,7 @@ impl JobsStore {
         if let Some((job_id, stored_version, payload_revision, facts_payload_revision)) =
             transaction
                 .query_row(
-                    "select id, claim_facts_version, payload_revision, claim_payload_revision
-                   from jobs
-                  where status = 'queued'
-                    and (claim_facts_version != ?1
-                         or claim_payload_revision != payload_revision)
-                  order by queue_rank desc, created_at asc, rowid asc
-                  limit 1",
+                    stale_claim_facts_probe_sql(),
                     params![CLAIM_ROUTING_FACTS_VERSION],
                     |row| {
                         Ok((
@@ -4532,32 +4728,7 @@ impl JobsStore {
 
         // Durable rank and enqueue age define scheduling. `rowid asc` preserves
         // insertion order when two queued rows share the same timestamp.
-        let mut statement = transaction.prepare(&format!(
-            "
-            select id, type, queue_rank, requested_gpu,
-                   claim_mlx_eligible, claim_candle_eligible,
-                   claim_candle_pose_reject, claim_training_mlx_only,
-                   claim_seedvr2_upscale, claim_required_capability,
-                   claim_real_training, claim_requires_nvfp4, claim_model_key_1,
-                   claim_model_key_2, claim_model_key_3, claim_model_key_4
-              from jobs
-             where status = 'queued'
-               and (type != 'image_ai_analysis' or ?7 = 1)
-               and (exact_replay_expected_json is null
-                    or (json_extract(exact_replay_expected_json, '$.workerId') = ?5
-                        and ?6 = 1))
-               and (portable_model_binding_json is null or
-                    (?4 is not null and exists (
-                        select 1 from json_each(portable_model_binding_json, '$.routes')
-                         where key = ?4)))
-               and (type in ({list}) or requested_gpu = 'auto' or requested_gpu = ?1)
-               and (?2 = 0 or type in ({list}))
-               and claim_facts_version = ?3
-               and claim_payload_revision = payload_revision
-             order by queue_rank desc, created_at asc, rowid asc
-            ",
-            list = non_gpu_job_types_sql()
-        ))?;
+        let mut statement = transaction.prepare(claim_candidates_sql())?;
         let queued_rows = collect_claim_candidates(statement.query_map(
             params![
                 worker.gpu_id,
@@ -4571,7 +4742,8 @@ impl JobsStore {
             row_to_claim_candidate,
         )?)?;
         // No row cap (sc-1630): a compatible job must remain visible behind any number of
-        // incompatible rows. The scan deliberately reads only the durable routing header;
+        // incompatible rows. The scan reads only the durable routing header, held in the
+        // covering `CLAIM_HEADER_INDEX` and `job_claim_routes` rather than the job record;
         // full snapshot + JSON hydration happens only after that header says the worker could
         // plausibly run the row. This preserves capability routing and FIFO/priority selection
         // without turning a large incompatible prefix into unbounded JSON work.
@@ -5094,17 +5266,10 @@ impl JobsStore {
         if worker.platform.as_deref() != Some(route_platform) {
             return Err(unavailable("device_changed", "device"));
         }
-        // NULL once the row went offline (claims are dropped then). A worker revived by a claim
+        // None once the row went offline (claims are dropped then). A worker revived by a claim
         // before its next heartbeat republishes them has no proven sources yet.
-        let worker_claims_json: Option<String> = transaction.query_row(
-            "select portable_source_claims_json from workers where id = ?1",
-            params![receipt.worker_id],
-            |row| row.get(0),
-        )?;
-        let worker_claims: Vec<PortableSourceClaim> = worker_claims_json
-            .as_deref()
-            .map(serde_json::from_str)
-            .transpose()?
+        let worker_claims = self
+            .worker_claim_set(&transaction, &receipt.worker_id)?
             .unwrap_or_default();
         if !candidate_matches_portable_worker_sources(
             &transaction,
@@ -7095,10 +7260,34 @@ const OFFLINE_WORKER_RETENTION_DAYS: i64 = 30;
 /// freelist for reuse; inside this transaction there is deliberately no VACUUM. The API compacts
 /// the file afterwards only when the freelist is a large share of it
 /// (`JobsStore::compact_if_fragmented` with `CompactionPolicy::STARTUP`).
+/// Store `claims_json` as `worker_id`'s published claim set. Unchanged text leaves its version
+/// token alone (`worker_source_claims_version_after_update`).
+fn put_worker_source_claims(
+    connection: &Connection,
+    worker_id: &str,
+    claims_json: &str,
+) -> JobsStoreResult<()> {
+    connection.execute(
+        "insert into worker_source_claims (worker_id, claims_json) values (?1, ?2)
+         on conflict(worker_id) do update set claims_json = excluded.claims_json",
+        params![worker_id, claims_json],
+    )?;
+    Ok(())
+}
+
+/// Whether `worker_id` holds a published claim set, without reading its text.
+fn worker_has_source_claims(connection: &Connection, worker_id: &str) -> JobsStoreResult<bool> {
+    Ok(connection.query_row(
+        "select exists (select 1 from worker_source_claims where worker_id = ?1)",
+        params![worker_id],
+        |row| row.get(0),
+    )?)
+}
+
 fn release_dead_worker_rows(connection: &Connection, now_unix: i64) -> JobsStoreResult<()> {
     connection.execute(
-        "update workers set portable_source_claims_json = null
-          where status = 'offline' and typeof(portable_source_claims_json) != 'null'",
+        "delete from worker_source_claims
+          where worker_id in (select id from workers where status = 'offline')",
         [],
     )?;
     let cutoff = format_unix_seconds(now_unix - OFFLINE_WORKER_RETENTION_DAYS * 86_400);
@@ -7112,8 +7301,8 @@ fn release_dead_worker_rows(connection: &Connection, now_unix: i64) -> JobsStore
 /// The `workers` columns [`row_to_worker`] reads — and only those. Every query that maps rows
 /// through `row_to_worker` selects this list instead of `*`.
 ///
-/// `select *` also pulls `portable_source_claims_json`, a worker's private source-claim inventory
-/// (several MB per live worker), which `WorkerSnapshot` never carries. With an `order by`, SQLite
+/// `select *` also pulls the legacy `portable_source_claims_json` column (always NULL now; the
+/// inventory lives in `worker_source_claims`), which `WorkerSnapshot` never carries. With an `order by`, SQLite
 /// reads and sorts every row's full record, so on a database with hundreds of worker incarnations
 /// `list_workers` — run by every queue publish — took seconds where the named list takes
 /// milliseconds. Callers that genuinely need the claims (route lookup, claim, replay) read that one
@@ -7829,11 +8018,18 @@ fn portable_worker_can_claim_job(
     {
         return Ok(false);
     }
-    let (claims_raw, authenticated): (Option<String>, bool) = connection.query_row(
-        "select portable_source_claims_json, source_proof_authenticated from workers where id = ?1",
+    let authenticated: bool = connection.query_row(
+        "select source_proof_authenticated from workers where id = ?1",
         params![worker.id],
-        |row| Ok((row.get(0)?, row.get::<_, i64>(1)? != 0)),
+        |row| Ok(row.get::<_, i64>(0)? != 0),
     )?;
+    let claims_raw: Option<String> = connection
+        .query_row(
+            "select claims_json from worker_source_claims where worker_id = ?1",
+            params![worker.id],
+            |row| row.get(0),
+        )
+        .optional()?;
     let claims: Vec<PortableSourceClaim> = claims_raw
         .as_deref()
         .map(serde_json::from_str)

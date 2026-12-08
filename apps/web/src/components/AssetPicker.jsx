@@ -10,6 +10,10 @@ import {
 import { assetMatchesCharacter, characterAssetIdIndex } from "../characterMembership.js";
 import { FileDropzone } from "./FileDropzone.jsx";
 import { Modal } from "./Modal.jsx";
+import { useDatasetPicker } from "../hooks/useDatasetPicker.js";
+import { DatasetPickerControls } from "./DatasetPickerControls.jsx";
+import { useAppStaticOptional } from "../context/AppContext.js";
+import { useDatasetSourceAssets } from "../hooks/useDatasetSourceAssets.js";
 
 function indexAssets(assets) {
   const index = new Map();
@@ -29,6 +33,7 @@ const sourceMediaTabs = [
   ["assets", "Assets"],
   ["upload", "File Upload"],
   ["character", "Character"],
+  ["dataset", "Dataset"],
 ];
 
 // sc-6042: Character Assets "Import" dialog tabs. Images/Videos pick from the
@@ -137,9 +142,11 @@ function assetSearchIndex(assets) {
   return new Map(assets.map((asset) => [asset.id, searchableText(asset)]));
 }
 
-function normalizeSelection(ids, assets, multiple) {
+function normalizeSelection(ids, assets, multiple, preserveDatasetSources = false) {
   const available = new Set(assets.map((asset) => asset.id));
-  const kept = ids.filter((id) => available.has(id));
+  // Read-only dataset sources arrive through a separate lookup. Preserve the
+  // user's IDs while that lookup is pending, including when the modal opens first.
+  const kept = ids.filter((id) => available.has(id) || (preserveDatasetSources && typeof id === "string" && id.startsWith("dataset-item:")));
   return multiple ? kept : kept.slice(0, 1);
 }
 
@@ -170,7 +177,7 @@ function filterPickerAssets(assets, query, searchIndex) {
 //   - `onActivate(asset)` — optional double-click confirm; omit for grids without one,
 //   - `ariaMultiselectable` — `undefined` (single), `true`, or `multiple || undefined`,
 //   - `emptyLabel` — the empty-state message.
-function PickerCardGrid({ assets, isSelected, onSelect, onActivate, ariaMultiselectable, emptyLabel }) {
+function PickerCardGrid({ assets, isSelected, onSelect, onActivate, ariaMultiselectable, emptyLabel, disabled = false }) {
   return (
     <div aria-multiselectable={ariaMultiselectable} className="asset-picker-grid" role="listbox">
       {assets.map((asset) => {
@@ -180,6 +187,7 @@ function PickerCardGrid({ assets, isSelected, onSelect, onActivate, ariaMultisel
           <button
             aria-selected={selected}
             className={selected ? "asset-picker-card asset-tile-windowed selected" : "asset-picker-card asset-tile-windowed"}
+            disabled={disabled}
             key={asset.id}
             onClick={() => onSelect(asset)}
             onDoubleClick={onActivate ? () => onActivate(asset) : undefined}
@@ -245,6 +253,8 @@ export function ImageEditSourcePickerField({
   multiple = false,
   onChange,
   projectId,
+  // Callers must resolve dataset IDs outside the catalog before opting in.
+  reuseDatasetSources = false,
   value = "",
   values = [],
 }) {
@@ -260,6 +270,7 @@ export function ImageEditSourcePickerField({
       importAsset={importAsset}
       label={label}
       mediaKind="image"
+      reuseDatasetSources={reuseDatasetSources}
       multiple={multiple}
       onChange={onChange}
       projectId={projectId}
@@ -319,19 +330,23 @@ export function MediaSourcePickerField({
   multiple = false,
   onChange,
   projectId,
+  reuseDatasetSources = false,
   showCharacters = true,
   value = "",
   values = [],
 }) {
   const [open, setOpen] = useState(false);
+  const app = useAppStaticOptional();
+  const sourceProjectId = projectId ?? app?.activeProject?.id;
+  const selectedIds = multiple ? values : value ? [value] : [];
+  const sourceAssets = useDatasetSourceAssets({ assets, assetIds: selectedIds, projectId: sourceProjectId, token: app?.token });
   const selectableAssets = useMemo(
     () =>
-      assets.filter((asset) =>
-        activeProjectMediaAsset(asset, projectId, mediaKind),
+      sourceAssets.filter((asset) =>
+        activeProjectMediaAsset(asset, sourceProjectId, mediaKind),
       ),
-    [assets, mediaKind, projectId],
+    [sourceAssets, mediaKind, sourceProjectId],
   );
-  const selectedIds = multiple ? values : value ? [value] : [];
   const selectableById = useMemo(() => indexAssets(selectableAssets), [selectableAssets]);
   const assetsById = useMemo(() => indexAssets(assets), [assets]);
   const selectedAssets = selectedIds
@@ -372,6 +387,8 @@ export function MediaSourcePickerField({
           multiple={multiple}
           onCancel={() => setOpen(false)}
           onConfirm={confirm}
+          projectId={sourceProjectId}
+          reuseDatasetSources={reuseDatasetSources}
           showCharacters={showCharacters}
           title={label}
         />
@@ -401,14 +418,22 @@ export function MediaSourcePickerModal({
   multiple = false,
   onCancel,
   onConfirm,
+  projectId,
+  reuseDatasetSources = false,
   showCharacters = true,
   title,
 }) {
   const [tab, setTab] = useState("assets");
   const [query, setQuery] = useState("");
-  const [selectedIds, setSelectedIds] = useState(() => normalizeSelection(initialSelectedIds, assets, multiple));
+  const [preparing, setPreparing] = useState(false);
+  const datasetPicker = useDatasetPicker({ enabled: tab === "dataset", assets, projectId, importAsset });
+  const selectableAssets = useMemo(
+    () => datasetPicker.allAssets.filter((asset) => assetMatchesMediaKind(asset, mediaKind) && !asset.status?.trashed && !asset.status?.rejected),
+    [datasetPicker.allAssets, mediaKind],
+  );
+  const [selectedIds, setSelectedIds] = useState(() => normalizeSelection(initialSelectedIds, assets, multiple, reuseDatasetSources));
   const selectedSet = new Set(selectedIds);
-  const selectedIdsRef = useRef(normalizeSelection(initialSelectedIds, assets, multiple));
+  const selectedIdsRef = useRef(normalizeSelection(initialSelectedIds, assets, multiple, reuseDatasetSources));
   const selectionVersionRef = useRef(0);
   const [characterId, setCharacterId] = useState(characters[0]?.id ?? "");
   const [dragActive, setDragActive] = useState(false);
@@ -418,11 +443,11 @@ export function MediaSourcePickerModal({
 
   useEffect(() => {
     setSelectedIds((ids) => {
-      const nextIds = normalizeSelection(ids, assets, multiple);
+      const nextIds = normalizeSelection(ids, selectableAssets, multiple, reuseDatasetSources);
       selectedIdsRef.current = nextIds;
       return nextIds;
     });
-  }, [assets, multiple]);
+  }, [selectableAssets, multiple, reuseDatasetSources]);
 
   function updateSelectedIds(updater) {
     const nextIds = updater(selectedIdsRef.current);
@@ -454,14 +479,18 @@ export function MediaSourcePickerModal({
     () =>
       assets.filter(
         (asset) =>
-          !showCharacters || !characters.some((character) =>
+          !asset.datasetOwned && (!showCharacters || !characters.some((character) =>
             assetMatchesCharacter(asset, character.id, character, characterReferenceIds.get(character.id)),
-          ),
+          )),
       ),
     [assets, characters, characterReferenceIds, showCharacters],
   );
-  const allCharacterAssetCount = assets.length - nonCharacterAssets.length;
-  const tabAssets = tab === "character" ? characterAssets : nonCharacterAssets;
+  const allCharacterAssetCount = assets.filter((asset) => !asset.datasetOwned).length - nonCharacterAssets.length;
+  const datasetAssets = useMemo(
+    () => datasetPicker.datasetAssets.filter((asset) => assetMatchesMediaKind(asset, mediaKind) && !asset.status?.trashed && !asset.status?.rejected),
+    [datasetPicker.datasetAssets, mediaKind],
+  );
+  const tabAssets = tab === "dataset" ? datasetAssets : tab === "character" ? characterAssets : nonCharacterAssets;
   const searchIndex = useMemo(() => assetSearchIndex(tabAssets), [tabAssets]);
   const visibleAssets = useMemo(() => filterPickerAssets(tabAssets, query, searchIndex), [tabAssets, query, searchIndex]);
 
@@ -510,12 +539,29 @@ export function MediaSourcePickerModal({
         return;
       }
       if (importedIds.length) {
-        onConfirm(nextIds);
+        await confirmSelection(nextIds);
       }
     } catch (err) {
       setUploadError(err?.message ?? `Could not import the ${mediaLabel}.`);
     } finally {
       setUploading(false);
+    }
+  }
+
+  async function confirmSelection(ids) {
+    if (preparing) return;
+    if (reuseDatasetSources || !ids.some((id) => selectableAssets.find((asset) => asset.id === id)?.datasetOwned)) {
+      onConfirm(ids);
+      return;
+    }
+    setPreparing(true);
+    setUploadError("");
+    try {
+      onConfirm(await datasetPicker.resolveSelection(ids));
+    } catch (error) {
+      if (error.name !== "AbortError") setUploadError(error.message ?? "Could not use the dataset selection.");
+    } finally {
+      setPreparing(false);
     }
   }
 
@@ -540,9 +586,10 @@ export function MediaSourcePickerModal({
       <PickerCardGrid
         ariaMultiselectable={multiple || undefined}
         assets={visibleAssets}
+        disabled={preparing}
         emptyLabel={emptyLabel}
         isSelected={(asset) => selectedSet.has(asset.id)}
-        onActivate={multiple ? undefined : (asset) => onConfirm([asset.id])}
+        onActivate={multiple ? undefined : (asset) => confirmSelection([asset.id])}
         onSelect={toggleAsset}
       />
     );
@@ -566,6 +613,7 @@ export function MediaSourcePickerModal({
             <button
               aria-selected={tab === key}
               className={tab === key ? "active" : ""}
+              disabled={preparing}
               key={key}
               onClick={() => switchTab(key)}
               role="tab"
@@ -581,7 +629,7 @@ export function MediaSourcePickerModal({
           <input
             aria-label={`Search source ${mediaLabel}s`}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder={tab === "character" ? "Search character assets" : "Search project assets"}
+            placeholder={tab === "dataset" ? "Search dataset assets" : tab === "character" ? "Search character assets" : "Search project assets"}
             value={query}
           />
         )}
@@ -619,6 +667,10 @@ export function MediaSourcePickerModal({
         </div>
       ) : null}
 
+      <DatasetPickerControls disabled={preparing} picker={datasetPicker}>
+        {renderAssetGrid(datasetPicker.emptyLabel)}
+      </DatasetPickerControls>
+
       <footer className="asset-picker-footer">
         <span>
           {selectedIds.length
@@ -631,8 +683,8 @@ export function MediaSourcePickerModal({
           <button onClick={onCancel} type="button">
             Cancel
           </button>
-          <button disabled={!multiple && !selectedIds.length} onClick={() => onConfirm(selectedIds)} type="button">
-            Use Selection
+          <button disabled={preparing || uploading || (!multiple && !selectedIds.length)} onClick={() => confirmSelection(selectedIds)} type="button">
+            {preparing ? "Preparing selection…" : "Use Selection"}
           </button>
         </div>
       </footer>

@@ -456,7 +456,7 @@ describe("MOSS Image Studio", () => {
   expect(container.textContent).not.toContain("late download failure");
   expect(container.textContent).not.toContain("Cannot read properties");
  });
- it.each(["moss_image_base", "moss_image_sft"])("hydrates %s edit controls and exact repeated ordered slots through actual normal/batch submit", async(model)=>{
+ it.each(["moss_image_base", "moss_image_sft"])("hydrates %s edit controls and exact repeated ordered slots through normal and native prompt-batch replay", async(model)=>{
   const editable = {...installed(model), conditionalPurposes:{moss_image_edit:{installState:"installed"}}};
   const recipe={mode:"edit_image",model,prompt:"make image 2 blue",negativePrompt:"blur",normalizedSettings:{width:512,height:768,count:1},rawAdapterSettings:{referenceAssetIds:["ref-0","ref-1","ref-0","ref-2"],mossImageEdit:{reference_max_edge:1024,use_kv_cache:false},steps:41,guidanceScale:4.5,schedulerShift:6,mossImageEditExecutionReport:{forged:true}}};
   const ctx=await render(baseContext({imageModels:[editable],models:[editable],studioLaunch:{id:"edit-replay",view:"Image",recipe}}));
@@ -467,9 +467,10 @@ describe("MOSS Image Studio", () => {
   expect(normal.referenceAssetIds).toEqual(recipe.rawAdapterSettings.referenceAssetIds); expect(normal.sourceAssetId).toBeUndefined();expect(normal.referenceAssetId).toBeUndefined();
   expect(normal.advanced).toMatchObject({mossImageEdit:recipe.rawAdapterSettings.mossImageEdit,steps:41,guidanceScale:4.5,schedulerShift:6});expect(normal.advanced.mossImageEditExecutionReport).toBeUndefined();
   await render({...ctx,studioLaunch:{id:"edit-batch",view:"Image",recipe:{...recipe,rawAdapterSettings:{...recipe.rawAdapterSettings,promptBatch:["one","two"]}}}});
-  await click(buttonWithText("Run batch"));if(container.querySelector(".batch-confirm .prompt-cta"))await click(container.querySelector(".batch-confirm .prompt-cta"));
+  expect(container.querySelector('select[aria-label="Batch dataset"]')).toBeNull();
+  await click(generateButton());
   await vi.waitFor(()=>expect(ctx.createImageJob.mock.calls.length).toBeGreaterThan(1));
-  const batch=ctx.createImageJob.mock.calls.at(-1)[0];expect(batch.referenceAssetIds).toEqual(normal.referenceAssetIds);expect(batch.advanced.mossImageEdit).toEqual(normal.advanced.mossImageEdit);
+  const batch=ctx.createImageJob.mock.calls.at(-1)[0];expect(batch.referenceAssetIds).toEqual(normal.referenceAssetIds);expect(batch.advanced.mossImageEdit).toEqual(normal.advanced.mossImageEdit);expect(batch.prompts).toEqual(["one","two"]);
  });
  it("restores and submits a full advanced B2 count2 latent request with exact tensor identities and nullable seed",async()=>{
   const editable={...BASE,conditionalPurposes:{moss_image_edit:{installState:"installed"}}};

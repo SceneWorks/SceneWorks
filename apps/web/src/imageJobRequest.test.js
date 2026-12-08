@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { buildImageJobRequest, imageJobReferences, imageRewriteReferenceIds } from "./imageJobRequest.js";
 import { serializeCaption } from "./ideogramCaption.js";
+import { createImageRequestBuilder, createPromptComposer } from "./screens/imageStudio/imageRequestPlan.js";
 
 // sc-11219 (F-031): the batch job-request builder used to be a hand-copied twin of the single
 // Generate payload that had DRIFTED — the batch copy dropped the top-level `referenceAssetId`
@@ -94,6 +95,44 @@ function img2imgPidState(overrides = {}) {
     ...overrides,
   };
 }
+
+it.each([
+  ["krea_2", false], ["flux2_dev", true], ["flux3", true], ["moss_image_base", true],
+])("dataset edits replace all old reference slots and native prompt batches for %s", (model, multiReference) => {
+  const settings = img2imgPidState({
+    mode: "edit_image", model, selectedModel: { id: model, family: model === "moss_image_base" ? "moss_image" : model }, multiReference,
+    count: 4, sourceAssetId: "old", editSecondPair: ["old", "second"],
+    referenceAssetIds: ["old", "second"], referenceAssetId: "old", mossImageEdit: {},
+    flux3ReferenceIds: ["old", "second"],
+  });
+  const mossEdit = model === "moss_image_base";
+  const builder = createImageRequestBuilder({
+    settings, mossEdit, mossPromptBatch: ["old prompt", "other old prompt"], promptCharLimit: 4000,
+    composeJobPrompt: createPromptComposer({ generalStack: [], selectedModel: settings.selectedModel }),
+  });
+  const request = builder.buildBatchJobRequest("Keep {{red|blue}}", { editSourceAssetId: "dataset-source" });
+  expect(request).toMatchObject({ prompt: "Keep {{red|blue}}", count: 1 });
+  expect(request.prompts).toBeUndefined();
+  expect(request.sourceAssetId || request.referenceAssetIds[0]).toBe("dataset-source");
+  expect(JSON.stringify(request)).not.toContain('"old"');
+  expect(JSON.stringify(request)).not.toContain('"second"');
+  expect(request.referenceAssetId).toBeFalsy();
+});
+
+it.each(["crop", "pad"])("preserves %s for Edit, ordered Character and dataset requests", (fitMode) => {
+  for (const model of ["minimax_h3_image", "qwen_image_2_1", "flux3_klein", "moss_image_sft", "krea_2"]) {
+    const settings = img2imgPidState({ mode: "edit_image", model, selectedModel: { id: model },
+      sourceAssetId: "source", referenceAssetIds: ["source"], multiReference: true,
+      fitMode, mossImageEdit: {}, supportsImg2img: false });
+    expect(buildImageJobRequest(settings).fitMode).toBe(fitMode);
+    const builder = createImageRequestBuilder({ settings, mossEdit: model === "moss_image_sft",
+      composeJobPrompt: (prompt) => prompt });
+    expect(builder.buildBatchJobRequest("edit", { editSourceAssetId: "dataset-image" }).fitMode).toBe(fitMode);
+  }
+  expect(buildImageJobRequest(img2imgPidState({ mode: "character_image", model: "flux3_klein",
+    selectedModel: { id: "flux3_klein" }, orderedCharacterReferences: true,
+    referenceAssetIds: ["character"], fitMode })).fitMode).toBe(fitMode);
+});
 
 describe("buildImageJobRequest", () => {
   it("sends original layout and attachment ids identically for single and batch overrides", () => {

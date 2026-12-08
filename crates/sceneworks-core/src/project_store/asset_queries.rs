@@ -637,6 +637,9 @@ impl ProjectStore {
     }
 
     pub fn get_asset(&self, project_id: &str, asset_id: &str) -> ProjectStoreResult<Value> {
+        if let Some(source) = asset_id.strip_prefix("dataset-item:") {
+            return self.dataset_source_asset(project_id, asset_id, source);
+        }
         let project_path = self.find_project_path(project_id)?;
         let sidecar_path = self.find_asset_sidecar(&project_path, asset_id)?;
         normalize_asset(project_id, &project_path, &sidecar_path)
@@ -651,8 +654,7 @@ impl ProjectStore {
         asset_id: &str,
     ) -> ProjectStoreResult<PathBuf> {
         let project_path = self.find_project_path(project_id)?;
-        let sidecar_path = self.find_asset_sidecar(&project_path, asset_id)?;
-        let asset = normalize_asset(project_id, &project_path, &sidecar_path)?;
+        let asset = self.get_asset(project_id, asset_id)?;
         let media_rel = asset
             .pointer("/file/path")
             .and_then(Value::as_str)

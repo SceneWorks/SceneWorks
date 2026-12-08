@@ -2337,7 +2337,7 @@ fn owned_reference_pricing_precedes_candidate_fit_and_none_preserves_decisions()
         spec: &LoadSpec,
         facts: &gen_core::MemoryReferenceResourceFacts,
     ) -> gen_core::Result<u64> {
-        if facts.conditioning_tokens != 16 || facts.prepared_canvases != [(64, 64)] {
+        if facts.conditioning_tokens != 4096 || facts.prepared_canvases != [(1024, 1024)] {
             return Err(gen_core::Error::Unsupported(
                 "invalid fixture reference facts".to_owned(),
             ));
@@ -2424,8 +2424,9 @@ fn owned_reference_pricing_precedes_candidate_fit_and_none_preserves_decisions()
     .unwrap()
     .unwrap();
     let facts = references.resources.clone();
-    assert_eq!(facts.prepared_canvases, [(64, 64)]);
-    assert_eq!(facts.conditioning_tokens, 16);
+    // Crop frames the source to the requested canvas before native reference pricing.
+    assert_eq!(facts.prepared_canvases, [(1024, 1024)]);
+    assert_eq!(facts.conditioning_tokens, 4096);
     let mut referenced = plain.clone();
     referenced.has_reference = true;
     referenced.reference_count = 1;

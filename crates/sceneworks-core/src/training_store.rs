@@ -685,7 +685,8 @@ impl TrainingDatasetStore {
                 ProjectStoreError::NotFound("Training dataset item not found".to_owned())
             })?;
         let prepared_dir = dataset_root(&self.project_path, dataset_id).join("prepared");
-        fs::create_dir_all(&prepared_dir)?;
+        // Refuse a redirected `prepared/` before writing anything, as the native cache does.
+        open_prepared_directory(&dataset_root(&self.project_path, dataset_id), true)?;
         let relative = format!("prepared/{item_id}.safetensors");
         let destination = prepared_dir.join(format!("{item_id}.safetensors"));
         let staged = prepared_dir.join(format!(".{item_id}.{}.tmp", random_hex(8)?));
@@ -749,6 +750,78 @@ impl TrainingDatasetStore {
         }
         if let Some(backup) = backup {
             let _ = fs::remove_file(backup);
+        }
+        Ok(dataset)
+    }
+
+    /// Detach an item's LTX-2.5 prepared bundle (SW-7468): clear its `ltxPreparedBundle*` fields and,
+    /// once the dataset record is saved, delete the bundle [`Self::install_ltx_prepared_bundle`]
+    /// installed for it (`prepared/<item>.safetensors`). A path the item names but this store did not
+    /// install is detached and left on disk. Removing an absent bundle returns the dataset unchanged
+    /// (no save, no version bump). Like [`NativeLtxPreparedCache`], a `prepared/` that is a link is
+    /// refused before anything changes.
+    pub fn remove_ltx_prepared_bundle(
+        &self,
+        project_id: &str,
+        dataset_id: &str,
+        item_id: &str,
+    ) -> ProjectStoreResult<TrainingDataset> {
+        if !is_safe_id(dataset_id) || !is_safe_id(item_id) {
+            return Err(ProjectStoreError::BadRequest(
+                "Invalid training dataset or item ID".to_owned(),
+            ));
+        }
+        let mut dataset = self.read_dataset_by_id(dataset_id)?;
+        ensure_dataset_project(project_id, &dataset)?;
+        let item = dataset
+            .items
+            .iter_mut()
+            .find(|item| item.id == item_id)
+            .ok_or_else(|| {
+                ProjectStoreError::NotFound("Training dataset item not found".to_owned())
+            })?;
+        if !LTX_PREPARED_BUNDLE_FIELDS
+            .iter()
+            .any(|field| item.extra.contains_key(*field))
+        {
+            return Ok(dataset);
+        }
+        let installed_name = format!("{item_id}.safetensors");
+        // Only the bundle this store installed is ever removed (never the item's image), and only
+        // through the dataset's own `prepared/` directory.
+        let installed = if item
+            .extra
+            .get("ltxPreparedBundlePath")
+            .and_then(Value::as_str)
+            == Some(format!("prepared/{installed_name}").as_str())
+        {
+            match open_prepared_directory(&dataset_root(&self.project_path, dataset_id), false) {
+                Ok(prepared) => Some(prepared),
+                Err(ProjectStoreError::Io(error)) if error.kind() == io::ErrorKind::NotFound => {
+                    None
+                }
+                Err(error) => return Err(error),
+            }
+        } else {
+            None
+        };
+        for field in LTX_PREPARED_BUNDLE_FIELDS {
+            item.extra.remove(field);
+        }
+        dataset.version = dataset.version.saturating_add(1);
+        dataset.updated_at = utc_now();
+        self.save_dataset(&dataset)?;
+        if let Some(prepared) = installed {
+            if let Err(error) = prepared.remove_file(&installed_name) {
+                if error.kind() != io::ErrorKind::NotFound {
+                    tracing::warn!(
+                        event = "ltx_prepared_bundle_not_removed",
+                        file = %installed_name,
+                        error = %error,
+                        "a detached LTX prepared bundle could not be removed"
+                    );
+                }
+            }
         }
         Ok(dataset)
     }
@@ -1691,6 +1764,24 @@ fn python_round(value: f64) -> u64 {
 pub struct PreparedBundleReceipt {
     pub size: u64,
     pub sha256: String,
+}
+
+/// The item fields an LTX prepared bundle stamps on its dataset item.
+const LTX_PREPARED_BUNDLE_FIELDS: [&str; 3] = [
+    "ltxPreparedBundlePath",
+    "ltxPreparedBundleSize",
+    "ltxPreparedBundleSha256",
+];
+
+/// Open a dataset's `prepared/` directory the way [`NativeLtxPreparedCache`] does: through
+/// [`CatalogDirectory`], which never follows a link, so a `prepared/` redirected elsewhere is
+/// refused. The dataset root itself is resolved first.
+fn open_prepared_directory(
+    dataset_root: &Path,
+    create: bool,
+) -> ProjectStoreResult<CatalogDirectory> {
+    let root = fs::canonicalize(dataset_root)?;
+    Ok(CatalogDirectory::open(&root)?.directory(Path::new("prepared"), create)?)
 }
 
 fn inspect_ltx_prepared_bundle(path: &Path) -> ProjectStoreResult<PreparedBundleReceipt> {
@@ -4781,6 +4872,110 @@ mod tests {
             prior_digest
         );
         assert_eq!(reopened.version, first.version);
+    }
+
+    /// SW-7468: removal detaches the item and deletes only the bundle the upload installed for it.
+    #[test]
+    fn prepared_bundle_removal_detaches_and_deletes_only_the_installed_file() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = saved_dataset(dir.path());
+        let upload = dir.path().join("upload.safetensors");
+        write_prepared_bundle(&upload, "ltx-prepared-v1");
+        let installed = store
+            .install_ltx_prepared_bundle("proj", "ds_test", "item_1", &upload)
+            .expect("install prepared bundle");
+        let root = dataset_root(dir.path(), "ds_test");
+        // item_2 names a bundle placed by hand: removal detaches it but leaves the file.
+        let manual = root.join("prepared/manual.safetensors");
+        fs::write(&manual, b"manual").unwrap();
+        let mut dataset = store.get_dataset("proj", "ds_test").unwrap();
+        dataset.items[1].extra.insert(
+            "ltxPreparedBundlePath".to_owned(),
+            Value::String("prepared/manual.safetensors".to_owned()),
+        );
+        store.save_dataset(&dataset).unwrap();
+
+        let removed = store
+            .remove_ltx_prepared_bundle("proj", "ds_test", "item_1")
+            .expect("remove installed bundle");
+        assert_eq!(removed.version, installed.version + 1);
+        for key in [
+            "ltxPreparedBundlePath",
+            "ltxPreparedBundleSize",
+            "ltxPreparedBundleSha256",
+        ] {
+            assert!(!removed.items[0].extra.contains_key(key), "{key}");
+        }
+        assert!(!root.join("prepared/item_1.safetensors").exists());
+        let removed = store
+            .remove_ltx_prepared_bundle("proj", "ds_test", "item_2")
+            .expect("detach manual bundle");
+        assert!(!removed.items[1].extra.contains_key("ltxPreparedBundlePath"));
+        assert!(manual.is_file());
+        assert!(store
+            .get_dataset("proj", "ds_test")
+            .unwrap()
+            .items
+            .iter()
+            .all(|item| !item.extra.contains_key("ltxPreparedBundlePath")));
+        assert!(matches!(
+            store.remove_ltx_prepared_bundle("proj", "ds_test", "item_9"),
+            Err(ProjectStoreError::NotFound(_))
+        ));
+    }
+
+    /// SW-7468 review: removing a bundle the item does not have changes nothing.
+    #[test]
+    fn prepared_bundle_removal_of_an_absent_bundle_keeps_the_dataset_unchanged() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = saved_dataset(dir.path());
+        let before = store.get_dataset("proj", "ds_test").unwrap();
+        let manifest = dataset_manifest_path(dir.path(), "ds_test");
+        let bytes = fs::read(&manifest).unwrap();
+
+        let unchanged = store
+            .remove_ltx_prepared_bundle("proj", "ds_test", "item_1")
+            .expect("remove absent bundle");
+        assert_eq!(unchanged.version, before.version);
+        assert_eq!(unchanged.updated_at, before.updated_at);
+        assert_eq!(fs::read(&manifest).unwrap(), bytes);
+    }
+
+    /// SW-7468 review: like the native cache, upload and removal refuse a `prepared/` that is a
+    /// link and never write or delete through it.
+    #[cfg(unix)]
+    #[test]
+    fn prepared_bundle_upload_and_removal_refuse_a_redirected_prepared_directory() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = saved_dataset(dir.path());
+        let upload = dir.path().join("upload.safetensors");
+        write_prepared_bundle(&upload, "ltx-prepared-v1");
+        let root = dataset_root(dir.path(), "ds_test");
+        let elsewhere = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(elsewhere.path(), root.join("prepared")).unwrap();
+
+        assert!(store
+            .install_ltx_prepared_bundle("proj", "ds_test", "item_1", &upload)
+            .is_err());
+        assert_eq!(fs::read_dir(elsewhere.path()).unwrap().count(), 0);
+        assert_eq!(store.get_dataset("proj", "ds_test").unwrap().version, 1);
+
+        // An item recorded with the installed path whose `prepared/` now points elsewhere.
+        let mut dataset = store.get_dataset("proj", "ds_test").unwrap();
+        dataset.items[0].extra.insert(
+            "ltxPreparedBundlePath".to_owned(),
+            Value::String("prepared/item_1.safetensors".to_owned()),
+        );
+        store.save_dataset(&dataset).unwrap();
+        let outside = elsewhere.path().join("item_1.safetensors");
+        fs::write(&outside, b"outside").unwrap();
+        assert!(store
+            .remove_ltx_prepared_bundle("proj", "ds_test", "item_1")
+            .is_err());
+        assert_eq!(fs::read(&outside).unwrap(), b"outside");
+        let kept = store.get_dataset("proj", "ds_test").unwrap();
+        assert_eq!(kept.version, dataset.version);
+        assert!(kept.items[0].extra.contains_key("ltxPreparedBundlePath"));
     }
 
     #[test]

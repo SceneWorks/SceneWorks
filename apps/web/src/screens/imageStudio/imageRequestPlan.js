@@ -6,6 +6,24 @@ import { H3_IMAGE_EXPAND_COPY, h3ImageProposedResolution } from "../../minimaxH3
 import { isModelMissing } from "../../modelMissing.js";
 import { parseAssetTags } from "../../assetTags.js";
 
+// One dataset item replaces every source slot from the single-edit form. Both the request
+// builder and the geometry preview use this contract, so hidden references cannot leak in.
+export function imageDatasetSourceSettings(assetId) {
+  return {
+    sourceAssetId: assetId,
+    referenceAssetIds: [assetId],
+    mossReferences: [assetId],
+    referenceAssetId: null,
+    supportsImg2img: false,
+    img2imgReferenceAssetId: "",
+    editSecondPair: undefined,
+    flux3Layout: null,
+    flux3ReferenceIds: [],
+    count: 1,
+    posePayload: [],
+  };
+}
+
 // Factories deliberately live outside the component. A background batch keeps
 // only its request inputs, never a closure over the studio's React fiber/media.
 export function createPromptComposer({
@@ -34,6 +52,7 @@ export function createImageRequestBuilder({
     const { foldPrompt, isStructured, promptToSend } = composeJobPrompt(overrides);
     return buildImageJobRequest({
       ...settings,
+      ...(overrides.editSourceAssetId ? imageDatasetSourceSettings(overrides.editSourceAssetId) : {}),
       promptToSend,
       appearancePromptBatch: overrides.appearancePromptBatch?.map((text) => composeJobPrompt({ ...overrides, promptToSend: text }).promptToSend),
       submitIntent: overrides.submitIntent,
@@ -41,7 +60,7 @@ export function createImageRequestBuilder({
       submitCaption: overrides.submitCaption,
       submitBackend: overrides.submitBackend,
       resolutionOverride: overrides.resolutionOverride ?? stackResolution,
-      mossPromptBatch: mossEdit
+      mossPromptBatch: overrides.editSourceAssetId ? [] : mossEdit
         ? mossPromptBatch.map((text) => composeJobPrompt({ ...overrides, promptToSend: text }).promptToSend)
         : mossPromptBatch,
       presetPromptResolvedClientSide: foldPrompt,
@@ -59,6 +78,7 @@ export function createImageRequestBuilder({
       submitCaption: opts.submitCaption ?? caption,
       submitBackend: opts.submitBackend ?? magicPromptBackend,
       resolutionOverride: opts.resolution ?? null,
+      editSourceAssetId: opts.editSourceAssetId,
     });
     const tags = parseAssetTags(batchTagsText, { quoted: true });
     return tags.length ? { ...request, tags } : request;

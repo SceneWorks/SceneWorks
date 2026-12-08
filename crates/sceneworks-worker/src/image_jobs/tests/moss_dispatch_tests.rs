@@ -49,6 +49,7 @@ enum Attempt {
 }
 struct Control {
     backend: &'static str,
+    fit_mode: &'static str,
     budget: Mutex<gen_core::MemoryBudget>,
     attempt: Mutex<Attempt>,
     loads: AtomicUsize,
@@ -70,6 +71,7 @@ impl Control {
     fn new() -> Self {
         Self {
             backend: "candle",
+            fit_mode: "crop",
             budget: Mutex::new(gen_core::MemoryBudget {
                 total_bytes: 100,
                 committed_bytes: 30,
@@ -86,7 +88,7 @@ impl Control {
             api_cancel: false.into(),
             posts: Mutex::new(Vec::new()),
             jobs: Mutex::new(Default::default()),
-            expected_references: Mutex::new(vec![(48, 16, vec![73; 48 * 16 * 3])]),
+            expected_references: Mutex::new(vec![(16, 16, vec![73; 16 * 16 * 3])]),
             use_kv_cache: false.into(),
             recording_request: Mutex::new(None),
             text_batch: false.into(),
@@ -535,6 +537,7 @@ async fn dispatch_attempt(
         "prompt":"blue cup","width":16,"height":16,"count":1,"modelManifestEntry":manifest,
         "advanced":{"mossImage":{"acceleration":"off"}}});
     if edit {
+        payload["fitMode"] = json!(control.fit_mode);
         payload["referenceAssetIds"] = json!(references);
         payload["advanced"]["mossImageAdvanced"] = json!({"negativePrompts":["fixture negative"]});
         payload["advanced"]["mossImageEdit"] = json!({"reference_max_edge":32,"use_kv_cache":control.use_kv_cache.load(Ordering::SeqCst)});
@@ -683,6 +686,9 @@ async fn water_bottle_request_reaches_native_edit_with_exact_selected_photo() {
         normalized, fixture,
         "only owned project/asset identifiers are substituted"
     );
+    // Reproduce this historical fixture's unframed engine input with explicit legacy Stretch.
+    // Its recorded request, photo bytes and digests remain unmodified; this live test adds Fit.
+    payload["fitMode"] = json!("stretch");
     std::fs::write(
         settings.data_dir.join("synthetic-provider.bin"),
         b"recording-provider-source",
@@ -759,8 +765,17 @@ async fn exercise_candle_moss_dispatch(variant: MossImageVariant) {
         ("HF_HOME", hub.to_str().unwrap()),
         ("HUGGINGFACE_HUB_CACHE", hub.to_str().unwrap()),
     ]);
-    {
-        let control = Arc::new(Control::new());
+    for fit_mode in ["crop", "pad"] {
+        let control = Arc::new(Control {
+            fit_mode,
+            ..Control::new()
+        });
+        if fit_mode == "pad" {
+            // 48x16 contained in 16x16 is 16x5, centered with five black rows above.
+            let mut pixels = vec![0; 16 * 16 * 3];
+            pixels[5 * 16 * 3..10 * 16 * 3].fill(73);
+            *control.expected_references.lock().unwrap() = vec![(16, 16, pixels)];
+        }
         let (url, server) = transaction_api(control.clone()).await;
         let mut settings = Settings::for_test(temp.path().join(variant.provider_id()));
         settings.api_url = url;
@@ -828,7 +843,7 @@ async fn exercise_candle_moss_dispatch(variant: MossImageVariant) {
         let report = &writes[0]["rawAdapterSettings"][sceneworks_core::moss_image::EDIT_REPORT_KEY];
         assert_eq!(
             report["references"][0]["original_dimensions"],
-            json!([48, 16])
+            json!([16, 16])
         );
         assert_eq!(report["reference_max_edge"], 32);
         assert_eq!(report["use_kv_cache"], false);
@@ -1149,7 +1164,8 @@ async fn exercise_multi_reference_dispatch(variant: MossImageVariant, backend: &
                 .unwrap()
                 .to_owned(),
         );
-        images.push((width, height, vec![pixel; (width * height * 3) as usize]));
+        // Each differently shaped owned source reaches the provider on the selected 16x16 canvas.
+        images.push((16, 16, vec![pixel; 16 * 16 * 3]));
     }
     std::fs::write(
         settings.data_dir.join("synthetic-provider.bin"),
@@ -1290,7 +1306,7 @@ async fn exercise_multi_reference_dispatch(variant: MossImageVariant, backend: &
     assert_eq!(
         writes[0]["rawAdapterSettings"][sceneworks_core::moss_image::EDIT_REPORT_KEY]["references"]
             [0]["original_dimensions"],
-        json!([32, 32])
+        json!([16, 16])
     );
     assert_eq!(control.loads.load(Ordering::SeqCst), 1);
     let before = (

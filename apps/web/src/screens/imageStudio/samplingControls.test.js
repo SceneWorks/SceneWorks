@@ -7,7 +7,6 @@ import {
   h3ImageSamplerFromRecipe,
   pagDefaults,
   pagFromRecipe,
-  promptBatchSize,
   resolveCfgInterval,
   resolveH3ImageSampler,
   resolvePag,
@@ -40,14 +39,6 @@ describe("samplingControls", () => {
       interval: null,
       error: null,
     });
-  });
-
-  // Mutation that reds this: divide by 1 instead of `count`.
-  it("packs floor(cap / count) prompts per native job, 1 without a cap", () => {
-    expect(promptBatchSize(iris, 1)).toBe(8);
-    expect(promptBatchSize(iris, 4)).toBe(2);
-    expect(promptBatchSize(iris, 8)).toBe(1);
-    expect(promptBatchSize(plain, 1)).toBe(1);
   });
 });
 

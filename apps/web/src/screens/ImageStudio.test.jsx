@@ -185,7 +185,7 @@ describe("ImageStudio Save as Preset", () => {
     expect(container.querySelector(".batch-preview-res")?.textContent).toBe("1896×1520");
     expect(container.querySelector(".batch-preview-text")?.textContent).toBe("first prompt");
     await click([...container.querySelectorAll("button")].find((button) => button.textContent.includes("Run batch")));
-    expect(createImageJob).toHaveBeenCalledTimes(4);
+    await vi.waitFor(() => expect(createImageJob).toHaveBeenCalledTimes(4));
     expect(createImageJob.mock.calls.map(([payload]) => [payload.prompt, payload.width, payload.height]))
       .toEqual([["first prompt", 1896, 1520], ["second prompt", 2048, 1152], ["exact prompt", 832, 1216], ["large portrait", 1464, 1960]]);
   });
@@ -206,7 +206,7 @@ describe("ImageStudio Save as Preset", () => {
     await click([...container.querySelectorAll(".batch-save button")].find((button) => button.textContent.includes("Save")));
     expect(createPromptBatch).toHaveBeenCalledWith(expect.objectContaining({ tags: ["portrait", "reference"] }));
     await click([...container.querySelectorAll("button")].find((button) => button.textContent.includes("Run batch")));
-    expect(createImageJob).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(createImageJob).toHaveBeenCalledTimes(2));
     for (const [payload] of createImageJob.mock.calls) expect(payload.tags).toEqual(["portrait", "reference"]);
     expect(JSON.parse(window.localStorage.getItem("sceneworks-studio-image-project_1")).batchTagsText)
       .toBe(" Portrait, reference, portrait, ");
@@ -230,7 +230,7 @@ describe("ImageStudio Save as Preset", () => {
     await click([...container.querySelectorAll(".batch-save button")].find((button) => button.textContent.includes("Save")));
     expect(createPromptBatch).toHaveBeenCalledWith(expect.objectContaining({ tags }));
     await click([...container.querySelectorAll("button")].find((button) => button.textContent.includes("Run batch")));
-    expect(createImageJob).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(createImageJob).toHaveBeenCalledTimes(2));
     for (const [payload] of createImageJob.mock.calls) expect(payload.tags).toEqual(tags);
   });
 
@@ -1284,7 +1284,7 @@ describe("ImageStudio edit source picker", () => {
     );
 
     const sourceTabs = [...dialog.querySelectorAll('[role="tab"]')].map((button) => button.textContent.trim());
-    expect(sourceTabs).toEqual(["Assets1", "File Upload", "Character0"]);
+    expect(sourceTabs).toEqual(["Assets1", "File Upload", "Character0", "Dataset"]);
     expect(dialog.textContent).toContain("Active Plate");
     expect(dialog.textContent).not.toContain("Discarded Plate");
     expect(dialog.textContent).not.toContain("Rejected Plate");
@@ -1420,7 +1420,7 @@ describe("ImageStudio edit source picker", () => {
     await click(headButtons().find((button) => button.textContent === "Select images"));
     const dialog = document.body.querySelector('[role="dialog"]');
     const tabs = [...dialog.querySelectorAll('[role="tab"]')];
-    expect(tabs.map((tab) => tab.firstChild.textContent)).toEqual(["Assets", "File Upload", "Character"]);
+    expect(tabs.map((tab) => tab.firstChild.textContent)).toEqual(["Assets", "File Upload", "Character", "Dataset"]);
     expect(dialog.querySelector('[role="listbox"]').getAttribute("aria-multiselectable")).toBe("true");
     expect(dialog.querySelectorAll(".asset-picker-card")).toHaveLength(1);
     await click(dialog.querySelector(".asset-picker-card"));
@@ -1462,7 +1462,7 @@ describe("ImageStudio edit source picker", () => {
     await click([...container.querySelectorAll(".asset-picker-head button")].find((button) => button.textContent === buttonLabel));
     const dialog = document.body.querySelector('[role="dialog"]');
     const tabs = [...dialog.querySelectorAll('[role="tab"]')];
-    expect(tabs.map((tab) => tab.firstChild.textContent)).toEqual(["Assets", "File Upload", "Character"]);
+    expect(tabs.map((tab) => tab.firstChild.textContent)).toEqual(["Assets", "File Upload", "Character", "Dataset"]);
     await click(tabs.find((tab) => tab.textContent === "File Upload"));
     const input = dialog.querySelector('input[type="file"]');
     expect(input.accept).toBe("image/*");
@@ -3106,6 +3106,161 @@ describe("ImageStudio Image-reference (img2img) tile (epic 8588, sc-8593/sc-1019
     global.Image = FakeImageProbe;
     return { probes, restore: () => { global.Image = originalImage; } };
   }
+
+  describe("normal Edit first-image sizing", () => {
+    const portrait = { id: "edit-portrait", type: "image", projectId: "project_1", displayName: "Edit portrait", url: "/portrait.png", status: {} };
+    const landscape = { ...portrait, id: "edit-landscape", displayName: "Edit landscape", url: "/landscape.png" };
+    const editModel = (multiple = false) => ({ ...Z_IMAGE, id: "test_edit", name: "Edit model",
+      capabilities: ["text_to_image", "edit_image"],
+      limits: { resolutions: ["1024x1024", "1024x1536", "1536x1024"] },
+      ui: multiple ? { multiReference: true } : { editReferences: true },
+    });
+    const editContext = (model) => baseContext({ assets: [portrait, landscape], imageModels: [model], models: [model] });
+    const saveEdit = (extra = {}) => window.localStorage.setItem("sceneworks-studio-image-project_1", JSON.stringify({
+      model: "test_edit", mode: "edit_image", prompt: "Make it gold", resolution: "1024x1024", ...extra,
+    }));
+    async function pick(label, name) {
+      const field = [...container.querySelectorAll(".asset-picker-field")]
+        .find((node) => node.querySelector(".asset-picker-label")?.textContent.startsWith(label));
+      await click(field.querySelector('button[aria-haspopup="dialog"]'));
+      await click([...document.body.querySelectorAll(".asset-picker-card")].find((card) => card.textContent.includes(name)));
+      await click(anyButton("Use Selection"));
+    }
+    async function finishProbe(probe, width, height) {
+      probe.naturalWidth = width;
+      probe.naturalHeight = height;
+      await act(async () => probe.onload());
+    }
+
+    it.each(["single", "multiple", "flux3"])("sizes from image 1, preserves manual choices and ignores later images (%s)", async (kind) => {
+      const { probes, restore } = installFakeImageProbes();
+      const multiple = kind !== "single";
+      const model = { ...editModel(multiple), ...(kind === "flux3" ? { id: "flux3_klein", family: "flux3" } : {}) };
+      const context = editContext(model);
+      saveEdit({ model: model.id, widthOverride: "1024", heightOverride: "1024" });
+      try {
+        await render(context);
+        await pick(multiple ? "Reference images" : "Image 1", "Edit portrait");
+        expect(probes).toHaveLength(1);
+        await finishProbe(probes[0], 900, 1600);
+        expect(imageSize(container)).toBe("1024x1536");
+        await click(studioGenerateButton(container));
+        await vi.waitFor(() => expect(context.createImageJob).toHaveBeenCalledTimes(1));
+        expect(context.createImageJob.mock.calls[0][0]).toMatchObject({ width: 1024, height: 1536 });
+
+        await setImageSize(container, { ratio: "1:1" });
+        const manual = imageSize(container);
+        await render({ ...context, assets: context.assets.map((asset) => ({ ...asset })), imageModels: [{ ...model }] });
+        await pick(multiple ? "Reference images" : "Image 2", "Edit landscape");
+        expect(probes).toHaveLength(1);
+        expect(imageSize(container)).toBe(manual);
+        if (multiple) {
+          await click(container.querySelector('button[aria-label="Move image 2 earlier"]'));
+        } else {
+          await pick("Image 1", "Edit landscape");
+        }
+        expect(probes).toHaveLength(2);
+        await finishProbe(probes[1], 1600, 900);
+        expect(imageSize(container)).toBe("1536x1024");
+      } finally { restore(); }
+    });
+
+    it("sizes from the first ordered MOSS input and follows a reorder", async () => {
+      const { probes, restore } = installFakeImageProbes();
+      const model = { ...editModel(true), id: "moss_image_base", family: "moss_image" };
+      saveEdit({ model: model.id, referenceAssetIds: [portrait.id, landscape.id] });
+      try {
+        await render(editContext(model));
+        await pick("Image 1", "Edit portrait");
+        await finishProbe(probes[0], 900, 1600);
+        expect(imageSize(container)).toBe("1024x1536");
+        await pick("Image 2", "Edit landscape");
+        expect(probes).toHaveLength(1);
+        await click(container.querySelector('button[aria-label="Move image 2 earlier"]'));
+        await finishProbe(probes[1], 1600, 900);
+        expect(imageSize(container)).toBe("1536x1024");
+      } finally { restore(); }
+    });
+
+    it.each([false, true])("preserves the saved size until an image is explicitly picked (global selection: %s)", async (selected) => {
+      const { probes, restore } = installFakeImageProbes();
+      saveEdit({ sourceAssetId: portrait.id, resolution: "1536x1024" });
+      try {
+        await render({ ...editContext(editModel()), selectedAsset: selected ? portrait : null });
+        expect(probes).toHaveLength(0);
+        expect(imageSize(container)).toBe("1536x1024");
+        await pick("Image 1", "Edit portrait");
+        await finishProbe(probes[0], 900, 1600);
+        expect(imageSize(container)).toBe("1024x1536");
+      } finally { restore(); }
+    });
+
+    it.each(["multiple", "flux3", "moss"])("preserves restored geometry when only later references change (%s)", async (kind) => {
+      const { probes, restore } = installFakeImageProbes();
+      const model = { ...editModel(true), ...(kind === "flux3" ? { id: "flux3_klein", family: "flux3" }
+        : kind === "moss" ? { id: "moss_image_base", family: "moss_image" } : {}) };
+      saveEdit({ model: model.id, resolution: "1536x1024", widthOverride: "1280", heightOverride: "768",
+        referenceAssetIds: kind === "moss" ? [portrait.id, landscape.id] : [portrait.id],
+      });
+      try {
+        await render(editContext(model));
+        if (kind === "moss") {
+          await pick("Image 2", "Edit portrait");
+          await click(anyButton("Remove image 2"));
+        } else {
+          await pick("Reference images", "Edit landscape");
+          await click(container.querySelector('button[aria-label="Remove image 2"]'));
+        }
+        expect(probes).toHaveLength(0);
+        expect(imageSize(container)).toBe("1536x1024");
+        expect(JSON.parse(window.localStorage.getItem("sceneworks-studio-image-project_1")))
+          .toMatchObject({ widthOverride: "1280", heightOverride: "768" });
+      } finally { restore(); }
+    });
+
+    it.each(["text_to_image", "edit_image"])("sizes a new Edit launch using its target model from %s", async (initialMode) => {
+      const { probes, restore } = installFakeImageProbes();
+      const from = editModel();
+      const target = { ...editModel(), id: "target_edit" };
+      const context = { ...editContext(from), imageModels: [from, target], models: [from, target] };
+      saveEdit({ mode: initialMode, resolution: "1536x1024", sourceAssetId: landscape.id });
+      try {
+        await render(context);
+        await render({ ...context, selectedAsset: portrait, studioLaunch: {
+          id: "new-edit-target", view: "Image", mode: "edit_image", model: target.id, assetId: portrait.id,
+        } });
+        const active = probes.filter((probe) => typeof probe.onload === "function");
+        expect(active).toHaveLength(1);
+        await finishProbe(active[0], 900, 1600);
+        expect(imageSize(container)).toBe("1024x1536");
+      } finally { restore(); }
+    });
+
+    it("cancels a pending selection probe when a recipe supplies its own size", async () => {
+      const { probes, restore } = installFakeImageProbes();
+      const model = editModel();
+      const context = editContext(model);
+      saveEdit();
+      try {
+        await render(context);
+        await pick("Image 1", "Edit portrait");
+        const staleOnload = probes[0].onload;
+        await render({ ...context, studioLaunch: { id: "edit-replay", view: "Image", assetId: portrait.id,
+          recipe: { model: model.id, mode: "edit_image", prompt: "Replayed edit",
+            normalizedSettings: { width: 1536, height: 1024, sourceAssetId: portrait.id } },
+        } });
+        expect(imageSize(container)).toBe("1536x1024");
+        probes[0].naturalWidth = 900;
+        probes[0].naturalHeight = 1600;
+        await act(async () => staleOnload());
+        expect(imageSize(container)).toBe("1536x1024");
+        await pick("Image 1", "Edit portrait");
+        expect(probes).toHaveLength(2);
+        await finishProbe(probes[1], 900, 1600);
+        expect(imageSize(container)).toBe("1024x1536");
+      } finally { restore(); }
+    });
+  });
 
   it("hides the 'Image reference' tile for a plain t2i model without ui.img2img", async () => {
     // sc-10195: img2img is its own tile, gated purely on `ui.img2img`. A plain model with no captioner

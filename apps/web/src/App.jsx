@@ -28,7 +28,7 @@ import { setServerValidatorVersion } from "./portableValidationState.js";
 
 import { AccentPicker } from "./components/AccentPicker.jsx";
 import { Icon } from "./components/Icons.jsx";
-import { lazyInteraction, lazyScreen } from "./components/LazyScreen.jsx";
+import { InteractionLoadError, lazyInteraction, lazyScreen } from "./components/LazyScreen.jsx";
 import { AccessGate } from "./components/AccessGate.jsx";
 import { Logo } from "./components/Logo.jsx";
 import { StatusDot } from "./components/StatusDot.jsx";
@@ -46,7 +46,7 @@ import { usePersonTracks } from "./hooks/usePersonTracks.js";
 import { useTimelines } from "./hooks/useTimelines.js";
 import { useAccessGate } from "./hooks/useAccessGate.js";
 import { useDropNavigationGuard } from "./hooks/useDropNavigationGuard.js";
-import { useWorkflowDrop } from "./hooks/useWorkflowDrop.js";
+import { useWorkflowDropRequests } from "./hooks/useWorkflowDropRequests.js";
 import {
   persistWorkflowEmbedPreference,
   readEmbedWorkflowInImages,
@@ -239,11 +239,6 @@ const WorkflowEmbedDecisionModal = lazyInteraction(
   "WorkflowEmbedDecisionModal",
   "Workflow sharing choice",
 );
-const WorkflowDropPanel = lazyInteraction(
-  () => import("./components/WorkflowDropPanel.jsx"),
-  "WorkflowDropPanel",
-  "Workflow details",
-);
 
 export { navSections, viewTitles } from "./components/shell/ShellChrome.jsx";
 
@@ -354,31 +349,51 @@ export function App() {
   // character's assets. `null` falls back to "all assets" for any legacy caller
   // that opens the preview without a scope.
   const [previewScopeIds, setPreviewScopeIds] = useState(null);
+  // Scope entries the navigable (non-trashed) catalog lacked WHEN THE VIEWER OPENED, by
+  // id: `{ asset, inCatalog }` with the launcher's own object. Covers dataset-owned
+  // file/Parquet imports (synthetic ids, never in the catalog) and trashed library
+  // members the launcher deliberately showed. Decided once at open, so an asset that
+  // was navigable then and is purged/trashed while the viewer is open drops out.
+  const [previewScopeSnapshot, setPreviewScopeSnapshot] = useState(null);
+  // Latest navigable folded set and catalog ids, read by the stable openPreview.
+  const foldedPreviewAssetsRef = useRef([]);
+  const catalogAssetIdsRef = useRef(new Set());
   // Which way the user last scrolled in the fullscreen preview, so discarding an
   // asset advances in that same direction.
   const previewDirectionRef = useRef("next");
+  // SW-7466: the dataset editor's preview controller (training/datasetPreviewController.js) when
+  // the viewer was opened from a dataset, which puts it in dataset mode. Prev/next keep it.
+  const [previewDataset, setPreviewDataset] = useState();
+  const closePreview = useCallback(() => {
+    setPreviewScopeIds(null);
+    setPreviewScopeSnapshot(null);
+    setPreviewDataset();
+    setPreviewAsset(null);
+  }, []);
   // Open the fullscreen preview bound to the collection it was launched from.
   // `scopeAssets` is the exact list the calling gallery rendered (folded or not);
   // we snapshot its ids so navigation tracks the live asset state but never
   // wanders outside that collection. Passing no scope clears it (global nav).
   // sc-4194: useCallback so the context-exposed setPreviewAsset identity is stable.
-  const openPreview = useCallback((asset, scopeAssets) => {
-    if (!asset) {
-      setPreviewScopeIds(null);
-      setPreviewAsset(null);
-      return;
+  const openPreview = useCallback((asset, scopeAssets, datasetController) => {
+    if (!asset) return closePreview();
+    setPreviewDataset(datasetController);
+    const fallback = new Map();
+    if (Array.isArray(scopeAssets)) {
+      for (const item of scopeAssets) {
+        if (!findFoldedAssetById(foldedPreviewAssetsRef.current, item.id)) {
+          fallback.set(item.id, { asset: item, inCatalog: catalogAssetIdsRef.current.has(item.id) });
+        }
+      }
     }
+    setPreviewScopeSnapshot(fallback.size ? fallback : null);
     setPreviewScopeIds(
       Array.isArray(scopeAssets) && scopeAssets.length
         ? scopeAssets.map((item) => item.id)
         : null,
     );
     setPreviewAsset(asset);
-  }, []);
-  const closePreview = useCallback(() => {
-    setPreviewScopeIds(null);
-    setPreviewAsset(null);
-  }, []);
+  }, [closePreview]);
   const [studioLaunch, setStudioLaunch] = useState(null);
   // sc-8730: the launch channel INTO the Image Editor canvas (crop/upscale/refine
   // screen, activeView === "ImageEditor"). Mirrors studioLaunch but targets the
@@ -1011,9 +1026,13 @@ export function App() {
     () => foldUpscaledAssetVariants(assets.filter((asset) => !asset.status?.trashed)),
     [assets],
   );
+  foldedPreviewAssetsRef.current = foldedPreviewAssets;
+  catalogAssetIdsRef.current = useMemo(() => new Set(assets.map((asset) => asset.id)), [assets]);
+  // SW-7466: dataset mode never folds — the viewer shows the exact member asked for, so an original
+  // whose upscale is in the catalog stays the original.
   const previewedAsset = useMemo(
-    () => (previewAsset ? findFoldedAssetById(foldedPreviewAssets, previewAsset.id) ?? previewAsset : null),
-    [foldedPreviewAssets, previewAsset],
+    () => (previewAsset && !previewDataset ? findFoldedAssetById(foldedPreviewAssets, previewAsset.id) ?? previewAsset : previewAsset),
+    [foldedPreviewAssets, previewAsset, previewDataset],
   );
   // The catalog holds summary listings; the asset open in the detail panel or the fullscreen
   // viewer is upgraded in place to its full envelope (recipe, generation set, adapter settings).
@@ -1026,10 +1045,20 @@ export function App() {
   });
   // The ordered, folded set the preview can navigate — restricted to the launch
   // collection so scrolling never escapes into the Library or another character.
-  const previewScopeAssets = useMemo(
-    () => restrictFoldedToScope(foldedPreviewAssets, previewScopeIds),
-    [foldedPreviewAssets, previewScopeIds],
-  );
+  const previewScopeAssets = useMemo(() => {
+    // Fallback applies only to ids the navigable set lacked at open (see
+    // previewScopeSnapshot). One that was in the catalog then (a trashed member) must
+    // still be there; if it has since been purged it drops out.
+    let fallbackById = null;
+    if (previewScopeSnapshot && previewScopeIds) {
+      const catalogIds = new Set(assets.map((asset) => asset.id));
+      fallbackById = new Map();
+      for (const [id, entry] of previewScopeSnapshot) {
+        if (!entry.inCatalog || catalogIds.has(id)) fallbackById.set(id, entry.asset);
+      }
+    }
+    return restrictFoldedToScope(foldedPreviewAssets, previewScopeIds, fallbackById);
+  }, [assets, foldedPreviewAssets, previewScopeIds, previewScopeSnapshot]);
   // The source image an edit was derived from (asset.lineage.sourceAssetId), resolved
   // from the live asset set so the Image Viewer can offer an Original↔Edited side-by-side
   // compare (the edit stays its own separate tile — this is a view link, not a fold).
@@ -1551,7 +1580,9 @@ export function App() {
         .map((job) => job.id),
     [jobs],
   );
-  const workflowDrop = useWorkflowDrop({
+  // The offer's controller (`useWorkflowDrop`) and its panel load on the first drop or asset
+  // request (see useWorkflowDropRequests.js); these are that hook's options, unchanged.
+  const workflowDropOptions = {
     // Inspecting needs a live, authenticated API. Before the gate opens every request 401s, and
     // a drop on the login screen has nothing to prefill anyway.
     enabled: gateStatus === "open",
@@ -1575,6 +1606,10 @@ export function App() {
     failedInstallJobIds,
     installModel: createModelDownloadJob,
     installLora: createLoraDownloadJob,
+  };
+  const workflowDrop = useWorkflowDropRequests({
+    enabled: workflowDropOptions.enabled,
+    projectId: workflowDropOptions.projectId,
   });
   // The viewer's "Use this recipe" for an IMPORTED asset. The preview closes first, the way the
   // recorded-recipe path does — the offer is a modal of its own, and stacking it over the viewer
@@ -1590,23 +1625,34 @@ export function App() {
     [closePreview, offerAssetWorkflow],
   );
   useDropNavigationGuard({ onUnclaimedFileDrop: workflowDrop.handleDroppedFile });
-  // Rendered from a single place even though the app has two shells: `Modal` portals to
-  // <body>, so this element does not have to sit inside whichever shell is on screen.
-  const workflowDropPanel = workflowDrop.offer ? (
-    <WorkflowDropPanel
-      assets={workflowInputAssets}
+  // The drop guard runs in both shells, so the offer it opens must render in both; `Modal` portals
+  // to <body>, so the panel does not have to sit inside whichever shell is on screen. Every return
+  // below — the access gate's and the settings refusal's included — renders this host first, through
+  // `withWorkflowDropHost`, so the controller keeps its offer and any launch in flight when the shell
+  // flips or the gate closes, as it did when the hook ran in App. The panel shows only with a shell,
+  // and so does the notice that the host failed to load, whose Try again loads it for the same request.
+  const WorkflowDropHost = workflowDrop.Host;
+  const workflowDropVisible = gateStatus === "open" && !studioSettingsRefusal;
+  const workflowDropHost = WorkflowDropHost ? (
+    <WorkflowDropHost
       canImport={Boolean(activeProject)}
-      importState={workflowDrop.importState}
-      missing={workflowDrop.missing}
-      offer={workflowDrop.offer}
-      onDismiss={workflowDrop.dismiss}
-      onImport={workflowDrop.importImage}
-      onUse={workflowDrop.useWorkflow}
+      options={workflowDropOptions}
+      panelAssets={workflowInputAssets}
+      request={workflowDrop.request}
+      visible={workflowDropVisible}
     />
+  ) : workflowDrop.loadFailed && workflowDropVisible ? (
+    <InteractionLoadError label="Workflow details" onRetry={workflowDrop.retryLoad} />
   ) : null;
+  const withWorkflowDropHost = (content) => (
+    <>
+      {workflowDropHost}
+      {content}
+    </>
+  );
 
   // The unavailable-model-library prompt and its post-relocation restart disclosure (sc-19709).
-  // Built once and rendered in BOTH shells for the same reason `workflowDropPanel` is: the handler
+  // Built once and rendered in BOTH shells for the same reason the workflow offer is: the handler
   // that opens them is registered at App level and therefore fires in both, so a Simple-UI user
   // whose library is disconnected would otherwise have their submission swallowed by a dialog that
   // was never mounted — a silently dead Generate button. Both portal to <body>, so neither
@@ -1797,7 +1843,7 @@ export function App() {
   // a fully live, fully empty shell. Placed after the providers' useMemos so the hook
   // order is identical whether or not the gate is up.
   if (gateStatus !== "open") {
-    return (
+    return withWorkflowDropHost(
       <AccessGate
         authError={authError}
         notices={notices}
@@ -1806,7 +1852,7 @@ export function App() {
         passwordDraft={passwordDraft}
         setPasswordDraft={setPasswordDraft}
         status={gateStatus}
-      />
+      />,
     );
   }
 
@@ -1826,10 +1872,10 @@ export function App() {
     />
   );
 
-  if (studioSettingsRefusal) return <SettingsRefusal error={studioSettingsRefusal} />;
+  if (studioSettingsRefusal) return withWorkflowDropHost(<SettingsRefusal error={studioSettingsRefusal} />);
 
   if (showSimpleShell) {
-    return (
+    return withWorkflowDropHost(
       <AppStaticContext.Provider value={appStaticValue}>
         <AppLiveContext.Provider value={appLiveValue}>
           <SimpleShell
@@ -1863,18 +1909,13 @@ export function App() {
               saving={workflowEmbedDecisionSaving}
             />
           ) : null}
-          {/* The dropped-workflow offer (sc-15951). The drop guard is installed at App level
-              and therefore runs in BOTH shells, so the panel it opens has to render in both
-              too — otherwise a Simple-UI user's drop would be inspected and then answered by
-              nothing. It portals to <body>, so it does not disturb this shell's layout. */}
-          {workflowDropPanel}
           {modelLibraryOverlays}
         </AppLiveContext.Provider>
-      </AppStaticContext.Provider>
+      </AppStaticContext.Provider>,
     );
   }
 
-  return (
+  return withWorkflowDropHost(
     <AppStaticContext.Provider value={appStaticValue}>
     <AppLiveContext.Provider value={appLiveValue}>
     <main className={sidebarCollapsed ? "app sidebar-collapsed" : "app"}>
@@ -2138,6 +2179,7 @@ export function App() {
       {previewedAsset ? (
         <FullscreenPreview
           asset={previewedAsset}
+          dataset={previewDataset}
           deleteAsset={deletePreviewAsset}
           nextAsset={previewNavigation.next}
           onClose={closePreview}
@@ -2164,13 +2206,8 @@ export function App() {
           (sc-19709), built above and rendered in BOTH shells. Renders nothing while the gate is
           idle, which is every normal run. */}
       {modelLibraryOverlays}
-
-      {/* "Workflow found" (sc-15951) — opened by a drop no in-app dropzone claimed, and only
-          after the file turned out to carry a recipe. Renders nothing otherwise, which is the
-          common case for every image that did not come from SceneWorks. */}
-      {workflowDropPanel}
     </main>
     </AppLiveContext.Provider>
-    </AppStaticContext.Provider>
+    </AppStaticContext.Provider>,
   );
 }

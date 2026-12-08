@@ -16,18 +16,8 @@ export async function addRefMod(picker, name) {
   await click(rows.find((row) => row.querySelector("strong").textContent === name));
 }
 
-// Opens the overflow menu called `menu` and returns its items by text.
-export async function openMenu(root, menu) {
-  const button = [...root.querySelectorAll('button[aria-haspopup="menu"]')].find(
-    (node) => (node.getAttribute("aria-label") ?? node.textContent.trim()) === menu,
-  );
-  if (button.getAttribute("aria-expanded") !== "true") await click(button);
-  return new Map([...root.querySelectorAll('[role="menuitem"]')].map((item) => [item.textContent, item]));
-}
-
-export async function chooseMenuItem(root, menu, item) {
-  await click((await openMenu(root, menu)).get(item));
-}
+// The rows' More menus use the shared overflow-menu drivers.
+export { chooseMenuItem, openMenu } from "./dom.js";
 
 // Opens a studio's RefMods settings tab, when the model has one.
 export async function openRefModTab(root) {

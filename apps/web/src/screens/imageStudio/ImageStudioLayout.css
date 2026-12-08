@@ -109,6 +109,31 @@
   font-weight: 700;
 }
 
+.image-studio .dataset-edit-batch {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 280px);
+  gap: 16px;
+}
+
+.image-studio .dataset-edit-batch > .prompt-input {
+  min-width: 0;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.image-studio .dataset-edit-batch-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+@media (max-width: 760px) {
+  .image-studio .dataset-edit-batch { grid-template-columns: minmax(0, 1fr); }
+}
+
 /* Try: suggestions stay on the footer's one line: they take the space between the tools and
    Generate, and the ones that don't fit fade out rather than wrapping the footer onto more rows.
    Inline-size containment keeps their full width out of the page's minimum width. */

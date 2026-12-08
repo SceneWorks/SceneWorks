@@ -1814,7 +1814,10 @@ async fn run_job_with_shutdown(
         Some(attempt),
         with_execution_claim_capability(
             capability,
-            run_job_with_shutdown_scoped(api, settings, http_client, claimed),
+            progress::with_job_settings(
+                settings.clone(),
+                run_job_with_shutdown_scoped(api, settings, http_client, claimed),
+            ),
         ),
     )
     .await

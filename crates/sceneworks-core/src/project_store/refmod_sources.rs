@@ -52,6 +52,60 @@ fn subject_mask(
 }
 
 impl ProjectStore {
+    /// Read-only asset view of a saved dataset item. It uses the dataset's current
+    /// file (including saved edits), without creating an upload or a catalog row.
+    /// Mutations still require a real asset sidecar and cannot delete dataset media.
+    pub(super) fn dataset_source_asset(
+        &self,
+        project_id: &str,
+        asset_id: &str,
+        source: &str,
+    ) -> ProjectStoreResult<Value> {
+        let (dataset_id, item_id) = source
+            .split_once(':')
+            .filter(|(dataset, item)| is_safe_id(dataset) && is_safe_id(item))
+            .ok_or_else(|| ProjectStoreError::BadRequest("Invalid dataset source id".into()))?;
+        let project_path = self.find_project_path(project_id)?;
+        let dataset =
+            TrainingDatasetStore::new(project_path.clone()).get_dataset(project_id, dataset_id)?;
+        let item = dataset
+            .items
+            .iter()
+            .find(|item| item.id == item_id)
+            .ok_or_else(|| ProjectStoreError::NotFound("Dataset source item not found".into()))?;
+        let path = crate::training_store::dataset_item_path(&project_path, &dataset, item)?;
+        let relative = relative_string(&project_path, &path)?;
+        // Apply the same public-media and confinement rules as every project file.
+        self.project_file(project_id, &relative)?;
+        let mime = guess_mime_from_filename(&item.path)
+            .unwrap_or_else(|| "application/octet-stream".into());
+        let media_type = if mime.starts_with("video/") {
+            "video"
+        } else if mime.starts_with("audio/") {
+            "audio"
+        } else {
+            "image"
+        };
+        // Dataset image edits size their output from these values, so measure the saved file
+        // (header-only) rather than trusting manifest dimensions a caller may have supplied.
+        let (width, height) = match (media_type == "image")
+            .then(|| crate::media_convert::image_dimensions(&path))
+            .flatten()
+        {
+            Some((width, height)) => (Some(width), Some(height)),
+            None => (item.width, item.height),
+        };
+        Ok(json!({
+            "schemaVersion": 1, "id": asset_id, "projectId": project_id,
+            "origin": "dataset_source", "datasetOwned": true,
+            "type": media_type, "displayName": item.display_name,
+            "createdAt": item.added_at, "updatedAt": dataset.updated_at,
+            "file": { "path": relative, "mimeType": mime,
+                "width": width, "height": height },
+            "status": { "favorite": false, "rejected": false, "trashed": false },
+        }))
+    }
+
     /// The items of a project training dataset, in dataset order, each with its confined file.
     pub fn training_dataset_item_files(
         &self,

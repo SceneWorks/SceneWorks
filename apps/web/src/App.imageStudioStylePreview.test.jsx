@@ -186,6 +186,7 @@ describe("Image Studio — live Style preview parity (sc-13131)", () => {
     });
     await settle();
 
+    await vi.waitFor(() => expect(createImageJob).toHaveBeenCalledTimes(3));
     const prompts = createImageJob.mock.calls.map(([request]) => request.prompt);
     expect(prompts).toHaveLength(3);
     expect(prompts.map((prompt) => [...prompt].length)).toEqual([4000, expect.any(Number), 4000]);

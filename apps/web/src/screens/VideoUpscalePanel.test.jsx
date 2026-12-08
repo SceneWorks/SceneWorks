@@ -100,6 +100,7 @@ describe("VideoUpscalePanel", () => {
       "Assets1",
       "File Upload",
       "Character0",
+      "Dataset",
     ]);
   });
 });

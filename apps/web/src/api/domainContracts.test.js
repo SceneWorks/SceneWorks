@@ -5,6 +5,7 @@ import { charactersApi } from "./charactersResources.js";
 import { modelsApi } from "./modelsResources.js";
 import { trainingApi } from "./trainingResources.js";
 import { mediaResponse, projectFileUrl } from "./media.js";
+import { projectFileBlob } from "./datasetPickerResources.js";
 import { accessApi } from "./access.js";
 
 const hostile = "org/item ?#%";
@@ -64,6 +65,18 @@ describe("domain route contracts", () => {
     expect(fetch.mock.calls[1][0]).toBe(`${API_BASE_URL}/api/v1/projects/${segment}/training/datasets/${segment}/items/${segment}/ltx-prepared-bundle`);
     expect(fetch.mock.calls[1][1].body).toBe(body);
     expect(fetch.mock.calls[1][1].headers.has("Content-Type")).toBe(false);
+  });
+
+  it("reads dataset files with header authentication, encoded path segments, and cancellation", async () => {
+    const fetch = jsonFetch();
+    fetch.mockResolvedValueOnce(new Response("dataset pixels", { headers: { "Content-Type": "image/png" } }));
+    const signal = new AbortController().signal;
+    const blob = await projectFileBlob(hostile, "training/datasets/portraits ?#/edited.png", "token", { signal });
+    expect(blob.size).toBe("dataset pixels".length);
+    expect(blob.type).toBe("image/png");
+    expect(fetch.mock.calls[0][0]).toBe(`${API_BASE_URL}/api/v1/projects/${segment}/files/training/datasets/portraits%20%3F%23/edited.png`);
+    expect(fetch.mock.calls[0][1].headers.get("X-SceneWorks-Token")).toBe("token");
+    expect(fetch.mock.calls[0][1].signal).toBe(signal);
   });
 
   it("preserves empty ticket bodies and forwards ticketed media Response streams untouched", async () => {

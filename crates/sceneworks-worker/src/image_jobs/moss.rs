@@ -1211,7 +1211,14 @@ pub(super) async fn generate_moss_stream_with_runtime(
             .map_err(WorkerError::InvalidPayload)?
             .iter()
             .map(|id| {
-                moss_load_reference(&settings.data_dir, &request.project_id, id, project_path)
+                let image =
+                    moss_load_reference(&settings.data_dir, &request.project_id, id, project_path)?;
+                super::geometry::fit_reference_image(
+                    image,
+                    native.width,
+                    native.height,
+                    &request.fit_mode,
+                )
             })
             .collect::<WorkerResult<Vec<_>>>()?
     } else {

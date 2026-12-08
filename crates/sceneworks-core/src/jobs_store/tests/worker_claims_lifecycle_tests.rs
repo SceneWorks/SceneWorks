@@ -61,13 +61,15 @@ fn heartbeat(worker_id: &str, status: WorkerStatus) -> WorkerHeartbeat {
 }
 
 fn raw_claims(store: &JobsStore, worker_id: &str) -> Option<String> {
+    use rusqlite::OptionalExtension;
     rusqlite::Connection::open(store.db_path())
         .unwrap()
         .query_row(
-            "select portable_source_claims_json from workers where id = ?1",
+            "select claims_json from worker_source_claims where worker_id = ?1",
             params![worker_id],
             |row| row.get(0),
         )
+        .optional()
         .unwrap()
 }
 

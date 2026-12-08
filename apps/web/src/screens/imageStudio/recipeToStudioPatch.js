@@ -72,7 +72,7 @@ export function recipeToStudioPatch(launchRequest, { model, models = [], recipeM
   flags.referenceTuningDeclaredArmed = false;
   values.selectedPresetId = noPresetId;
   // Native batch rows already contain the effective preset/style text captured by the worker.
-  if (replayMossEdit && rawSettings.mossImageAdvanced && replayPromptBatch?.length) {
+  if (replayMossEdit && replayPromptBatch?.length) {
     flags.clearGeneralStack = true;
   }
   values.mode = nextMode;
@@ -109,7 +109,7 @@ export function recipeToStudioPatch(launchRequest, { model, models = [], recipeM
     // whatever general presets happen to be active in the destination Studio a second time.
     flags.clearGeneralStack = true;
   }
-  if (replayMossEdit && rawSettings.mossImageAdvanced && Array.isArray(replayPromptBatch) && replayPromptBatch.length) {
+  if (replayMossEdit && Array.isArray(replayPromptBatch) && replayPromptBatch.length) {
     values.prompt = replayPromptBatch[0];
   } else if (restoredCaption && validateCaption(restoredCaption).ok) {
     values.caption = orderCaption(restoredCaption);
@@ -153,7 +153,7 @@ export function recipeToStudioPatch(launchRequest, { model, models = [], recipeM
   values.mossImage = restMossImage;
   values.mossImageEdit = rawSettings.mossImageEdit ?? mossEditDefaults();
   values.mossImageAdvanced = rawSettings.mossImageAdvanced ?? mossAdvancedDefaults();
-  values.mossPromptBatch = replayMossEdit && rawSettings.mossImageAdvanced ? replayPromptBatch ?? [] : [];
+  values.mossPromptBatch = replayMossEdit ? replayPromptBatch ?? [] : [];
   values.mossDmdSteps = rawSettings.mossImage?.acceleration && rawSettings.mossImage.acceleration !== "off" ? rawSettings.steps ?? 8 : 8;
   values.stepsOverride = replayMossEdit ? rawSettings.steps ?? 30 : rawSettings.mossImage?.acceleration && rawSettings.mossImage.acceleration !== "off" ? "" : rawSettings.steps ?? rawSettings.numInferenceSteps ?? "";
   // The worker records the guidance an accelerated MOSS render resolved to (0 for 8-step DMD, 1 for
@@ -176,9 +176,10 @@ export function recipeToStudioPatch(launchRequest, { model, models = [], recipeM
   values.nag = nagFromRecipe(rawSettings.nag);
   values.lowResStart = lowResStartFromRecipe(rawSettings.lowResStart);
   values.chainedDenoisePasses = chainedDenoisePassesFromRecipe(rawSettings.chainedDenoisePasses);
-  // sc-25681: an image of a native prompt batch reopens the whole batch.
+  // Native edit prompt batches replay through the model's own controls. The Edit Batch toggle
+  // now selects a dataset, so a recorded prompt batch must never arm it without a dataset.
   const batch = replayPromptBatch;
-  const replayBatch = !(replayMossEdit && rawSettings.mossImageAdvanced) && Array.isArray(batch) && batch.length > 1;
+  const replayBatch = nextMode !== "edit_image" && Array.isArray(batch) && batch.length > 1;
   values.batchMode = replayBatch;
   if (replayBatch) {
     values.batchPromptsText = batch.join(batch.some((p) => p.includes("\n")) ? "\n---\n" : "\n");
@@ -284,9 +285,9 @@ export function recipeToStudioPatch(launchRequest, { model, models = [], recipeM
   const restoredPhases = deserializePhases(rawSettings.phases ?? [], loraIds);
   values.multiPhasePhases = restoredPhases;
   values.multiPhaseEnabled = restoredPhases.length > 0;
+  values.fitMode = rawSettings.fitMode ?? settings.fitMode ?? "crop";
   if (nextMode === "edit_image") {
     values.sourceAssetId = restoredReferenceAssets[0] ?? launchRequest.sourceAssetId ?? launchRequest.assetId ?? settings.sourceAssetId ?? "";
-    values.fitMode = rawSettings.fitMode ?? settings.fitMode ?? "crop";
   }
   const upscale = rawSettings.upscale ?? settings.upscale;
   values.upscaleEnabled = Boolean(upscale?.enabled);
