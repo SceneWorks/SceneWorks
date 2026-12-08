@@ -21848,7 +21848,7 @@
       }
     },
     {
-      "id": "regime:minimax_h3_image:candle:q8:base:base:optimized:minimax-h3-image-candle-estimated-ladder-2026-11-10-v2:imc-65c3533ea0a242e86e04",
+      "id": "regime:minimax_h3_image:candle:q8:base:base:optimized:minimax-h3-image-candle-estimated-ladder-2026-11-10-v2:imc-42a1bd07493d1aa51199",
       "modelQuantId": "minimax_h3_image:candle:q8",
       "modelId": "minimax_h3_image",
       "modelFamily": "minimax-h3-image",
@@ -21877,11 +21877,11 @@
         "attentionChunked": true
       },
       "source": {
-        "path": "docs/calibration/sw-f363-candle/minimax-h3-image-q8-candle-optimized-evidence.json",
-        "sha256": "24c037b1a2e88f0c0c0d32bf8a4a82a328bc90d50bb9d1bdf7d11275cc0e2422",
-        "recordId": "imc-65c3533ea0a242e86e04",
+        "path": "docs/calibration/sw-f398/minimax-h3-image-q8-candle-optimized-evidence.json",
+        "sha256": "c23b50b19038a13b507d77102d4675f7a8efb124244ce5f8ec8d8cf77a6d8177",
+        "recordId": "imc-42a1bd07493d1aa51199",
         "calibrationFingerprint": "minimax-h3-image-candle-estimated-ladder-2026-11-10-v2",
-        "loaderClosureDigest": "d4cee148667f1381889de16d13d64e6893aec81729385c0941cd9879c6622299"
+        "loaderClosureDigest": "fcc31b9adcb27a91e9e595d9dfb5b9af9933c44c2cdbbe862706d29130939f85"
       },
       "geometry": {
         "width": 1024,
@@ -21890,16 +21890,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 4038066176,
-        "denoise": 3937402880,
-        "decode": 2597322752
+        "conditioning": 4048551936,
+        "denoise": 3949985792,
+        "decode": 2574254080
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 4038066176,
-        "denoise": 3937402880,
-        "decode": 2597322752
+        "conditioning": 4048551936,
+        "denoise": 3949985792,
+        "decode": 2574254080
       },
-      "overallAllocatorEnvelopeBytes": 4038066176,
+      "overallAllocatorEnvelopeBytes": 4048551936,
       "componentBytes": {
         "conditioning": 33723542738,
         "transformer": 35310991850,

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:3c284b0717f70165068f5a266a448f270f190034ca8d0805facc0e935ec04f95",
+    "sceneWorksRevision": "source-tree:cedfffff82651a4eebdad35be08ae6e011da3ac0a4dc0c97da04534313833792",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "46c5cf47280c0dfea91311277de7525192483fdc9070eef414b440d319a8a43b"
+        "sha256": "17f04922909dcd1238c8519b3869055b4cea1e986b64f25d61da6fc4e76e072e"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "3e8f5c844ba1d7d41053d9c2f7b680bfb960ce1befc147405b5115852c3596c3"
+        "sha256": "e99327c1277b86b1ddbf9bcbfb8dc01257d5c5373cb3a42aaa3fae5f31e4a27b"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -238261,13 +238261,13 @@
       "decoder": null,
       "residentAnchorId": "regime:minimax_h3_image:candle:q8:base:base:resident:minimax-h3-image-candle-estimated-ladder-2026-11-10-v2:imc-9e752890237fec5d5176",
       "residentPeakBytes": 100685316096,
-      "optimizedAnchorId": "regime:minimax_h3_image:candle:q8:base:base:optimized:minimax-h3-image-candle-estimated-ladder-2026-11-10-v2:imc-65c3533ea0a242e86e04",
-      "optimizedPeakBytes": 4038066176,
-      "minimumBytes": 4038066176,
+      "optimizedAnchorId": "regime:minimax_h3_image:candle:q8:base:base:optimized:minimax-h3-image-candle-estimated-ladder-2026-11-10-v2:imc-42a1bd07493d1aa51199",
+      "optimizedPeakBytes": 4048551936,
+      "minimumBytes": 4048551936,
       "minimumBasis": "measured",
-      "minimumSource": "config/memory-anchors.json#regime:minimax_h3_image:candle:q8:base:base:optimized:minimax-h3-image-candle-estimated-ladder-2026-11-10-v2:imc-65c3533ea0a242e86e04",
+      "minimumSource": "config/memory-anchors.json#regime:minimax_h3_image:candle:q8:base:base:optimized:minimax-h3-image-candle-estimated-ladder-2026-11-10-v2:imc-42a1bd07493d1aa51199",
       "residentDerivedOptimizedBytes": 63037348871,
-      "residentDerivedGapBytes": 58999282695
+      "residentDerivedGapBytes": 58988796935
     },
     {
       "modelQuantId": "minimax_h3_image:mlx:bf16",
