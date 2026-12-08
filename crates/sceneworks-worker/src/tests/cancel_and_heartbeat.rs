@@ -1492,6 +1492,79 @@ async fn with_job_heartbeat_keeps_worker_live_through_a_long_staging_copy() {
     assert!(beats.load(Ordering::SeqCst) >= 1);
 }
 
+/// A terminal commit the API is slow to acknowledge must not silence the worker. The API promotes
+/// and indexes a job's assets before it answers, and redelivery retries up to five 30s timeouts;
+/// with no heartbeat meanwhile the 90s stale sweep marked both GPU workers offline mid-commit, and
+/// the stranded-candle sweep then failed every queued edit with `candle_unavailable`. The stub
+/// holds the terminal POST open until it has counted a heartbeat, so the commit only returns a
+/// heartbeat-observed answer when one fired while it waited.
+#[tokio::test]
+async fn terminal_commit_keeps_worker_live_while_the_api_is_slow_to_answer() {
+    use std::sync::atomic::AtomicUsize;
+    type Beats = Arc<AtomicUsize>;
+    async fn heartbeat_route(
+        State(beats): State<Beats>,
+        axum::extract::Path(worker_id): axum::extract::Path<String>,
+    ) -> Response {
+        beats.fetch_add(1, Ordering::SeqCst);
+        Json(worker_snapshot_json(&worker_id)).into_response()
+    }
+    async fn progress_route(State(beats): State<Beats>) -> Response {
+        // Bounded so a missing heartbeat fails the test instead of hanging it.
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while beats.load(Ordering::SeqCst) == 0 && std::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let mut snapshot = serde_json::to_value(placeholder_job_snapshot()).unwrap();
+        snapshot["status"] = json!("completed");
+        snapshot["message"] = json!(format!("beats={}", beats.load(Ordering::SeqCst)));
+        Json(snapshot).into_response()
+    }
+    let beats: Beats = Arc::new(AtomicUsize::new(0));
+    let app = Router::new()
+        .route(
+            "/api/v1/workers/:worker_id/heartbeat",
+            post(heartbeat_route),
+        )
+        .route("/api/v1/jobs/:job_id/progress", post(progress_route))
+        .with_state(beats.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("listener binds");
+    let address = listener.local_addr().expect("listener has address");
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.expect("stub serves");
+    });
+    let base_url = format!("http://{address}");
+    let mut settings = test_settings(base_url.clone(), None);
+    settings.api_url = base_url;
+    settings.heartbeat_seconds = 5; // progress_report_interval floor
+    settings.worker_id = "worker-slow-terminal-commit".to_owned();
+    let api = ApiClient::new(&settings);
+
+    let payload = crate::progress::progress_payload(
+        sceneworks_core::contracts::JobStatus::Completed,
+        sceneworks_core::contracts::ProgressStage::Completed,
+        1.0,
+        "Done",
+        None,
+        None,
+        None,
+    );
+    let committed = crate::progress::with_job_settings(
+        settings.clone(),
+        crate::progress::update_job_terminal_with_redelivery(&api, "job-1", payload),
+    )
+    .await
+    .expect("the terminal commit is acknowledged");
+
+    assert_ne!(
+        committed.message, "beats=0",
+        "a heartbeat must fire while the API holds the terminal commit open"
+    );
+    assert!(beats.load(Ordering::SeqCst) >= 1);
+}
+
 /// F-005/F-035: arbitrary lane events, the independent progress cadence, and heartbeat cadence
 /// share one supervisor. A completed producer's buffered events are drained before returning.
 #[tokio::test]
