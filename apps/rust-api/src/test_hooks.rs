@@ -97,6 +97,9 @@ pub(crate) struct TestHooks {
     /// registration, before asset promotion): the drain waits twice, so a test learns it is in
     /// flight, acts (e.g. drops the reporting request), then releases it.
     pub(crate) terminal_side_effects_pause_once: Arc<Mutex<Option<Arc<tokio::sync::Barrier>>>>,
+    /// One-shot two-phase rendezvous in the progress handler after a terminal acceptance CAS and
+    /// before the request reaches the terminal-commit tail registry.
+    pub(crate) progress_after_accept_once: Arc<Mutex<Option<Arc<tokio::sync::Barrier>>>>,
     /// How many terminal side-effect drains claimed each job's pending handoff and began work.
     pub(crate) terminal_side_effect_runs: Arc<Mutex<HashMap<String, usize>>>,
     model_catalog_before_publish_test_hook: Mutex<Option<ModelCatalogBeforePublishTestHook>>,

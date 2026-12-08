@@ -1317,6 +1317,118 @@ async fn terminal_commit_survives_client_disconnect_and_redelivery_joins_without
     );
 }
 
+/// A redelivery can register the terminal-commit tail before the request that actually committed
+/// the transition resumes from its CAS. The committing request then joins a tail registered with
+/// the redelivery's obligations (`applied == false`, no status change); its own `job.updated` and
+/// queue refresh must still be published, exactly once.
+#[tokio::test]
+async fn committing_request_joining_a_redelivery_registered_tail_keeps_its_publications() {
+    let (_temp, app, state) = setup_app();
+    let (project_id, _project_path) = create_test_project(app.clone(), "Join Order Project").await;
+
+    let job_id = create_generation_job(&state, &project_id, JobType::ImageGenerate).await;
+    let claim = register_and_claim(
+        &app,
+        &state,
+        "worker-join",
+        &[
+            "image_generate",
+            "gpu",
+            if cfg!(target_os = "macos") {
+                "mlx"
+            } else {
+                "candle"
+            },
+        ],
+        &job_id,
+    )
+    .await;
+    // A failed generation job is not deferred: its publications are the requests' obligations,
+    // not the durable completion-event claim.
+    let terminal_body = json!({
+        "status": "failed",
+        "stage": "failed",
+        "progress": 1.0,
+        "message": "Decode failed.",
+        "error": "injected decode failure",
+        "workerId": "worker-join",
+        ATTEMPT_ID_KEY: claim.attempt_id,
+        ATTEMPT_TOKEN_KEY: claim.attempt_token,
+        FINALIZATION_KEY_KEY: "fin-join",
+        "executionClaimCapability": claim.capability,
+    });
+    let progress_uri = format!("/api/v1/jobs/{job_id}/progress");
+    let mut events = state.events.subscribe();
+
+    let after_accept = std::sync::Arc::new(tokio::sync::Barrier::new(2));
+    let tail_pause = std::sync::Arc::new(tokio::sync::Barrier::new(2));
+    *state.test_hooks.progress_after_accept_once.lock() = Some(after_accept.clone());
+    *state.test_hooks.terminal_side_effects_pause_once.lock() = Some(tail_pause.clone());
+    let timeout = std::time::Duration::from_secs(30);
+
+    // The committing request wins the CAS, then stalls before reaching the tail registry.
+    let committing = tokio::spawn({
+        let (app, uri, body) = (app.clone(), progress_uri.clone(), terminal_body.clone());
+        async move { request(app, "POST", &uri, body).await }
+    });
+    tokio::time::timeout(timeout, after_accept.wait())
+        .await
+        .expect("committing request paused after its CAS");
+    assert_eq!(
+        state.jobs_store.get_job(&job_id).unwrap().status,
+        JobStatus::Failed
+    );
+
+    // The redelivery sees the committed row (`applied == false`) and registers the tail first.
+    let redelivery = tokio::spawn({
+        let (app, uri, body) = (app.clone(), progress_uri.clone(), terminal_body.clone());
+        async move { request(app, "POST", &uri, body).await }
+    });
+    tokio::time::timeout(timeout, tail_pause.wait())
+        .await
+        .expect("redelivery-registered tail reached its side effects");
+    assert!(state.terminal_commit_tails.lock().contains_key(&job_id));
+
+    // Now the committing request resumes and joins that tail.
+    after_accept.wait().await;
+    for _ in 0..64 {
+        tokio::task::yield_now().await;
+    }
+    tail_pause.wait().await;
+
+    for handle in [committing, redelivery] {
+        let (status, snapshot) = tokio::time::timeout(timeout, handle)
+            .await
+            .expect("terminal request finished")
+            .unwrap();
+        assert_eq!(status, StatusCode::OK, "{snapshot}");
+        assert_eq!(snapshot["status"], "failed");
+    }
+    assert_eq!(
+        state
+            .test_hooks
+            .terminal_side_effect_runs
+            .lock()
+            .get(&job_id)
+            .copied(),
+        Some(1)
+    );
+
+    let emitted = drain_event_names(&mut events).await;
+    assert_eq!(
+        emitted
+            .iter()
+            .filter(|name| name.as_str() == "job.updated")
+            .count(),
+        1,
+        "the committing request's terminal job.updated fires exactly once: {emitted:?}"
+    );
+    assert!(
+        emitted.iter().any(|name| name.as_str() == "queue.updated"),
+        "the committing request's status change refreshes the queue: {emitted:?}"
+    );
+}
+
 /// Startup orphan staging reclamation removes abandoned directories while preserving active and
 /// pending-promotion attempts.
 #[tokio::test]

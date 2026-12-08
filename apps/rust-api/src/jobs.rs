@@ -3760,6 +3760,16 @@ pub(crate) async fn update_job_progress(
         crate::models::spawn_retired_tier_reclaim(state.clone(), job.payload.clone());
     }
 
+    // Test-only two-phase rendezvous after this request's acceptance CAS and before it reaches
+    // the terminal-commit tail, so a redelivery can register the tail first.
+    #[cfg(test)]
+    if terminal_side_effects_pending || defer_completion_event {
+        let pause = state.test_hooks.progress_after_accept_once.lock().take();
+        if let Some(barrier) = pause {
+            barrier.wait().await;
+            barrier.wait().await;
+        }
+    }
     if terminal_side_effects_pending || defer_completion_event {
         // The durable terminal handoff (promotion/indexing, then the deferred completion event)
         // runs to completion in a detached task: a worker whose 30 s commit timeout fires drops
@@ -3796,17 +3806,45 @@ pub(crate) async fn update_job_progress(
 }
 
 /// One in-flight terminal-commit tail: a detached task's outcome that every request for the same
-/// job (the accepting request and any redelivery that arrives while it runs) awaits.
-pub(crate) type TerminalCommitTail = futures_util::future::Shared<
-    futures_util::future::BoxFuture<'static, Result<JobSnapshot, ApiError>>,
->;
+/// job (the accepting request and any redelivery that arrives while it runs) awaits, plus the
+/// publication obligations those requests merge into it before it publishes.
+#[derive(Clone)]
+pub(crate) struct TerminalCommitTail {
+    outcome: futures_util::future::Shared<
+        futures_util::future::BoxFuture<'static, Result<JobSnapshot, ApiError>>,
+    >,
+    obligations: Arc<Mutex<TerminalCommitObligations>>,
+}
 
-/// What the request that started a terminal-commit tail learned from its acceptance CAS.
+/// What one request learned from its acceptance CAS: the snapshot it saw and what it owes
+/// subscribers (`job.updated`, a queue refresh) once the terminal handoff drains.
+#[derive(Clone)]
 struct TerminalCommitAcceptance {
     accepted_job: JobSnapshot,
     applied: bool,
     status_changed: bool,
     defer_completion_event: bool,
+}
+
+impl TerminalCommitAcceptance {
+    /// Fold another request's obligations into these. Whichever request won the CAS
+    /// (`applied`) supplies the accepted snapshot: a redelivery that registered the tail first
+    /// only saw the already-committed row and owes nothing of its own.
+    fn merge(&mut self, other: TerminalCommitAcceptance) {
+        if other.applied && !self.applied {
+            self.accepted_job = other.accepted_job;
+        }
+        self.applied |= other.applied;
+        self.status_changed |= other.status_changed;
+        self.defer_completion_event |= other.defer_completion_event;
+    }
+}
+
+/// The merged obligations of every request joined to one tail. `published` closes the merge:
+/// once the tail has read these to publish, a later joiner discharges its own obligations itself.
+struct TerminalCommitObligations {
+    acceptance: TerminalCommitAcceptance,
+    published: bool,
 }
 
 /// Join the job's in-flight terminal-commit tail, or start one as a detached task.
@@ -3818,6 +3856,12 @@ struct TerminalCommitAcceptance {
 /// fresh tail, which finds nothing pending and returns the stored snapshot. The process-wide
 /// `progress_side_effects_lock` and the durable pending bits still serialize the tail against the
 /// recovery loop, so recovery behavior is unchanged.
+///
+/// Requests can reach the registry in either order: a redelivery may register the tail before
+/// the request that actually committed the transition resumes from its CAS. A joiner therefore
+/// merges its publication obligations into the tail's, or — if the tail already published —
+/// discharges them itself once the tail resolves, so the committing request's `job.updated` and
+/// queue refresh are never lost to whichever request registered first.
 async fn run_terminal_commit_tail(
     state: &AppState,
     job_id: &str,
@@ -3825,14 +3869,26 @@ async fn run_terminal_commit_tail(
 ) -> Result<JobSnapshot, ApiError> {
     use futures_util::FutureExt;
 
-    let tail = {
+    let (outcome, residual) = {
         let mut tails = state.terminal_commit_tails.lock();
         if let Some(existing) = tails.get(job_id) {
-            existing.clone()
+            let mut obligations = existing.obligations.lock();
+            let residual = if obligations.published {
+                Some(acceptance)
+            } else {
+                obligations.acceptance.merge(acceptance);
+                None
+            };
+            (existing.outcome.clone(), residual)
         } else {
+            let obligations = Arc::new(Mutex::new(TerminalCommitObligations {
+                acceptance,
+                published: false,
+            }));
             let handle = tokio::spawn({
                 let state = state.clone();
                 let job_id = job_id.to_owned();
+                let obligations = obligations.clone();
                 async move {
                     // Deregister on every exit, panics included, so a later redelivery never joins
                     // a finished tail. Registration happens under the same lock before this task
@@ -3841,10 +3897,10 @@ async fn run_terminal_commit_tail(
                         state: state.clone(),
                         job_id: job_id.clone(),
                     };
-                    finish_terminal_commit(&state, &job_id, acceptance).await
+                    finish_terminal_commit(&state, &job_id, &obligations).await
                 }
             });
-            let tail: TerminalCommitTail = async move {
+            let outcome = async move {
                 handle.await.unwrap_or_else(|error| {
                     Err(ApiError::internal(format!(
                         "terminal progress side effects did not finish: {error}"
@@ -3853,11 +3909,23 @@ async fn run_terminal_commit_tail(
             }
             .boxed()
             .shared();
-            tails.insert(job_id.to_owned(), tail.clone());
-            tail
+            tails.insert(
+                job_id.to_owned(),
+                TerminalCommitTail {
+                    outcome: outcome.clone(),
+                    obligations,
+                },
+            );
+            (outcome, None)
         }
     };
-    tail.await
+    let result = outcome.await;
+    if let Some(acceptance) = residual {
+        // The tail published before this request joined; publish what this request owes. No
+        // await separates this from the resolved outcome, so a dropped request cannot skip it.
+        publish_terminal_commit(state, &result, &acceptance);
+    }
+    result
 }
 
 struct TerminalCommitTailRegistration {
@@ -3871,62 +3939,84 @@ impl Drop for TerminalCommitTailRegistration {
     }
 }
 
-/// Drain the durable terminal handoff for one accepted terminal report, then publish its update:
-/// the deferred completion event for generation-lane jobs (strictly after promotion/indexing), or
-/// the ordinary `job.updated` for everything else.
+/// Drain the durable terminal handoff for the accepted terminal report(s) joined to this tail,
+/// then publish: the deferred completion event for generation-lane completions (strictly after
+/// promotion/indexing), or the ordinary `job.updated` for everything else.
 async fn finish_terminal_commit(
     state: &AppState,
     job_id: &str,
-    acceptance: TerminalCommitAcceptance,
+    obligations: &Mutex<TerminalCommitObligations>,
 ) -> Result<JobSnapshot, ApiError> {
-    let TerminalCommitAcceptance {
-        accepted_job,
-        applied,
-        status_changed,
-        defer_completion_event,
-    } = acceptance;
-    let mut publish_job_update = applied && !defer_completion_event;
     // The request that accepted the terminal state gets the first chance to
     // drain its durable handoff. If it errors or the process dies, the
     // production recovery loop discovers the same pending row without
     // depending on a worker retry.
-    let mut job = match process_pending_terminal_progress_side_effects(state, job_id).await {
-        Ok(Some(job)) => job,
+    let result = match process_pending_terminal_progress_side_effects(state, job_id).await {
+        Ok(Some(job)) => Ok(job),
         Ok(None) => {
             store_call(state.clone(), {
                 let job_id = job_id.to_owned();
                 move |store, _timeout| store.get_job(&job_id)
             })
-            .await?
+            .await
         }
-        Err(error) => {
-            // For generation-lane completions (`defer_completion_event == true`, SW-7059 / §4.4),
-            // NEVER emit a premature terminal `"job.updated"` if promotion/indexing fails:
-            // both `progress_side_effects_pending` and `completion_event_pending` remain durable
-            // until recovery completes promotion + indexing.
-            // For non-generation jobs (e.g. `LoraTrain`), preserve existing behavior so
-            // training tests observing immediate terminal transitions remain green.
-            if !defer_completion_event && status_changed {
-                publish(state, "job.updated", &public_job_snapshot(accepted_job));
-                request_queue_publish(state);
-            }
-            return Err(error);
-        }
+        Err(error) => Err(error),
     };
-    if defer_completion_event {
-        if let Some(published_job) = publish_pending_completion_event(state, job_id).await? {
-            job = published_job;
+    // Close the merge: every obligation joined so far is published below, and later joiners
+    // publish their own.
+    let acceptance = {
+        let mut obligations = obligations.lock();
+        obligations.published = true;
+        obligations.acceptance.clone()
+    };
+    match result {
+        Ok(job) if acceptance.defer_completion_event => {
+            Ok(publish_pending_completion_event(state, job_id)
+                .await?
+                .unwrap_or(job))
         }
-        return Ok(job);
+        result => {
+            publish_terminal_commit(state, &result, &acceptance);
+            result
+        }
     }
-    publish_job_update |= job != accepted_job;
-    if publish_job_update {
-        publish(state, "job.updated", &public_job_snapshot(job.clone()));
+}
+
+/// Publish what one terminal acceptance owes subscribers once its handoff has drained (or failed).
+/// Deferred generation-lane completions publish only through the durable completion-event claim,
+/// which is exactly-once on its own, so they owe nothing here.
+fn publish_terminal_commit(
+    state: &AppState,
+    result: &Result<JobSnapshot, ApiError>,
+    acceptance: &TerminalCommitAcceptance,
+) {
+    if acceptance.defer_completion_event {
+        return;
     }
-    if status_changed {
+    match result {
+        Ok(job) => {
+            if acceptance.applied || *job != acceptance.accepted_job {
+                publish(state, "job.updated", &public_job_snapshot(job.clone()));
+            }
+        }
+        // For generation-lane completions (`defer_completion_event`, SW-7059 / §4.4) a failed
+        // promotion/indexing NEVER emits a premature terminal `"job.updated"`: both pending bits
+        // stay durable until recovery completes. Everything else (e.g. `LoraTrain`) still
+        // announces the accepted transition so subscribers observe it immediately.
+        Err(_) => {
+            if acceptance.status_changed {
+                publish(
+                    state,
+                    "job.updated",
+                    &public_job_snapshot(acceptance.accepted_job.clone()),
+                );
+            }
+        }
+    }
+    // sc-4203 (F-API-5): the queue summary only changes on a status transition.
+    if acceptance.status_changed {
         request_queue_publish(state);
     }
-    Ok(job)
 }
 
 pub(crate) fn terminal_model_job_changes_catalog(job_type: &JobType, status: &JobStatus) -> bool {
