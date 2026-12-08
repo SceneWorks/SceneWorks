@@ -3550,7 +3550,7 @@
       }
     },
     {
-      "id": "ideogram_4:candle:q8:base:base:ideogram4-candle-request-scoped-staged-residency-v1-base-q8:imc-8c2a56f0a73600e4cda8",
+      "id": "ideogram_4:candle:q8:base:base:ideogram4-candle-request-scoped-staged-residency-v1-base-q8:imc-02e1541abf445bb4e60b",
       "modelQuantId": "ideogram_4:candle:q8",
       "modelId": "ideogram_4",
       "modelFamily": "ideogram",
@@ -3578,11 +3578,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/ideogram-4-q8-candle-evidence.json",
-        "sha256": "8db2631664b253de610f5334b2c84f7f972ec5b51c992a44b201ce132bc5740c",
-        "recordId": "imc-8c2a56f0a73600e4cda8",
+        "path": "docs/calibration/sw-f398/ideogram-4-q8-candle-evidence.json",
+        "sha256": "4fd826c76ad1146860d7aba08a2aa291b8b347a7fa063d403b792c392a662d22",
+        "recordId": "imc-02e1541abf445bb4e60b",
         "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-base-q8",
-        "loaderClosureDigest": "079dd79ff08c35aa9f364423f6a6febad350c1090b1e577b10b88605c41df665"
+        "loaderClosureDigest": "9d39c4f9ef024b32b1c909ce3986a90ebb48885f35b5e8d3ebf3e43c67851ff5"
       },
       "geometry": {
         "width": 1024,
@@ -3591,16 +3591,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 32517390336,
-        "denoise": 32517390336,
-        "decode": 27452768256
+        "conditioning": 24516755456,
+        "denoise": 24351080448,
+        "decode": 20425211904
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 32517390336,
-        "denoise": 32517390336,
-        "decode": 27452768256
+        "conditioning": 24516755456,
+        "denoise": 24351080448,
+        "decode": 20425211904
       },
-      "overallAllocatorEnvelopeBytes": 32517390336,
+      "overallAllocatorEnvelopeBytes": 24516755456,
       "componentBytes": {
         "conditioning": 10217809974,
         "transformer": 18975932808,
