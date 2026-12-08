@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:cb8466e47bbb35d52c88c0a0b3d73707b0ca1de60449444e4da0aa3c5dbb64b8",
+    "sceneWorksRevision": "source-tree:fbba63f67e6fd42b6d266deafe8964e13ab3a0da5843007e321940d2dae37aad",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "cd60f68e9dd70806d616e26d3a20267a2360e8bc4fca02d21f8df7bcef65debe"
+        "sha256": "8dd4489ad967b926863062c8bae0ebe703bdd09f8973602eb4da465c07f27f3c"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "87d96df6dbecca4206eec1248f1ec776cf23a628ae9b9f611e6d1d4fba299cf0"
+        "sha256": "761351a0185f10529edc12c25cd1b63fcf610c52b7d23e3bdd3e1f8cc0d52b34"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -193,7 +193,7 @@
     "anchors": 218,
     "analyticOnlyCells": 113,
     "anchoredCells": 3735,
-    "staleAnchors": 188,
+    "staleAnchors": 187,
     "attestedAnchors": 0,
     "fullModels": 0
   },
@@ -4846,7 +4846,7 @@
       "cells": 5
     },
     {
-      "id": "chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7c225de3c2a22a6491a2",
+      "id": "chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7ca154014c83287d4da3",
       "modelId": "chroma1_hd",
       "backend": "candle",
       "tier": "bf16",
@@ -4858,8 +4858,8 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/chroma1-hd-bf16-candle-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/chroma1-hd-bf16-candle-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 4
     },
@@ -20664,10 +20664,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7c225de3c2a22a6491a2",
+        "id": "chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7ca154014c83287d4da3",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7c225de3c2a22a6491a2",
-        "current": false,
+        "source": "config/memory-anchors.json#chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7ca154014c83287d4da3",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -20684,7 +20684,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7c225de3c2a22a6491a2"
+            "source": "config/memory-anchors.json#chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7ca154014c83287d4da3"
           }
         ]
       }
@@ -20713,10 +20713,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7c225de3c2a22a6491a2",
+        "id": "chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7ca154014c83287d4da3",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7c225de3c2a22a6491a2",
-        "current": false,
+        "source": "config/memory-anchors.json#chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7ca154014c83287d4da3",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -20733,7 +20733,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7c225de3c2a22a6491a2"
+            "source": "config/memory-anchors.json#chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7ca154014c83287d4da3"
           }
         ]
       }
@@ -20762,10 +20762,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7c225de3c2a22a6491a2",
+        "id": "chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7ca154014c83287d4da3",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7c225de3c2a22a6491a2",
-        "current": false,
+        "source": "config/memory-anchors.json#chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7ca154014c83287d4da3",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -20782,7 +20782,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7c225de3c2a22a6491a2"
+            "source": "config/memory-anchors.json#chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7ca154014c83287d4da3"
           }
         ]
       }
@@ -20811,10 +20811,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7c225de3c2a22a6491a2",
+        "id": "chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7ca154014c83287d4da3",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7c225de3c2a22a6491a2",
-        "current": false,
+        "source": "config/memory-anchors.json#chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7ca154014c83287d4da3",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -20831,7 +20831,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7c225de3c2a22a6491a2"
+            "source": "config/memory-anchors.json#chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7ca154014c83287d4da3"
           }
         ]
       }
@@ -235939,11 +235939,11 @@
       "decoder": null,
       "residentAnchorId": null,
       "residentPeakBytes": null,
-      "optimizedAnchorId": "chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7c225de3c2a22a6491a2",
-      "optimizedPeakBytes": 46174044160,
-      "minimumBytes": 46174044160,
+      "optimizedAnchorId": "chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7ca154014c83287d4da3",
+      "optimizedPeakBytes": 46295678976,
+      "minimumBytes": 46295678976,
       "minimumBasis": "measured",
-      "minimumSource": "config/memory-anchors.json#chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7c225de3c2a22a6491a2",
+      "minimumSource": "config/memory-anchors.json#chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7ca154014c83287d4da3",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
