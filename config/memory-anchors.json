@@ -618,7 +618,7 @@
       }
     },
     {
-      "id": "chroma1_flash:candle:q4:base:base:chroma1-flash-q4-cuda-request-scoped-staged-residency-v1:imc-81f803a5c15aa8b6f421",
+      "id": "chroma1_flash:candle:q4:base:base:chroma1-flash-q4-cuda-request-scoped-staged-residency-v1:imc-37d9a3877e304924a2eb",
       "modelQuantId": "chroma1_flash:candle:q4",
       "modelId": "chroma1_flash",
       "modelFamily": "chroma",
@@ -646,11 +646,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/chroma1-flash-q4-candle-evidence.json",
-        "sha256": "8584ef09cc4dd2f6e68512c287dabc2d927cea5e2ecfaba80b17e23d7b538a91",
-        "recordId": "imc-81f803a5c15aa8b6f421",
+        "path": "docs/calibration/sw-f398/chroma1-flash-q4-candle-evidence.json",
+        "sha256": "17d33d3530f986cdcc58ace9efe417cab88f55c034707494ffea2fbdc39b5f43",
+        "recordId": "imc-37d9a3877e304924a2eb",
         "calibrationFingerprint": "chroma1-flash-q4-cuda-request-scoped-staged-residency-v1",
-        "loaderClosureDigest": "89e183da4ef22b7dd38e4c4315080ad8b9659bc1c2fabea71d3dd7203e392d16"
+        "loaderClosureDigest": "15a4a6031ade69f7cc47128b7b3e9d37326a1de48d489e5da63669f4d78a965f"
       },
       "geometry": {
         "width": 1024,
@@ -659,16 +659,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 10170138624,
-        "denoise": 13424918528,
-        "decode": 12116295680
+        "conditioning": 10190061568,
+        "denoise": 12706643968,
+        "decode": 7843348480
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 10170138624,
-        "denoise": 13424918528,
-        "decode": 12116295680
+        "conditioning": 10190061568,
+        "denoise": 12706643968,
+        "decode": 7843348480
       },
-      "overallAllocatorEnvelopeBytes": 13424918528,
+      "overallAllocatorEnvelopeBytes": 12706643968,
       "componentBytes": {
         "conditioning": 6971064625,
         "transformer": 8520190097,
