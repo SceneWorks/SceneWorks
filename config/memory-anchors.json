@@ -3137,7 +3137,7 @@
       }
     },
     {
-      "id": "flux_schnell:candle:q8:base:base:flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1:imc-85ce037459bb6f7da7d8",
+      "id": "flux_schnell:candle:q8:base:base:flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1:imc-bba61ce93c5b57009cea",
       "modelQuantId": "flux_schnell:candle:q8",
       "modelId": "flux_schnell",
       "modelFamily": "flux",
@@ -3165,11 +3165,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/flux-schnell-q8-candle-evidence.json",
-        "sha256": "135a7723c3c13c5168599d9ab0c149f8f1bc721a2aec35e7f6fa27308d11087b",
-        "recordId": "imc-85ce037459bb6f7da7d8",
+        "path": "docs/calibration/sw-f398/flux-schnell-q8-candle-evidence.json",
+        "sha256": "59e43ec887c9a56b4eade710ea3a04a96ad9727a4ca02dfe841a15f556767822",
+        "recordId": "imc-bba61ce93c5b57009cea",
         "calibrationFingerprint": "flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1",
-        "loaderClosureDigest": "6ec1516e2324d822b07ee23e9d6b1fbd4f9b72b9312f84343da3d10693983959"
+        "loaderClosureDigest": "99cbce9b7e6791ba58d1dc32df60e43db469e17bbe8cbfb9bf4b28816ebf9c99"
       },
       "geometry": {
         "width": 1024,
@@ -3178,16 +3178,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 6680477696,
-        "denoise": 17820549120,
-        "decode": 28023193600
+        "conditioning": 5994708992,
+        "denoise": 14553186304,
+        "decode": 19619905536
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 6680477696,
-        "denoise": 17820549120,
-        "decode": 28023193600
+        "conditioning": 5994708992,
+        "denoise": 14553186304,
+        "decode": 19619905536
       },
-      "overallAllocatorEnvelopeBytes": 28023193600,
+      "overallAllocatorEnvelopeBytes": 19619905536,
       "componentBytes": {
         "conditioning": 6062613314,
         "transformer": 11768602315,
