@@ -20619,6 +20619,78 @@
       }
     },
     {
+      "id": "regime:ideogram_4:candle:q8:base:base:resident:ideogram4-candle-request-scoped-staged-residency-v1-base-q8:imc-22c718506e687add0b68",
+      "modelQuantId": "ideogram_4:candle:q8",
+      "modelId": "ideogram_4",
+      "modelFamily": "ideogram",
+      "route": "ideogram_4",
+      "provider": "ideogram_4",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/ideogram-4-q8-candle-resident-evidence.json",
+        "sha256": "492c760a0ef49b90c5385f6b02fd7f0bc8b6e29aae7f0b130035548d8c5481fe",
+        "recordId": "imc-22c718506e687add0b68",
+        "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-base-q8",
+        "loaderClosureDigest": "9d39c4f9ef024b32b1c909ce3986a90ebb48885f35b5e8d3ebf3e43c67851ff5"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 33375125504,
+        "denoise": 32236371968,
+        "decode": 44450185216
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 33375125504,
+        "denoise": 32236371968,
+        "decode": 44450185216
+      },
+      "overallAllocatorEnvelopeBytes": 44450185216,
+      "componentBytes": {
+        "conditioning": 10217809974,
+        "transformer": 18975932808,
+        "decoder": 335544320
+      },
+      "modeComponentBytes": {
+        "edit_image": 167772160,
+        "image_inpaint": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 18,
+        "headDim": 256,
+        "transformerBlocks": 34,
+        "patchSize": 2,
+        "latentChannels": 32,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:krea_2_raw:candle:bf16:base:base:resident:krea-2-raw-bf16-cuda-staged-residency-v1:imc-596fc324bcdc2c01d6e0",
       "modelQuantId": "krea_2_raw:candle:bf16",
       "modelId": "krea_2_raw",
