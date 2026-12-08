@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:3f10ac1aff052e281ab423ad02fe794e06734d8f5e71321ebbf855c403c4ace8",
+    "sceneWorksRevision": "source-tree:c0f92d978283bc4cd51fb98a25c8d61901b9555ff0cfe6bd3e266e4557e51e57",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "72bca978744315d6f81366a606d186de0b0a94a0560eda6b26d205d38c18878b"
+        "sha256": "4b0391a3d856dbfa0cd905b1bfe8dc356fc4791aa95f0cf0ea4b7562c0ee1dfa"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "e4dc8c77405a6755582ba0616fdf2a5764c1723deb9860e4328f29b2350e06cc"
+        "sha256": "ef3141531b0e8c0d8e0b1d813445c72ba5766428f18014cba503a8ed1b36f96b"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -193,7 +193,7 @@
     "anchors": 225,
     "analyticOnlyCells": 106,
     "anchoredCells": 3929,
-    "staleAnchors": 181,
+    "staleAnchors": 180,
     "attestedAnchors": 0,
     "fullModels": 0
   },
@@ -6492,7 +6492,7 @@
       "cells": 8
     },
     {
-      "id": "minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-c2dd1d5bd019bb543ed0",
+      "id": "minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-3e024687a06d87c267b7",
       "modelId": "minimax_h3_image",
       "backend": "mlx",
       "tier": "bf16",
@@ -6504,8 +6504,8 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sw-f363/minimax-h3-image-bf16-mlx-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/minimax-h3-image-bf16-mlx-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 8
     },
@@ -137386,10 +137386,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-c2dd1d5bd019bb543ed0",
+        "id": "minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-3e024687a06d87c267b7",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-c2dd1d5bd019bb543ed0",
-        "current": false,
+        "source": "config/memory-anchors.json#minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-3e024687a06d87c267b7",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -137406,7 +137406,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-c2dd1d5bd019bb543ed0"
+            "source": "config/memory-anchors.json#minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-3e024687a06d87c267b7"
           }
         ]
       }
@@ -137444,10 +137444,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-c2dd1d5bd019bb543ed0",
+        "id": "minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-3e024687a06d87c267b7",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-c2dd1d5bd019bb543ed0",
-        "current": false,
+        "source": "config/memory-anchors.json#minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-3e024687a06d87c267b7",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -137464,7 +137464,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-c2dd1d5bd019bb543ed0"
+            "source": "config/memory-anchors.json#minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-3e024687a06d87c267b7"
           }
         ]
       }
@@ -137496,10 +137496,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-c2dd1d5bd019bb543ed0",
+        "id": "minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-3e024687a06d87c267b7",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-c2dd1d5bd019bb543ed0",
-        "current": false,
+        "source": "config/memory-anchors.json#minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-3e024687a06d87c267b7",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -137516,7 +137516,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-c2dd1d5bd019bb543ed0"
+            "source": "config/memory-anchors.json#minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-3e024687a06d87c267b7"
           }
         ]
       }
@@ -137554,10 +137554,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-c2dd1d5bd019bb543ed0",
+        "id": "minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-3e024687a06d87c267b7",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-c2dd1d5bd019bb543ed0",
-        "current": false,
+        "source": "config/memory-anchors.json#minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-3e024687a06d87c267b7",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -137574,7 +137574,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-c2dd1d5bd019bb543ed0"
+            "source": "config/memory-anchors.json#minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-3e024687a06d87c267b7"
           }
         ]
       }
@@ -137606,10 +137606,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-c2dd1d5bd019bb543ed0",
+        "id": "minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-3e024687a06d87c267b7",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-c2dd1d5bd019bb543ed0",
-        "current": false,
+        "source": "config/memory-anchors.json#minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-3e024687a06d87c267b7",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -137626,7 +137626,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-c2dd1d5bd019bb543ed0"
+            "source": "config/memory-anchors.json#minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-3e024687a06d87c267b7"
           }
         ]
       }
@@ -137664,10 +137664,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-c2dd1d5bd019bb543ed0",
+        "id": "minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-3e024687a06d87c267b7",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-c2dd1d5bd019bb543ed0",
-        "current": false,
+        "source": "config/memory-anchors.json#minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-3e024687a06d87c267b7",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -137684,7 +137684,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-c2dd1d5bd019bb543ed0"
+            "source": "config/memory-anchors.json#minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-3e024687a06d87c267b7"
           }
         ]
       }
@@ -137716,10 +137716,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-c2dd1d5bd019bb543ed0",
+        "id": "minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-3e024687a06d87c267b7",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-c2dd1d5bd019bb543ed0",
-        "current": false,
+        "source": "config/memory-anchors.json#minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-3e024687a06d87c267b7",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -137736,7 +137736,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-c2dd1d5bd019bb543ed0"
+            "source": "config/memory-anchors.json#minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-3e024687a06d87c267b7"
           }
         ]
       }
@@ -137774,10 +137774,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-c2dd1d5bd019bb543ed0",
+        "id": "minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-3e024687a06d87c267b7",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-c2dd1d5bd019bb543ed0",
-        "current": false,
+        "source": "config/memory-anchors.json#minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-3e024687a06d87c267b7",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -137794,7 +137794,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-c2dd1d5bd019bb543ed0"
+            "source": "config/memory-anchors.json#minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-3e024687a06d87c267b7"
           }
         ]
       }
@@ -249526,8 +249526,8 @@
       "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": "minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-c2dd1d5bd019bb543ed0",
-      "residentPeakBytes": 53854308108,
+      "residentAnchorId": "minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-3e024687a06d87c267b7",
+      "residentPeakBytes": 52279823628,
       "optimizedAnchorId": "regime:minimax_h3_image:mlx:bf16:base:base:optimized:minimax-h3-image-mlx-v1:imc-00ba5215184ebc48203b",
       "optimizedPeakBytes": 4492059660,
       "minimumBytes": 4492059660,
