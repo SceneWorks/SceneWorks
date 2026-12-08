@@ -692,7 +692,11 @@ impl TrainingDatasetStore {
             item.id = None;
             additions.push(item);
         }
+        let manifest_path = dataset_manifest_path(&self.project_path, &dataset.id);
         if additions.is_empty() {
+            // Nothing new to copy, but still bring the index in line with the manifest: an
+            // identical retry after an append whose index write failed repairs the list count.
+            index_dataset(&self.project_path, &dataset, &manifest_path)?;
             return Ok(TrainingDatasetAppendItemsResult {
                 dataset,
                 added_item_ids: Vec::new(),
@@ -723,15 +727,24 @@ impl TrainingDatasetStore {
         let _ = fs::remove_dir_all(&staging_dir);
         let (new_items, moved) = staged?;
 
+        let original = dataset.clone();
         dataset.items.extend(new_items);
         dataset.version = dataset.version.saturating_add(1);
         dataset.updated_at = utc_now();
-        let manifest_path = dataset_manifest_path(&self.project_path, &dataset.id);
         if let Err(error) = write_json(&manifest_path, &dataset) {
             remove_files(&moved);
             return Err(error);
         }
-        index_dataset(&self.project_path, &dataset, &manifest_path)?;
+        if let Err(error) = index_dataset(&self.project_path, &dataset, &manifest_path) {
+            // Report failure only for an append that did not happen: put the previous manifest
+            // back and drop the copies, so the detail, the list and the files still agree. If
+            // that restore fails too, the manifest keeps the new items and their files, and an
+            // identical retry finds them present and re-indexes (see the no-additions path).
+            if write_json(&manifest_path, &original).is_ok() {
+                remove_files(&moved);
+            }
+            return Err(error);
+        }
         Ok(TrainingDatasetAppendItemsResult {
             dataset,
             added_item_ids: item_ids,
@@ -3474,11 +3487,28 @@ fn resolve_dataset_cover(
     .ok()
 }
 
+#[cfg(test)]
+thread_local! {
+    static FAIL_NEXT_DATASET_INDEX: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Make the next `index_dataset` call on this thread fail, as a locked or full SQLite would.
+#[cfg(test)]
+pub(crate) fn fail_next_training_dataset_index() {
+    FAIL_NEXT_DATASET_INDEX.with(|fail| fail.set(true));
+}
+
 fn index_dataset(
     project_path: &Path,
     dataset: &TrainingDataset,
     manifest_path: &Path,
 ) -> ProjectStoreResult<()> {
+    #[cfg(test)]
+    if FAIL_NEXT_DATASET_INDEX.with(|fail| fail.replace(false)) {
+        return Err(ProjectStoreError::Io(io::Error::other(
+            "injected training dataset index failure",
+        )));
+    }
     ensure_training_dataset_table(project_path)?;
     let rel_path = relative_string(project_path, manifest_path)?;
     let mut db = connect_project_db_migrated(project_path)?;
