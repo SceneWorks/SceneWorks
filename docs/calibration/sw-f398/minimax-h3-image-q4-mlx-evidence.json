@@ -1,0 +1,285 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "SceneWorks/minimax-h3-image-mlx",
+        "resolvedRevision": "6f62669b919bccdbf51b08c696fbb84542000a87",
+        "variant": "q4"
+      },
+      "backend": "mlx",
+      "calibrationFingerprint": "minimax-h3-image-mlx-v1",
+      "capturedAt": "2026-12-08T01:02:05Z",
+      "diagnostics": {
+        "adapter": "memory-mlx-adapter:minimax-h3-image-staged",
+        "blockers": [
+          "the pinned MiniMax-H3-Image MLX route exposes no calibration fault-injection site, so the scoped lifecycle scenarios cannot execute; unscoped repeat determinism and allocator cleanup bounds are attested in quality and diagnostics instead",
+          "gated rather than runtime_complete: the pinned provider publishes no calibration identity, so stale-evidence refusal is not demonstrable"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "preRungActiveAfterClear",
+            "unit": "bytes",
+            "value": 0
+          },
+          {
+            "name": "preRungCacheAfterClear",
+            "unit": "bytes",
+            "value": 0
+          },
+          {
+            "name": "conditioningActivePeak",
+            "unit": "bytes",
+            "value": 14227905804
+          },
+          {
+            "name": "denoiseActivePeak",
+            "unit": "bytes",
+            "value": 12968338072
+          },
+          {
+            "name": "decodeActivePeak",
+            "unit": "bytes",
+            "value": 2096189328
+          },
+          {
+            "name": "overallAllocatorEnvelope",
+            "unit": "bytes",
+            "value": 15855690028
+          },
+          {
+            "name": "loadWallMilliseconds",
+            "unit": "milliseconds",
+            "value": 993
+          },
+          {
+            "name": "conditioningWallMilliseconds",
+            "unit": "milliseconds",
+            "value": 94246
+          },
+          {
+            "name": "denoiseWallMilliseconds",
+            "unit": "milliseconds",
+            "value": 23581
+          },
+          {
+            "name": "decodeWallMilliseconds",
+            "unit": "milliseconds",
+            "value": 1788
+          },
+          {
+            "name": "renderWallMilliseconds",
+            "unit": "milliseconds",
+            "value": 119617
+          },
+          {
+            "name": "warmRenderWallMilliseconds",
+            "unit": "milliseconds",
+            "value": 37833
+          },
+          {
+            "name": "lifecycleCleanWarmPeak",
+            "unit": "bytes",
+            "value": 14227905804
+          },
+          {
+            "name": "lifecycleCleanPostCleanupActive",
+            "unit": "bytes",
+            "value": 0
+          },
+          {
+            "name": "lifecycleCleanPostCleanupCache",
+            "unit": "bytes",
+            "value": 0
+          },
+          {
+            "name": "lifecycleCleanupTolerance",
+            "unit": "bytes",
+            "value": 284558116
+          },
+          {
+            "name": "lifecycleWarmRepeatPeak",
+            "unit": "bytes",
+            "value": 14227905804
+          },
+          {
+            "name": "lifecycleWarmRepeatPostCleanupActive",
+            "unit": "bytes",
+            "value": 0
+          },
+          {
+            "name": "lifecycleWarmRepeatPostCleanupCache",
+            "unit": "bytes",
+            "value": 0
+          },
+          {
+            "name": "negativeMutationMaximumErrorPer255",
+            "unit": "count",
+            "value": 192
+          },
+          {
+            "name": "negativeMutationMeanErrorPer255",
+            "unit": "count",
+            "value": 86
+          },
+          {
+            "name": "admittedGeometryWidth",
+            "unit": "count",
+            "value": 1024
+          },
+          {
+            "name": "admittedGeometryHeight",
+            "unit": "count",
+            "value": 1024
+          }
+        ]
+      },
+      "evidenceScope": "candidate",
+      "fixture": "minimax-h3-image-mlx-q4-1024-seed7100-step6",
+      "hardware": {
+        "chip": "Apple M5 Max",
+        "memoryBytes": 137438953472,
+        "metalDevice": "Apple M5 Max",
+        "mlxMemoryLimitBytes": 130567005798,
+        "model": "Mac17,6",
+        "osVersion": "27.2.1",
+        "probe": "sysctl + sw_vers + system_profiler + mlx_rs::memory::get_memory_limit; wired=mlx_default_memory_limit/1.5",
+        "wiredLimitBytes": 87044670532
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-9cdfb9a38e6a60c39ab4",
+      "loadShape": "eager_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "SceneWorks/minimax-h3-image-mlx@6f62669b919bccdbf51b08c696fbb84542000a87:q4+MiniMaxAI/MiniMax-H3-Image@492fd8c4eca666f1085f57e30738c1e0d86b3439",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-8837f421da4732df4a3d",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 14227905804,
+          "allocatorBytes": 15855690028,
+          "reclaimableBytes": 1627784224
+        },
+        "decode": {
+          "activeBytes": 2096189328,
+          "allocatorBytes": 2096287632,
+          "reclaimableBytes": 98304
+        },
+        "denoise": {
+          "activeBytes": 12968338072,
+          "allocatorBytes": 12968338072,
+          "reclaimableBytes": 0
+        },
+        "overall": {
+          "activeBytes": 14227905804,
+          "allocatorBytes": 15855690028,
+          "reclaimableBytes": 1627784224
+        }
+      },
+      "predictedPeakBytes": {
+        "conditioning": 16710107136,
+        "decode": 2214592512,
+        "denoise": 13623099392,
+        "overall": 16710107136
+      },
+      "quality": {
+        "contract": "identical artifact, request, geometry, tier, and loaded model; cold measured run versus warm unscoped repeats",
+        "identicalInputs": true,
+        "maximumError": 0,
+        "maximumErrorThreshold": 0.011764705882352941,
+        "meanError": 0,
+        "meanErrorThreshold": 0.00392156862745098,
+        "result": "passed",
+        "rootMeanSquareError": 0,
+        "rootMeanSquareErrorThreshold": 0.0058823529411764705
+      },
+      "repositories": {
+        "inference": {
+          "dirty": false,
+          "revision": "1e49f2be61536a84ba6ed9b57c32284b5a4329b8"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:6c5219f7c92fb61544b501b9536e79f9939c8693effdb13d02b384cfca4a64e1",
+          "revision": "f269767acc136e5dbfadc18627b86b118da6ff70"
+        }
+      },
+      "scenarios": [
+        {
+          "effectiveBudgetBytes": 16710107136,
+          "name": "exact_fit",
+          "predictedBytes": 16710107136,
+          "result": "passed"
+        },
+        {
+          "name": "unknown_budget",
+          "result": "passed"
+        },
+        {
+          "name": "stale_evidence",
+          "reason": "the pinned minimax_h3_image provider at inference 1e49f2be61536a84ba6ed9b57c32284b5a4329b8 publishes no calibration identity on a production load, so its admission carries no calibration handshake for stale evidence to fail",
+          "result": "not_applicable"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "the pinned MiniMax-H3-Image MLX route exposes no calibration fault-injection site, so the scoped lifecycle scenarios cannot execute; unscoped repeat determinism and allocator cleanup bounds are attested in quality and diagnostics instead",
+          "result": "not_run"
+        },
+        {
+          "name": "cancel",
+          "reason": "the pinned MiniMax-H3-Image MLX route exposes no calibration fault-injection site, so the scoped lifecycle scenarios cannot execute; unscoped repeat determinism and allocator cleanup bounds are attested in quality and diagnostics instead",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "the pinned MiniMax-H3-Image MLX route exposes no calibration fault-injection site, so the scoped lifecycle scenarios cannot execute; unscoped repeat determinism and allocator cleanup bounds are attested in quality and diagnostics instead",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "result": "passed"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; the minimax_h3_image staged text-to-image path executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "gated",
+      "strategy": {
+        "engagedRungs": [
+          "resident",
+          "staged_residency"
+        ],
+        "parameters": {},
+        "rung": "staged_residency"
+      },
+      "sweep": {
+        "axes": [],
+        "cases": [
+          {
+            "parameters": {},
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": true
+      },
+      "target": {
+        "geometry": {
+          "batch": 1,
+          "frames": 1,
+          "height": 1024,
+          "width": 1024
+        },
+        "mode": "text_to_image",
+        "modelId": "minimax_h3_image",
+        "overlay": "none",
+        "provider": "minimax_h3_image",
+        "tier": "q4"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}
