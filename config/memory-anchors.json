@@ -19854,6 +19854,77 @@
       }
     },
     {
+      "id": "regime:flux_dev:candle:q4:base:base:resident:flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1:imc-25538d8f2b20d35c33c0",
+      "modelQuantId": "flux_dev:candle:q4",
+      "modelId": "flux_dev",
+      "modelFamily": "flux",
+      "route": "flux1_dev",
+      "provider": "flux1_dev",
+      "backend": "candle",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/flux-dev-q4-candle-resident-evidence.json",
+        "sha256": "8eeafce38b03409b84f5eab76e6882f4e73b0d39b93337457ad4bb08b2b3a9f0",
+        "recordId": "imc-25538d8f2b20d35c33c0",
+        "calibrationFingerprint": "flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1",
+        "loaderClosureDigest": "ea927189495946a7b5ed1103281e8b09adfa6a02241d9c9940116dfcb9ece5b7"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 11598299136,
+        "denoise": 12237930496,
+        "decode": 17304649728
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 11598299136,
+        "denoise": 12237930496,
+        "decode": 17304649728
+      },
+      "overallAllocatorEnvelopeBytes": 17304649728,
+      "componentBytes": {
+        "conditioning": 3569478884,
+        "transformer": 6928988421,
+        "decoder": 167772160
+      },
+      "modeComponentBytes": {
+        "character_image": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 57,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:flux_schnell:candle:bf16:base:base:optimized:flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1:imc-55f52416ed44d3fa4837",
       "modelQuantId": "flux_schnell:candle:bf16",
       "modelId": "flux_schnell",

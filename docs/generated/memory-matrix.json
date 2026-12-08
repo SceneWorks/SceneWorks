@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:fbf931ef08aee64b6d68c2a92e160d4b1a520dae47756b8bc613d9de6790e034",
+    "sceneWorksRevision": "source-tree:292121012c4a870356e601fd33f8a2c7b32f9d06cf196d12bea14d376bbb9a65",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "ec8d3f7f6797b7893d62b1edd54c35569ee1ddf966b99b4e91c4e85aac230dd4"
+        "sha256": "7c63f2ee248892c846e10e58a100ea4c3c6afc5a3ea8e235def93f3caf91f185"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "d9b8dec4b277b2f2c834a38c56d79b3100ac52c96b46b6bd6a7ab340f7fe372a"
+        "sha256": "c642667e7932159aa5436ef51037ab155c7b2f86d104d40f7325aea644bed2d0"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -236063,15 +236063,15 @@
       "tier": "q4",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": null,
-      "residentPeakBytes": null,
+      "residentAnchorId": "regime:flux_dev:candle:q4:base:base:resident:flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1:imc-25538d8f2b20d35c33c0",
+      "residentPeakBytes": 17304649728,
       "optimizedAnchorId": "regime:flux_dev:candle:q4:base:base:optimized:flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1:imc-3f3912b0b3c91671ec6b",
       "optimizedPeakBytes": 4014997504,
       "minimumBytes": 4014997504,
       "minimumBasis": "measured",
       "minimumSource": "config/memory-anchors.json#regime:flux_dev:candle:q4:base:base:optimized:flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1:imc-3f3912b0b3c91671ec6b",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "residentDerivedOptimizedBytes": 4501538555,
+      "residentDerivedGapBytes": 486541051
     },
     {
       "modelQuantId": "flux_dev:candle:q8",
