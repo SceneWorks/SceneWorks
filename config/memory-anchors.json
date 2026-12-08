@@ -19626,6 +19626,78 @@
       }
     },
     {
+      "id": "regime:flux_dev:mlx:q8:base:base:optimized:flux1-dev-q8-mlx-shared-ladder-v1:imc-f8950f2750265d036df7",
+      "modelQuantId": "flux_dev:mlx:q8",
+      "modelId": "flux_dev",
+      "modelFamily": "flux",
+      "route": "flux1_dev",
+      "provider": "flux1_dev",
+      "backend": "mlx",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/flux-dev-q8-mlx-optimized-evidence.json",
+        "sha256": "f83c0bd3e53eef70cc03fd6570c946bf3983e3341d0fef718338a8bbd56fd040",
+        "recordId": "imc-f8950f2750265d036df7",
+        "calibrationFingerprint": "flux1-dev-q8-mlx-shared-ladder-v1",
+        "loaderClosureDigest": "1e9c9bc2364974a7fc4c1569955f3c340e833a2c04238c1c0d60256e092dd5a7"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 19285584230,
+        "denoise": 20016310594,
+        "decode": 33364951642
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 20615906450,
+        "denoise": 25048984586,
+        "decode": 75824129126
+      },
+      "overallAllocatorEnvelopeBytes": 75824129126,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 6066381704,
+        "transformer": 11775917426,
+        "decoder": 167772160
+      },
+      "modeComponentBytes": {
+        "character_image": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 57,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:flux_schnell:candle:bf16:base:base:optimized:flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1:imc-55f52416ed44d3fa4837",
       "modelQuantId": "flux_schnell:candle:bf16",
       "modelId": "flux_schnell",
