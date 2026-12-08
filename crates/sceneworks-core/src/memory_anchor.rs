@@ -2009,6 +2009,12 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         ),
     ),
     (
+        "docs/calibration/sw-f398/qwen-image-edit-2511-bf16-candle-resident-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/qwen-image-edit-2511-bf16-candle-resident-evidence.json"
+        ),
+    ),
+    (
         "docs/calibration/sw-f398/realvisxl-bf16-candle-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/realvisxl-bf16-candle-evidence.json"),
     ),
