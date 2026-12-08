@@ -20115,6 +20115,78 @@
       }
     },
     {
+      "id": "regime:krea_2_raw:mlx:q4:base:base:optimized:krea-2-raw-q4-mlx-shared-ladder-v1:imc-28fb6159ce169cd1a679",
+      "modelQuantId": "krea_2_raw:mlx:q4",
+      "modelId": "krea_2_raw",
+      "modelFamily": "krea_2",
+      "route": "krea_2_raw",
+      "provider": "krea_2_raw",
+      "backend": "mlx",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/krea-2-raw-q4-mlx-optimized-evidence.json",
+        "sha256": "6bcbe6858e95d8fa167694731071f2f556fbe4b5b7aab5eb1737c91b525161d1",
+        "recordId": "imc-28fb6159ce169cd1a679",
+        "calibrationFingerprint": "krea-2-raw-q4-mlx-shared-ladder-v1",
+        "loaderClosureDigest": "aae9b23cc94befb0038242113a4ce3e3188d6ef8247fda28ee1f8114f2893bb2"
+      },
+      "geometry": {
+        "width": 768,
+        "height": 768,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 8834656908,
+        "denoise": 10529810464,
+        "decode": 13051901668
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 8875879564,
+        "denoise": 13688780368,
+        "decode": 13051901668
+      },
+      "overallAllocatorEnvelopeBytes": 16210871572,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 2587396868,
+        "transformer": 9733540597,
+        "decoder": 167772160
+      },
+      "modeComponentBytes": {
+        "edit_image": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 48,
+        "headDim": 128,
+        "transformerBlocks": 28,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:krea_2_turbo:candle:bf16:base:base:optimized:krea-2-turbo-bf16-cuda-phase-curves-v1:imc-7c475c5e78e212771270",
       "modelQuantId": "krea_2_turbo:candle:bf16",
       "modelId": "krea_2_turbo",
