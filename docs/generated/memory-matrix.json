@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:34ed2ce576a3bd44244d80841933d02423db23a4301236c90612be3f1704271f",
+    "sceneWorksRevision": "source-tree:d08c370693165aec199b41f4d554f003aa3fd8795c42095c194b99289054b8b5",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "1fccdfcb3aef2f6fff2417bed4cddd79b58bc05a2c5154f0abac128c2d2f1022"
+        "sha256": "ac4dd411cd80a57953e41465b29f1781cbfbda2ccbdd9ddf5bce7b2b781e9348"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "58e86fd01e24ce47889927ddcd693328ee8bf41c3c7d62258f4f2c5774c3dba2"
+        "sha256": "9892813d60b9ea6db2deaf4db9502141f510f0c138fe3e145037f21b73f94189"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -255214,13 +255214,13 @@
       "decoder": null,
       "residentAnchorId": "flux2_dev:mlx:q4:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-999f7ad5d66a1c6fc98b",
       "residentPeakBytes": 43904499372,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 22567212314,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#flux2_dev:mlx:q4:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-999f7ad5d66a1c6fc98b",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "optimizedAnchorId": "regime:flux2_dev:mlx:q4:base:base:optimized:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-977bcb6a598a5554f4f7",
+      "optimizedPeakBytes": 28799986348,
+      "minimumBytes": 28799986348,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:flux2_dev:mlx:q4:base:base:optimized:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-977bcb6a598a5554f4f7",
+      "residentDerivedOptimizedBytes": 22567212314,
+      "residentDerivedGapBytes": -6232774034
     },
     {
       "modelQuantId": "flux2_dev:mlx:q8",
