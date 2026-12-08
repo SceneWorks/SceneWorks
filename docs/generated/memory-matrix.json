@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:0ebc0a28918b88c877e2fd77ed0416d23516962878263c4397f86a227c591743",
+    "sceneWorksRevision": "source-tree:b5bba03f36610b65a12daeeaeae864b1a19a317948c3ca8406b8862d2142bd2f",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "3f3196750317240ba0365e97e82348949e0e896bf202eace52086d1823bd4f1e"
+        "sha256": "e48c1797f93c31fbd856e22a614afa644106e1ac7ea59a5df2fdd7957b08d93a"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "1d6bbc991f96c536b41dcc999a837e71150ff15cbb1335108cd14feae897c2bc"
+        "sha256": "c43c3ddca257d988381c509a86b4d2376aa65810a3e72b004b1d2ef609e10cd7"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -238871,13 +238871,13 @@
       "tier": "q8",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": null,
-      "residentPeakBytes": null,
+      "residentAnchorId": "regime:qwen_image_edit_2511:candle:q8:base:base:resident:qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-4bb52c71070e953fd7a1",
+      "residentPeakBytes": 65119715328,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
-      "minimumBytes": 33276559360,
+      "minimumBytes": 29885260827,
       "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#qwen_image_edit_2511:candle:q8:base:base:qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-50697aa6c5697c955b93",
+      "minimumSource": "config/memory-anchors.json#regime:qwen_image_edit_2511:candle:q8:base:base:resident:qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-4bb52c71070e953fd7a1",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
