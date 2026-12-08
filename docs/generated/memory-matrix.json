@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:c0f92d978283bc4cd51fb98a25c8d61901b9555ff0cfe6bd3e266e4557e51e57",
+    "sceneWorksRevision": "source-tree:6c5219f7c92fb61544b501b9536e79f9939c8693effdb13d02b384cfca4a64e1",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "4b0391a3d856dbfa0cd905b1bfe8dc356fc4791aa95f0cf0ea4b7562c0ee1dfa"
+        "sha256": "7475fb13da52ac1f50cd525390a7e2f4ff78b9918ba2a1ead1bb9bc314969170"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "ef3141531b0e8c0d8e0b1d813445c72ba5766428f18014cba503a8ed1b36f96b"
+        "sha256": "d0a480d4be9c4f420fa47e2f171b44e8a5f250fe429bac642c276a111ea43e0d"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -249528,13 +249528,13 @@
       "decoder": null,
       "residentAnchorId": "minimax_h3_image:mlx:bf16:base:base:minimax-h3-image-mlx-v1:imc-3e024687a06d87c267b7",
       "residentPeakBytes": 52279823628,
-      "optimizedAnchorId": "regime:minimax_h3_image:mlx:bf16:base:base:optimized:minimax-h3-image-mlx-v1:imc-00ba5215184ebc48203b",
-      "optimizedPeakBytes": 4492059660,
-      "minimumBytes": 4492059660,
+      "optimizedAnchorId": "regime:minimax_h3_image:mlx:bf16:base:base:optimized:minimax-h3-image-mlx-v1:imc-7f5527312be877008d59",
+      "optimizedPeakBytes": 4491470604,
+      "minimumBytes": 4491470604,
       "minimumBasis": "measured",
-      "minimumSource": "config/memory-anchors.json#regime:minimax_h3_image:mlx:bf16:base:base:optimized:minimax-h3-image-mlx-v1:imc-00ba5215184ebc48203b",
+      "minimumSource": "config/memory-anchors.json#regime:minimax_h3_image:mlx:bf16:base:base:optimized:minimax-h3-image-mlx-v1:imc-7f5527312be877008d59",
       "residentDerivedOptimizedBytes": 61850519945,
-      "residentDerivedGapBytes": 57358460285
+      "residentDerivedGapBytes": 57359049341
     },
     {
       "modelQuantId": "minimax_h3_image:mlx:q4",
