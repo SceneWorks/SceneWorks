@@ -1555,6 +1555,12 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         include_str!("../../../docs/calibration/sw-f398/flux-dev-q4-candle-evidence.json"),
     ),
     (
+        "docs/calibration/sw-f398/flux-dev-q4-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/flux-dev-q4-candle-optimized-evidence.json"
+        ),
+    ),
+    (
         "docs/calibration/sw-f398/flux-schnell-bf16-candle-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/flux-schnell-bf16-candle-evidence.json"),
     ),
