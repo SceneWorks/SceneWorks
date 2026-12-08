@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:64f88287bd0136352c01d877f267b963d7ccafa0e877be6fe15afe2f8d35815e",
+    "sceneWorksRevision": "source-tree:2e9662ac1182cf6783c9f982ae4e89f5d67dd1ef9e3197b82319fd24ac83f857",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "c47b8a6bb11f5b642fd5e460e69ae70124b475ce62a742267c8ad5428acf8d8e"
+        "sha256": "4316c6209c49ec029443560b9e4094009422b3d09c9e39b8f2cbcf2c49b46e9b"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "a9639eed12daf36699de892ccd0214abf1c42bab6a276417c49e65c8d568d3b1"
+        "sha256": "a4b964ac70ba82675c3e53cecd926b103cff1c2677194c798d25a2a57bcb0097"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -193,7 +193,7 @@
     "anchors": 218,
     "analyticOnlyCells": 113,
     "anchoredCells": 3735,
-    "staleAnchors": 185,
+    "staleAnchors": 184,
     "attestedAnchors": 0,
     "fullModels": 0
   },
@@ -4864,7 +4864,7 @@
       "cells": 4
     },
     {
-      "id": "chroma1_hd:candle:q4:base:base:chroma1-hd-q4-cuda-request-scoped-staged-residency-v1:imc-434f5169608ee2d91f4b",
+      "id": "chroma1_hd:candle:q4:base:base:chroma1-hd-q4-cuda-request-scoped-staged-residency-v1:imc-780e16a9c32b49c528fd",
       "modelId": "chroma1_hd",
       "backend": "candle",
       "tier": "q4",
@@ -4876,8 +4876,8 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/chroma1-hd-q4-candle-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/chroma1-hd-q4-candle-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 4
     },
@@ -20860,10 +20860,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "chroma1_hd:candle:q4:base:base:chroma1-hd-q4-cuda-request-scoped-staged-residency-v1:imc-434f5169608ee2d91f4b",
+        "id": "chroma1_hd:candle:q4:base:base:chroma1-hd-q4-cuda-request-scoped-staged-residency-v1:imc-780e16a9c32b49c528fd",
         "tier": "q4",
-        "source": "config/memory-anchors.json#chroma1_hd:candle:q4:base:base:chroma1-hd-q4-cuda-request-scoped-staged-residency-v1:imc-434f5169608ee2d91f4b",
-        "current": false,
+        "source": "config/memory-anchors.json#chroma1_hd:candle:q4:base:base:chroma1-hd-q4-cuda-request-scoped-staged-residency-v1:imc-780e16a9c32b49c528fd",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -20880,7 +20880,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#chroma1_hd:candle:q4:base:base:chroma1-hd-q4-cuda-request-scoped-staged-residency-v1:imc-434f5169608ee2d91f4b"
+            "source": "config/memory-anchors.json#chroma1_hd:candle:q4:base:base:chroma1-hd-q4-cuda-request-scoped-staged-residency-v1:imc-780e16a9c32b49c528fd"
           }
         ]
       }
@@ -20909,10 +20909,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "chroma1_hd:candle:q4:base:base:chroma1-hd-q4-cuda-request-scoped-staged-residency-v1:imc-434f5169608ee2d91f4b",
+        "id": "chroma1_hd:candle:q4:base:base:chroma1-hd-q4-cuda-request-scoped-staged-residency-v1:imc-780e16a9c32b49c528fd",
         "tier": "q4",
-        "source": "config/memory-anchors.json#chroma1_hd:candle:q4:base:base:chroma1-hd-q4-cuda-request-scoped-staged-residency-v1:imc-434f5169608ee2d91f4b",
-        "current": false,
+        "source": "config/memory-anchors.json#chroma1_hd:candle:q4:base:base:chroma1-hd-q4-cuda-request-scoped-staged-residency-v1:imc-780e16a9c32b49c528fd",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -20929,7 +20929,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#chroma1_hd:candle:q4:base:base:chroma1-hd-q4-cuda-request-scoped-staged-residency-v1:imc-434f5169608ee2d91f4b"
+            "source": "config/memory-anchors.json#chroma1_hd:candle:q4:base:base:chroma1-hd-q4-cuda-request-scoped-staged-residency-v1:imc-780e16a9c32b49c528fd"
           }
         ]
       }
@@ -20958,10 +20958,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "chroma1_hd:candle:q4:base:base:chroma1-hd-q4-cuda-request-scoped-staged-residency-v1:imc-434f5169608ee2d91f4b",
+        "id": "chroma1_hd:candle:q4:base:base:chroma1-hd-q4-cuda-request-scoped-staged-residency-v1:imc-780e16a9c32b49c528fd",
         "tier": "q4",
-        "source": "config/memory-anchors.json#chroma1_hd:candle:q4:base:base:chroma1-hd-q4-cuda-request-scoped-staged-residency-v1:imc-434f5169608ee2d91f4b",
-        "current": false,
+        "source": "config/memory-anchors.json#chroma1_hd:candle:q4:base:base:chroma1-hd-q4-cuda-request-scoped-staged-residency-v1:imc-780e16a9c32b49c528fd",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -20978,7 +20978,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#chroma1_hd:candle:q4:base:base:chroma1-hd-q4-cuda-request-scoped-staged-residency-v1:imc-434f5169608ee2d91f4b"
+            "source": "config/memory-anchors.json#chroma1_hd:candle:q4:base:base:chroma1-hd-q4-cuda-request-scoped-staged-residency-v1:imc-780e16a9c32b49c528fd"
           }
         ]
       }
@@ -21007,10 +21007,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "chroma1_hd:candle:q4:base:base:chroma1-hd-q4-cuda-request-scoped-staged-residency-v1:imc-434f5169608ee2d91f4b",
+        "id": "chroma1_hd:candle:q4:base:base:chroma1-hd-q4-cuda-request-scoped-staged-residency-v1:imc-780e16a9c32b49c528fd",
         "tier": "q4",
-        "source": "config/memory-anchors.json#chroma1_hd:candle:q4:base:base:chroma1-hd-q4-cuda-request-scoped-staged-residency-v1:imc-434f5169608ee2d91f4b",
-        "current": false,
+        "source": "config/memory-anchors.json#chroma1_hd:candle:q4:base:base:chroma1-hd-q4-cuda-request-scoped-staged-residency-v1:imc-780e16a9c32b49c528fd",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -21027,7 +21027,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#chroma1_hd:candle:q4:base:base:chroma1-hd-q4-cuda-request-scoped-staged-residency-v1:imc-434f5169608ee2d91f4b"
+            "source": "config/memory-anchors.json#chroma1_hd:candle:q4:base:base:chroma1-hd-q4-cuda-request-scoped-staged-residency-v1:imc-780e16a9c32b49c528fd"
           }
         ]
       }
@@ -235957,11 +235957,11 @@
       "decoder": null,
       "residentAnchorId": null,
       "residentPeakBytes": null,
-      "optimizedAnchorId": "chroma1_hd:candle:q4:base:base:chroma1-hd-q4-cuda-request-scoped-staged-residency-v1:imc-434f5169608ee2d91f4b",
-      "optimizedPeakBytes": 13424918528,
-      "minimumBytes": 13424918528,
+      "optimizedAnchorId": "chroma1_hd:candle:q4:base:base:chroma1-hd-q4-cuda-request-scoped-staged-residency-v1:imc-780e16a9c32b49c528fd",
+      "optimizedPeakBytes": 12708741120,
+      "minimumBytes": 12708741120,
       "minimumBasis": "measured",
-      "minimumSource": "config/memory-anchors.json#chroma1_hd:candle:q4:base:base:chroma1-hd-q4-cuda-request-scoped-staged-residency-v1:imc-434f5169608ee2d91f4b",
+      "minimumSource": "config/memory-anchors.json#chroma1_hd:candle:q4:base:base:chroma1-hd-q4-cuda-request-scoped-staged-residency-v1:imc-780e16a9c32b49c528fd",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
