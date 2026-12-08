@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:821c364e43a079da93491f272ed1ed24948d6cb4f54da1e7e41037b378a8e0a3",
+    "sceneWorksRevision": "source-tree:2c879e1ffc31e36c371c9567b9f1f5a492ad42e4507ebffc98f29248e9fa2314",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "0f52b38f4b2b41d4b26dcff3a024560201d94507576ced7d0e8371c246cc9115"
+        "sha256": "544fa7e0c982d659e88e59c3adb39c220e8fa1d97c599cbb1165748be70e283d"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "0d5fac90bca9ac68a23385a8870f92b0811f268fc71808cecda39df591696a4b"
+        "sha256": "26e5a74ccab16ebef4ab7413b1cd4ea0cdc464917710665a21f546ad99900102"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -249564,11 +249564,11 @@
       "decoder": null,
       "residentAnchorId": "minimax_h3_image:mlx:q8:base:base:minimax-h3-image-mlx-v1:imc-54bbea270adb1bce0804",
       "residentPeakBytes": 26807006476,
-      "optimizedAnchorId": "regime:minimax_h3_image:mlx:q8:base:base:optimized:minimax-h3-image-mlx-v1:imc-141be9cd45626491ccc6",
+      "optimizedAnchorId": "regime:minimax_h3_image:mlx:q8:base:base:optimized:minimax-h3-image-mlx-v1:imc-a14a2cc7385326a36ae6",
       "optimizedPeakBytes": 2482134282,
       "minimumBytes": 2482134282,
       "minimumBasis": "measured",
-      "minimumSource": "config/memory-anchors.json#regime:minimax_h3_image:mlx:q8:base:base:optimized:minimax-h3-image-mlx-v1:imc-141be9cd45626491ccc6",
+      "minimumSource": "config/memory-anchors.json#regime:minimax_h3_image:mlx:q8:base:base:optimized:minimax-h3-image-mlx-v1:imc-a14a2cc7385326a36ae6",
       "residentDerivedOptimizedBytes": 33723765614,
       "residentDerivedGapBytes": 31241631332
     },

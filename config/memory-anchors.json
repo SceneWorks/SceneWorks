@@ -19084,7 +19084,7 @@
       "stagedResidencyUnconditional": true
     },
     {
-      "id": "regime:minimax_h3_image:mlx:q8:base:base:optimized:minimax-h3-image-mlx-v1:imc-141be9cd45626491ccc6",
+      "id": "regime:minimax_h3_image:mlx:q8:base:base:optimized:minimax-h3-image-mlx-v1:imc-a14a2cc7385326a36ae6",
       "modelQuantId": "minimax_h3_image:mlx:q8",
       "modelId": "minimax_h3_image",
       "modelFamily": "minimax-h3-image",
@@ -19113,11 +19113,11 @@
         "attentionChunked": true
       },
       "source": {
-        "path": "docs/calibration/sw-f363-q8/minimax-h3-image-q8-mlx-optimized-evidence.json",
-        "sha256": "02cf96f0076247f890b3ffe6078b434f52ec0caa9884e02d9d550b1a049453ee",
-        "recordId": "imc-141be9cd45626491ccc6",
+        "path": "docs/calibration/sw-f398/minimax-h3-image-q8-mlx-optimized-evidence.json",
+        "sha256": "281c3b0a26fbf7afd23fec9fbffabf88bb644bd1023ce241bc7c95e5c3ac6130",
+        "recordId": "imc-a14a2cc7385326a36ae6",
         "calibrationFingerprint": "minimax-h3-image-mlx-v1",
-        "loaderClosureDigest": "d1b2810121c4436e5799f938861c9f58c8e3dc1ff8665bab3122680ef76f6150"
+        "loaderClosureDigest": "0355f4280e9218aa5c14b7e83d014a9a4678710032e8bf949ff05200e35dfffd"
       },
       "geometry": {
         "width": 1024,
@@ -19128,12 +19128,12 @@
       "phaseActivePeakBytes": {
         "conditioning": 2480397598,
         "denoise": 2482134282,
-        "decode": 2056801520
+        "decode": 2067447696
       },
       "phaseAllocatorEnvelopeBytes": {
         "conditioning": 2746670928,
         "denoise": 2482134282,
-        "decode": 2056899824
+        "decode": 2067546000
       },
       "overallAllocatorEnvelopeBytes": 2748407612,
       "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
