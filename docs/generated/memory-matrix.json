@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:d96a2fbfaf3be1a07aefc6e4f08784dd1e89ca964aa2a59b176b1d766cf68b8f",
+    "sceneWorksRevision": "source-tree:aaa9f3ef829d9ed8603484006692d7399af8491112b9bfc1bebddabf2c10d197",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "25191e7df7f1baf87bc320944385745b8e70cd3c0122d4226d29503276da413f"
+        "sha256": "8c7859d0c23bc8d96f5f67d83c02997e1d788d7c3fae44e9e919fd622e1dcb70"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "6757352b69a86628c9cd9172425f55b2b05a9ad4548e8698eafc7b11beca2911"
+        "sha256": "a38147ca9f97921678e05c73f10b1e2cf794a71a187a555c21138d47640405b2"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -193,7 +193,7 @@
     "anchors": 218,
     "analyticOnlyCells": 113,
     "anchoredCells": 3735,
-    "staleAnchors": 183,
+    "staleAnchors": 182,
     "attestedAnchors": 0,
     "fullModels": 0
   },
@@ -5188,7 +5188,7 @@
       "cells": 33
     },
     {
-      "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
+      "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
       "modelId": "flux2_dev",
       "backend": "candle",
       "tier": "q4",
@@ -5200,8 +5200,8 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/flux2-dev-q4-candle-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/flux2-dev-q4-candle-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 33
     },
@@ -33273,10 +33273,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
+        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -33293,7 +33293,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea"
           }
         ]
       }
@@ -33323,10 +33323,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
+        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -33343,7 +33343,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea"
           }
         ]
       }
@@ -33373,10 +33373,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
+        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -33393,7 +33393,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea"
           }
         ]
       }
@@ -33420,10 +33420,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
+        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -33440,7 +33440,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea"
           }
         ]
       }
@@ -33473,10 +33473,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
+        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -33493,7 +33493,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea"
           }
         ]
       }
@@ -33520,10 +33520,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
+        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -33540,7 +33540,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea"
           }
         ]
       }
@@ -33569,10 +33569,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
+        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -33589,7 +33589,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea"
           }
         ]
       }
@@ -33619,10 +33619,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
+        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -33639,7 +33639,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea"
           }
         ]
       }
@@ -33669,10 +33669,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
+        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -33689,7 +33689,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea"
           }
         ]
       }
@@ -33716,10 +33716,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
+        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -33736,7 +33736,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea"
           }
         ]
       }
@@ -33769,10 +33769,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
+        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -33789,7 +33789,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea"
           }
         ]
       }
@@ -33818,10 +33818,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
+        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -33838,7 +33838,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea"
           }
         ]
       }
@@ -33868,10 +33868,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
+        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -33888,7 +33888,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea"
           }
         ]
       }
@@ -33918,10 +33918,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
+        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -33938,7 +33938,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea"
           }
         ]
       }
@@ -33965,10 +33965,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
+        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -33985,7 +33985,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea"
           }
         ]
       }
@@ -34018,10 +34018,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
+        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -34038,7 +34038,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea"
           }
         ]
       }
@@ -34065,10 +34065,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
+        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -34085,7 +34085,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea"
           }
         ]
       }
@@ -34114,10 +34114,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
+        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -34134,7 +34134,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea"
           }
         ]
       }
@@ -34164,10 +34164,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
+        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -34184,7 +34184,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea"
           }
         ]
       }
@@ -34214,10 +34214,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
+        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -34234,7 +34234,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea"
           }
         ]
       }
@@ -34261,10 +34261,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
+        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -34281,7 +34281,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea"
           }
         ]
       }
@@ -34314,10 +34314,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
+        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -34334,7 +34334,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea"
           }
         ]
       }
@@ -34363,10 +34363,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
+        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -34383,7 +34383,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea"
           }
         ]
       }
@@ -34413,10 +34413,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
+        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -34433,7 +34433,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea"
           }
         ]
       }
@@ -34463,10 +34463,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
+        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -34483,7 +34483,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea"
           }
         ]
       }
@@ -34510,10 +34510,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
+        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -34530,7 +34530,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea"
           }
         ]
       }
@@ -34563,10 +34563,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
+        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -34583,7 +34583,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea"
           }
         ]
       }
@@ -34610,10 +34610,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
+        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -34630,7 +34630,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea"
           }
         ]
       }
@@ -34661,10 +34661,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
+        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -34681,7 +34681,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea"
           }
         ]
       }
@@ -34711,10 +34711,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
+        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -34731,7 +34731,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea"
           }
         ]
       }
@@ -34764,10 +34764,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
+        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -34784,7 +34784,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea"
           }
         ]
       }
@@ -34811,10 +34811,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
+        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -34831,7 +34831,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea"
           }
         ]
       }
@@ -34858,10 +34858,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
+        "id": "flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -34878,7 +34878,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-c76d20605d343305adea"
           }
         ]
       }
