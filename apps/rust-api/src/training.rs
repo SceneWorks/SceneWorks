@@ -763,6 +763,21 @@ pub(crate) async fn update_training_dataset(
     ))
 }
 
+/// Add library images after an image dataset's current items without re-sending them (the Asset
+/// Library's "add to dataset" action). Assets the dataset already holds are reported as skipped.
+pub(crate) async fn append_training_dataset_items(
+    State(state): State<AppState>,
+    Path((project_id, dataset_id)): Path<(String, String)>,
+    ApiJson(payload): ApiJson<TrainingDatasetAppendItemsInput>,
+) -> Result<Json<TrainingDatasetAppendItemsResult>, ApiError> {
+    Ok(Json(
+        project_call(state, move |store| {
+            store.append_training_dataset_items(&project_id, &dataset_id, payload)
+        })
+        .await?,
+    ))
+}
+
 pub(crate) async fn batch_rename_training_dataset_items(
     State(state): State<AppState>,
     Path((project_id, dataset_id)): Path<(String, String)>,

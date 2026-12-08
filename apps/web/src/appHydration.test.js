@@ -46,6 +46,7 @@ describe("route-owned hydration contract (sc-14783)", () => {
     expect(hydrationDomainsForRoute("Library", { deferred: true })).toEqual([
       "characters",
       "models",
+      "trainingDatasets",
     ]);
   });
 

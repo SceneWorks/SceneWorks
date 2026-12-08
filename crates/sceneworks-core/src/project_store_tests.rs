@@ -162,6 +162,154 @@ fn dataset_source_assets_measure_the_saved_file_not_manifest_dimensions() {
     assert_eq!(asset["file"]["height"], 2);
 }
 
+/// The Asset Library's "add to dataset" action appends: the dataset's own items keep their stored
+/// files and captions, an asset it already holds is skipped, a new image never lands on a file
+/// already in the images folder, and a failed append leaves the dataset exactly as it was.
+#[test]
+fn append_training_dataset_items_adds_new_images_after_the_kept_ones() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = ProjectStore::new(temp.path().join("data"), "test-version");
+    let project = store.create_project("Dataset append").unwrap();
+    let import = |name: &str, rgb: [u8; 3]| {
+        let source = temp.path().join(name);
+        fs::write(&source, jpeg_fixture(rgb)).unwrap();
+        store
+            .import_asset(
+                &project.id,
+                UploadAsset {
+                    filename: name.into(),
+                    content_type: Some("image/jpeg".into()),
+                    source_path: source,
+                    source_asset_id: None,
+                    provenance: None,
+                },
+            )
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let (red, green, blue) = (
+        import("red.jpg", [255, 0, 0]),
+        import("green.jpg", [0, 255, 0]),
+        import("blue.jpg", [0, 0, 255]),
+    );
+    let dataset = store
+        .create_training_dataset(
+            &project.id,
+            serde_json::from_value(json!({
+                "name": "Append",
+                "items": [{ "assetId": red, "caption": { "text": "kept caption" } }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    let kept = dataset.items[0].clone();
+    let root = store.find_project_path(&project.id).unwrap();
+    let images = root
+        .join("training")
+        .join("datasets")
+        .join(&dataset.id)
+        .join("images");
+    // A file already named after the next positional id (e.g. a renamed item's image).
+    fs::write(images.join("item_0002.png"), b"not ours").unwrap();
+
+    let appended = store
+        .append_training_dataset_items(
+            &project.id,
+            &dataset.id,
+            serde_json::from_value(json!({
+                "items": [
+                    { "assetId": green },
+                    { "assetId": red },
+                    { "assetId": blue, "id": "item_0001" },
+                    { "assetId": green },
+                ]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    assert_eq!(appended.added_item_ids, ["item_0003", "item_0004"]);
+    assert_eq!(appended.skipped_asset_ids, [red.clone(), green.clone()]);
+    let saved = &appended.dataset;
+    assert_eq!(saved.version, dataset.version + 1);
+    assert_eq!(saved.items.len(), 3);
+    assert_eq!(saved.items[0], kept, "the kept item is not re-materialized");
+    assert_eq!(saved.items[0].caption.text, "kept caption");
+    assert_eq!(
+        saved.items[1..]
+            .iter()
+            .map(|item| (item.id.as_str(), item.asset_id.as_deref()))
+            .collect::<Vec<_>>(),
+        [
+            ("item_0003", Some(green.as_str())),
+            ("item_0004", Some(blue.as_str()))
+        ]
+    );
+    for item in &saved.items[1..] {
+        let file = crate::training_store::dataset_item_path(&root, saved, item).unwrap();
+        assert!(file.is_file(), "{} was stored", item.path);
+        assert!(item.content_hash.is_some());
+    }
+    assert_eq!(fs::read(images.join("item_0002.png")).unwrap(), b"not ours");
+    assert_eq!(
+        store
+            .get_training_dataset(&project.id, &dataset.id)
+            .unwrap(),
+        *saved
+    );
+    let summary = store
+        .list_training_datasets(&project.id)
+        .unwrap()
+        .into_iter()
+        .find(|summary| summary.id == dataset.id)
+        .unwrap();
+    assert_eq!((summary.item_count, summary.version), (3, saved.version));
+
+    // One unresolvable asset fails the whole append — even after an earlier image was already
+    // staged — and leaves no file behind.
+    let yellow = import("yellow.jpg", [255, 255, 0]);
+    let before: Vec<_> = fs::read_dir(&images)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    let failed = store.append_training_dataset_items(
+        &project.id,
+        &dataset.id,
+        serde_json::from_value(json!({
+            "items": [{ "assetId": yellow }, { "assetId": "asset_missing" }]
+        }))
+        .unwrap(),
+    );
+    assert!(failed.is_err());
+    let after: Vec<_> = fs::read_dir(&images)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(before.len(), after.len());
+    assert_eq!(
+        store
+            .get_training_dataset(&project.id, &dataset.id)
+            .unwrap(),
+        *saved
+    );
+    let dataset_root = images.parent().unwrap();
+    assert!(fs::read_dir(dataset_root).unwrap().all(|entry| !entry
+        .unwrap()
+        .file_name()
+        .to_string_lossy()
+        .starts_with("images.tmp-")));
+
+    assert!(matches!(
+        store.append_training_dataset_items(
+            &project.id,
+            &dataset.id,
+            serde_json::from_value(json!({ "items": [] })).unwrap(),
+        ),
+        Err(ProjectStoreError::BadRequest(_))
+    ));
+}
+
 #[cfg(unix)]
 fn create_file_symlink(source: &Path, destination: &Path) -> std::io::Result<()> {
     std::os::unix::fs::symlink(source, destination)

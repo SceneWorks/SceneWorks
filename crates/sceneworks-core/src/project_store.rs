@@ -170,7 +170,8 @@ use crate::time::utc_now;
 use crate::training::TrainingDataset;
 use crate::training_store::{
     apply_training_dataset_migrations, DatasetItemRepoint, ExternalTrainingDatasetItemInput,
-    TrainingCaptionSidecarsResult, TrainingDatasetBatchRenameInput,
+    TrainingCaptionSidecarsResult, TrainingDatasetAppendItemsInput,
+    TrainingDatasetAppendItemsResult, TrainingDatasetBatchRenameInput,
     TrainingDatasetCaptionSidecarsInput, TrainingDatasetCreateInput, TrainingDatasetMutationResult,
     TrainingDatasetStore, TrainingDatasetSummary, TrainingDatasetUpdateInput,
 };

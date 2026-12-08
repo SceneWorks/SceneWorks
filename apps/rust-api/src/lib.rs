@@ -66,7 +66,8 @@ use sceneworks_core::training::{
     TrainingTargetRegistry,
 };
 use sceneworks_core::training_store::{
-    DatasetItemRepoint, TrainingCaptionSidecarsResult, TrainingDatasetBatchRenameInput,
+    DatasetItemRepoint, TrainingCaptionSidecarsResult, TrainingDatasetAppendItemsInput,
+    TrainingDatasetAppendItemsResult, TrainingDatasetBatchRenameInput,
     TrainingDatasetCaptionSidecarsInput, TrainingDatasetCreateInput, TrainingDatasetMutationResult,
     TrainingDatasetSummary, TrainingDatasetUpdateInput,
 };
@@ -177,7 +178,7 @@ mod iris_task_training;
 mod iris_training;
 mod training;
 use training::{
-    batch_rename_training_dataset_items, create_training_dataset,
+    append_training_dataset_items, batch_rename_training_dataset_items, create_training_dataset,
     create_training_dataset_analysis_job, create_training_dataset_batch_describe_job,
     create_training_dataset_caption_job, create_training_dataset_face_analysis_job,
     create_training_dataset_parquet_import_job, create_training_dataset_subject_mask_job,
