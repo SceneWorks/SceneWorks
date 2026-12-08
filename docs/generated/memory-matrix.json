@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:f0473b041d12addf9664aaac40fd6de5c8d55b72b9f5363277ae18e4e0e81e11",
+    "sceneWorksRevision": "source-tree:3e2cf174b266286f9c672c00b50e2ca0289f83ceb159beaa2265f871b5530815",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "21f06111eaff6253b58025d6fbf0cbbe9f8283d3c5d5f9603f79e5091d5380c6"
+        "sha256": "2bbf39fe93c084f97d2a1eda4b1a9935605a76515f6cda4afa36655ceb795121"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "bb2a51583bcf775d1608d817537c705812d4dfce98d66bc401b623fe3dc2544e"
+        "sha256": "93bbac64935d6d6f5faa101ff90227f719529fe218c29d0122d2ef4715afaca9"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -236191,11 +236191,11 @@
       "decoder": null,
       "residentAnchorId": null,
       "residentPeakBytes": null,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 6062613314,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#flux_schnell:candle:q8:base:base:flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1:imc-bba61ce93c5b57009cea",
+      "optimizedAnchorId": "regime:flux_schnell:candle:q8:base:base:optimized:flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1:imc-8c5ef61ece840e7956e1",
+      "optimizedPeakBytes": 6061817856,
+      "minimumBytes": 6061817856,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:flux_schnell:candle:q8:base:base:optimized:flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1:imc-8c5ef61ece840e7956e1",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
