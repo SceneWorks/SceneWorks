@@ -17933,6 +17933,74 @@
       }
     },
     {
+      "id": "regime:chroma1_base:candle:q8:base:base:resident:chroma1-base-q8-cuda-request-scoped-staged-residency-v1:imc-36d421b4f552de23e3f5",
+      "modelQuantId": "chroma1_base:candle:q8",
+      "modelId": "chroma1_base",
+      "modelFamily": "chroma",
+      "route": "chroma1_base",
+      "provider": "chroma1_base",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/chroma1-base-q8-candle-resident-evidence.json",
+        "sha256": "ab752e66646de467dc19a5b670b72ca22635403f484d48bc97ebc0c458fdb758",
+        "recordId": "imc-36d421b4f552de23e3f5",
+        "calibrationFingerprint": "chroma1-base-q8-cuda-request-scoped-staged-residency-v1",
+        "loaderClosureDigest": "773f92bc6f5e7685f25b2593cc03bd1739d1d931adb2c0ad6170039390c1437b"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 20893925376,
+        "denoise": 26063405056,
+        "decode": 28143779840
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 20893925376,
+        "denoise": 26063405056,
+        "decode": 28143779840
+      },
+      "overallAllocatorEnvelopeBytes": 28143779840,
+      "componentBytes": {
+        "conditioning": 8665510856,
+        "transformer": 10591179936,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 57,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
       "id": "regime:flux2_klein_9b:candle:bf16:base:base:optimized:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-349ddbdc5894e80ad791",
       "modelQuantId": "flux2_klein_9b:candle:bf16",
       "modelId": "flux2_klein_9b",
