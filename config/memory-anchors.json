@@ -2292,7 +2292,7 @@
       }
     },
     {
-      "id": "flux2_klein_9b_kv:candle:q8:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-8f4d73cbe867c54205cc",
+      "id": "flux2_klein_9b_kv:candle:q8:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-733d3831c0a5ea2e4db4",
       "modelQuantId": "flux2_klein_9b_kv:candle:q8",
       "modelId": "flux2_klein_9b_kv",
       "modelFamily": "flux2-klein",
@@ -2320,11 +2320,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/flux2-klein-9b-kv-q8-candle-evidence.json",
-        "sha256": "83d674c1c37471c2c5bc394fd2add8f1813015a2ff01ab678f23daad970e60f8",
-        "recordId": "imc-8f4d73cbe867c54205cc",
+        "path": "docs/calibration/sw-f398/flux2-klein-9b-kv-q8-candle-evidence.json",
+        "sha256": "ba3b4ece7b8854865ad305454eff68e81ef0df41d57f9b914166bec0534ea4de",
+        "recordId": "imc-733d3831c0a5ea2e4db4",
         "calibrationFingerprint": "flux2-klein-cuda-shared-ladder-provider-abi-v2",
-        "loaderClosureDigest": "a0a7abc22eddf0a4189389e3417461c145398187a219dd37dde15d2e792dff65"
+        "loaderClosureDigest": "87f9c181a9b965c15ebe8f57b875dfb96e560fb49cd2a197ef707a79c69a3f9e"
       },
       "geometry": {
         "width": 1024,
@@ -2333,16 +2333,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 24725422080,
-        "denoise": 24624758784,
-        "decode": 30899437568
+        "conditioning": 24751636480,
+        "denoise": 24650973184,
+        "decode": 24988614656
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 24725422080,
-        "denoise": 24624758784,
-        "decode": 30899437568
+        "conditioning": 24751636480,
+        "denoise": 24650973184,
+        "decode": 24988614656
       },
-      "overallAllocatorEnvelopeBytes": 30899437568,
+      "overallAllocatorEnvelopeBytes": 24988614656,
       "componentBytes": {
         "conditioning": 12161724366,
         "transformer": 13714284923,

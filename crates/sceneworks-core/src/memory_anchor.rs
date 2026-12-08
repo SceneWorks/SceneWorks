@@ -1649,6 +1649,10 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         ),
     ),
     (
+        "docs/calibration/sw-f398/flux2-klein-9b-kv-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-klein-9b-kv-q8-candle-evidence.json"),
+    ),
+    (
         "docs/calibration/sw-f398/flux2-klein-9b-q4-candle-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/flux2-klein-9b-q4-candle-evidence.json"),
     ),
