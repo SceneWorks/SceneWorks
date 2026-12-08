@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:30475a6ff2968722f6e6a390d6a212eb88a35c8ddac551d94ff1ee287cad0d90",
+    "sceneWorksRevision": "source-tree:e363847991748422fe993c1824cbc87d41f83962ab0fa45e5bf7a559ff77062e",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "f6b2710a9911b9eaeb363397147effb0316296000aa5dafdff9d2f897b192937"
+        "sha256": "edc4c5dc2f9ac8170319aa3ef49233e6e99840c8db9b2719cc6b9da73f36c44b"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "6b72871227ce4b24b46d895e4c4cfd2af53980bab31548965eeff4ef5c966058"
+        "sha256": "8587b50e78b14fdaada1bde3032b4ab4c5822d3c6da4601b9c2a77aef67e9b97"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -237017,13 +237017,13 @@
       "tier": "q8",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": null,
-      "residentPeakBytes": null,
+      "residentAnchorId": "regime:ideogram_4_turbo:candle:q8:base:base:resident:ideogram4-candle-request-scoped-staged-residency-v1-turbo-q8:imc-01212160870135a21158",
+      "residentPeakBytes": 33779875840,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
-      "minimumBytes": 16360931328,
+      "minimumBytes": 24214765568,
       "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#ideogram_4_turbo:candle:q8:base:base:ideogram4-candle-request-scoped-staged-residency-v1-turbo-q8:imc-7310bf6d51954a70d188",
+      "minimumSource": "config/memory-anchors.json#regime:ideogram_4_turbo:candle:q8:base:base:resident:ideogram4-candle-request-scoped-staged-residency-v1-turbo-q8:imc-01212160870135a21158",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
