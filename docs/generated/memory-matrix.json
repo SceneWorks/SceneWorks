@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:659cff83908ea6093a45ffce4838e9b4035c73398fe7a203727a0748f0a9a180",
+    "sceneWorksRevision": "source-tree:b4833a3cb57442048a8d4b56b94fa2cdfef75f95cbd64ced70e2b1d79d06b775",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "921e00cdbf2369d304b517e2a0ba0d6d87e530b85e5686b247ff9b10180adeb1"
+        "sha256": "171875fb2617341a85152e2ab8a761a68c65932d43959e1e9c362119c9d6c9eb"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "bbf7e913f3ca96dae8d62a54bdda0144ddf4b7560c017130edb26c8da2239618"
+        "sha256": "3123c0fc9a1baeeecc7d05a1ab3a60c216c8fb7da1a3f22389f3a3cd23aae676"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -236297,15 +236297,15 @@
       "tier": "q8",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": null,
-      "residentPeakBytes": null,
+      "residentAnchorId": "regime:flux2_dev:candle:q8:base:base:resident:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-2fa12c6cdfaf7ba7fae5",
+      "residentPeakBytes": 74951163904,
       "optimizedAnchorId": "regime:flux2_dev:candle:q8:base:base:optimized:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-daa4904d4e66e871cc06",
       "optimizedPeakBytes": 28543287296,
       "minimumBytes": 28543287296,
       "minimumBasis": "measured",
       "minimumSource": "config/memory-anchors.json#regime:flux2_dev:candle:q8:base:base:optimized:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-daa4904d4e66e871cc06",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "residentDerivedOptimizedBytes": 27399220254,
+      "residentDerivedGapBytes": -1144067042
     },
     {
       "modelQuantId": "flux2_dev:mlx:bf16",
