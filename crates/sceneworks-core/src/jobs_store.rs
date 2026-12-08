@@ -223,6 +223,165 @@ fn platform_reachability_video_job_types_sql() -> &'static str {
     })
 }
 
+/// Covering partial index over the queued claim header.
+///
+/// Every column the claim scan and its stale-facts probe read lives in this index, so those
+/// scans never open the `jobs` b-tree. That matters on SQLite: the routing columns were added
+/// by `ALTER TABLE` after `payload_json` / `result_json`, and reading a later column walks the
+/// row's whole overflow chain, so a scan of the table itself pulled every queued job's full
+/// record (~6.9 MB for 129 queued image edits) on each idle-worker poll. Rename the index when
+/// its column list changes: `create index if not exists` keeps an older definition in place.
+const CLAIM_HEADER_INDEX: &str = "idx_jobs_queued_claim_header_v1";
+
+fn claim_header_index_sql() -> String {
+    format!(
+        "
+        create index if not exists {CLAIM_HEADER_INDEX}
+          on jobs(queue_rank desc, created_at, type, requested_gpu,
+                  claim_facts_version, claim_payload_revision, payload_revision,
+                  claim_mlx_eligible, claim_candle_eligible, claim_candle_pose_reject,
+                  claim_training_mlx_only, claim_seedvr2_upscale,
+                  claim_required_capability, claim_real_training, claim_requires_nvfp4,
+                  claim_model_key_1, claim_model_key_2, claim_model_key_3,
+                  claim_model_key_4, id)
+         where status = 'queued';
+        "
+    )
+}
+
+/// The projection that keeps `job_claim_routes` in step with a `jobs` row named `row`.
+///
+/// A route row exists exactly while its job is queued and carries a portable binding or an
+/// exact-replay expectation; every other queued job is unbound and replay-free, so it needs no
+/// row. `route_keys_json` is the JSON array of the binding's `$.routes` keys (NULL when the job
+/// has no binding), which is what the claim scan matches the worker's `backend:platform` against.
+/// A binding or replay record that is not valid JSON projects as unclaimable rather than
+/// failing the write or the startup rebuild.
+fn job_claim_routes_insert_sql(row: &str, from: &str) -> String {
+    format!(
+        "
+        insert into job_claim_routes (job_id, route_keys_json, exact_replay, replay_worker_id)
+        select {row}.id,
+               case when {row}.portable_model_binding_json is null then null
+                    when json_valid({row}.portable_model_binding_json) then
+                      (select json_group_array(key)
+                         from json_each({row}.portable_model_binding_json, '$.routes'))
+                    else '[]' end,
+               {row}.exact_replay_expected_json is not null,
+               case when json_valid({row}.exact_replay_expected_json)
+                    then json_extract({row}.exact_replay_expected_json, '$.workerId') end
+          {from}
+         where {row}.status = 'queued'
+           and ({row}.portable_model_binding_json is not null
+                or {row}.exact_replay_expected_json is not null)
+        "
+    )
+}
+
+/// Narrow side table for the claim scan's portable-route and exact-replay filters, maintained by
+/// triggers on every write path (enqueue, rebind, replay arming, requeue, claim, terminal,
+/// delete, and out-of-band SQL alike) and rebuilt at startup.
+///
+/// The side table, not extra `jobs` columns, because a trigger that updated `jobs` would bump
+/// `revision` a second time through `jobs_revision_after_update`.
+fn job_claim_routes_schema_sql() -> String {
+    let insert_new = job_claim_routes_insert_sql("new", "");
+    format!(
+        "
+        create table if not exists job_claim_routes (
+          job_id text primary key,
+          route_keys_json text,
+          exact_replay integer not null,
+          replay_worker_id
+        ) without rowid;
+        drop trigger if exists jobs_claim_routes_after_insert;
+        create trigger jobs_claim_routes_after_insert
+        after insert on jobs
+        begin
+          delete from job_claim_routes where job_id = new.id;
+          {insert_new};
+        end;
+        drop trigger if exists jobs_claim_routes_after_update;
+        create trigger jobs_claim_routes_after_update
+        after update of id, status, portable_model_binding_json, exact_replay_expected_json
+        on jobs
+        when old.status = 'queued' or new.status = 'queued'
+        begin
+          delete from job_claim_routes where job_id = old.id;
+          {insert_new};
+        end;
+        drop trigger if exists jobs_claim_routes_after_delete;
+        create trigger jobs_claim_routes_after_delete
+        after delete on jobs
+        when old.status = 'queued'
+        begin
+          delete from job_claim_routes where job_id = old.id;
+        end;
+        delete from job_claim_routes;
+        {rebuild};
+        ",
+        rebuild = job_claim_routes_insert_sql("jobs", "from jobs"),
+    )
+}
+
+/// The claim transaction's guard for queued rows whose persisted routing header is stale.
+/// Served entirely by [`CLAIM_HEADER_INDEX`].
+fn stale_claim_facts_probe_sql() -> &'static str {
+    static SQL: OnceLock<String> = OnceLock::new();
+    SQL.get_or_init(|| {
+        format!(
+            "select id, claim_facts_version, payload_revision, claim_payload_revision
+               from jobs indexed by {CLAIM_HEADER_INDEX}
+              where status = 'queued'
+                and (claim_facts_version != ?1
+                     or claim_payload_revision != payload_revision)
+              order by queue_rank desc, created_at asc, rowid asc
+              limit 1"
+        )
+    })
+}
+
+/// The claim candidate scan. It reads only [`CLAIM_HEADER_INDEX`] and `job_claim_routes`, never
+/// a queued job's record, so an idle worker polling behind any number of jobs it cannot run pays
+/// for their compact headers alone. `indexed by` makes a plan that cannot use the covering index
+/// a prepare-time error instead of a silent full-record scan.
+///
+/// Parameters: ?1 worker GPU id, ?2 has-active-GPU-job flag, ?3 claim-facts version, ?4 the
+/// worker's portable `backend:platform` route key (NULL when it has none), ?5 worker id, ?6
+/// authenticated-for-dynamic-source flag, ?7 API-local proof flag.
+fn claim_candidates_sql() -> &'static str {
+    static SQL: OnceLock<String> = OnceLock::new();
+    SQL.get_or_init(|| {
+        format!(
+            "
+            select jobs.id, jobs.type, jobs.queue_rank, jobs.requested_gpu,
+                   jobs.claim_mlx_eligible, jobs.claim_candle_eligible,
+                   jobs.claim_candle_pose_reject, jobs.claim_training_mlx_only,
+                   jobs.claim_seedvr2_upscale, jobs.claim_required_capability,
+                   jobs.claim_real_training, jobs.claim_requires_nvfp4,
+                   jobs.claim_model_key_1, jobs.claim_model_key_2,
+                   jobs.claim_model_key_3, jobs.claim_model_key_4
+              from jobs indexed by {CLAIM_HEADER_INDEX}
+              left join job_claim_routes as routes on routes.job_id = jobs.id
+             where jobs.status = 'queued'
+               and (jobs.type != 'image_ai_analysis' or ?7 = 1)
+               and (coalesce(routes.exact_replay, 0) = 0
+                    or (routes.replay_worker_id = ?5 and ?6 = 1))
+               and (routes.route_keys_json is null or
+                    (?4 is not null and exists (
+                        select 1 from json_each(routes.route_keys_json) where value = ?4)))
+               and (jobs.type in ({list}) or jobs.requested_gpu = 'auto'
+                    or jobs.requested_gpu = ?1)
+               and (?2 = 0 or jobs.type in ({list}))
+               and jobs.claim_facts_version = ?3
+               and jobs.claim_payload_revision = jobs.payload_revision
+             order by jobs.queue_rank desc, jobs.created_at asc, jobs.rowid asc
+            ",
+            list = non_gpu_job_types_sql()
+        )
+    })
+}
+
 /// The sole queued-to-failed sweep transition. Callers own eligibility, grace
 /// windows and diagnostics; this helper owns guarded writes and affected IDs.
 fn fail_queued_jobs(
@@ -1150,6 +1309,10 @@ impl JobsStore {
             end;
             ",
         )?;
+        // The claim scan reads only this covering header index plus the narrow route table,
+        // never a queued job's record (see `CLAIM_HEADER_INDEX`). Both need every column above.
+        transaction.execute_batch(&claim_header_index_sql())?;
+        transaction.execute_batch(&job_claim_routes_schema_sql())?;
         // Durable handoff between terminal progress acceptance and the API's
         // idempotent catalog/project writes. The bit is set in the same
         // transaction as terminal acceptance and cleared only by the guarded
@@ -4501,13 +4664,7 @@ impl JobsStore {
         if let Some((job_id, stored_version, payload_revision, facts_payload_revision)) =
             transaction
                 .query_row(
-                    "select id, claim_facts_version, payload_revision, claim_payload_revision
-                   from jobs
-                  where status = 'queued'
-                    and (claim_facts_version != ?1
-                         or claim_payload_revision != payload_revision)
-                  order by queue_rank desc, created_at asc, rowid asc
-                  limit 1",
+                    stale_claim_facts_probe_sql(),
                     params![CLAIM_ROUTING_FACTS_VERSION],
                     |row| {
                         Ok((
@@ -4532,32 +4689,7 @@ impl JobsStore {
 
         // Durable rank and enqueue age define scheduling. `rowid asc` preserves
         // insertion order when two queued rows share the same timestamp.
-        let mut statement = transaction.prepare(&format!(
-            "
-            select id, type, queue_rank, requested_gpu,
-                   claim_mlx_eligible, claim_candle_eligible,
-                   claim_candle_pose_reject, claim_training_mlx_only,
-                   claim_seedvr2_upscale, claim_required_capability,
-                   claim_real_training, claim_requires_nvfp4, claim_model_key_1,
-                   claim_model_key_2, claim_model_key_3, claim_model_key_4
-              from jobs
-             where status = 'queued'
-               and (type != 'image_ai_analysis' or ?7 = 1)
-               and (exact_replay_expected_json is null
-                    or (json_extract(exact_replay_expected_json, '$.workerId') = ?5
-                        and ?6 = 1))
-               and (portable_model_binding_json is null or
-                    (?4 is not null and exists (
-                        select 1 from json_each(portable_model_binding_json, '$.routes')
-                         where key = ?4)))
-               and (type in ({list}) or requested_gpu = 'auto' or requested_gpu = ?1)
-               and (?2 = 0 or type in ({list}))
-               and claim_facts_version = ?3
-               and claim_payload_revision = payload_revision
-             order by queue_rank desc, created_at asc, rowid asc
-            ",
-            list = non_gpu_job_types_sql()
-        ))?;
+        let mut statement = transaction.prepare(claim_candidates_sql())?;
         let queued_rows = collect_claim_candidates(statement.query_map(
             params![
                 worker.gpu_id,
@@ -4571,7 +4703,8 @@ impl JobsStore {
             row_to_claim_candidate,
         )?)?;
         // No row cap (sc-1630): a compatible job must remain visible behind any number of
-        // incompatible rows. The scan deliberately reads only the durable routing header;
+        // incompatible rows. The scan reads only the durable routing header, held in the
+        // covering `CLAIM_HEADER_INDEX` and `job_claim_routes` rather than the job record;
         // full snapshot + JSON hydration happens only after that header says the worker could
         // plausibly run the row. This preserves capability routing and FIFO/priority selection
         // without turning a large incompatible prefix into unbounded JSON work.
