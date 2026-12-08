@@ -1662,7 +1662,7 @@ const FLUX2_DEV_ARM: Flux2Arm = Flux2Arm {
     offload_policy: OffloadPolicy::Resident,
     seed: FLUX2_SEED,
     evidence_tag: "sc-18218",
-    captures_resident_only: true,
+    captures_resident_only: false,
     tier_quant_reaches_the_loader: true,
 };
 

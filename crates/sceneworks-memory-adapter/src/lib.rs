@@ -282,11 +282,10 @@ pub fn validate_iris_plan(request: &Value, route: IrisRoute) -> Result<(u32, u32
         ));
     }
     match planned.get("loadShape").and_then(Value::as_str) {
-        Some(LOAD_SHAPE_EAGER) => {}
+        Some(LOAD_SHAPE_EAGER | LOAD_SHAPE_DEFERRED) => {}
         other => {
             return Err(format!(
-                "{} loads eagerly only (planned.loadShape {other:?}): no Iris loader has a \
-                 deferred materialization shape",
+                "{} requires eager_materialization or deferred_materialization (planned.loadShape {other:?})",
                 route.provider
             ))
         }
@@ -454,10 +453,10 @@ pub fn validate_supra2_plan(request: &Value, lane: &str) -> Result<(u32, u32), S
         }
     }
     match planned.pointer("/strategy/rung").and_then(Value::as_str) {
-        Some("resident") => {}
+        Some("resident" | "staged_residency") => {}
         other => {
             return Err(format!(
-                "{SUPRA2_IMG_PROVIDER} implements the resident rung alone; planned rung {other:?} \
+                "{SUPRA2_IMG_PROVIDER} implements resident/staged_residency only; planned rung {other:?} \
                  is refused before the load"
             ))
         }
@@ -830,8 +829,8 @@ mod supra2_tests {
                 ),
                 (
                     "/planned/strategy/rung",
-                    json!("staged_residency"),
-                    "resident rung alone",
+                    json!("bounded_decode"),
+                    "resident/staged_residency only",
                 ),
                 ("/planned/fixture", json!("supra2-img-x"), "planned.fixture"),
                 (

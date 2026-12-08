@@ -1103,7 +1103,7 @@ pub(super) fn ltx_attested_strategy(
     attested_strategy(
         request,
         selection,
-        &contract.engaged_composition(selection.strategy),
+        &contract.engaged_composition_for_selection(&selection),
     )
 }
 
@@ -1383,7 +1383,7 @@ pub(super) fn ltx_ordinary_admission(
     geometry: LtxGeometry,
     hardware_bytes: u64,
 ) -> Result<(MemoryRunContext, LtxOrdinaryProjection), String> {
-    let engaged = contract.engaged_composition(selection.strategy);
+    let engaged = contract.engaged_composition_for_selection(&selection);
     let weights_bytes = ltx_floor_weights_bytes(contract, &engaged)?;
     let profile = runtime_macos::conservative_video_decode_memory_profile(
         LTX_PROVIDER,

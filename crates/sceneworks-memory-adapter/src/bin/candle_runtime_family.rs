@@ -1199,7 +1199,7 @@ pub(super) fn run_pulid_flux_capture(request: &Value) -> Result<Value, String> {
     let strategy = measured_strategy(
         request,
         &selection,
-        &contract.engaged_composition(selection.strategy),
+        &contract.engaged_composition_for_selection(&selection),
     )?;
     let calibration = contract
         .calibration
@@ -1774,7 +1774,7 @@ pub(super) fn run_sc22737_video_capture(
     let strategy = measured_strategy(
         request,
         &selection,
-        &contract.engaged_composition(selection.strategy),
+        &contract.engaged_composition_for_selection(&selection),
     )?;
     let calibration = contract.calibration.as_ref().ok_or_else(|| {
         format!(

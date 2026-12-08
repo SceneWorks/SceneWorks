@@ -27,7 +27,7 @@ pub(super) fn run(request: &Value) -> Result<Value, String> {
     let strategy = attested_strategy(
         request,
         &plan.selection,
-        &contract.engaged_composition(plan.selection.strategy),
+        &contract.engaged_composition_for_selection(&plan.selection),
     )?;
     clear_cache();
     reset_peak_memory();

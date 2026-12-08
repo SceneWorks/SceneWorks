@@ -40,7 +40,7 @@ fn run_device_delta(request: &Value) -> Result<Value, String> {
     let strategy = measured_strategy(
         request,
         &plan.selection,
-        &contract.engaged_composition(plan.selection.strategy),
+        &contract.engaged_composition_for_selection(&plan.selection),
     )?;
     let run_sample = vram.phase();
     let mut phase_sample = Some(vram.phase());
@@ -112,7 +112,7 @@ fn run_owned_process(request: &Value) -> Result<Value, String> {
     let strategy = measured_strategy(
         request,
         &plan.selection,
-        &contract.engaged_composition(plan.selection.strategy),
+        &contract.engaged_composition_for_selection(&plan.selection),
     )?;
     let pup = request
         .pointer("/resourceCase/generation/pup")

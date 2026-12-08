@@ -335,7 +335,7 @@ pub(super) fn run_flux_one(request: &Value) -> Result<Value, String> {
     let strategy = attested_strategy(
         request,
         &selection,
-        &contract.engaged_composition(selection.strategy),
+        &contract.engaged_composition_for_selection(&selection),
     )?;
     // The LOADED generator's own identity is what the record attests. An absent one is refused by
     // name — an anchor recorded against no identity would claim measured authority the engine

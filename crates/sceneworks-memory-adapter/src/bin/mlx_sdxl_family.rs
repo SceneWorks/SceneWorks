@@ -68,7 +68,13 @@ pub(super) fn validate_sdxl_selection_parameters(
     selection: &MemorySelection,
 ) -> Result<(), String> {
     let parameters = protocol::strategy_parameters(request)?;
-    let mut keys = parameters.keys().map(String::as_str).collect::<Vec<_>>();
+    let mut keys = parameters
+        .keys()
+        .map(String::as_str)
+        .filter(|key| {
+            !(*key == "stageResidency" && selection.parameters.stage_residency == Some(true))
+        })
+        .collect::<Vec<_>>();
     keys.sort_unstable();
     let expected: &[&str] = match selection.strategy {
         MemoryStrategy::Resident | MemoryStrategy::StagedResidency => &[],
@@ -312,7 +318,7 @@ pub(super) fn run_sdxl(request: &Value) -> Result<Value, String> {
     let strategy = attested_strategy(
         request,
         &selection,
-        &contract.engaged_composition(selection.strategy),
+        &contract.engaged_composition_for_selection(&selection),
     )?;
     let calibration = contract
         .calibration

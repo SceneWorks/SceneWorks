@@ -315,7 +315,7 @@ fn pinned_sdxl_contract_exposes_the_four_implemented_rungs() {
     attested_strategy(
         &request,
         &selection,
-        &contract.engaged_composition(selection.strategy),
+        &contract.engaged_composition_for_selection(&selection),
     )
     .unwrap();
     let calibration = contract.calibration.as_ref().unwrap();
@@ -357,7 +357,7 @@ fn pinned_sdxl_contract_exposes_the_four_implemented_rungs() {
     attested_strategy(
         &request,
         &selection,
-        &contract.engaged_composition(selection.strategy),
+        &contract.engaged_composition_for_selection(&selection),
     )
     .unwrap();
     let controls = contract.generation_memory(&selection).unwrap();

@@ -333,7 +333,7 @@ pub(super) fn run_flux2(request: &Value) -> Result<Value, String> {
     let strategy = attested_strategy(
         request,
         &selection,
-        &contract.engaged_composition(selection.strategy),
+        &contract.engaged_composition_for_selection(&selection),
     )?;
     let calibration = contract.calibration.as_ref().ok_or_else(|| {
         format!(
@@ -469,22 +469,23 @@ pub(super) fn run_flux2(request: &Value) -> Result<Value, String> {
     reset_peak_memory();
     let pre_rung_active = get_active_memory() as u64;
     let pre_rung_cache = get_cache_memory() as u64;
+    let mut gen_request = flux2_request(width, height, seed);
+    if selection.strategy != MemoryStrategy::Resident {
+        gen_request.memory = contract.generation_memory(&selection);
+    }
     let selected = one_image(
         generator
-            .generate(
-                &flux2_request(width, height, seed),
-                &mut |progress| match progress {
-                    Progress::Step { current: 1, .. } => {
-                        conditioning.set(PhaseMemory::capture());
-                        reset_peak_memory();
-                    }
-                    Progress::Decoding => {
-                        denoise.set(PhaseMemory::capture());
-                        reset_peak_memory();
-                    }
-                    _ => {}
-                },
-            )
+            .generate(&gen_request, &mut |progress| match progress {
+                Progress::Step { current: 1, .. } => {
+                    conditioning.set(PhaseMemory::capture());
+                    reset_peak_memory();
+                }
+                Progress::Decoding => {
+                    denoise.set(PhaseMemory::capture());
+                    reset_peak_memory();
+                }
+                _ => {}
+            })
             .map_err(|error| format!("generate measured FLUX.2-dev render: {error}"))?,
     )?;
     let decode = PhaseMemory::capture();

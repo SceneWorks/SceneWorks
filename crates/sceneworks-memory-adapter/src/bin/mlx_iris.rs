@@ -446,7 +446,11 @@ pub(super) fn run(request: &Value) -> Result<Value, String> {
     } else {
         None
     };
-    let spec = load_spec(route, root, text_encoder)?;
+    let planned_shape = planned_load_shape(request)?;
+    let mut spec = load_spec(route, root, text_encoder)?.with_load_shape(planned_shape);
+    if planned_shape == LoadShape::DeferredMaterialization {
+        spec = spec.with_offload_policy(OffloadPolicy::Sequential);
+    }
 
     let loaded = Loaded::load(route, &spec)?;
     let contract = loaded.contract()?;
@@ -459,7 +463,7 @@ pub(super) fn run(request: &Value) -> Result<Value, String> {
     let strategy = attested_strategy(
         request,
         &selection,
-        &contract.engaged_composition(selection.strategy),
+        &contract.engaged_composition_for_selection(&selection),
     )?;
     let calibration = contract.calibration.as_ref().ok_or_else(|| {
         format!(
@@ -474,14 +478,19 @@ pub(super) fn run(request: &Value) -> Result<Value, String> {
             calibration.fingerprint
         ));
     }
-    if calibration.load_shape != LoadShape::EagerMaterialization {
+    if calibration.load_shape != planned_shape {
         return Err(format!(
             "plan/provider load-shape mismatch: plan={}, pinned provider={}",
-            protocol::LOAD_SHAPE_EAGER,
+            load_shape_key(planned_shape),
             load_shape_key(calibration.load_shape)
         ));
     }
-    let (planned, geometry) = plan_request(&loaded, width, height)?;
+    let (mut planned, geometry) = plan_request(&loaded, width, height)?;
+    if selection.strategy != MemoryStrategy::Resident {
+        if let Planned::Generation(ref mut gen_req) = planned {
+            gen_req.memory = contract.generation_memory(&selection);
+        }
+    }
     if (geometry.width, geometry.height) != (width, height) {
         return Err(format!(
             "the {} engine admits this request at {}x{}, not the planned {width}x{height}; the \
@@ -880,8 +889,8 @@ mod tests {
                 ),
                 (
                     "/planned/loadShape",
-                    json!(protocol::LOAD_SHAPE_DEFERRED),
-                    "loads eagerly only",
+                    json!("bogus_shape"),
+                    "requires eager_materialization or deferred_materialization",
                 ),
                 ("/planned/target/overlay", json!("lora"), "overlay"),
             ] {

@@ -454,7 +454,7 @@ pub(super) fn run_krea_base(request: &Value) -> Result<Value, String> {
     let strategy = attested_strategy(
         request,
         &selection,
-        &contract.engaged_composition(selection.strategy),
+        &contract.engaged_composition_for_selection(&selection),
     )?;
     let calibration = contract.calibration.as_ref().ok_or_else(|| {
         format!(

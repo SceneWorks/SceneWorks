@@ -234,7 +234,7 @@ fn every_flux2_member_is_distinguishable_from_every_other() {
 /// klein ladder publishes five rungs, so it is NOT refused here — its selection is settled by
 /// the pinned contract instead.
 #[test]
-fn the_flux2_dev_capture_refuses_rungs_its_resident_measurement_does_not_execute() {
+fn the_flux2_dev_capture_delegates_non_resident_rungs_to_the_pinned_contract() {
     assert!(flux2_request(1024, 1024, FLUX2_SEED).memory.is_none());
     for rung in [
         "staged_residency",
@@ -242,11 +242,11 @@ fn the_flux2_dev_capture_refuses_rungs_its_resident_measurement_does_not_execute
         "bounded_attention",
         "bounded_transformer_residency",
     ] {
-        let error = run_flux2(&minimal_request(FLUX2_PROVIDER, rung))
-            .expect_err("a non-resident rung must be refused");
+        let dev = run_flux2(&minimal_request(FLUX2_PROVIDER, rung))
+            .expect_err("the minimal dev request is still incomplete");
         assert!(
-            error.contains(rung) && error.contains("resident"),
-            "refusal must name the rung and the resident capture boundary: {error}"
+            !dev.contains("captures only the resident strategy"),
+            "flux2_dev now passes contract.generation_memory for non-resident rungs: {dev}"
         );
         let klein = run_flux2(&minimal_request_for(
             FLUX2_KLEIN_PROVIDER,
@@ -256,7 +256,7 @@ fn the_flux2_dev_capture_refuses_rungs_its_resident_measurement_does_not_execute
         .expect_err("the minimal klein request is still incomplete");
         assert!(
             !klein.contains("captures only the resident strategy"),
-            "the klein ladder must not borrow the dev capture's resident-only refusal: {klein}"
+            "the klein ladder must not borrow a resident-only refusal: {klein}"
         );
     }
     let resident = run_flux2(&minimal_request(FLUX2_PROVIDER, "resident"))
