@@ -1445,6 +1445,66 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         ),
     ),
     (
+        "docs/calibration/sw-f398/chroma1-base-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-base-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-base-q4-candle-resident-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/chroma1-base-q4-candle-resident-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-base-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-base-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-base-q8-candle-resident-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/chroma1-base-q8-candle-resident-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-flash-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-flash-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-flash-bf16-candle-resident-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/chroma1-flash-bf16-candle-resident-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-flash-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-flash-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-flash-q4-candle-resident-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/chroma1-flash-q4-candle-resident-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-flash-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-flash-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-flash-q8-candle-resident-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/chroma1-flash-q8-candle-resident-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-hd-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-hd-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-hd-bf16-candle-resident-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/chroma1-hd-bf16-candle-resident-evidence.json"
+        ),
+    ),
+    (
         "docs/calibration/sw-f398/flux-dev-bf16-candle-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/flux-dev-bf16-candle-evidence.json"),
     ),
@@ -1475,6 +1535,22 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         include_str!(
             "../../../docs/calibration/sw-f398/flux-schnell-bf16-candle-resident-evidence.json"
         ),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-dev-q4-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/flux2-dev-q4-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-dev-q4-candle-resident-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/flux2-dev-q4-candle-resident-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-dev-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-dev-q8-candle-evidence.json"),
     ),
     (
         "docs/calibration/sw-f398/flux2-klein-9b-bf16-candle-evidence.json",

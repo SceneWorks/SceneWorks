@@ -213,7 +213,7 @@
       }
     },
     {
-      "id": "chroma1_base:candle:q4:base:base:chroma1-base-q4-cuda-request-scoped-staged-residency-v1:imc-dc4d1874e41a8751a4ae",
+      "id": "chroma1_base:candle:q4:base:base:chroma1-base-q4-cuda-request-scoped-staged-residency-v1:imc-a3a2e52ad2cfac393a35",
       "modelQuantId": "chroma1_base:candle:q4",
       "modelId": "chroma1_base",
       "modelFamily": "chroma",
@@ -241,11 +241,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/chroma1-base-q4-candle-evidence.json",
-        "sha256": "3a472eb9da14fe985e8129bdd2aafb4f4ab0155ccd31ff253916fc1d2717767a",
-        "recordId": "imc-dc4d1874e41a8751a4ae",
+        "path": "docs/calibration/sw-f398/chroma1-base-q4-candle-evidence.json",
+        "sha256": "06a9f369e658b0800bf830b3a1e81a7d080bb042deec2bdf967e8befeda9ee78",
+        "recordId": "imc-a3a2e52ad2cfac393a35",
         "calibrationFingerprint": "chroma1-base-q4-cuda-request-scoped-staged-residency-v1",
-        "loaderClosureDigest": "346e29ba7b74b6ebca91811a776a92a07e404a14a664aadc5c461322b77671c5"
+        "loaderClosureDigest": "773f92bc6f5e7685f25b2593cc03bd1739d1d931adb2c0ad6170039390c1437b"
       },
       "geometry": {
         "width": 1024,
@@ -254,16 +254,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 10203693056,
-        "denoise": 13424918528,
-        "decode": 12151947264
+        "conditioning": 10190061568,
+        "denoise": 12708741120,
+        "decode": 7843348480
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 10203693056,
-        "denoise": 13424918528,
-        "decode": 12151947264
+        "conditioning": 10190061568,
+        "denoise": 12708741120,
+        "decode": 7843348480
       },
-      "overallAllocatorEnvelopeBytes": 13424918528,
+      "overallAllocatorEnvelopeBytes": 12708741120,
       "componentBytes": {
         "conditioning": 6971064458,
         "transformer": 8520189894,
@@ -280,7 +280,7 @@
       }
     },
     {
-      "id": "chroma1_base:candle:q8:base:base:chroma1-base-q8-cuda-request-scoped-staged-residency-v1:imc-976731fea4f6f7de20f7",
+      "id": "chroma1_base:candle:q8:base:base:chroma1-base-q8-cuda-request-scoped-staged-residency-v1:imc-1958cb32a0487b1f612a",
       "modelQuantId": "chroma1_base:candle:q8",
       "modelId": "chroma1_base",
       "modelFamily": "chroma",
@@ -308,11 +308,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/chroma1-base-q8-candle-evidence.json",
-        "sha256": "92eee9b3922d65bb3e2a888ecb01b5139ff90f3e6c288844d04092da77b714a6",
-        "recordId": "imc-976731fea4f6f7de20f7",
+        "path": "docs/calibration/sw-f398/chroma1-base-q8-candle-evidence.json",
+        "sha256": "13cba82e3f20b5e70a78c158c272a0577493517a67cea0349b23c261c9d00f2d",
+        "recordId": "imc-1958cb32a0487b1f612a",
         "calibrationFingerprint": "chroma1-base-q8-cuda-request-scoped-staged-residency-v1",
-        "loaderClosureDigest": "346e29ba7b74b6ebca91811a776a92a07e404a14a664aadc5c461322b77671c5"
+        "loaderClosureDigest": "773f92bc6f5e7685f25b2593cc03bd1739d1d931adb2c0ad6170039390c1437b"
       },
       "geometry": {
         "width": 1024,
@@ -321,16 +321,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 29708255232,
-        "denoise": 42291167232,
-        "decode": 37595643904
+        "conditioning": 11330912256,
+        "denoise": 16533946368,
+        "decode": 11333009408
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 29708255232,
-        "denoise": 42291167232,
-        "decode": 37595643904
+        "conditioning": 11330912256,
+        "denoise": 16533946368,
+        "decode": 11333009408
       },
-      "overallAllocatorEnvelopeBytes": 42291167232,
+      "overallAllocatorEnvelopeBytes": 16533946368,
       "componentBytes": {
         "conditioning": 8665510856,
         "transformer": 10591179936,
@@ -551,7 +551,7 @@
       }
     },
     {
-      "id": "chroma1_flash:candle:bf16:base:base:chroma1-flash-bf16-cuda-request-scoped-staged-residency-v1:imc-3b6de030147fb4e44a37",
+      "id": "chroma1_flash:candle:bf16:base:base:chroma1-flash-bf16-cuda-request-scoped-staged-residency-v1:imc-e11a3d5b5858c56f3ca4",
       "modelQuantId": "chroma1_flash:candle:bf16",
       "modelId": "chroma1_flash",
       "modelFamily": "chroma",
@@ -579,11 +579,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/chroma1-flash-bf16-candle-evidence.json",
-        "sha256": "dc69ae46af2efa9303fcb867fbf9a24c26867a34caaef4269df649ddb3e955e2",
-        "recordId": "imc-3b6de030147fb4e44a37",
+        "path": "docs/calibration/sw-f398/chroma1-flash-bf16-candle-evidence.json",
+        "sha256": "5b3ca973f65d3d36339f47290b720dfc2f93aeedda688694563f00255df6fb4e",
+        "recordId": "imc-e11a3d5b5858c56f3ca4",
         "calibrationFingerprint": "chroma1-flash-bf16-cuda-request-scoped-staged-residency-v1",
-        "loaderClosureDigest": "89e183da4ef22b7dd38e4c4315080ad8b9659bc1c2fabea71d3dd7203e392d16"
+        "loaderClosureDigest": "15a4a6031ade69f7cc47128b7b3e9d37326a1de48d489e5da63669f4d78a965f"
       },
       "geometry": {
         "width": 1024,
@@ -592,16 +592,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 41073770496,
-        "denoise": 46375370752,
-        "decode": 41040216064
+        "conditioning": 41093693440,
+        "denoise": 46294630400,
+        "decode": 41062236160
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 41073770496,
-        "denoise": 46375370752,
-        "decode": 41040216064
+        "conditioning": 41093693440,
+        "denoise": 46294630400,
+        "decode": 41062236160
       },
-      "overallAllocatorEnvelopeBytes": 46375370752,
+      "overallAllocatorEnvelopeBytes": 46294630400,
       "componentBytes": {
         "conditioning": 12296516207,
         "transformer": 15029075365,
@@ -618,7 +618,7 @@
       }
     },
     {
-      "id": "chroma1_flash:candle:q4:base:base:chroma1-flash-q4-cuda-request-scoped-staged-residency-v1:imc-81f803a5c15aa8b6f421",
+      "id": "chroma1_flash:candle:q4:base:base:chroma1-flash-q4-cuda-request-scoped-staged-residency-v1:imc-37d9a3877e304924a2eb",
       "modelQuantId": "chroma1_flash:candle:q4",
       "modelId": "chroma1_flash",
       "modelFamily": "chroma",
@@ -646,11 +646,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/chroma1-flash-q4-candle-evidence.json",
-        "sha256": "8584ef09cc4dd2f6e68512c287dabc2d927cea5e2ecfaba80b17e23d7b538a91",
-        "recordId": "imc-81f803a5c15aa8b6f421",
+        "path": "docs/calibration/sw-f398/chroma1-flash-q4-candle-evidence.json",
+        "sha256": "17d33d3530f986cdcc58ace9efe417cab88f55c034707494ffea2fbdc39b5f43",
+        "recordId": "imc-37d9a3877e304924a2eb",
         "calibrationFingerprint": "chroma1-flash-q4-cuda-request-scoped-staged-residency-v1",
-        "loaderClosureDigest": "89e183da4ef22b7dd38e4c4315080ad8b9659bc1c2fabea71d3dd7203e392d16"
+        "loaderClosureDigest": "15a4a6031ade69f7cc47128b7b3e9d37326a1de48d489e5da63669f4d78a965f"
       },
       "geometry": {
         "width": 1024,
@@ -659,16 +659,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 10170138624,
-        "denoise": 13424918528,
-        "decode": 12116295680
+        "conditioning": 10190061568,
+        "denoise": 12706643968,
+        "decode": 7843348480
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 10170138624,
-        "denoise": 13424918528,
-        "decode": 12116295680
+        "conditioning": 10190061568,
+        "denoise": 12706643968,
+        "decode": 7843348480
       },
-      "overallAllocatorEnvelopeBytes": 13424918528,
+      "overallAllocatorEnvelopeBytes": 12706643968,
       "componentBytes": {
         "conditioning": 6971064625,
         "transformer": 8520190097,
@@ -685,7 +685,7 @@
       }
     },
     {
-      "id": "chroma1_flash:candle:q8:base:base:chroma1-flash-q8-cuda-request-scoped-staged-residency-v1:imc-25b65ae124dc5818c8c3",
+      "id": "chroma1_flash:candle:q8:base:base:chroma1-flash-q8-cuda-request-scoped-staged-residency-v1:imc-c8c99991104438761158",
       "modelQuantId": "chroma1_flash:candle:q8",
       "modelId": "chroma1_flash",
       "modelFamily": "chroma",
@@ -713,11 +713,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/chroma1-flash-q8-candle-evidence.json",
-        "sha256": "1faa5204e962ce4f8eecc66d49566a249fc56d47def70ba9f4ec2af2d5525dec",
-        "recordId": "imc-25b65ae124dc5818c8c3",
+        "path": "docs/calibration/sw-f398/chroma1-flash-q8-candle-evidence.json",
+        "sha256": "87746ba03d3f3f6b8451623bf265353d71a68ed04f34dea8768cf070657a6fad",
+        "recordId": "imc-c8c99991104438761158",
         "calibrationFingerprint": "chroma1-flash-q8-cuda-request-scoped-staged-residency-v1",
-        "loaderClosureDigest": "89e183da4ef22b7dd38e4c4315080ad8b9659bc1c2fabea71d3dd7203e392d16"
+        "loaderClosureDigest": "15a4a6031ade69f7cc47128b7b3e9d37326a1de48d489e5da63669f4d78a965f"
       },
       "geometry": {
         "width": 1024,
@@ -726,16 +726,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 12082741248,
-        "denoise": 17183014912,
-        "decode": 12049186816
+        "conditioning": 11329863680,
+        "denoise": 16530800640,
+        "decode": 11331960832
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 12082741248,
-        "denoise": 17183014912,
-        "decode": 12049186816
+        "conditioning": 11329863680,
+        "denoise": 16530800640,
+        "decode": 11331960832
       },
-      "overallAllocatorEnvelopeBytes": 17183014912,
+      "overallAllocatorEnvelopeBytes": 16530800640,
       "componentBytes": {
         "conditioning": 8665511023,
         "transformer": 10591180139,
@@ -956,7 +956,7 @@
       }
     },
     {
-      "id": "chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7c225de3c2a22a6491a2",
+      "id": "chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7ca154014c83287d4da3",
       "modelQuantId": "chroma1_hd:candle:bf16",
       "modelId": "chroma1_hd",
       "modelFamily": "chroma",
@@ -984,11 +984,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/chroma1-hd-bf16-candle-evidence.json",
-        "sha256": "bd54ac5ab50a43b18386109fcdfe5ead0c80bda6569735fbceb67a0d5b9dfffe",
-        "recordId": "imc-7c225de3c2a22a6491a2",
+        "path": "docs/calibration/sw-f398/chroma1-hd-bf16-candle-evidence.json",
+        "sha256": "5ac4e573a82553f0ce184d91ddbbaa1058b62cce6f0d347639242167202811ba",
+        "recordId": "imc-7ca154014c83287d4da3",
         "calibrationFingerprint": "chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1",
-        "loaderClosureDigest": "a4318addc11b0e42102e96aaeaa91988ed7867ae81c851df41b37798a2e9bd89"
+        "loaderClosureDigest": "5a26b93bc47eb8425b211ac26e2dccdb674390654fb789b8173557d5eaf90706"
       },
       "geometry": {
         "width": 1024,
@@ -997,16 +997,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 40939552768,
-        "denoise": 46174044160,
-        "decode": 40908095488
+        "conditioning": 41092644864,
+        "denoise": 46295678976,
+        "decode": 41061187584
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 40939552768,
-        "denoise": 46174044160,
-        "decode": 40908095488
+        "conditioning": 41092644864,
+        "denoise": 46295678976,
+        "decode": 41061187584
       },
-      "overallAllocatorEnvelopeBytes": 46174044160,
+      "overallAllocatorEnvelopeBytes": 46295678976,
       "componentBytes": {
         "conditioning": 12296516189,
         "transformer": 15029075343,
@@ -1503,7 +1503,7 @@
       }
     },
     {
-      "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
+      "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
       "modelQuantId": "flux2_dev:candle:q8",
       "modelId": "flux2_dev",
       "modelFamily": "flux2-dev",
@@ -1531,11 +1531,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/flux2-dev-q8-candle-evidence.json",
-        "sha256": "30feda4b6b2728a2b155a21c75f38a88b5a3c80b77130a8b06c04b0d259a7c1d",
-        "recordId": "imc-4d4acee9ac99ba7ecfbd",
+        "path": "docs/calibration/sw-f398/flux2-dev-q8-candle-evidence.json",
+        "sha256": "e0bd7f4de27b2faf1bf04ae8dcb1a6baf64086be94cd0eab672e645b10a88ec8",
+        "recordId": "imc-b27798ae2cb090663663",
         "calibrationFingerprint": "flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3",
-        "loaderClosureDigest": "48e4c090def2c20e97cc1d878bdc90129236791c767aabeced568fe8a28358d2"
+        "loaderClosureDigest": "3270ace7d8eeeac39bc32f18f281e1f5830c0472eb6d09264d902ecf6e5ddce3"
       },
       "geometry": {
         "width": 1024,
@@ -1544,16 +1544,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 31133270016,
-        "denoise": 51869908992,
-        "decode": 61432922112
+        "conditioning": 28544335872,
+        "denoise": 48542777344,
+        "decode": 48544874496
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 31133270016,
-        "denoise": 51869908992,
-        "decode": 61432922112
+        "conditioning": 28544335872,
+        "denoise": 48542777344,
+        "decode": 48544874496
       },
-      "overallAllocatorEnvelopeBytes": 61432922112,
+      "overallAllocatorEnvelopeBytes": 48544874496,
       "componentBytes": {
         "conditioning": 25539565935,
         "transformer": 35268924386,
@@ -17862,6 +17862,558 @@
         "vaeSpatialScale": 8,
         "vaeTemporalScale": 4,
         "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:chroma1_base:candle:q4:base:base:resident:chroma1-base-q4-cuda-request-scoped-staged-residency-v1:imc-717a85a341cbdeaafacf",
+      "modelQuantId": "chroma1_base:candle:q4",
+      "modelId": "chroma1_base",
+      "modelFamily": "chroma",
+      "route": "chroma1_base",
+      "provider": "chroma1_base",
+      "backend": "candle",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/chroma1-base-q4-candle-resident-evidence.json",
+        "sha256": "53f0e3d14f2a05c1aa25cbf9fd496bdf9ca7652e5f3e7db0abbbaeb6d4072f21",
+        "recordId": "imc-717a85a341cbdeaafacf",
+        "calibrationFingerprint": "chroma1-base-q4-cuda-request-scoped-staged-residency-v1",
+        "loaderClosureDigest": "773f92bc6f5e7685f25b2593cc03bd1739d1d931adb2c0ad6170039390c1437b"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 17112760320,
+        "denoise": 22315794432,
+        "decode": 24362614784
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 17112760320,
+        "denoise": 22315794432,
+        "decode": 24362614784
+      },
+      "overallAllocatorEnvelopeBytes": 24362614784,
+      "componentBytes": {
+        "conditioning": 6971064458,
+        "transformer": 8520189894,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 57,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
+      "id": "regime:chroma1_base:candle:q8:base:base:resident:chroma1-base-q8-cuda-request-scoped-staged-residency-v1:imc-36d421b4f552de23e3f5",
+      "modelQuantId": "chroma1_base:candle:q8",
+      "modelId": "chroma1_base",
+      "modelFamily": "chroma",
+      "route": "chroma1_base",
+      "provider": "chroma1_base",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/chroma1-base-q8-candle-resident-evidence.json",
+        "sha256": "ab752e66646de467dc19a5b670b72ca22635403f484d48bc97ebc0c458fdb758",
+        "recordId": "imc-36d421b4f552de23e3f5",
+        "calibrationFingerprint": "chroma1-base-q8-cuda-request-scoped-staged-residency-v1",
+        "loaderClosureDigest": "773f92bc6f5e7685f25b2593cc03bd1739d1d931adb2c0ad6170039390c1437b"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 20893925376,
+        "denoise": 26063405056,
+        "decode": 28143779840
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 20893925376,
+        "denoise": 26063405056,
+        "decode": 28143779840
+      },
+      "overallAllocatorEnvelopeBytes": 28143779840,
+      "componentBytes": {
+        "conditioning": 8665510856,
+        "transformer": 10591179936,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 57,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
+      "id": "regime:chroma1_flash:candle:bf16:base:base:resident:chroma1-flash-bf16-cuda-request-scoped-staged-residency-v1:imc-a05d14beea4788d0851c",
+      "modelQuantId": "chroma1_flash:candle:bf16",
+      "modelId": "chroma1_flash",
+      "modelFamily": "chroma",
+      "route": "chroma1_flash",
+      "provider": "chroma1_flash",
+      "backend": "candle",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/chroma1-flash-bf16-candle-resident-evidence.json",
+        "sha256": "dbe7b01d20814891602ce11bb895399d6b6cf562e0e0e222263f8c413d3f6682",
+        "recordId": "imc-a05d14beea4788d0851c",
+        "calibrationFingerprint": "chroma1-flash-bf16-cuda-request-scoped-staged-residency-v1",
+        "loaderClosureDigest": "15a4a6031ade69f7cc47128b7b3e9d37326a1de48d489e5da63669f4d78a965f"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 51529121792,
+        "denoise": 56797167616,
+        "decode": 57873006592
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 51529121792,
+        "denoise": 56797167616,
+        "decode": 57873006592
+      },
+      "overallAllocatorEnvelopeBytes": 57873006592,
+      "componentBytes": {
+        "conditioning": 12296516207,
+        "transformer": 15029075365,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 57,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
+      "id": "regime:chroma1_flash:candle:q4:base:base:resident:chroma1-flash-q4-cuda-request-scoped-staged-residency-v1:imc-4ffde5aef30b979e843a",
+      "modelQuantId": "chroma1_flash:candle:q4",
+      "modelId": "chroma1_flash",
+      "modelFamily": "chroma",
+      "route": "chroma1_flash",
+      "provider": "chroma1_flash",
+      "backend": "candle",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/chroma1-flash-q4-candle-resident-evidence.json",
+        "sha256": "7d46ba973f6de133da03fbed7d3e0f9060c9a125432d4a51eda9f61003b47aed",
+        "recordId": "imc-4ffde5aef30b979e843a",
+        "calibrationFingerprint": "chroma1-flash-q4-cuda-request-scoped-staged-residency-v1",
+        "loaderClosureDigest": "15a4a6031ade69f7cc47128b7b3e9d37326a1de48d489e5da63669f4d78a965f"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 17135828992,
+        "denoise": 22336765952,
+        "decode": 24385683456
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 17135828992,
+        "denoise": 22336765952,
+        "decode": 24385683456
+      },
+      "overallAllocatorEnvelopeBytes": 24385683456,
+      "componentBytes": {
+        "conditioning": 6971064625,
+        "transformer": 8520190097,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 57,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
+      "id": "regime:chroma1_flash:candle:q8:base:base:resident:chroma1-flash-q8-cuda-request-scoped-staged-residency-v1:imc-3fc25b827ce5f6e49ed5",
+      "modelQuantId": "chroma1_flash:candle:q8",
+      "modelId": "chroma1_flash",
+      "modelFamily": "chroma",
+      "route": "chroma1_flash",
+      "provider": "chroma1_flash",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/chroma1-flash-q8-candle-resident-evidence.json",
+        "sha256": "def9e50bcae3dffda9555ce4403429eda423a793da58899a5a3e037f73d48613",
+        "recordId": "imc-3fc25b827ce5f6e49ed5",
+        "calibrationFingerprint": "chroma1-flash-q8-cuda-request-scoped-staged-residency-v1",
+        "loaderClosureDigest": "15a4a6031ade69f7cc47128b7b3e9d37326a1de48d489e5da63669f4d78a965f"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 20882391040,
+        "denoise": 26049773568,
+        "decode": 28132245504
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 20882391040,
+        "denoise": 26049773568,
+        "decode": 28132245504
+      },
+      "overallAllocatorEnvelopeBytes": 28132245504,
+      "componentBytes": {
+        "conditioning": 8665511023,
+        "transformer": 10591180139,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 57,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
+      "id": "regime:chroma1_hd:candle:bf16:base:base:resident:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-0c4ddfd262a6c9bd44e1",
+      "modelQuantId": "chroma1_hd:candle:bf16",
+      "modelId": "chroma1_hd",
+      "modelFamily": "chroma",
+      "route": "chroma1_hd",
+      "provider": "chroma1_hd",
+      "backend": "candle",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/chroma1-hd-bf16-candle-resident-evidence.json",
+        "sha256": "8de77b76139d0d5dc9e093231cf5fdafe9710d146cde69bcef71e6d3f3cb10b7",
+        "recordId": "imc-0c4ddfd262a6c9bd44e1",
+        "calibrationFingerprint": "chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1",
+        "loaderClosureDigest": "5a26b93bc47eb8425b211ac26e2dccdb674390654fb789b8173557d5eaf90706"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 51528073216,
+        "denoise": 56798216192,
+        "decode": 57871958016
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 51528073216,
+        "denoise": 56798216192,
+        "decode": 57871958016
+      },
+      "overallAllocatorEnvelopeBytes": 57871958016,
+      "componentBytes": {
+        "conditioning": 12296516189,
+        "transformer": 15029075343,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 57,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
+      "id": "regime:flux2_dev:candle:q4:base:base:optimized:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-9d3e5bba4b34ac19ca3f",
+      "modelQuantId": "flux2_dev:candle:q4",
+      "modelId": "flux2_dev",
+      "modelFamily": "flux2-dev",
+      "route": "flux2_dev",
+      "provider": "flux2_dev",
+      "backend": "candle",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/flux2-dev-q4-candle-optimized-evidence.json",
+        "sha256": "5922fbcada73f76fad6c0cb593a37e2b3cfc3f311df48aa93c596245ef01e798",
+        "recordId": "imc-9d3e5bba4b34ac19ca3f",
+        "calibrationFingerprint": "flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3",
+        "loaderClosureDigest": "3270ace7d8eeeac39bc32f18f281e1f5830c0472eb6d09264d902ecf6e5ddce3"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 18846056448,
+        "denoise": 17336107008,
+        "decode": 2017460224
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 18846056448,
+        "denoise": 17336107008,
+        "decode": 2017460224
+      },
+      "overallAllocatorEnvelopeBytes": 18846056448,
+      "componentBytes": {
+        "conditioning": 15410500611,
+        "transformer": 21281167510,
+        "decoder": 335544320
+      },
+      "modeComponentBytes": {
+        "character_image": 167772160,
+        "edit_image": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 48,
+        "headDim": 128,
+        "transformerBlocks": 56,
+        "patchSize": 2,
+        "latentChannels": 32,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
+      "id": "regime:flux2_dev:candle:q4:base:base:resident:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-8f6b69ef9695a1c57fbc",
+      "modelQuantId": "flux2_dev:candle:q4",
+      "modelId": "flux2_dev",
+      "modelFamily": "flux2-dev",
+      "route": "flux2_dev",
+      "provider": "flux2_dev",
+      "backend": "candle",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/flux2-dev-q4-candle-resident-evidence.json",
+        "sha256": "46df93d698c2ea73d4a65fd93f6dcdcf087e39f072fd9956a233ea32d3404040",
+        "recordId": "imc-8f6b69ef9695a1c57fbc",
+        "calibrationFingerprint": "flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3",
+        "loaderClosureDigest": "3270ace7d8eeeac39bc32f18f281e1f5830c0472eb6d09264d902ecf6e5ddce3"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 39180042240,
+        "denoise": 51091865600,
+        "decode": 51093962752
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 39180042240,
+        "denoise": 51091865600,
+        "decode": 51093962752
+      },
+      "overallAllocatorEnvelopeBytes": 51093962752,
+      "componentBytes": {
+        "conditioning": 15410500611,
+        "transformer": 21281167510,
+        "decoder": 335544320
+      },
+      "modeComponentBytes": {
+        "character_image": 167772160,
+        "edit_image": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 48,
+        "headDim": 128,
+        "transformerBlocks": 56,
+        "patchSize": 2,
+        "latentChannels": 32,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 4
       }
     },
     {

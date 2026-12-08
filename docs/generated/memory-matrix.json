@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:09f4212afa98e086dc67529f27f40e853b87262ea555e1902c7f6b63d60ddb8c",
+    "sceneWorksRevision": "source-tree:6787a107bbb49f64cea13c22e2aac17c4de9ab80473439260cb04796da731aec",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "275ec7be794bc9ac840c3822d552bd34cb2034cf528d2b318eaf25698a1c3bb3"
+        "sha256": "0562830bebfe5b1d72bc7d981fa8588df007845155a1d599b86c337ffc1b95d5"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "45c496003f990c27e8fa6385dc09c8b16cc063ab7eceb599e105078dc3e4c0c5"
+        "sha256": "0ee87ee0944aa3f1a34de4aed35d68aa8103b25a25a22127982662c78ed4755a"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -193,7 +193,7 @@
     "anchors": 218,
     "analyticOnlyCells": 113,
     "anchoredCells": 3735,
-    "staleAnchors": 193,
+    "staleAnchors": 186,
     "attestedAnchors": 0,
     "fullModels": 0
   },
@@ -4648,7 +4648,7 @@
       "cells": 4
     },
     {
-      "id": "chroma1_base:candle:q4:base:base:chroma1-base-q4-cuda-request-scoped-staged-residency-v1:imc-dc4d1874e41a8751a4ae",
+      "id": "chroma1_base:candle:q4:base:base:chroma1-base-q4-cuda-request-scoped-staged-residency-v1:imc-a3a2e52ad2cfac393a35",
       "modelId": "chroma1_base",
       "backend": "candle",
       "tier": "q4",
@@ -4660,13 +4660,13 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/chroma1-base-q4-candle-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/chroma1-base-q4-candle-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 4
     },
     {
-      "id": "chroma1_base:candle:q8:base:base:chroma1-base-q8-cuda-request-scoped-staged-residency-v1:imc-976731fea4f6f7de20f7",
+      "id": "chroma1_base:candle:q8:base:base:chroma1-base-q8-cuda-request-scoped-staged-residency-v1:imc-1958cb32a0487b1f612a",
       "modelId": "chroma1_base",
       "backend": "candle",
       "tier": "q8",
@@ -4678,8 +4678,8 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/chroma1-base-q8-candle-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/chroma1-base-q8-candle-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 4
     },
@@ -4738,7 +4738,7 @@
       "cells": 5
     },
     {
-      "id": "chroma1_flash:candle:bf16:base:base:chroma1-flash-bf16-cuda-request-scoped-staged-residency-v1:imc-3b6de030147fb4e44a37",
+      "id": "chroma1_flash:candle:bf16:base:base:chroma1-flash-bf16-cuda-request-scoped-staged-residency-v1:imc-e11a3d5b5858c56f3ca4",
       "modelId": "chroma1_flash",
       "backend": "candle",
       "tier": "bf16",
@@ -4750,13 +4750,13 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/chroma1-flash-bf16-candle-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/chroma1-flash-bf16-candle-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 4
     },
     {
-      "id": "chroma1_flash:candle:q4:base:base:chroma1-flash-q4-cuda-request-scoped-staged-residency-v1:imc-81f803a5c15aa8b6f421",
+      "id": "chroma1_flash:candle:q4:base:base:chroma1-flash-q4-cuda-request-scoped-staged-residency-v1:imc-37d9a3877e304924a2eb",
       "modelId": "chroma1_flash",
       "backend": "candle",
       "tier": "q4",
@@ -4768,13 +4768,13 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/chroma1-flash-q4-candle-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/chroma1-flash-q4-candle-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 4
     },
     {
-      "id": "chroma1_flash:candle:q8:base:base:chroma1-flash-q8-cuda-request-scoped-staged-residency-v1:imc-25b65ae124dc5818c8c3",
+      "id": "chroma1_flash:candle:q8:base:base:chroma1-flash-q8-cuda-request-scoped-staged-residency-v1:imc-c8c99991104438761158",
       "modelId": "chroma1_flash",
       "backend": "candle",
       "tier": "q8",
@@ -4786,8 +4786,8 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/chroma1-flash-q8-candle-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/chroma1-flash-q8-candle-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 4
     },
@@ -4846,7 +4846,7 @@
       "cells": 5
     },
     {
-      "id": "chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7c225de3c2a22a6491a2",
+      "id": "chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7ca154014c83287d4da3",
       "modelId": "chroma1_hd",
       "backend": "candle",
       "tier": "bf16",
@@ -4858,8 +4858,8 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/chroma1-hd-bf16-candle-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/chroma1-hd-bf16-candle-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 4
     },
@@ -5206,7 +5206,7 @@
       "cells": 33
     },
     {
-      "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
+      "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
       "modelId": "flux2_dev",
       "backend": "candle",
       "tier": "q8",
@@ -5218,8 +5218,8 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/flux2-dev-q8-candle-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/flux2-dev-q8-candle-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 33
     },
@@ -17976,10 +17976,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "chroma1_base:candle:q4:base:base:chroma1-base-q4-cuda-request-scoped-staged-residency-v1:imc-dc4d1874e41a8751a4ae",
+        "id": "chroma1_base:candle:q4:base:base:chroma1-base-q4-cuda-request-scoped-staged-residency-v1:imc-a3a2e52ad2cfac393a35",
         "tier": "q4",
-        "source": "config/memory-anchors.json#chroma1_base:candle:q4:base:base:chroma1-base-q4-cuda-request-scoped-staged-residency-v1:imc-dc4d1874e41a8751a4ae",
-        "current": false,
+        "source": "config/memory-anchors.json#chroma1_base:candle:q4:base:base:chroma1-base-q4-cuda-request-scoped-staged-residency-v1:imc-a3a2e52ad2cfac393a35",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -17996,7 +17996,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#chroma1_base:candle:q4:base:base:chroma1-base-q4-cuda-request-scoped-staged-residency-v1:imc-dc4d1874e41a8751a4ae"
+            "source": "config/memory-anchors.json#chroma1_base:candle:q4:base:base:chroma1-base-q4-cuda-request-scoped-staged-residency-v1:imc-a3a2e52ad2cfac393a35"
           }
         ]
       }
@@ -18025,10 +18025,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "chroma1_base:candle:q4:base:base:chroma1-base-q4-cuda-request-scoped-staged-residency-v1:imc-dc4d1874e41a8751a4ae",
+        "id": "chroma1_base:candle:q4:base:base:chroma1-base-q4-cuda-request-scoped-staged-residency-v1:imc-a3a2e52ad2cfac393a35",
         "tier": "q4",
-        "source": "config/memory-anchors.json#chroma1_base:candle:q4:base:base:chroma1-base-q4-cuda-request-scoped-staged-residency-v1:imc-dc4d1874e41a8751a4ae",
-        "current": false,
+        "source": "config/memory-anchors.json#chroma1_base:candle:q4:base:base:chroma1-base-q4-cuda-request-scoped-staged-residency-v1:imc-a3a2e52ad2cfac393a35",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -18045,7 +18045,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#chroma1_base:candle:q4:base:base:chroma1-base-q4-cuda-request-scoped-staged-residency-v1:imc-dc4d1874e41a8751a4ae"
+            "source": "config/memory-anchors.json#chroma1_base:candle:q4:base:base:chroma1-base-q4-cuda-request-scoped-staged-residency-v1:imc-a3a2e52ad2cfac393a35"
           }
         ]
       }
@@ -18074,10 +18074,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "chroma1_base:candle:q4:base:base:chroma1-base-q4-cuda-request-scoped-staged-residency-v1:imc-dc4d1874e41a8751a4ae",
+        "id": "chroma1_base:candle:q4:base:base:chroma1-base-q4-cuda-request-scoped-staged-residency-v1:imc-a3a2e52ad2cfac393a35",
         "tier": "q4",
-        "source": "config/memory-anchors.json#chroma1_base:candle:q4:base:base:chroma1-base-q4-cuda-request-scoped-staged-residency-v1:imc-dc4d1874e41a8751a4ae",
-        "current": false,
+        "source": "config/memory-anchors.json#chroma1_base:candle:q4:base:base:chroma1-base-q4-cuda-request-scoped-staged-residency-v1:imc-a3a2e52ad2cfac393a35",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -18094,7 +18094,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#chroma1_base:candle:q4:base:base:chroma1-base-q4-cuda-request-scoped-staged-residency-v1:imc-dc4d1874e41a8751a4ae"
+            "source": "config/memory-anchors.json#chroma1_base:candle:q4:base:base:chroma1-base-q4-cuda-request-scoped-staged-residency-v1:imc-a3a2e52ad2cfac393a35"
           }
         ]
       }
@@ -18123,10 +18123,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "chroma1_base:candle:q4:base:base:chroma1-base-q4-cuda-request-scoped-staged-residency-v1:imc-dc4d1874e41a8751a4ae",
+        "id": "chroma1_base:candle:q4:base:base:chroma1-base-q4-cuda-request-scoped-staged-residency-v1:imc-a3a2e52ad2cfac393a35",
         "tier": "q4",
-        "source": "config/memory-anchors.json#chroma1_base:candle:q4:base:base:chroma1-base-q4-cuda-request-scoped-staged-residency-v1:imc-dc4d1874e41a8751a4ae",
-        "current": false,
+        "source": "config/memory-anchors.json#chroma1_base:candle:q4:base:base:chroma1-base-q4-cuda-request-scoped-staged-residency-v1:imc-a3a2e52ad2cfac393a35",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -18143,7 +18143,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#chroma1_base:candle:q4:base:base:chroma1-base-q4-cuda-request-scoped-staged-residency-v1:imc-dc4d1874e41a8751a4ae"
+            "source": "config/memory-anchors.json#chroma1_base:candle:q4:base:base:chroma1-base-q4-cuda-request-scoped-staged-residency-v1:imc-a3a2e52ad2cfac393a35"
           }
         ]
       }
@@ -18172,10 +18172,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "chroma1_base:candle:q8:base:base:chroma1-base-q8-cuda-request-scoped-staged-residency-v1:imc-976731fea4f6f7de20f7",
+        "id": "chroma1_base:candle:q8:base:base:chroma1-base-q8-cuda-request-scoped-staged-residency-v1:imc-1958cb32a0487b1f612a",
         "tier": "q8",
-        "source": "config/memory-anchors.json#chroma1_base:candle:q8:base:base:chroma1-base-q8-cuda-request-scoped-staged-residency-v1:imc-976731fea4f6f7de20f7",
-        "current": false,
+        "source": "config/memory-anchors.json#chroma1_base:candle:q8:base:base:chroma1-base-q8-cuda-request-scoped-staged-residency-v1:imc-1958cb32a0487b1f612a",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -18192,7 +18192,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#chroma1_base:candle:q8:base:base:chroma1-base-q8-cuda-request-scoped-staged-residency-v1:imc-976731fea4f6f7de20f7"
+            "source": "config/memory-anchors.json#chroma1_base:candle:q8:base:base:chroma1-base-q8-cuda-request-scoped-staged-residency-v1:imc-1958cb32a0487b1f612a"
           }
         ]
       }
@@ -18221,10 +18221,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "chroma1_base:candle:q8:base:base:chroma1-base-q8-cuda-request-scoped-staged-residency-v1:imc-976731fea4f6f7de20f7",
+        "id": "chroma1_base:candle:q8:base:base:chroma1-base-q8-cuda-request-scoped-staged-residency-v1:imc-1958cb32a0487b1f612a",
         "tier": "q8",
-        "source": "config/memory-anchors.json#chroma1_base:candle:q8:base:base:chroma1-base-q8-cuda-request-scoped-staged-residency-v1:imc-976731fea4f6f7de20f7",
-        "current": false,
+        "source": "config/memory-anchors.json#chroma1_base:candle:q8:base:base:chroma1-base-q8-cuda-request-scoped-staged-residency-v1:imc-1958cb32a0487b1f612a",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -18241,7 +18241,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#chroma1_base:candle:q8:base:base:chroma1-base-q8-cuda-request-scoped-staged-residency-v1:imc-976731fea4f6f7de20f7"
+            "source": "config/memory-anchors.json#chroma1_base:candle:q8:base:base:chroma1-base-q8-cuda-request-scoped-staged-residency-v1:imc-1958cb32a0487b1f612a"
           }
         ]
       }
@@ -18270,10 +18270,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "chroma1_base:candle:q8:base:base:chroma1-base-q8-cuda-request-scoped-staged-residency-v1:imc-976731fea4f6f7de20f7",
+        "id": "chroma1_base:candle:q8:base:base:chroma1-base-q8-cuda-request-scoped-staged-residency-v1:imc-1958cb32a0487b1f612a",
         "tier": "q8",
-        "source": "config/memory-anchors.json#chroma1_base:candle:q8:base:base:chroma1-base-q8-cuda-request-scoped-staged-residency-v1:imc-976731fea4f6f7de20f7",
-        "current": false,
+        "source": "config/memory-anchors.json#chroma1_base:candle:q8:base:base:chroma1-base-q8-cuda-request-scoped-staged-residency-v1:imc-1958cb32a0487b1f612a",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -18290,7 +18290,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#chroma1_base:candle:q8:base:base:chroma1-base-q8-cuda-request-scoped-staged-residency-v1:imc-976731fea4f6f7de20f7"
+            "source": "config/memory-anchors.json#chroma1_base:candle:q8:base:base:chroma1-base-q8-cuda-request-scoped-staged-residency-v1:imc-1958cb32a0487b1f612a"
           }
         ]
       }
@@ -18319,10 +18319,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "chroma1_base:candle:q8:base:base:chroma1-base-q8-cuda-request-scoped-staged-residency-v1:imc-976731fea4f6f7de20f7",
+        "id": "chroma1_base:candle:q8:base:base:chroma1-base-q8-cuda-request-scoped-staged-residency-v1:imc-1958cb32a0487b1f612a",
         "tier": "q8",
-        "source": "config/memory-anchors.json#chroma1_base:candle:q8:base:base:chroma1-base-q8-cuda-request-scoped-staged-residency-v1:imc-976731fea4f6f7de20f7",
-        "current": false,
+        "source": "config/memory-anchors.json#chroma1_base:candle:q8:base:base:chroma1-base-q8-cuda-request-scoped-staged-residency-v1:imc-1958cb32a0487b1f612a",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -18339,7 +18339,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#chroma1_base:candle:q8:base:base:chroma1-base-q8-cuda-request-scoped-staged-residency-v1:imc-976731fea4f6f7de20f7"
+            "source": "config/memory-anchors.json#chroma1_base:candle:q8:base:base:chroma1-base-q8-cuda-request-scoped-staged-residency-v1:imc-1958cb32a0487b1f612a"
           }
         ]
       }
@@ -19222,10 +19222,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "chroma1_flash:candle:bf16:base:base:chroma1-flash-bf16-cuda-request-scoped-staged-residency-v1:imc-3b6de030147fb4e44a37",
+        "id": "chroma1_flash:candle:bf16:base:base:chroma1-flash-bf16-cuda-request-scoped-staged-residency-v1:imc-e11a3d5b5858c56f3ca4",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#chroma1_flash:candle:bf16:base:base:chroma1-flash-bf16-cuda-request-scoped-staged-residency-v1:imc-3b6de030147fb4e44a37",
-        "current": false,
+        "source": "config/memory-anchors.json#chroma1_flash:candle:bf16:base:base:chroma1-flash-bf16-cuda-request-scoped-staged-residency-v1:imc-e11a3d5b5858c56f3ca4",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -19242,7 +19242,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#chroma1_flash:candle:bf16:base:base:chroma1-flash-bf16-cuda-request-scoped-staged-residency-v1:imc-3b6de030147fb4e44a37"
+            "source": "config/memory-anchors.json#chroma1_flash:candle:bf16:base:base:chroma1-flash-bf16-cuda-request-scoped-staged-residency-v1:imc-e11a3d5b5858c56f3ca4"
           }
         ]
       }
@@ -19271,10 +19271,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "chroma1_flash:candle:bf16:base:base:chroma1-flash-bf16-cuda-request-scoped-staged-residency-v1:imc-3b6de030147fb4e44a37",
+        "id": "chroma1_flash:candle:bf16:base:base:chroma1-flash-bf16-cuda-request-scoped-staged-residency-v1:imc-e11a3d5b5858c56f3ca4",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#chroma1_flash:candle:bf16:base:base:chroma1-flash-bf16-cuda-request-scoped-staged-residency-v1:imc-3b6de030147fb4e44a37",
-        "current": false,
+        "source": "config/memory-anchors.json#chroma1_flash:candle:bf16:base:base:chroma1-flash-bf16-cuda-request-scoped-staged-residency-v1:imc-e11a3d5b5858c56f3ca4",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -19291,7 +19291,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#chroma1_flash:candle:bf16:base:base:chroma1-flash-bf16-cuda-request-scoped-staged-residency-v1:imc-3b6de030147fb4e44a37"
+            "source": "config/memory-anchors.json#chroma1_flash:candle:bf16:base:base:chroma1-flash-bf16-cuda-request-scoped-staged-residency-v1:imc-e11a3d5b5858c56f3ca4"
           }
         ]
       }
@@ -19320,10 +19320,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "chroma1_flash:candle:bf16:base:base:chroma1-flash-bf16-cuda-request-scoped-staged-residency-v1:imc-3b6de030147fb4e44a37",
+        "id": "chroma1_flash:candle:bf16:base:base:chroma1-flash-bf16-cuda-request-scoped-staged-residency-v1:imc-e11a3d5b5858c56f3ca4",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#chroma1_flash:candle:bf16:base:base:chroma1-flash-bf16-cuda-request-scoped-staged-residency-v1:imc-3b6de030147fb4e44a37",
-        "current": false,
+        "source": "config/memory-anchors.json#chroma1_flash:candle:bf16:base:base:chroma1-flash-bf16-cuda-request-scoped-staged-residency-v1:imc-e11a3d5b5858c56f3ca4",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -19340,7 +19340,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#chroma1_flash:candle:bf16:base:base:chroma1-flash-bf16-cuda-request-scoped-staged-residency-v1:imc-3b6de030147fb4e44a37"
+            "source": "config/memory-anchors.json#chroma1_flash:candle:bf16:base:base:chroma1-flash-bf16-cuda-request-scoped-staged-residency-v1:imc-e11a3d5b5858c56f3ca4"
           }
         ]
       }
@@ -19369,10 +19369,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "chroma1_flash:candle:bf16:base:base:chroma1-flash-bf16-cuda-request-scoped-staged-residency-v1:imc-3b6de030147fb4e44a37",
+        "id": "chroma1_flash:candle:bf16:base:base:chroma1-flash-bf16-cuda-request-scoped-staged-residency-v1:imc-e11a3d5b5858c56f3ca4",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#chroma1_flash:candle:bf16:base:base:chroma1-flash-bf16-cuda-request-scoped-staged-residency-v1:imc-3b6de030147fb4e44a37",
-        "current": false,
+        "source": "config/memory-anchors.json#chroma1_flash:candle:bf16:base:base:chroma1-flash-bf16-cuda-request-scoped-staged-residency-v1:imc-e11a3d5b5858c56f3ca4",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -19389,7 +19389,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#chroma1_flash:candle:bf16:base:base:chroma1-flash-bf16-cuda-request-scoped-staged-residency-v1:imc-3b6de030147fb4e44a37"
+            "source": "config/memory-anchors.json#chroma1_flash:candle:bf16:base:base:chroma1-flash-bf16-cuda-request-scoped-staged-residency-v1:imc-e11a3d5b5858c56f3ca4"
           }
         ]
       }
@@ -19418,10 +19418,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "chroma1_flash:candle:q4:base:base:chroma1-flash-q4-cuda-request-scoped-staged-residency-v1:imc-81f803a5c15aa8b6f421",
+        "id": "chroma1_flash:candle:q4:base:base:chroma1-flash-q4-cuda-request-scoped-staged-residency-v1:imc-37d9a3877e304924a2eb",
         "tier": "q4",
-        "source": "config/memory-anchors.json#chroma1_flash:candle:q4:base:base:chroma1-flash-q4-cuda-request-scoped-staged-residency-v1:imc-81f803a5c15aa8b6f421",
-        "current": false,
+        "source": "config/memory-anchors.json#chroma1_flash:candle:q4:base:base:chroma1-flash-q4-cuda-request-scoped-staged-residency-v1:imc-37d9a3877e304924a2eb",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -19438,7 +19438,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#chroma1_flash:candle:q4:base:base:chroma1-flash-q4-cuda-request-scoped-staged-residency-v1:imc-81f803a5c15aa8b6f421"
+            "source": "config/memory-anchors.json#chroma1_flash:candle:q4:base:base:chroma1-flash-q4-cuda-request-scoped-staged-residency-v1:imc-37d9a3877e304924a2eb"
           }
         ]
       }
@@ -19467,10 +19467,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "chroma1_flash:candle:q4:base:base:chroma1-flash-q4-cuda-request-scoped-staged-residency-v1:imc-81f803a5c15aa8b6f421",
+        "id": "chroma1_flash:candle:q4:base:base:chroma1-flash-q4-cuda-request-scoped-staged-residency-v1:imc-37d9a3877e304924a2eb",
         "tier": "q4",
-        "source": "config/memory-anchors.json#chroma1_flash:candle:q4:base:base:chroma1-flash-q4-cuda-request-scoped-staged-residency-v1:imc-81f803a5c15aa8b6f421",
-        "current": false,
+        "source": "config/memory-anchors.json#chroma1_flash:candle:q4:base:base:chroma1-flash-q4-cuda-request-scoped-staged-residency-v1:imc-37d9a3877e304924a2eb",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -19487,7 +19487,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#chroma1_flash:candle:q4:base:base:chroma1-flash-q4-cuda-request-scoped-staged-residency-v1:imc-81f803a5c15aa8b6f421"
+            "source": "config/memory-anchors.json#chroma1_flash:candle:q4:base:base:chroma1-flash-q4-cuda-request-scoped-staged-residency-v1:imc-37d9a3877e304924a2eb"
           }
         ]
       }
@@ -19516,10 +19516,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "chroma1_flash:candle:q4:base:base:chroma1-flash-q4-cuda-request-scoped-staged-residency-v1:imc-81f803a5c15aa8b6f421",
+        "id": "chroma1_flash:candle:q4:base:base:chroma1-flash-q4-cuda-request-scoped-staged-residency-v1:imc-37d9a3877e304924a2eb",
         "tier": "q4",
-        "source": "config/memory-anchors.json#chroma1_flash:candle:q4:base:base:chroma1-flash-q4-cuda-request-scoped-staged-residency-v1:imc-81f803a5c15aa8b6f421",
-        "current": false,
+        "source": "config/memory-anchors.json#chroma1_flash:candle:q4:base:base:chroma1-flash-q4-cuda-request-scoped-staged-residency-v1:imc-37d9a3877e304924a2eb",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -19536,7 +19536,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#chroma1_flash:candle:q4:base:base:chroma1-flash-q4-cuda-request-scoped-staged-residency-v1:imc-81f803a5c15aa8b6f421"
+            "source": "config/memory-anchors.json#chroma1_flash:candle:q4:base:base:chroma1-flash-q4-cuda-request-scoped-staged-residency-v1:imc-37d9a3877e304924a2eb"
           }
         ]
       }
@@ -19565,10 +19565,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "chroma1_flash:candle:q4:base:base:chroma1-flash-q4-cuda-request-scoped-staged-residency-v1:imc-81f803a5c15aa8b6f421",
+        "id": "chroma1_flash:candle:q4:base:base:chroma1-flash-q4-cuda-request-scoped-staged-residency-v1:imc-37d9a3877e304924a2eb",
         "tier": "q4",
-        "source": "config/memory-anchors.json#chroma1_flash:candle:q4:base:base:chroma1-flash-q4-cuda-request-scoped-staged-residency-v1:imc-81f803a5c15aa8b6f421",
-        "current": false,
+        "source": "config/memory-anchors.json#chroma1_flash:candle:q4:base:base:chroma1-flash-q4-cuda-request-scoped-staged-residency-v1:imc-37d9a3877e304924a2eb",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -19585,7 +19585,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#chroma1_flash:candle:q4:base:base:chroma1-flash-q4-cuda-request-scoped-staged-residency-v1:imc-81f803a5c15aa8b6f421"
+            "source": "config/memory-anchors.json#chroma1_flash:candle:q4:base:base:chroma1-flash-q4-cuda-request-scoped-staged-residency-v1:imc-37d9a3877e304924a2eb"
           }
         ]
       }
@@ -19614,10 +19614,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "chroma1_flash:candle:q8:base:base:chroma1-flash-q8-cuda-request-scoped-staged-residency-v1:imc-25b65ae124dc5818c8c3",
+        "id": "chroma1_flash:candle:q8:base:base:chroma1-flash-q8-cuda-request-scoped-staged-residency-v1:imc-c8c99991104438761158",
         "tier": "q8",
-        "source": "config/memory-anchors.json#chroma1_flash:candle:q8:base:base:chroma1-flash-q8-cuda-request-scoped-staged-residency-v1:imc-25b65ae124dc5818c8c3",
-        "current": false,
+        "source": "config/memory-anchors.json#chroma1_flash:candle:q8:base:base:chroma1-flash-q8-cuda-request-scoped-staged-residency-v1:imc-c8c99991104438761158",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -19634,7 +19634,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#chroma1_flash:candle:q8:base:base:chroma1-flash-q8-cuda-request-scoped-staged-residency-v1:imc-25b65ae124dc5818c8c3"
+            "source": "config/memory-anchors.json#chroma1_flash:candle:q8:base:base:chroma1-flash-q8-cuda-request-scoped-staged-residency-v1:imc-c8c99991104438761158"
           }
         ]
       }
@@ -19663,10 +19663,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "chroma1_flash:candle:q8:base:base:chroma1-flash-q8-cuda-request-scoped-staged-residency-v1:imc-25b65ae124dc5818c8c3",
+        "id": "chroma1_flash:candle:q8:base:base:chroma1-flash-q8-cuda-request-scoped-staged-residency-v1:imc-c8c99991104438761158",
         "tier": "q8",
-        "source": "config/memory-anchors.json#chroma1_flash:candle:q8:base:base:chroma1-flash-q8-cuda-request-scoped-staged-residency-v1:imc-25b65ae124dc5818c8c3",
-        "current": false,
+        "source": "config/memory-anchors.json#chroma1_flash:candle:q8:base:base:chroma1-flash-q8-cuda-request-scoped-staged-residency-v1:imc-c8c99991104438761158",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -19683,7 +19683,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#chroma1_flash:candle:q8:base:base:chroma1-flash-q8-cuda-request-scoped-staged-residency-v1:imc-25b65ae124dc5818c8c3"
+            "source": "config/memory-anchors.json#chroma1_flash:candle:q8:base:base:chroma1-flash-q8-cuda-request-scoped-staged-residency-v1:imc-c8c99991104438761158"
           }
         ]
       }
@@ -19712,10 +19712,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "chroma1_flash:candle:q8:base:base:chroma1-flash-q8-cuda-request-scoped-staged-residency-v1:imc-25b65ae124dc5818c8c3",
+        "id": "chroma1_flash:candle:q8:base:base:chroma1-flash-q8-cuda-request-scoped-staged-residency-v1:imc-c8c99991104438761158",
         "tier": "q8",
-        "source": "config/memory-anchors.json#chroma1_flash:candle:q8:base:base:chroma1-flash-q8-cuda-request-scoped-staged-residency-v1:imc-25b65ae124dc5818c8c3",
-        "current": false,
+        "source": "config/memory-anchors.json#chroma1_flash:candle:q8:base:base:chroma1-flash-q8-cuda-request-scoped-staged-residency-v1:imc-c8c99991104438761158",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -19732,7 +19732,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#chroma1_flash:candle:q8:base:base:chroma1-flash-q8-cuda-request-scoped-staged-residency-v1:imc-25b65ae124dc5818c8c3"
+            "source": "config/memory-anchors.json#chroma1_flash:candle:q8:base:base:chroma1-flash-q8-cuda-request-scoped-staged-residency-v1:imc-c8c99991104438761158"
           }
         ]
       }
@@ -19761,10 +19761,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "chroma1_flash:candle:q8:base:base:chroma1-flash-q8-cuda-request-scoped-staged-residency-v1:imc-25b65ae124dc5818c8c3",
+        "id": "chroma1_flash:candle:q8:base:base:chroma1-flash-q8-cuda-request-scoped-staged-residency-v1:imc-c8c99991104438761158",
         "tier": "q8",
-        "source": "config/memory-anchors.json#chroma1_flash:candle:q8:base:base:chroma1-flash-q8-cuda-request-scoped-staged-residency-v1:imc-25b65ae124dc5818c8c3",
-        "current": false,
+        "source": "config/memory-anchors.json#chroma1_flash:candle:q8:base:base:chroma1-flash-q8-cuda-request-scoped-staged-residency-v1:imc-c8c99991104438761158",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -19781,7 +19781,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#chroma1_flash:candle:q8:base:base:chroma1-flash-q8-cuda-request-scoped-staged-residency-v1:imc-25b65ae124dc5818c8c3"
+            "source": "config/memory-anchors.json#chroma1_flash:candle:q8:base:base:chroma1-flash-q8-cuda-request-scoped-staged-residency-v1:imc-c8c99991104438761158"
           }
         ]
       }
@@ -20664,10 +20664,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7c225de3c2a22a6491a2",
+        "id": "chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7ca154014c83287d4da3",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7c225de3c2a22a6491a2",
-        "current": false,
+        "source": "config/memory-anchors.json#chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7ca154014c83287d4da3",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -20684,7 +20684,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7c225de3c2a22a6491a2"
+            "source": "config/memory-anchors.json#chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7ca154014c83287d4da3"
           }
         ]
       }
@@ -20713,10 +20713,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7c225de3c2a22a6491a2",
+        "id": "chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7ca154014c83287d4da3",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7c225de3c2a22a6491a2",
-        "current": false,
+        "source": "config/memory-anchors.json#chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7ca154014c83287d4da3",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -20733,7 +20733,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7c225de3c2a22a6491a2"
+            "source": "config/memory-anchors.json#chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7ca154014c83287d4da3"
           }
         ]
       }
@@ -20762,10 +20762,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7c225de3c2a22a6491a2",
+        "id": "chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7ca154014c83287d4da3",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7c225de3c2a22a6491a2",
-        "current": false,
+        "source": "config/memory-anchors.json#chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7ca154014c83287d4da3",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -20782,7 +20782,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7c225de3c2a22a6491a2"
+            "source": "config/memory-anchors.json#chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7ca154014c83287d4da3"
           }
         ]
       }
@@ -20811,10 +20811,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7c225de3c2a22a6491a2",
+        "id": "chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7ca154014c83287d4da3",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7c225de3c2a22a6491a2",
-        "current": false,
+        "source": "config/memory-anchors.json#chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7ca154014c83287d4da3",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -20831,7 +20831,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7c225de3c2a22a6491a2"
+            "source": "config/memory-anchors.json#chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7ca154014c83287d4da3"
           }
         ]
       }
@@ -34907,10 +34907,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
+        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -34927,7 +34927,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663"
           }
         ]
       }
@@ -34957,10 +34957,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
+        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -34977,7 +34977,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663"
           }
         ]
       }
@@ -35007,10 +35007,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
+        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -35027,7 +35027,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663"
           }
         ]
       }
@@ -35054,10 +35054,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
+        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -35074,7 +35074,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663"
           }
         ]
       }
@@ -35107,10 +35107,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
+        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -35127,7 +35127,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663"
           }
         ]
       }
@@ -35154,10 +35154,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
+        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -35174,7 +35174,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663"
           }
         ]
       }
@@ -35203,10 +35203,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
+        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -35223,7 +35223,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663"
           }
         ]
       }
@@ -35253,10 +35253,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
+        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -35273,7 +35273,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663"
           }
         ]
       }
@@ -35303,10 +35303,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
+        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -35323,7 +35323,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663"
           }
         ]
       }
@@ -35350,10 +35350,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
+        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -35370,7 +35370,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663"
           }
         ]
       }
@@ -35403,10 +35403,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
+        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -35423,7 +35423,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663"
           }
         ]
       }
@@ -35452,10 +35452,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
+        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -35472,7 +35472,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663"
           }
         ]
       }
@@ -35502,10 +35502,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
+        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -35522,7 +35522,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663"
           }
         ]
       }
@@ -35552,10 +35552,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
+        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -35572,7 +35572,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663"
           }
         ]
       }
@@ -35599,10 +35599,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
+        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -35619,7 +35619,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663"
           }
         ]
       }
@@ -35652,10 +35652,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
+        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -35672,7 +35672,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663"
           }
         ]
       }
@@ -35699,10 +35699,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
+        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -35719,7 +35719,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663"
           }
         ]
       }
@@ -35748,10 +35748,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
+        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -35768,7 +35768,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663"
           }
         ]
       }
@@ -35798,10 +35798,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
+        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -35818,7 +35818,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663"
           }
         ]
       }
@@ -35848,10 +35848,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
+        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -35868,7 +35868,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663"
           }
         ]
       }
@@ -35895,10 +35895,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
+        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -35915,7 +35915,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663"
           }
         ]
       }
@@ -35948,10 +35948,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
+        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -35968,7 +35968,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663"
           }
         ]
       }
@@ -35997,10 +35997,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
+        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -36017,7 +36017,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663"
           }
         ]
       }
@@ -36047,10 +36047,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
+        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -36067,7 +36067,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663"
           }
         ]
       }
@@ -36097,10 +36097,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
+        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -36117,7 +36117,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663"
           }
         ]
       }
@@ -36144,10 +36144,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
+        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -36164,7 +36164,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663"
           }
         ]
       }
@@ -36197,10 +36197,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
+        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -36217,7 +36217,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663"
           }
         ]
       }
@@ -36244,10 +36244,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
+        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -36264,7 +36264,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663"
           }
         ]
       }
@@ -36293,10 +36293,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
+        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -36313,7 +36313,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663"
           }
         ]
       }
@@ -36343,10 +36343,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
+        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -36363,7 +36363,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663"
           }
         ]
       }
@@ -36393,10 +36393,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
+        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -36413,7 +36413,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663"
           }
         ]
       }
@@ -36440,10 +36440,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
+        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -36460,7 +36460,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663"
           }
         ]
       }
@@ -36493,10 +36493,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
+        "id": "flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -36513,7 +36513,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd"
+            "source": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663"
           }
         ]
       }
@@ -235739,15 +235739,15 @@
       "tier": "q4",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": null,
-      "residentPeakBytes": null,
-      "optimizedAnchorId": "chroma1_base:candle:q4:base:base:chroma1-base-q4-cuda-request-scoped-staged-residency-v1:imc-dc4d1874e41a8751a4ae",
-      "optimizedPeakBytes": 13424918528,
-      "minimumBytes": 13424918528,
+      "residentAnchorId": "regime:chroma1_base:candle:q4:base:base:resident:chroma1-base-q4-cuda-request-scoped-staged-residency-v1:imc-717a85a341cbdeaafacf",
+      "residentPeakBytes": 24362614784,
+      "optimizedAnchorId": "chroma1_base:candle:q4:base:base:chroma1-base-q4-cuda-request-scoped-staged-residency-v1:imc-a3a2e52ad2cfac393a35",
+      "optimizedPeakBytes": 12708741120,
+      "minimumBytes": 12708741120,
       "minimumBasis": "measured",
-      "minimumSource": "config/memory-anchors.json#chroma1_base:candle:q4:base:base:chroma1-base-q4-cuda-request-scoped-staged-residency-v1:imc-dc4d1874e41a8751a4ae",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "minimumSource": "config/memory-anchors.json#chroma1_base:candle:q4:base:base:chroma1-base-q4-cuda-request-scoped-staged-residency-v1:imc-a3a2e52ad2cfac393a35",
+      "residentDerivedOptimizedBytes": 15176957814,
+      "residentDerivedGapBytes": 2468216694
     },
     {
       "modelQuantId": "chroma1_base:candle:q8",
@@ -235757,15 +235757,15 @@
       "tier": "q8",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": null,
-      "residentPeakBytes": null,
-      "optimizedAnchorId": "chroma1_base:candle:q8:base:base:chroma1-base-q8-cuda-request-scoped-staged-residency-v1:imc-976731fea4f6f7de20f7",
-      "optimizedPeakBytes": 42291167232,
-      "minimumBytes": 42291167232,
+      "residentAnchorId": "regime:chroma1_base:candle:q8:base:base:resident:chroma1-base-q8-cuda-request-scoped-staged-residency-v1:imc-36d421b4f552de23e3f5",
+      "residentPeakBytes": 28143779840,
+      "optimizedAnchorId": "chroma1_base:candle:q8:base:base:chroma1-base-q8-cuda-request-scoped-staged-residency-v1:imc-1958cb32a0487b1f612a",
+      "optimizedPeakBytes": 16533946368,
+      "minimumBytes": 16533946368,
       "minimumBasis": "measured",
-      "minimumSource": "config/memory-anchors.json#chroma1_base:candle:q8:base:base:chroma1-base-q8-cuda-request-scoped-staged-residency-v1:imc-976731fea4f6f7de20f7",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "minimumSource": "config/memory-anchors.json#chroma1_base:candle:q8:base:base:chroma1-base-q8-cuda-request-scoped-staged-residency-v1:imc-1958cb32a0487b1f612a",
+      "residentDerivedOptimizedBytes": 17230122040,
+      "residentDerivedGapBytes": 696175672
     },
     {
       "modelQuantId": "chroma1_base:mlx:bf16",
@@ -235829,15 +235829,15 @@
       "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": null,
-      "residentPeakBytes": null,
-      "optimizedAnchorId": "chroma1_flash:candle:bf16:base:base:chroma1-flash-bf16-cuda-request-scoped-staged-residency-v1:imc-3b6de030147fb4e44a37",
-      "optimizedPeakBytes": 46375370752,
-      "minimumBytes": 46375370752,
+      "residentAnchorId": "regime:chroma1_flash:candle:bf16:base:base:resident:chroma1-flash-bf16-cuda-request-scoped-staged-residency-v1:imc-a05d14beea4788d0851c",
+      "residentPeakBytes": 57873006592,
+      "optimizedAnchorId": "chroma1_flash:candle:bf16:base:base:chroma1-flash-bf16-cuda-request-scoped-staged-residency-v1:imc-e11a3d5b5858c56f3ca4",
+      "optimizedPeakBytes": 46294630400,
+      "minimumBytes": 46294630400,
       "minimumBasis": "measured",
-      "minimumSource": "config/memory-anchors.json#chroma1_flash:candle:bf16:base:base:chroma1-flash-bf16-cuda-request-scoped-staged-residency-v1:imc-3b6de030147fb4e44a37",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "minimumSource": "config/memory-anchors.json#chroma1_flash:candle:bf16:base:base:chroma1-flash-bf16-cuda-request-scoped-staged-residency-v1:imc-e11a3d5b5858c56f3ca4",
+      "residentDerivedOptimizedBytes": 44332879249,
+      "residentDerivedGapBytes": -1961751151
     },
     {
       "modelQuantId": "chroma1_flash:candle:q4",
@@ -235847,15 +235847,15 @@
       "tier": "q4",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": null,
-      "residentPeakBytes": null,
-      "optimizedAnchorId": "chroma1_flash:candle:q4:base:base:chroma1-flash-q4-cuda-request-scoped-staged-residency-v1:imc-81f803a5c15aa8b6f421",
-      "optimizedPeakBytes": 13424918528,
-      "minimumBytes": 13424918528,
+      "residentAnchorId": "regime:chroma1_flash:candle:q4:base:base:resident:chroma1-flash-q4-cuda-request-scoped-staged-residency-v1:imc-4ffde5aef30b979e843a",
+      "residentPeakBytes": 24385683456,
+      "optimizedAnchorId": "chroma1_flash:candle:q4:base:base:chroma1-flash-q4-cuda-request-scoped-staged-residency-v1:imc-37d9a3877e304924a2eb",
+      "optimizedPeakBytes": 12706643968,
+      "minimumBytes": 12706643968,
       "minimumBasis": "measured",
-      "minimumSource": "config/memory-anchors.json#chroma1_flash:candle:q4:base:base:chroma1-flash-q4-cuda-request-scoped-staged-residency-v1:imc-81f803a5c15aa8b6f421",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "minimumSource": "config/memory-anchors.json#chroma1_flash:candle:q4:base:base:chroma1-flash-q4-cuda-request-scoped-staged-residency-v1:imc-37d9a3877e304924a2eb",
+      "residentDerivedOptimizedBytes": 15197929167,
+      "residentDerivedGapBytes": 2491285199
     },
     {
       "modelQuantId": "chroma1_flash:candle:q8",
@@ -235865,15 +235865,15 @@
       "tier": "q8",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": null,
-      "residentPeakBytes": null,
-      "optimizedAnchorId": "chroma1_flash:candle:q8:base:base:chroma1-flash-q8-cuda-request-scoped-staged-residency-v1:imc-25b65ae124dc5818c8c3",
-      "optimizedPeakBytes": 17183014912,
-      "minimumBytes": 17183014912,
+      "residentAnchorId": "regime:chroma1_flash:candle:q8:base:base:resident:chroma1-flash-q8-cuda-request-scoped-staged-residency-v1:imc-3fc25b827ce5f6e49ed5",
+      "residentPeakBytes": 28132245504,
+      "optimizedAnchorId": "chroma1_flash:candle:q8:base:base:chroma1-flash-q8-cuda-request-scoped-staged-residency-v1:imc-c8c99991104438761158",
+      "optimizedPeakBytes": 16530800640,
+      "minimumBytes": 16530800640,
       "minimumBasis": "measured",
-      "minimumSource": "config/memory-anchors.json#chroma1_flash:candle:q8:base:base:chroma1-flash-q8-cuda-request-scoped-staged-residency-v1:imc-25b65ae124dc5818c8c3",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "minimumSource": "config/memory-anchors.json#chroma1_flash:candle:q8:base:base:chroma1-flash-q8-cuda-request-scoped-staged-residency-v1:imc-c8c99991104438761158",
+      "residentDerivedOptimizedBytes": 17216490385,
+      "residentDerivedGapBytes": 685689745
     },
     {
       "modelQuantId": "chroma1_flash:mlx:bf16",
@@ -235937,15 +235937,15 @@
       "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": null,
-      "residentPeakBytes": null,
-      "optimizedAnchorId": "chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7c225de3c2a22a6491a2",
-      "optimizedPeakBytes": 46174044160,
-      "minimumBytes": 46174044160,
+      "residentAnchorId": "regime:chroma1_hd:candle:bf16:base:base:resident:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-0c4ddfd262a6c9bd44e1",
+      "residentPeakBytes": 57871958016,
+      "optimizedAnchorId": "chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7ca154014c83287d4da3",
+      "optimizedPeakBytes": 46295678976,
+      "minimumBytes": 46295678976,
       "minimumBasis": "measured",
-      "minimumSource": "config/memory-anchors.json#chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7c225de3c2a22a6491a2",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "minimumSource": "config/memory-anchors.json#chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7ca154014c83287d4da3",
+      "residentDerivedOptimizedBytes": 44333927843,
+      "residentDerivedGapBytes": -1961751133
     },
     {
       "modelQuantId": "chroma1_hd:candle:q4",
@@ -236279,15 +236279,15 @@
       "tier": "q4",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": null,
-      "residentPeakBytes": null,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 18583912448,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#flux2_dev:candle:q4:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-50771a51b6b9c4e93cdc",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "residentAnchorId": "regime:flux2_dev:candle:q4:base:base:resident:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-8f6b69ef9695a1c57fbc",
+      "residentPeakBytes": 51093962752,
+      "optimizedAnchorId": "regime:flux2_dev:candle:q4:base:base:optimized:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-9d3e5bba4b34ac19ca3f",
+      "optimizedPeakBytes": 18846056448,
+      "minimumBytes": 18846056448,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:flux2_dev:candle:q4:base:base:optimized:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-9d3e5bba4b34ac19ca3f",
+      "residentDerivedOptimizedBytes": 17563330410,
+      "residentDerivedGapBytes": -1282726038
     },
     {
       "modelQuantId": "flux2_dev:candle:q8",
@@ -236301,9 +236301,9 @@
       "residentPeakBytes": null,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
-      "minimumBytes": 31133270016,
+      "minimumBytes": 28544335872,
       "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-4d4acee9ac99ba7ecfbd",
+      "minimumSource": "config/memory-anchors.json#flux2_dev:candle:q8:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-b27798ae2cb090663663",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
