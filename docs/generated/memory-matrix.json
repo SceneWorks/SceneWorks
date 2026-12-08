@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:b4833a3cb57442048a8d4b56b94fa2cdfef75f95cbd64ced70e2b1d79d06b775",
+    "sceneWorksRevision": "source-tree:ec8bed468f05b7a31ede5dbe3dba0c36c6170746c691eefc44bdfb5a71a7f817",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "171875fb2617341a85152e2ab8a761a68c65932d43959e1e9c362119c9d6c9eb"
+        "sha256": "42382d72880b27b58d100780857ca60b176f3b55944e4a679a275ba1100fb70f"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "3123c0fc9a1baeeecc7d05a1ab3a60c216c8fb7da1a3f22389f3a3cd23aae676"
+        "sha256": "379391423dc976cadec88d37c4e6ef99b0e96ea21fe280cfa6a085931f722dfa"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -193,7 +193,7 @@
     "anchors": 218,
     "analyticOnlyCells": 113,
     "anchoredCells": 3735,
-    "staleAnchors": 182,
+    "staleAnchors": 181,
     "attestedAnchors": 0,
     "fullModels": 0
   },
@@ -5386,7 +5386,7 @@
       "cells": 28
     },
     {
-      "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
+      "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
       "modelId": "flux2_klein_9b",
       "backend": "candle",
       "tier": "q4",
@@ -5398,8 +5398,8 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/flux2-klein-9b-q4-candle-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/flux2-klein-9b-q4-candle-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 28
     },
@@ -48624,10 +48624,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
+        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -48644,7 +48644,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c"
+            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8"
           }
         ]
       }
@@ -48671,10 +48671,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
+        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -48691,7 +48691,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c"
+            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8"
           }
         ]
       }
@@ -48720,10 +48720,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
+        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -48740,7 +48740,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c"
+            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8"
           }
         ]
       }
@@ -48770,10 +48770,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
+        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -48790,7 +48790,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c"
+            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8"
           }
         ]
       }
@@ -48820,10 +48820,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
+        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -48840,7 +48840,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c"
+            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8"
           }
         ]
       }
@@ -48867,10 +48867,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
+        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -48887,7 +48887,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c"
+            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8"
           }
         ]
       }
@@ -48920,10 +48920,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
+        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -48940,7 +48940,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c"
+            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8"
           }
         ]
       }
@@ -48967,10 +48967,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
+        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -48987,7 +48987,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c"
+            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8"
           }
         ]
       }
@@ -49014,10 +49014,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
+        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -49034,7 +49034,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c"
+            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8"
           }
         ]
       }
@@ -49063,10 +49063,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
+        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -49083,7 +49083,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c"
+            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8"
           }
         ]
       }
@@ -49113,10 +49113,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
+        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -49133,7 +49133,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c"
+            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8"
           }
         ]
       }
@@ -49163,10 +49163,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
+        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -49183,7 +49183,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c"
+            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8"
           }
         ]
       }
@@ -49210,10 +49210,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
+        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -49230,7 +49230,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c"
+            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8"
           }
         ]
       }
@@ -49263,10 +49263,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
+        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -49283,7 +49283,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c"
+            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8"
           }
         ]
       }
@@ -49310,10 +49310,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
+        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -49330,7 +49330,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c"
+            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8"
           }
         ]
       }
@@ -49357,10 +49357,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
+        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -49377,7 +49377,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c"
+            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8"
           }
         ]
       }
@@ -49406,10 +49406,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
+        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -49426,7 +49426,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c"
+            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8"
           }
         ]
       }
@@ -49456,10 +49456,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
+        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -49476,7 +49476,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c"
+            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8"
           }
         ]
       }
@@ -49506,10 +49506,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
+        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -49526,7 +49526,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c"
+            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8"
           }
         ]
       }
@@ -49553,10 +49553,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
+        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -49573,7 +49573,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c"
+            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8"
           }
         ]
       }
@@ -49606,10 +49606,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
+        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -49626,7 +49626,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c"
+            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8"
           }
         ]
       }
@@ -49653,10 +49653,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
+        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -49673,7 +49673,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c"
+            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8"
           }
         ]
       }
@@ -49700,10 +49700,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
+        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -49720,7 +49720,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c"
+            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8"
           }
         ]
       }
@@ -49749,10 +49749,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
+        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -49769,7 +49769,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c"
+            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8"
           }
         ]
       }
@@ -49799,10 +49799,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
+        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -49819,7 +49819,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c"
+            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8"
           }
         ]
       }
@@ -49849,10 +49849,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
+        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -49869,7 +49869,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c"
+            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8"
           }
         ]
       }
@@ -49896,10 +49896,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
+        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -49916,7 +49916,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c"
+            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8"
           }
         ]
       }
@@ -49949,10 +49949,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
+        "id": "flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -49969,7 +49969,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c"
+            "source": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8"
           }
         ]
       }
@@ -236535,9 +236535,9 @@
       "residentPeakBytes": null,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
-      "minimumBytes": 24725422080,
+      "minimumBytes": 24751636480,
       "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-68e0955b91a86829e91c",
+      "minimumSource": "config/memory-anchors.json#flux2_klein_9b:candle:q4:base:base:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-f4e3ea0fd30e45ccb9f8",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
