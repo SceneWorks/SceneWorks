@@ -3479,7 +3479,7 @@
       }
     },
     {
-      "id": "ideogram_4:candle:q4:base:base:ideogram4-candle-request-scoped-staged-residency-v1-base-q4:imc-3d1870dc3811d9c25893",
+      "id": "ideogram_4:candle:q4:base:base:ideogram4-candle-request-scoped-staged-residency-v1-base-q4:imc-9f9d6e7cc5dd278ecedb",
       "modelQuantId": "ideogram_4:candle:q4",
       "modelId": "ideogram_4",
       "modelFamily": "ideogram",
@@ -3507,11 +3507,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/ideogram-4-q4-candle-evidence.json",
-        "sha256": "1a5ca83c2f78f873ff7bd05a155ec8456135310c6c3fa7d4d520f02f3579af43",
-        "recordId": "imc-3d1870dc3811d9c25893",
+        "path": "docs/calibration/sw-f398/ideogram-4-q4-candle-evidence.json",
+        "sha256": "6e21a529c67a1603cc7535616127195dd93b6e9cf97e87f8049726391984078c",
+        "recordId": "imc-9f9d6e7cc5dd278ecedb",
         "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-base-q4",
-        "loaderClosureDigest": "079dd79ff08c35aa9f364423f6a6febad350c1090b1e577b10b88605c41df665"
+        "loaderClosureDigest": "9d39c4f9ef024b32b1c909ce3986a90ebb48885f35b5e8d3ebf3e43c67851ff5"
       },
       "geometry": {
         "width": 1024,
@@ -3520,16 +3520,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 19229835264,
-        "denoise": 19229835264,
-        "decode": 20507000832
+        "conditioning": 16396582912,
+        "denoise": 16298016768,
+        "decode": 12305039360
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 19229835264,
-        "denoise": 19229835264,
-        "decode": 20507000832
+        "conditioning": 16396582912,
+        "denoise": 16298016768,
+        "decode": 12305039360
       },
-      "overallAllocatorEnvelopeBytes": 20507000832,
+      "overallAllocatorEnvelopeBytes": 16396582912,
       "componentBytes": {
         "conditioning": 6150159845,
         "transformer": 11421725425,
