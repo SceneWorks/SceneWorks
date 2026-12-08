@@ -225,8 +225,8 @@ fn resolved_routes_carry_builtin_spec_and_verbatim_evidence_keys() {
         "krea_2_turbo must resolve its weights-free memory contract through ProviderRegistry"
     );
 
-    // Resident-only routes (e.g. svd_xt) must never be forced to OffloadPolicy::Sequential
-    // and must always carry resolved_route.
+    // svd_xt now advertises selectable sequential offload (SW-F398), so requesting staged_residency
+    // selects OffloadPolicy::Sequential while preserving resolved_route.
     if view.route_record("svd_xt").is_some() {
         let svd_req = synthetic_plan_request(
             "svd_xt",
@@ -245,8 +245,37 @@ fn resolved_routes_carry_builtin_spec_and_verbatim_evidence_keys() {
         assert_eq!(svd_plan.load_spec.resolved_route.as_deref(), Some("svd_xt"));
         assert_eq!(
             svd_plan.load_spec.offload_policy,
+            OffloadPolicy::Sequential,
+            "svd_xt supports selectable sequential offload and must honor staged_residency"
+        );
+    }
+
+    // Resident-only routes (e.g. sensenova_u1_8b, which does not support sequential offload) must
+    // never be forced to OffloadPolicy::Sequential and must always carry resolved_route.
+    if view.route_record("sensenova_u1_8b").is_some() {
+        let resident_req = synthetic_plan_request(
+            "sensenova_u1_8b",
+            "sensenova_u1_8b",
+            "bf16",
+            "text_to_image",
+            "none",
+            1024,
+            1024,
+            1,
+            "staged_residency",
+            "eager_materialization",
+            "unit-test-fingerprint-v1",
+        );
+        let resident_plan =
+            resolve_planned_route_with_env(&view, &resident_req, &empty_env).unwrap();
+        assert_eq!(
+            resident_plan.load_spec.resolved_route.as_deref(),
+            Some("sensenova_u1_8b")
+        );
+        assert_eq!(
+            resident_plan.load_spec.offload_policy,
             OffloadPolicy::Resident,
-            "resident-only svd_xt must remain OffloadPolicy::Resident"
+            "resident-only sensenova_u1_8b must remain OffloadPolicy::Resident"
         );
     }
 }

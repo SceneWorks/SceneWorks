@@ -23,6 +23,10 @@ describe("prompt option transport", () => {
       { model: "huihui-ai/Huihui-Qwen3.8-27B-abliterated", variant: "q4" }, "vision_describe_qwen3_8_27b"],
     ["Qwen4", [undefined, [], { model: "aimeri/Qwen4-35B-A3B-heretic", variant: "bf16" }],
       { model: "aimeri/Qwen4-35B-A3B-heretic", variant: "bf16" }, "vision_describe_qwen4_35b_a3b"],
+    ["Gemma 4 31B", [undefined, [], { model: "huihui-ai/Huihui-gemma-4-31B-it-abliterated-v2", variant: "q4" }],
+      { model: "huihui-ai/Huihui-gemma-4-31B-it-abliterated-v2", variant: "q4" }, "vision_describe_gemma4_31b"],
+    ["Gemma 4 26B-A4B", [undefined, [], { model: "huihui-ai/Huihui-gemma-4-26B-A4B-it-abliterated", variant: "q8" }],
+      { model: "huihui-ai/Huihui-gemma-4-26B-A4B-it-abliterated", variant: "q8" }, "vision_describe_gemma4_26b_a4b"],
   ])("writes Ideogram's caption with %s and records it", async (_name, args, source, backend) => {
     global.IS_REACT_ACT_ENVIRONMENT = true;
     container = document.createElement("div");

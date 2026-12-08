@@ -1413,48 +1413,58 @@ async fn every_tiered_describer_runs_in_both_image_to_prompt_features() {
 }
 
 /// D5: Refine prompt, the film planner and the MiniMax-H3-Image expander stay on Qwen3.8, even with
-/// every Qwen4 tier installed.
+/// every Qwen4 and Gemma 4 tier installed.
 #[tokio::test]
 async fn qwen4_only_describes_images() {
-    use sceneworks_core::dataset_batch_describe::QWEN4_35B_A3B_DESCRIBER;
+    use sceneworks_core::dataset_batch_describe::{
+        GEMMA4_26B_A4B_DESCRIBER, GEMMA4_31B_DESCRIBER, QWEN4_35B_A3B_DESCRIBER,
+    };
     let temp_dir = tempfile::tempdir().expect("temp dir creates");
     let (app, _, _, _, _, state) = dataset_fixture(&temp_dir).await;
     let _hub = private_hub(&state);
-    for tier in QWEN4_35B_A3B_DESCRIBER.tiers {
-        seed_describer_tier(
-            QWEN4_35B_A3B_DESCRIBER.model_id,
-            &state.settings.data_dir,
-            tier,
-        );
-    }
-    for task in [
-        None,
-        Some("refine"),
-        Some("film_plan"),
-        Some("magic_prompt"),
+    for describer in [
+        &QWEN4_35B_A3B_DESCRIBER,
+        &GEMMA4_31B_DESCRIBER,
+        &GEMMA4_26B_A4B_DESCRIBER,
     ] {
-        // With no tier named, the request was once accepted and ran another model, or failed later.
-        for variant in [Some("q4"), None] {
-            let mut body = json!({
-                "prompt": "a scene", "workflow": "image", "model": QWEN4_35B_A3B_DESCRIBER.repo,
-            });
-            if let Some(task) = task {
-                body["task"] = json!(task);
+        for tier in describer.tiers {
+            seed_describer_tier(describer.model_id, &state.settings.data_dir, tier);
+        }
+        for task in [
+            None,
+            Some("refine"),
+            Some("film_plan"),
+            Some("magic_prompt"),
+        ] {
+            // With no tier named, the request was once accepted and ran another model, or failed later.
+            for variant in [Some("q4"), None] {
+                let mut body = json!({
+                    "prompt": "a scene", "workflow": "image", "model": describer.repo,
+                });
+                if let Some(task) = task {
+                    body["task"] = json!(task);
+                }
+                if let Some(variant) = variant {
+                    body["variant"] = json!(variant);
+                }
+                let (status, refused) =
+                    request(app.clone(), "POST", "/api/v1/prompts/refine", body).await;
+                assert_eq!(
+                    status,
+                    StatusCode::BAD_REQUEST,
+                    "{} {task:?} {variant:?}: {refused}",
+                    describer.model_id
+                );
+                assert_eq!(
+                    refused["detail"],
+                    format!(
+                        "This prompt task cannot use the {}.",
+                        describer.display_name()
+                    ),
+                    "{} {task:?} {variant:?}",
+                    describer.model_id
+                );
             }
-            if let Some(variant) = variant {
-                body["variant"] = json!(variant);
-            }
-            let (status, refused) =
-                request(app.clone(), "POST", "/api/v1/prompts/refine", body).await;
-            assert_eq!(
-                status,
-                StatusCode::BAD_REQUEST,
-                "{task:?} {variant:?}: {refused}"
-            );
-            assert_eq!(
-                refused["detail"], "This prompt task cannot use the Qwen4 35B-A3B describer.",
-                "{task:?} {variant:?}"
-            );
         }
     }
 }

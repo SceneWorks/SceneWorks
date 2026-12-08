@@ -94,6 +94,26 @@ const JOYCAPTION_MAX_NEW_TOKENS: u32 = 1024;
 #[cfg(native_lane)]
 pub(crate) const JOYCAPTION_PARSE_RETRIES: usize = 2;
 
+/// Error returned by [`parse_described_fields`] when every field in the parsed JSON object is
+/// empty. Matched by [`describe_with_retries_from`] so a retry can explicitly ask the model to
+/// populate the visible non-empty fields rather than repeating an all-empty template.
+#[cfg(native_lane)]
+const EMPTY_DESCRIBER_FIELDS_ERROR: &str =
+    "The describer reply has none of the description fields.";
+
+/// Clarifying note appended to the user turn only when retrying after
+/// [`EMPTY_DESCRIBER_FIELDS_ERROR`].
+#[cfg(native_lane)]
+const EMPTY_REPLY_RETRY_NOTE: &str = "Your previous reply left every field empty. Describe the visible scene and its framing or composition in the permitted non-empty JSON fields; do not leave every field empty.";
+
+/// How many more times a Vision Captioner-class image is described when its reply fails
+/// [`parse_described_fields`] (for example, an all-empty JSON object permitted by the schema for
+/// excluded/inapplicable fields, or a malformed reply in unconstrained Thorough mode). The path
+/// samples at temperature 0.4 with a fresh seed per call, and pays zero overhead when attempt 0
+/// parses cleanly.
+#[cfg(native_lane)]
+pub(crate) const VISION_CAPTIONER_PARSE_RETRIES: usize = 2;
+
 /// Longest error kept on a failed item (an engine error can embed a long backtrace).
 #[cfg(native_lane)]
 const MAX_ITEM_ERROR_CHARS: usize = 1_000;
@@ -162,6 +182,21 @@ impl DescribeModel {
         match self {
             Self::Tiered(_) | Self::Loop => Some(gen_core::core_llm::Speculative::Auto),
             Self::VisionCaptioner | Self::JoyCaption => None,
+        }
+    }
+
+    /// The per-image soft-token budget this describer's vision requests carry (SW-F397 D2: `560`
+    /// for Gemma 4 31B and 26B-A4B), or `None` for describers without a configurable budget. Never
+    /// applied to text-only condense calls.
+    pub(crate) fn image_soft_token_budget(
+        self,
+    ) -> Option<gen_core::core_llm::gemma4::ImageSoftTokenBudget> {
+        match self {
+            Self::Tiered(describer) => describer.image_soft_token_budget.map(|budget| {
+                gen_core::core_llm::gemma4::ImageSoftTokenBudget::try_from(budget)
+                    .expect("TIERED_DESCRIBERS.image_soft_token_budget is a valid Gemma 4 budget")
+            }),
+            Self::VisionCaptioner | Self::JoyCaption | Self::Loop => None,
         }
     }
 
@@ -612,6 +647,17 @@ impl DescribePrompt {
         self
     }
 
+    fn with_empty_reply_retry_note(&self) -> Self {
+        let mut retry = self.clone();
+        if !retry.user.contains(EMPTY_REPLY_RETRY_NOTE) {
+            if !retry.user.is_empty() {
+                retry.user.push_str("\n\n");
+            }
+            retry.user.push_str(EMPTY_REPLY_RETRY_NOTE);
+        }
+        retry
+    }
+
     /// Build `model`'s prompt for a job's optional instruction. Returns the prompt and whether the
     /// model's default instruction was used.
     pub(crate) fn for_instruction(model: DescribeModel, instruction: Option<&str>) -> (Self, bool) {
@@ -842,7 +888,7 @@ fn described_fields_from<'a>(
         };
     }
     if fields.iter().all(String::is_empty) {
-        return Err("The describer reply has none of the description fields.".to_owned());
+        return Err(EMPTY_DESCRIBER_FIELDS_ERROR.to_owned());
     }
     Ok(DescribedFields {
         fields,
@@ -1291,8 +1337,8 @@ pub(crate) trait BatchDescriber: Send + Sync {
     }
 
     /// How many more times an image is described when its reply does not [`Self::parse`]. A
-    /// generation error is never retried. The constrained Vision Captioner's reply always has the
-    /// object's shape, so it is not retried.
+    /// generation error is never retried. Concrete describers override this when stochastic
+    /// sampling can recover from an empty or unparseable reply.
     fn parse_retries(&self) -> usize {
         0
     }
@@ -1610,6 +1656,34 @@ pub(crate) fn describe_request(
         kv_compression,
         ..Default::default()
     }
+}
+
+/// [`describe_request`] with `model`'s own speculative option and per-image soft-token budget
+/// (`Some(560)` for Gemma 4 31B and 26B-A4B; `None` for every other describer).
+#[cfg(native_lane)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn describe_request_for_model(
+    model: DescribeModel,
+    system: String,
+    user: String,
+    image: gen_core::core_llm::ImageRef,
+    capabilities: &gen_core::core_llm::TextLlmCapabilities,
+    review_mode: DescribeReviewMode,
+    cancel: CancelFlag,
+    kv_compression: gen_core::core_llm::KvCompressionPolicy,
+) -> gen_core::core_llm::TextLlmRequest {
+    let mut request = describe_request(
+        model.speculative(),
+        system,
+        user,
+        image,
+        capabilities,
+        review_mode,
+        cancel,
+        kv_compression,
+    );
+    request.image_soft_token_budget = model.image_soft_token_budget();
+    request
 }
 
 /// One text-only condense request: plain text, thinking off, the describer's speculative option
@@ -1949,11 +2023,12 @@ pub(crate) fn run_vision_condense_batch_on_model(
 }
 
 #[cfg(native_lane)]
-impl BatchDescriber for VisionCaptionerDescriber {
-    fn describe(
+impl VisionCaptionerDescriber {
+    fn describe_inner(
         &self,
         image: image::DynamicImage,
         prompt: &DescribePrompt,
+        budget_override: Option<gen_core::core_llm::gemma4::ImageSoftTokenBudget>,
         cancel: CancelFlag,
     ) -> DescribeFuture {
         let (mut spec, requirements) = self.load_key();
@@ -1966,7 +2041,7 @@ impl BatchDescriber for VisionCaptionerDescriber {
         let job_id = self.job_id.clone();
         let kv_compression = crate::llm_kv_cache::worker_default_policy();
         let name = self.model.display_name();
-        let product_speculative = self.model.speculative();
+        let describe_model = self.model;
         let block_draft = self.block_draft.clone();
         let tally = self.decode.clone();
         Box::pin(crate::refine_model_cache::with_cached_refiner(
@@ -1980,8 +2055,8 @@ impl BatchDescriber for VisionCaptionerDescriber {
                         return Ok(Err(format!("The image could not be prepared: {error}")))
                     }
                 };
-                let mut request = describe_request(
-                    product_speculative,
+                let mut request = describe_request_for_model(
+                    describe_model,
                     system,
                     user,
                     image,
@@ -1990,6 +2065,9 @@ impl BatchDescriber for VisionCaptionerDescriber {
                     cancel,
                     kv_compression,
                 );
+                if let Some(budget) = budget_override {
+                    request.image_soft_token_budget = Some(budget);
+                }
                 run_vision_describe_on_model(
                     model,
                     &name,
@@ -2002,6 +2080,32 @@ impl BatchDescriber for VisionCaptionerDescriber {
                 )
             },
         ))
+    }
+
+    /// Describe one image with an explicit Gemma 4 soft-token budget override on the already-loaded
+    /// resident model (SW-F397 AT2 5-image budget subset). Reuses [`Self::load_key`] so no model
+    /// reload occurs.
+    #[cfg(test)]
+    pub(crate) fn describe_with_soft_token_budget(
+        &self,
+        image: image::DynamicImage,
+        prompt: &DescribePrompt,
+        budget: gen_core::core_llm::gemma4::ImageSoftTokenBudget,
+        cancel: CancelFlag,
+    ) -> DescribeFuture {
+        self.describe_inner(image, prompt, Some(budget), cancel)
+    }
+}
+
+#[cfg(native_lane)]
+impl BatchDescriber for VisionCaptionerDescriber {
+    fn describe(
+        &self,
+        image: image::DynamicImage,
+        prompt: &DescribePrompt,
+        cancel: CancelFlag,
+    ) -> DescribeFuture {
+        self.describe_inner(image, prompt, None, cancel)
     }
 
     fn describe_batch(
@@ -2023,7 +2127,7 @@ impl BatchDescriber for VisionCaptionerDescriber {
         let job_id = self.job_id.clone();
         let kv_compression = crate::llm_kv_cache::worker_default_policy();
         let name = self.model.display_name();
-        let product_speculative = self.model.speculative();
+        let describe_model = self.model;
         let block_draft = self.block_draft.clone();
         let tally = self.decode.clone();
         Box::pin(crate::refine_model_cache::with_cached_refiner(
@@ -2039,8 +2143,8 @@ impl BatchDescriber for VisionCaptionerDescriber {
                     match crate::prompt_refine_jobs::vision_image_ref(image) {
                         Ok(image_ref) => {
                             request_slots.push(slot);
-                            requests.push(describe_request(
-                                product_speculative,
+                            requests.push(describe_request_for_model(
+                                describe_model,
                                 system.clone(),
                                 user.clone(),
                                 image_ref,
@@ -2077,6 +2181,10 @@ impl BatchDescriber for VisionCaptionerDescriber {
                     .collect())
             },
         ))
+    }
+
+    fn parse_retries(&self) -> usize {
+        VISION_CAPTIONER_PARSE_RETRIES
     }
 
     fn condenses(&self) -> bool {
@@ -3510,6 +3618,7 @@ async fn describe_with_retries_from(
 ) -> WorkerResult<Option<Result<DescribedFields, String>>> {
     let retries = describer.parse_retries();
     let mut attempt = 0;
+    let mut last_error_was_empty = false;
     loop {
         let raw = if attempt == 0 && initial_raw.is_some() {
             initial_raw.take().expect("checked is_some")
@@ -3522,7 +3631,14 @@ async fn describe_with_retries_from(
             }
             .expect("the image is kept until the last attempt");
             let cancel = CancelFlag::new();
-            let generation = describer.describe(input, prompt, cancel.clone());
+            let retry_prompt;
+            let attempt_prompt = if last_error_was_empty {
+                retry_prompt = prompt.with_empty_reply_retry_note();
+                &retry_prompt
+            } else {
+                prompt
+            };
+            let generation = describer.describe(input, attempt_prompt, cancel.clone());
             let (was_canceled, reply) =
                 StreamSupervisor::new(cancel, generation, progress_report_interval(settings), None)
                     .wait(api, settings, &job.id)
@@ -3552,7 +3668,9 @@ async fn describe_with_retries_from(
                     format!("{error} (after {} attempts)", attempt + 1)
                 })));
             }
-            Err(_) => {}
+            Err(error) => {
+                last_error_was_empty = error == EMPTY_DESCRIBER_FIELDS_ERROR;
+            }
         }
         attempt += 1;
         // Honour a cancel before spending another attempt on this image.

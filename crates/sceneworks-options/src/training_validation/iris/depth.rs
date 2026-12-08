@@ -65,9 +65,9 @@ pub const DEPTH_SIZE_MULTIPLE: u32 = 16;
 pub const PAPER_OPTIMIZER_STEPS: u32 = 10_000;
 pub const PAPER_GLOBAL_BATCH: u32 = 32;
 
-/// Every engine depth option a client may set: the engine's `DEPTH_OPTION_KEYS` (32) minus the two
+/// Every engine depth option a client may set: the engine's `DEPTH_OPTION_KEYS` (34) minus the two
 /// PATH options SceneWorks resolves from a trusted previous job.
-pub const DEPTH_CLIENT_OPTION_KEYS: [&str; 30] = [
+pub const DEPTH_CLIENT_OPTION_KEYS: [&str; 32] = [
     "depth_size",
     "resize",
     "crop",
@@ -98,6 +98,8 @@ pub const DEPTH_CLIENT_OPTION_KEYS: [&str; 30] = [
     "preview_items",
     "preview_weights",
     "export_weights",
+    "optimizer_offload",
+    "optimizer_precision",
 ];
 
 /// The depth objective's micro-step fields (whole `gradientAccumulation` windows).
@@ -499,6 +501,8 @@ fn validate_option(key: &str, value: &Value) -> Result<(), TrainingPlanError> {
         "auto_lr" => one_of(key, value, &["none", "sqrt", "linear"]),
         "resume_data_policy" => one_of(key, value, &["exact", "new_phase"]),
         "preview_weights" | "export_weights" => one_of(key, value, &["raw", "ema"]),
+        "optimizer_offload" => one_of(key, value, &["none", "cpu"]),
+        "optimizer_precision" => one_of(key, value, &["fp32", "int8"]),
         "hflip_prob" | "ema_decay" => {
             finite_in(key, value, |x| (0.0..=1.0).contains(&x), "between 0 and 1").map(drop)
         }
@@ -822,8 +826,8 @@ mod tests {
 
     #[test]
     fn the_client_allow_list_is_the_engine_list_minus_the_path_options() {
-        // The engine's `DEPTH_OPTION_KEYS` (32) = these 30 + `load_from` + `resume_from`.
-        assert_eq!(DEPTH_CLIENT_OPTION_KEYS.len() + 2, 32);
+        // The engine's `DEPTH_OPTION_KEYS` (34) = these 32 + `load_from` + `resume_from`.
+        assert_eq!(DEPTH_CLIENT_OPTION_KEYS.len() + 2, 34);
         let mut sorted = DEPTH_CLIENT_OPTION_KEYS.to_vec();
         sorted.sort_unstable();
         sorted.dedup();

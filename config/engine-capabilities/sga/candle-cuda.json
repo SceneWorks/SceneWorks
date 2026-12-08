@@ -13314,7 +13314,8 @@
         "request_memory_strategies": [
           "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "requires_sigma_shift": false,
         "samplers": [],
@@ -13420,7 +13421,7 @@
       "family": "yue2",
       "features": [
         {
-          "applicable": false,
+          "applicable": true,
           "class": "equivalent",
           "feature_id": "block_residency",
           "hook_points": [
@@ -13437,18 +13438,13 @@
             "version": 1,
             "window_size": {
               "default": 1,
-              "max": 64,
+              "max": 28,
               "min": 1,
               "required": true,
               "type": "integer_range"
             }
           },
-          "reasons": [
-            {
-              "code": "missing_streamable_block_layout",
-              "message": "route 'yue2' does not declare a streamable indexed block layout in WeightPlan.blocks"
-            }
-          ],
+          "reasons": [],
           "relations": {
             "after": [
               "hires_fix"
@@ -14126,7 +14122,8 @@
         "request_memory_strategies": [
           "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "residency_phases": [
           {
@@ -14244,7 +14241,9 @@
         "min_size": 0,
         "pag": null,
         "pass0_requirement": "noise_start_supported",
-        "request_memory_strategies": [],
+        "request_memory_strategies": [
+          "bounded_transformer_residency"
+        ],
         "requires_sigma_shift": false,
         "samplers": [],
         "schedulers": [],
@@ -14349,7 +14348,7 @@
       "family": "yue",
       "features": [
         {
-          "applicable": false,
+          "applicable": true,
           "class": "equivalent",
           "feature_id": "block_residency",
           "hook_points": [
@@ -14366,18 +14365,13 @@
             "version": 1,
             "window_size": {
               "default": 1,
-              "max": 64,
+              "max": 32,
               "min": 1,
               "required": true,
               "type": "integer_range"
             }
           },
-          "reasons": [
-            {
-              "code": "missing_streamable_block_layout",
-              "message": "route 'yue_en_cot' does not declare a streamable indexed block layout in WeightPlan.blocks"
-            }
-          ],
+          "reasons": [],
           "relations": {
             "after": [
               "hires_fix"
@@ -15058,11 +15052,13 @@
       "memory": {
         "has_memory_behavior": false,
         "has_memory_contract": true,
-        "has_memory_fixture": false,
+        "has_memory_fixture": true,
         "has_render_plan": false,
         "has_video_plan": false,
         "render_plan_scope": null,
-        "request_memory_strategies": [],
+        "request_memory_strategies": [
+          "bounded_transformer_residency"
+        ],
         "residency_phases": [
           {
             "components": [
@@ -15183,7 +15179,9 @@
         "min_size": 0,
         "pag": null,
         "pass0_requirement": "noise_start_supported",
-        "request_memory_strategies": [],
+        "request_memory_strategies": [
+          "bounded_transformer_residency"
+        ],
         "requires_sigma_shift": false,
         "samplers": [],
         "schedulers": [],
@@ -15293,7 +15291,7 @@
       "family": "yue",
       "features": [
         {
-          "applicable": false,
+          "applicable": true,
           "class": "equivalent",
           "feature_id": "block_residency",
           "hook_points": [
@@ -15310,18 +15308,13 @@
             "version": 1,
             "window_size": {
               "default": 1,
-              "max": 64,
+              "max": 32,
               "min": 1,
               "required": true,
               "type": "integer_range"
             }
           },
-          "reasons": [
-            {
-              "code": "missing_streamable_block_layout",
-              "message": "route 'yue_en_icl' does not declare a streamable indexed block layout in WeightPlan.blocks"
-            }
-          ],
+          "reasons": [],
           "relations": {
             "after": [
               "hires_fix"
@@ -16002,11 +15995,13 @@
       "memory": {
         "has_memory_behavior": false,
         "has_memory_contract": true,
-        "has_memory_fixture": false,
+        "has_memory_fixture": true,
         "has_render_plan": false,
         "has_video_plan": false,
         "render_plan_scope": null,
-        "request_memory_strategies": [],
+        "request_memory_strategies": [
+          "bounded_transformer_residency"
+        ],
         "residency_phases": [
           {
             "components": [
@@ -16135,7 +16130,9 @@
         "min_size": 0,
         "pag": null,
         "pass0_requirement": "noise_start_supported",
-        "request_memory_strategies": [],
+        "request_memory_strategies": [
+          "bounded_transformer_residency"
+        ],
         "requires_sigma_shift": false,
         "samplers": [],
         "schedulers": [],
@@ -16240,7 +16237,7 @@
       "family": "yue",
       "features": [
         {
-          "applicable": false,
+          "applicable": true,
           "class": "equivalent",
           "feature_id": "block_residency",
           "hook_points": [
@@ -16257,18 +16254,13 @@
             "version": 1,
             "window_size": {
               "default": 1,
-              "max": 64,
+              "max": 32,
               "min": 1,
               "required": true,
               "type": "integer_range"
             }
           },
-          "reasons": [
-            {
-              "code": "missing_streamable_block_layout",
-              "message": "route 'yue_jp_kr_cot' does not declare a streamable indexed block layout in WeightPlan.blocks"
-            }
-          ],
+          "reasons": [],
           "relations": {
             "after": [
               "hires_fix"
@@ -16949,11 +16941,13 @@
       "memory": {
         "has_memory_behavior": false,
         "has_memory_contract": true,
-        "has_memory_fixture": false,
+        "has_memory_fixture": true,
         "has_render_plan": false,
         "has_video_plan": false,
         "render_plan_scope": null,
-        "request_memory_strategies": [],
+        "request_memory_strategies": [
+          "bounded_transformer_residency"
+        ],
         "residency_phases": [
           {
             "components": [
@@ -17075,7 +17069,9 @@
         "min_size": 0,
         "pag": null,
         "pass0_requirement": "noise_start_supported",
-        "request_memory_strategies": [],
+        "request_memory_strategies": [
+          "bounded_transformer_residency"
+        ],
         "requires_sigma_shift": false,
         "samplers": [],
         "schedulers": [],
@@ -17185,7 +17181,7 @@
       "family": "yue",
       "features": [
         {
-          "applicable": false,
+          "applicable": true,
           "class": "equivalent",
           "feature_id": "block_residency",
           "hook_points": [
@@ -17202,18 +17198,13 @@
             "version": 1,
             "window_size": {
               "default": 1,
-              "max": 64,
+              "max": 32,
               "min": 1,
               "required": true,
               "type": "integer_range"
             }
           },
-          "reasons": [
-            {
-              "code": "missing_streamable_block_layout",
-              "message": "route 'yue_jp_kr_icl' does not declare a streamable indexed block layout in WeightPlan.blocks"
-            }
-          ],
+          "reasons": [],
           "relations": {
             "after": [
               "hires_fix"
@@ -17894,11 +17885,13 @@
       "memory": {
         "has_memory_behavior": false,
         "has_memory_contract": true,
-        "has_memory_fixture": false,
+        "has_memory_fixture": true,
         "has_render_plan": false,
         "has_video_plan": false,
         "render_plan_scope": null,
-        "request_memory_strategies": [],
+        "request_memory_strategies": [
+          "bounded_transformer_residency"
+        ],
         "residency_phases": [
           {
             "components": [
@@ -18026,7 +18019,9 @@
         "min_size": 0,
         "pag": null,
         "pass0_requirement": "noise_start_supported",
-        "request_memory_strategies": [],
+        "request_memory_strategies": [
+          "bounded_transformer_residency"
+        ],
         "requires_sigma_shift": false,
         "samplers": [],
         "schedulers": [],
@@ -18131,7 +18126,7 @@
       "family": "yue",
       "features": [
         {
-          "applicable": false,
+          "applicable": true,
           "class": "equivalent",
           "feature_id": "block_residency",
           "hook_points": [
@@ -18148,18 +18143,13 @@
             "version": 1,
             "window_size": {
               "default": 1,
-              "max": 64,
+              "max": 32,
               "min": 1,
               "required": true,
               "type": "integer_range"
             }
           },
-          "reasons": [
-            {
-              "code": "missing_streamable_block_layout",
-              "message": "route 'yue_zh_cot' does not declare a streamable indexed block layout in WeightPlan.blocks"
-            }
-          ],
+          "reasons": [],
           "relations": {
             "after": [
               "hires_fix"
@@ -18840,11 +18830,13 @@
       "memory": {
         "has_memory_behavior": false,
         "has_memory_contract": true,
-        "has_memory_fixture": false,
+        "has_memory_fixture": true,
         "has_render_plan": false,
         "has_video_plan": false,
         "render_plan_scope": null,
-        "request_memory_strategies": [],
+        "request_memory_strategies": [
+          "bounded_transformer_residency"
+        ],
         "residency_phases": [
           {
             "components": [
@@ -18965,7 +18957,9 @@
         "min_size": 0,
         "pag": null,
         "pass0_requirement": "noise_start_supported",
-        "request_memory_strategies": [],
+        "request_memory_strategies": [
+          "bounded_transformer_residency"
+        ],
         "requires_sigma_shift": false,
         "samplers": [],
         "schedulers": [],
@@ -19075,7 +19069,7 @@
       "family": "yue",
       "features": [
         {
-          "applicable": false,
+          "applicable": true,
           "class": "equivalent",
           "feature_id": "block_residency",
           "hook_points": [
@@ -19092,18 +19086,13 @@
             "version": 1,
             "window_size": {
               "default": 1,
-              "max": 64,
+              "max": 32,
               "min": 1,
               "required": true,
               "type": "integer_range"
             }
           },
-          "reasons": [
-            {
-              "code": "missing_streamable_block_layout",
-              "message": "route 'yue_zh_icl' does not declare a streamable indexed block layout in WeightPlan.blocks"
-            }
-          ],
+          "reasons": [],
           "relations": {
             "after": [
               "hires_fix"
@@ -19784,11 +19773,13 @@
       "memory": {
         "has_memory_behavior": false,
         "has_memory_contract": true,
-        "has_memory_fixture": false,
+        "has_memory_fixture": true,
         "has_render_plan": false,
         "has_video_plan": false,
         "render_plan_scope": null,
-        "request_memory_strategies": [],
+        "request_memory_strategies": [
+          "bounded_transformer_residency"
+        ],
         "residency_phases": [
           {
             "components": [
@@ -58580,12 +58571,12 @@
         "tiling_law": {
           "causal": false,
           "codec_family": "kl2d_flux3",
-          "decode_override": "op_launch_bounded",
+          "decode_override": "native_codec",
           "encode_causal": false,
-          "quality_class": "untiled_launch_bounded",
+          "quality_class": "exact_global_norm_halo",
           "requires_global_group_norm": true,
           "spatial_scale": 16,
-          "spatial_supported": false,
+          "spatial_supported": true,
           "temporal_scale": 1,
           "temporal_supported": false
         },
@@ -58716,7 +58707,7 @@
           "version": 1
         },
         {
-          "applicable": false,
+          "applicable": true,
           "class": "equivalent",
           "feature_id": "bounded_decode",
           "hook_points": [
@@ -58731,7 +58722,7 @@
           },
           "parameter_schema": {
             "overlap": {
-              "default": 64,
+              "default": 0,
               "max": 4095,
               "min": 0,
               "required": true,
@@ -58740,18 +58731,13 @@
             "tile_edge": {
               "default": 512,
               "max": 4096,
-              "min": 128,
+              "min": 16,
               "required": true,
               "type": "integer_range"
             },
             "version": 1
           },
-          "reasons": [
-            {
-              "code": "single_pass_decode_only",
-              "message": "route 'flux3_klein' codec 'kl2d_flux3' does not support R2 spatial tiled decode (quality_class=untiled_launch_bounded, spatial_supported=false)"
-            }
-          ],
+          "reasons": [],
           "relations": {
             "after": [
               "hires_fix"
@@ -59583,12 +59569,12 @@
         "tiling_law": {
           "causal": false,
           "codec_family": "kl2d_flux3",
-          "decode_override": "op_launch_bounded",
+          "decode_override": "native_codec",
           "encode_causal": false,
-          "quality_class": "untiled_launch_bounded",
+          "quality_class": "exact_global_norm_halo",
           "requires_global_group_norm": true,
           "spatial_scale": 16,
-          "spatial_supported": false,
+          "spatial_supported": true,
           "temporal_scale": 1,
           "temporal_supported": false
         },
@@ -59719,7 +59705,7 @@
           "version": 1
         },
         {
-          "applicable": false,
+          "applicable": true,
           "class": "equivalent",
           "feature_id": "bounded_decode",
           "hook_points": [
@@ -59734,7 +59720,7 @@
           },
           "parameter_schema": {
             "overlap": {
-              "default": 64,
+              "default": 0,
               "max": 4095,
               "min": 0,
               "required": true,
@@ -59743,18 +59729,13 @@
             "tile_edge": {
               "default": 512,
               "max": 4096,
-              "min": 128,
+              "min": 16,
               "required": true,
               "type": "integer_range"
             },
             "version": 1
           },
-          "reasons": [
-            {
-              "code": "single_pass_decode_only",
-              "message": "route 'flux3_klein_base' codec 'kl2d_flux3' does not support R2 spatial tiled decode (quality_class=untiled_launch_bounded, spatial_supported=false)"
-            }
-          ],
+          "reasons": [],
           "relations": {
             "after": [
               "hires_fix"
@@ -74042,7 +74023,7 @@
         "supports_reference_region": false,
         "supports_repetition_penalty": false,
         "supports_segmented_lyrics": false,
-        "supports_sequential_offload": false,
+        "supports_sequential_offload": true,
         "supports_song_cover": false,
         "supports_song_plan_only": false,
         "supports_streaming": false,
@@ -74844,14 +74825,14 @@
             "components": [
               "ltx_av_dit"
             ],
-            "droppable_after_phase": false,
+            "droppable_after_phase": true,
             "phase": "denoise"
           },
           {
             "components": [
               "ltx_spatial_upsampler"
             ],
-            "droppable_after_phase": false,
+            "droppable_after_phase": true,
             "phase": "upsample"
           },
           {
@@ -74864,9 +74845,9 @@
             "phase": "decode"
           }
         ],
-        "staged_residency_availability": "absent",
+        "staged_residency_availability": "selectable",
         "supports_kv_cache": false,
-        "supports_sequential_offload": false,
+        "supports_sequential_offload": true,
         "unconditionally_engages_staged_residency": false
       },
       "modality": "video",
@@ -75038,7 +75019,7 @@
         "supports_reference_region": false,
         "supports_repetition_penalty": false,
         "supports_segmented_lyrics": false,
-        "supports_sequential_offload": false,
+        "supports_sequential_offload": true,
         "supports_song_cover": false,
         "supports_song_plan_only": false,
         "supports_streaming": false,
@@ -75831,7 +75812,7 @@
         "residency_phases": [
           {
             "components": [
-              "gemma3"
+              "gemma4"
             ],
             "droppable_after_phase": true,
             "phase": "prompt_encode"
@@ -75840,14 +75821,14 @@
             "components": [
               "ltx_av_dit"
             ],
-            "droppable_after_phase": false,
+            "droppable_after_phase": true,
             "phase": "denoise"
           },
           {
             "components": [
               "ltx_spatial_upsampler"
             ],
-            "droppable_after_phase": false,
+            "droppable_after_phase": true,
             "phase": "upsample"
           },
           {
@@ -75860,9 +75841,9 @@
             "phase": "decode"
           }
         ],
-        "staged_residency_availability": "absent",
+        "staged_residency_availability": "selectable",
         "supports_kv_cache": false,
-        "supports_sequential_offload": false,
+        "supports_sequential_offload": true,
         "unconditionally_engages_staged_residency": false
       },
       "modality": "video",
@@ -77980,7 +77961,7 @@
         "supports_reference_region": false,
         "supports_repetition_penalty": false,
         "supports_segmented_lyrics": false,
-        "supports_sequential_offload": false,
+        "supports_sequential_offload": true,
         "supports_song_cover": false,
         "supports_song_plan_only": false,
         "supports_streaming": false,
@@ -78755,9 +78736,9 @@
       },
       "mac_only": false,
       "memory": {
-        "has_memory_behavior": false,
-        "has_memory_contract": false,
-        "has_memory_fixture": false,
+        "has_memory_behavior": true,
+        "has_memory_contract": true,
+        "has_memory_fixture": true,
         "has_render_plan": false,
         "has_video_plan": true,
         "render_plan_scope": null,
@@ -78774,7 +78755,7 @@
             "components": [
               "mochi_asymm_dit"
             ],
-            "droppable_after_phase": false,
+            "droppable_after_phase": true,
             "phase": "denoise"
           },
           {
@@ -78785,9 +78766,9 @@
             "phase": "decode"
           }
         ],
-        "staged_residency_availability": "absent",
+        "staged_residency_availability": "selectable",
         "supports_kv_cache": false,
-        "supports_sequential_offload": false,
+        "supports_sequential_offload": true,
         "unconditionally_engages_staged_residency": false
       },
       "modality": "video",
@@ -79733,9 +79714,9 @@
       },
       "mac_only": false,
       "memory": {
-        "has_memory_behavior": false,
+        "has_memory_behavior": true,
         "has_memory_contract": true,
-        "has_memory_fixture": false,
+        "has_memory_fixture": true,
         "has_render_plan": false,
         "has_video_plan": false,
         "render_plan_scope": null,
@@ -80722,9 +80703,9 @@
       },
       "mac_only": false,
       "memory": {
-        "has_memory_behavior": false,
+        "has_memory_behavior": true,
         "has_memory_contract": true,
-        "has_memory_fixture": false,
+        "has_memory_fixture": true,
         "has_render_plan": false,
         "has_video_plan": false,
         "render_plan_scope": null,
@@ -86206,7 +86187,7 @@
       "family": "qwen-image-2-1",
       "features": [
         {
-          "applicable": false,
+          "applicable": true,
           "class": "equivalent",
           "feature_id": "block_residency",
           "hook_points": [
@@ -86223,18 +86204,13 @@
             "version": 1,
             "window_size": {
               "default": 1,
-              "max": 64,
+              "max": 32,
               "min": 1,
               "required": true,
               "type": "integer_range"
             }
           },
-          "reasons": [
-            {
-              "code": "missing_streamable_block_layout",
-              "message": "route 'qwen_image_2_1' does not declare a streamable indexed block layout in WeightPlan.blocks"
-            }
-          ],
+          "reasons": [],
           "relations": {
             "after": [
               "hires_fix"
@@ -87187,7 +87163,7 @@
       "family": "qwen-image-2-1",
       "features": [
         {
-          "applicable": false,
+          "applicable": true,
           "class": "equivalent",
           "feature_id": "block_residency",
           "hook_points": [
@@ -87204,18 +87180,13 @@
             "version": 1,
             "window_size": {
               "default": 1,
-              "max": 64,
+              "max": 32,
               "min": 1,
               "required": true,
               "type": "integer_range"
             }
           },
-          "reasons": [
-            {
-              "code": "missing_streamable_block_layout",
-              "message": "route 'qwen_image_2_1_turbo' does not declare a streamable indexed block layout in WeightPlan.blocks"
-            }
-          ],
+          "reasons": [],
           "relations": {
             "after": [
               "hires_fix"
@@ -95696,9 +95667,9 @@
       },
       "mac_only": false,
       "memory": {
-        "has_memory_behavior": false,
+        "has_memory_behavior": true,
         "has_memory_contract": true,
-        "has_memory_fixture": false,
+        "has_memory_fixture": true,
         "has_render_plan": false,
         "has_video_plan": true,
         "render_plan_scope": null,
@@ -106560,7 +106531,7 @@
         "supports_reference_region": false,
         "supports_repetition_penalty": false,
         "supports_segmented_lyrics": false,
-        "supports_sequential_offload": false,
+        "supports_sequential_offload": true,
         "supports_song_cover": false,
         "supports_song_plan_only": false,
         "supports_streaming": false,
@@ -107361,9 +107332,9 @@
             "phase": "decode"
           }
         ],
-        "staged_residency_availability": "absent",
+        "staged_residency_availability": "selectable",
         "supports_kv_cache": false,
-        "supports_sequential_offload": false,
+        "supports_sequential_offload": true,
         "unconditionally_engages_staged_residency": false
       },
       "modality": "both",
@@ -107505,7 +107476,7 @@
         "supports_reference_region": false,
         "supports_repetition_penalty": false,
         "supports_segmented_lyrics": false,
-        "supports_sequential_offload": false,
+        "supports_sequential_offload": true,
         "supports_song_cover": false,
         "supports_song_plan_only": false,
         "supports_streaming": false,
@@ -108306,9 +108277,9 @@
             "phase": "decode"
           }
         ],
-        "staged_residency_availability": "absent",
+        "staged_residency_availability": "selectable",
         "supports_kv_cache": false,
-        "supports_sequential_offload": false,
+        "supports_sequential_offload": true,
         "unconditionally_engages_staged_residency": false
       },
       "modality": "both",
@@ -108450,7 +108421,7 @@
         "supports_reference_region": false,
         "supports_repetition_penalty": false,
         "supports_segmented_lyrics": false,
-        "supports_sequential_offload": false,
+        "supports_sequential_offload": true,
         "supports_song_cover": false,
         "supports_song_plan_only": false,
         "supports_streaming": false,
@@ -108540,7 +108511,7 @@
             "version": 1,
             "window_size": {
               "default": 1,
-              "max": 32,
+              "max": 36,
               "min": 1,
               "required": true,
               "type": "integer_range"
@@ -109251,9 +109222,9 @@
             "phase": "decode"
           }
         ],
-        "staged_residency_availability": "absent",
+        "staged_residency_availability": "selectable",
         "supports_kv_cache": false,
-        "supports_sequential_offload": false,
+        "supports_sequential_offload": true,
         "unconditionally_engages_staged_residency": false
       },
       "modality": "both",
@@ -113077,7 +113048,7 @@
         "supports_reference_region": false,
         "supports_repetition_penalty": false,
         "supports_segmented_lyrics": false,
-        "supports_sequential_offload": false,
+        "supports_sequential_offload": true,
         "supports_song_cover": false,
         "supports_song_plan_only": false,
         "supports_streaming": false,
@@ -113866,9 +113837,9 @@
       },
       "mac_only": false,
       "memory": {
-        "has_memory_behavior": false,
+        "has_memory_behavior": true,
         "has_memory_contract": true,
-        "has_memory_fixture": false,
+        "has_memory_fixture": true,
         "has_render_plan": false,
         "has_video_plan": false,
         "render_plan_scope": null,
@@ -113896,9 +113867,9 @@
             "phase": "decode"
           }
         ],
-        "staged_residency_availability": "absent",
+        "staged_residency_availability": "selectable",
         "supports_kv_cache": false,
-        "supports_sequential_offload": false,
+        "supports_sequential_offload": true,
         "unconditionally_engages_staged_residency": false
       },
       "modality": "image",
@@ -114829,9 +114800,9 @@
       },
       "mac_only": false,
       "memory": {
-        "has_memory_behavior": false,
+        "has_memory_behavior": true,
         "has_memory_contract": true,
-        "has_memory_fixture": false,
+        "has_memory_fixture": true,
         "has_render_plan": false,
         "has_video_plan": true,
         "render_plan_scope": null,

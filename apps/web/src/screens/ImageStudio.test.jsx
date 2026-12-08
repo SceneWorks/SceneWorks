@@ -2564,6 +2564,30 @@ describe("ImageStudio reference-image → JSON caption (epic 8102, sc-8108)", ()
     expect(document.body.querySelector('[aria-label="Caption preview"]').textContent).toContain("a red fox");
   });
 
+  it.each([
+    ["Gemma 4 31B", "vision_describe_gemma4_31b", "gemma4-31b:q4", "huihui-ai/Huihui-gemma-4-31B-it-abliterated-v2", "q4"],
+    ["Gemma 4 26B-A4B", "vision_describe_gemma4_26b_a4b", "gemma4-26b-a4b:q8", "huihui-ai/Huihui-gemma-4-26B-A4B-it-abliterated", "q8"],
+  ])("writes Ideogram's caption with an installed %s tier (SW-7415)", async (_name, id, value, repo, variant) => {
+    const imageCaption = vi.fn(async () => VISION_REPLY);
+    const describer = { id, type: "utility", variants: [{ variant, installState: "installed" }] };
+    await render(baseContext({ imageModels: [IDEOGRAM], models: [VISION_MODEL_INSTALLED, describer], assets: [REF_ASSET], imageCaption }));
+    await openPlainTab();
+    const select = document.body.querySelector(".structured-reference select");
+    expect(select.value).toBe("default");
+    await act(async () => {
+      select.value = value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await click(buttonByText("Select reference image"));
+    await click(document.body.querySelector(".asset-picker-card"));
+    await click(buttonByText("Use Selection"));
+    await click(buttonByText("✨ Generate JSON from image"));
+    expect(imageCaption).toHaveBeenCalledWith(expect.objectContaining({
+      sourceAssetId: REF_ASSET.id, model: repo, variant,
+    }));
+    expect(document.body.querySelector('[aria-label="Caption preview"]').textContent).toContain("a red fox");
+  });
+
   it.each([[undefined, "A fox sits in the snow."], ["tags", "fox, sitting, snow"]])(
     "selects Loop and preserves the target's %s description style", async (captionStyle, text) => {
       const imageDescribe = vi.fn(async () => text);

@@ -4127,3 +4127,120 @@ fn qwen_rewrite_reply_schema_names_exactly_the_parsed_fields() {
         assert_eq!(variant["required"], json!([REWRITTEN_PROMPT]));
     }
 }
+
+/// SW-7415 (E11, D2): Prompt from image sets `image_soft_token_budget = Some(560)` on image-bearing
+/// requests for Gemma 4 31B and 26B-A4B, never on text-only calls or other models, and clears it
+/// during text-only content-edit passes while restoring it afterwards.
+#[test]
+fn gemma4_prompt_from_image_sets_560_budget_on_vision_passes_and_checks_floor() {
+    use gen_core::core_llm::gemma4::ImageSoftTokenBudget;
+    use gen_core::core_llm::{TextLlmOutput, TextLlmRequest};
+    use sceneworks_core::dataset_batch_describe::{
+        GEMMA4_26B_A4B_DESCRIBER, GEMMA4_31B_DESCRIBER, QWEN38_27B_DESCRIBER,
+        QWEN4_35B_A3B_DESCRIBER, VISION_CAPTIONER_REPO,
+    };
+    use sceneworks_core::options::prompt_content::PromptExclusion;
+
+    for describer in [&GEMMA4_31B_DESCRIBER, &GEMMA4_26B_A4B_DESCRIBER] {
+        assert_eq!(
+            refine_image_soft_token_budget(describer.repo, true),
+            Some(ImageSoftTokenBudget::B560)
+        );
+        assert_eq!(refine_image_soft_token_budget(describer.repo, false), None);
+
+        #[cfg(native_lane)]
+        for task in ["image_describe", "image_caption"] {
+            for tier in describer.tiers {
+                let payload = json!({
+                    "task": task,
+                    "model": describer.repo,
+                    "variant": tier,
+                    "imagePath": "ref.png",
+                });
+                let checked = vision_describer_floor_check(payload.as_object().unwrap());
+                assert_eq!(checked, Some((describer, *tier)), "{task} {tier}");
+            }
+        }
+    }
+
+    for other in [
+        QWEN38_27B_DESCRIBER.repo,
+        QWEN4_35B_A3B_DESCRIBER.repo,
+        VISION_CAPTIONER_REPO,
+        sceneworks_core::loop_utility::MODEL_REPO,
+    ] {
+        assert_eq!(refine_image_soft_token_budget(other, true), None, "{other}");
+        assert_eq!(
+            refine_image_soft_token_budget(other, false),
+            None,
+            "{other}"
+        );
+    }
+
+    // Content-guard text-only edit pass clears `image_soft_token_budget` while keeping it on the
+    // initial vision pass and restoring it on return.
+    let mut request = TextLlmRequest {
+        image_soft_token_budget: Some(ImageSoftTokenBudget::B560),
+        ..Default::default()
+    };
+    let mut seen_budgets = Vec::new();
+    let _ = crate::prompt_content_guard::generate_checked(
+        &mut request,
+        &[PromptExclusion::TextAndWatermarks],
+        "job_gemma4_budget",
+        false,
+        None,
+        |req| {
+            seen_budgets.push(req.image_soft_token_budget);
+            Ok(TextLlmOutput {
+                text: "A clean outdoor portrait.".to_owned(),
+                ..Default::default()
+            })
+        },
+    )
+    .expect("checked generation succeeds");
+    assert_eq!(
+        seen_budgets,
+        vec![Some(ImageSoftTokenBudget::B560), None],
+        "vision pass carries 560 budget; text-only content edit clears it"
+    );
+    assert_eq!(
+        request.image_soft_token_budget,
+        Some(ImageSoftTokenBudget::B560),
+        "request budget is restored after checked generation"
+    );
+
+    // With `review_pose = true` (single-image Prompt from image and default batch_describe),
+    // the image-bearing pose review pass must retain `Some(B560)` before the text-only
+    // content_edit clears it to `None`, then restore `Some(B560)` on exit.
+    let mut pose_seen_budgets = Vec::new();
+    let _ = crate::prompt_content_guard::generate_checked(
+        &mut request,
+        &[PromptExclusion::TextAndWatermarks],
+        "job_gemma4_budget_pose",
+        true,
+        None,
+        |req| {
+            pose_seen_budgets.push(req.image_soft_token_budget);
+            Ok(TextLlmOutput {
+                text: "A clean outdoor portrait.".to_owned(),
+                ..Default::default()
+            })
+        },
+    )
+    .expect("checked generation with pose review succeeds");
+    assert_eq!(
+        pose_seen_budgets,
+        vec![
+            Some(ImageSoftTokenBudget::B560),
+            Some(ImageSoftTokenBudget::B560),
+            None,
+        ],
+        "initial vision and image-bearing pose_review passes retain 560 budget; text-only content edit clears it"
+    );
+    assert_eq!(
+        request.image_soft_token_budget,
+        Some(ImageSoftTokenBudget::B560),
+        "request budget is restored after pose_review + content_edit"
+    );
+}

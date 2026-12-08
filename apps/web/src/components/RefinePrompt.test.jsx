@@ -65,10 +65,13 @@ describe("RefinePromptControl", () => {
     expect(container.textContent).toContain("no longer installed");
   });
 
-  it("does not offer an installed Qwen4, which only describes images", () => {
+  it("does not offer an installed Qwen4 or Gemma 4 describer, which only describe images", () => {
     const variants = [{ variant: "q8", installState: "installed" }];
     render(<AppContext.Provider value={{ models: [
-      { id: "vision_describe_qwen3_8_27b", variants }, { id: "vision_describe_qwen4_35b_a3b", variants },
+      { id: "vision_describe_qwen3_8_27b", variants },
+      { id: "vision_describe_qwen4_35b_a3b", variants },
+      { id: "vision_describe_gemma4_31b", variants },
+      { id: "vision_describe_gemma4_26b_a4b", variants },
     ] }}>
       <RefinePromptControl prompt="a portrait" refinePrompt={vi.fn()} onApply={vi.fn()} />
     </AppContext.Provider>);

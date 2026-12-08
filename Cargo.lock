@@ -571,7 +571,7 @@ dependencies = [
 [[package]]
 name = "candle-audio"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-checkpoint",
  "candle-core",
@@ -587,7 +587,7 @@ dependencies = [
 [[package]]
 name = "candle-audio-acestep"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-audio",
  "candle-nn",
@@ -602,7 +602,7 @@ dependencies = [
 [[package]]
 name = "candle-audio-catalog"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-audio",
  "candle-audio-acestep",
@@ -626,7 +626,7 @@ dependencies = [
 [[package]]
 name = "candle-audio-chatterbox"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-audio",
  "candle-audio-chatterbox-ve",
@@ -642,7 +642,7 @@ dependencies = [
 [[package]]
 name = "candle-audio-chatterbox-ve"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-audio",
  "candle-nn",
@@ -651,7 +651,7 @@ dependencies = [
 [[package]]
 name = "candle-audio-clap"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-audio",
  "candle-nn",
@@ -663,7 +663,7 @@ dependencies = [
 [[package]]
 name = "candle-audio-kokoro"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-audio",
  "candle-nn",
@@ -680,7 +680,7 @@ dependencies = [
 [[package]]
 name = "candle-audio-mmaudio"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-audio",
  "candle-nn",
@@ -693,7 +693,7 @@ dependencies = [
 [[package]]
 name = "candle-audio-moss-sfx"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-audio",
  "candle-nn",
@@ -708,7 +708,7 @@ dependencies = [
 [[package]]
 name = "candle-audio-moss-tts"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-audio",
  "candle-nn",
@@ -721,7 +721,7 @@ dependencies = [
 [[package]]
 name = "candle-audio-moss-tts-realtime"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-audio",
  "candle-nn",
@@ -734,7 +734,7 @@ dependencies = [
 [[package]]
 name = "candle-audio-openvoice"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-audio",
  "candle-nn",
@@ -746,10 +746,11 @@ dependencies = [
 [[package]]
 name = "candle-audio-sheetsage2"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-audio",
  "candle-audio-yue2",
+ "candle-llm",
  "candle-nn",
  "serde_json",
  "sha2 0.10.9",
@@ -759,7 +760,7 @@ dependencies = [
 [[package]]
 name = "candle-audio-stable-audio-3"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-audio",
  "candle-nn",
@@ -775,7 +776,7 @@ dependencies = [
 [[package]]
 name = "candle-audio-whisper"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-audio",
  "candle-nn",
@@ -789,7 +790,7 @@ dependencies = [
 [[package]]
 name = "candle-audio-yue"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-audio",
  "candle-llm",
@@ -801,7 +802,7 @@ dependencies = [
 [[package]]
 name = "candle-audio-yue2"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-audio",
  "candle-llm",
@@ -818,7 +819,7 @@ dependencies = [
 [[package]]
 name = "candle-checkpoint"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-core",
  "candle-nn",
@@ -831,7 +832,7 @@ dependencies = [
 [[package]]
 name = "candle-core"
 version = "0.10.2"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "byteorder",
  "candle-kernels",
@@ -863,7 +864,7 @@ dependencies = [
 [[package]]
 name = "candle-flash-attn"
 version = "0.10.2"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "anyhow",
  "candle-core",
@@ -875,7 +876,7 @@ dependencies = [
 [[package]]
 name = "candle-gen"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-checkpoint",
  "candle-core",
@@ -907,7 +908,7 @@ dependencies = [
 [[package]]
 name = "candle-gen-anima"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-gen",
  "candle-gen-perceptual",
@@ -923,7 +924,7 @@ dependencies = [
 [[package]]
 name = "candle-gen-bernini"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-gen",
  "candle-gen-wan",
@@ -940,7 +941,7 @@ dependencies = [
 [[package]]
 name = "candle-gen-body"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-gen",
  "sceneworks-gen-core-train",
@@ -949,7 +950,7 @@ dependencies = [
 [[package]]
 name = "candle-gen-catalog"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-gen",
  "candle-gen-anima",
@@ -991,7 +992,7 @@ dependencies = [
 [[package]]
 name = "candle-gen-chroma"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-gen",
  "candle-gen-flux",
@@ -1007,7 +1008,7 @@ dependencies = [
 [[package]]
 name = "candle-gen-clip"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-core",
  "candle-gen",
@@ -1019,7 +1020,7 @@ dependencies = [
 [[package]]
 name = "candle-gen-depth"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-core",
  "candle-gen",
@@ -1029,7 +1030,7 @@ dependencies = [
 [[package]]
 name = "candle-gen-face"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-core",
  "candle-gen",
@@ -1042,7 +1043,7 @@ dependencies = [
 [[package]]
 name = "candle-gen-flux"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-core",
  "candle-gen",
@@ -1059,7 +1060,7 @@ dependencies = [
 [[package]]
 name = "candle-gen-flux2"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-gen",
  "candle-gen-pid",
@@ -1076,7 +1077,7 @@ dependencies = [
 [[package]]
 name = "candle-gen-flux3"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-gen",
  "candle-llm",
@@ -1095,7 +1096,7 @@ dependencies = [
 [[package]]
 name = "candle-gen-ideogram"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-gen",
  "candle-gen-flux2",
@@ -1113,7 +1114,7 @@ dependencies = [
 [[package]]
 name = "candle-gen-instantid"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-gen",
  "candle-gen-face",
@@ -1126,7 +1127,7 @@ dependencies = [
 [[package]]
 name = "candle-gen-iris"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-gen",
  "candle-llm",
@@ -1143,7 +1144,7 @@ dependencies = [
 [[package]]
 name = "candle-gen-joycaption"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-gen",
  "candle-llm",
@@ -1152,7 +1153,7 @@ dependencies = [
 [[package]]
 name = "candle-gen-kolors"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-gen",
  "candle-gen-perceptual",
@@ -1171,7 +1172,7 @@ dependencies = [
 [[package]]
 name = "candle-gen-krea"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-gen",
  "candle-gen-perceptual",
@@ -1190,7 +1191,7 @@ dependencies = [
 [[package]]
 name = "candle-gen-ltx"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-gen",
  "candle-gen-perceptual",
@@ -1211,7 +1212,7 @@ dependencies = [
 [[package]]
 name = "candle-gen-minimax-h3"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-gen",
  "candle-llm",
@@ -1229,7 +1230,7 @@ dependencies = [
 [[package]]
 name = "candle-gen-mochi"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-gen",
  "image",
@@ -1242,7 +1243,7 @@ dependencies = [
 [[package]]
 name = "candle-gen-moss-image"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-gen",
  "candle-gen-flux2",
@@ -1261,7 +1262,7 @@ dependencies = [
 [[package]]
 name = "candle-gen-perceptual"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-gen",
  "candle-gen-body",
@@ -1273,7 +1274,7 @@ dependencies = [
 [[package]]
 name = "candle-gen-pid"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-gen",
  "candle-llm",
@@ -1285,7 +1286,7 @@ dependencies = [
 [[package]]
 name = "candle-gen-pulid"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-core",
  "candle-gen",
@@ -1302,7 +1303,7 @@ dependencies = [
 [[package]]
 name = "candle-gen-qwen-image"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-gen",
  "candle-gen-pid",
@@ -1317,7 +1318,7 @@ dependencies = [
 [[package]]
 name = "candle-gen-qwen-image-2-1"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-core",
  "candle-gen",
@@ -1336,7 +1337,7 @@ dependencies = [
 [[package]]
 name = "candle-gen-sam3"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-core",
  "candle-gen",
@@ -1347,7 +1348,7 @@ dependencies = [
 [[package]]
 name = "candle-gen-sana"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-gen",
  "candle-gen-pid",
@@ -1359,7 +1360,7 @@ dependencies = [
 [[package]]
 name = "candle-gen-scail2"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-gen",
  "candle-gen-wan",
@@ -1376,7 +1377,7 @@ dependencies = [
 [[package]]
 name = "candle-gen-sd3"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-core",
  "candle-gen",
@@ -1396,7 +1397,7 @@ dependencies = [
 [[package]]
 name = "candle-gen-sdxl"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-core",
  "candle-gen",
@@ -1418,7 +1419,7 @@ dependencies = [
 [[package]]
 name = "candle-gen-seedvr2"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-gen",
  "rand 0.9.4",
@@ -1431,7 +1432,7 @@ dependencies = [
 [[package]]
 name = "candle-gen-sensenova"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-gen",
  "candle-llm",
@@ -1445,7 +1446,7 @@ dependencies = [
 [[package]]
 name = "candle-gen-supra2"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-gen",
  "candle-gen-sdxl",
@@ -1458,7 +1459,7 @@ dependencies = [
 [[package]]
 name = "candle-gen-svd"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-gen",
  "rand 0.9.4",
@@ -1471,7 +1472,7 @@ dependencies = [
 [[package]]
 name = "candle-gen-wan"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-gen",
  "candle-gen-perceptual",
@@ -1491,7 +1492,7 @@ dependencies = [
 [[package]]
 name = "candle-gen-z-image"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-core",
  "candle-gen",
@@ -1513,7 +1514,7 @@ dependencies = [
 [[package]]
 name = "candle-kernels"
 version = "0.10.2"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "cudaforge",
 ]
@@ -1521,7 +1522,7 @@ dependencies = [
 [[package]]
 name = "candle-layers"
 version = "0.1.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "bytemuck",
  "candle-core",
@@ -1541,7 +1542,7 @@ dependencies = [
 [[package]]
 name = "candle-llm"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-checkpoint",
  "candle-core",
@@ -1560,7 +1561,7 @@ dependencies = [
 [[package]]
 name = "candle-metal-kernels"
 version = "0.10.2"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "half",
  "objc2",
@@ -1574,7 +1575,7 @@ dependencies = [
 [[package]]
 name = "candle-nn"
 version = "0.10.2"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-core",
  "candle-metal-kernels",
@@ -1591,7 +1592,7 @@ dependencies = [
 [[package]]
 name = "candle-quant-kernels"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-core",
  "candle-nn",
@@ -1945,13 +1946,13 @@ dependencies = [
 [[package]]
 name = "core-llm"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "half",
  "libc",
- "memmap2",
  "minijinja",
  "minijinja-contrib",
+ "regex 1.13.2",
  "sceneworks-load-progress",
  "serde",
  "serde_json",
@@ -4784,7 +4785,7 @@ dependencies = [
 [[package]]
 name = "mlx-gen"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "image",
  "libc",
@@ -4810,7 +4811,7 @@ dependencies = [
 [[package]]
 name = "mlx-gen-anima"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "image",
  "mlx-gen",
@@ -4825,7 +4826,7 @@ dependencies = [
 [[package]]
 name = "mlx-gen-bernini"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "image",
  "mlx-gen",
@@ -4841,7 +4842,7 @@ dependencies = [
 [[package]]
 name = "mlx-gen-body"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "mlx-gen",
  "pmetal-mlx-rs",
@@ -4851,7 +4852,7 @@ dependencies = [
 [[package]]
 name = "mlx-gen-catalog"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "mlx-gen",
  "mlx-gen-anima",
@@ -4896,7 +4897,7 @@ dependencies = [
 [[package]]
 name = "mlx-gen-chroma"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "mlx-gen",
  "mlx-gen-flux",
@@ -4909,7 +4910,7 @@ dependencies = [
 [[package]]
 name = "mlx-gen-clip"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "mlx-gen",
  "mlx-gen-sdxl",
@@ -4919,7 +4920,7 @@ dependencies = [
 [[package]]
 name = "mlx-gen-depth"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "mlx-gen",
  "pmetal-mlx-rs",
@@ -4928,7 +4929,7 @@ dependencies = [
 [[package]]
 name = "mlx-gen-face"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "mlx-gen",
  "pmetal-mlx-rs",
@@ -4940,7 +4941,7 @@ dependencies = [
 [[package]]
 name = "mlx-gen-flux"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "mlx-gen",
  "mlx-gen-pid",
@@ -4955,7 +4956,7 @@ dependencies = [
 [[package]]
 name = "mlx-gen-flux2"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "mlx-gen",
  "mlx-gen-pid",
@@ -4968,7 +4969,7 @@ dependencies = [
 [[package]]
 name = "mlx-gen-flux3"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "mlx-gen",
  "mlx-llm",
@@ -4986,7 +4987,7 @@ dependencies = [
 [[package]]
 name = "mlx-gen-ideogram"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "mlx-gen",
  "mlx-gen-flux2",
@@ -5000,7 +5001,7 @@ dependencies = [
 [[package]]
 name = "mlx-gen-instantid"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "mlx-gen",
  "mlx-gen-face",
@@ -5013,7 +5014,7 @@ dependencies = [
 [[package]]
 name = "mlx-gen-iris"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "cc",
  "image",
@@ -5032,7 +5033,7 @@ dependencies = [
 [[package]]
 name = "mlx-gen-joycaption"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "mlx-gen",
  "mlx-llm",
@@ -5041,7 +5042,7 @@ dependencies = [
 [[package]]
 name = "mlx-gen-kolors"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "image",
  "mlx-gen",
@@ -5055,7 +5056,7 @@ dependencies = [
 [[package]]
 name = "mlx-gen-krea"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "image",
  "mlx-gen",
@@ -5073,7 +5074,7 @@ dependencies = [
 [[package]]
 name = "mlx-gen-krea-realtime"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "mlx-gen",
  "mlx-gen-wan",
@@ -5085,7 +5086,7 @@ dependencies = [
 [[package]]
 name = "mlx-gen-ltx"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "image",
  "mlx-gen",
@@ -5101,7 +5102,7 @@ dependencies = [
 [[package]]
 name = "mlx-gen-minimax-h3"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "image",
  "mlx-gen",
@@ -5118,7 +5119,7 @@ dependencies = [
 [[package]]
 name = "mlx-gen-mochi"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "mlx-gen",
  "pmetal-mlx-rs",
@@ -5129,7 +5130,7 @@ dependencies = [
 [[package]]
 name = "mlx-gen-moss-image"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "image",
  "mlx-gen",
@@ -5146,7 +5147,7 @@ dependencies = [
 [[package]]
 name = "mlx-gen-perceptual"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "mlx-gen",
  "mlx-gen-body",
@@ -5159,7 +5160,7 @@ dependencies = [
 [[package]]
 name = "mlx-gen-pid"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "image",
  "mlx-gen",
@@ -5170,7 +5171,7 @@ dependencies = [
 [[package]]
 name = "mlx-gen-pulid"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "mlx-gen",
  "mlx-gen-face",
@@ -5181,7 +5182,7 @@ dependencies = [
 [[package]]
 name = "mlx-gen-qwen-image"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "mlx-gen",
  "mlx-gen-pid",
@@ -5194,7 +5195,7 @@ dependencies = [
 [[package]]
 name = "mlx-gen-qwen-image-2-1"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "image",
  "mlx-gen",
@@ -5211,7 +5212,7 @@ dependencies = [
 [[package]]
 name = "mlx-gen-sam2"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "mlx-gen",
  "pmetal-mlx-rs",
@@ -5220,7 +5221,7 @@ dependencies = [
 [[package]]
 name = "mlx-gen-sam3"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "mlx-gen",
  "pmetal-mlx-rs",
@@ -5229,7 +5230,7 @@ dependencies = [
 [[package]]
 name = "mlx-gen-sana"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "mlx-gen",
  "mlx-gen-pid",
@@ -5240,7 +5241,7 @@ dependencies = [
 [[package]]
 name = "mlx-gen-scail2"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "mlx-gen",
  "mlx-gen-wan",
@@ -5253,7 +5254,7 @@ dependencies = [
 [[package]]
 name = "mlx-gen-sd3"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "image",
  "mlx-gen",
@@ -5269,7 +5270,7 @@ dependencies = [
 [[package]]
 name = "mlx-gen-sdxl"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "image",
  "mlx-gen",
@@ -5286,7 +5287,7 @@ dependencies = [
 [[package]]
 name = "mlx-gen-seedvr2"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "mlx-gen",
  "pmetal-mlx-rs",
@@ -5298,7 +5299,7 @@ dependencies = [
 [[package]]
 name = "mlx-gen-sensenova"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "mlx-gen",
  "mlx-llm",
@@ -5310,7 +5311,7 @@ dependencies = [
 [[package]]
 name = "mlx-gen-supra2"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "mlx-gen",
  "mlx-gen-sdxl",
@@ -5323,7 +5324,7 @@ dependencies = [
 [[package]]
 name = "mlx-gen-svd"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "mlx-gen",
  "pmetal-mlx-rs",
@@ -5335,7 +5336,7 @@ dependencies = [
 [[package]]
 name = "mlx-gen-wan"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "image",
  "mlx-gen",
@@ -5350,7 +5351,7 @@ dependencies = [
 [[package]]
 name = "mlx-gen-z-image"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "image",
  "mlx-gen",
@@ -5380,7 +5381,7 @@ dependencies = [
 [[package]]
 name = "mlx-layers"
 version = "0.1.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "bytemuck",
  "core-llm",
@@ -5395,7 +5396,7 @@ dependencies = [
 [[package]]
 name = "mlx-llm"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "core-llm",
  "half",
@@ -6926,7 +6927,7 @@ dependencies = [
 [[package]]
 name = "regex"
 version = "1.13.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "aho-corasick",
  "memchr",
@@ -6949,7 +6950,7 @@ dependencies = [
 [[package]]
 name = "regex-automata"
 version = "0.4.15"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "aho-corasick",
  "memchr",
@@ -6970,7 +6971,7 @@ dependencies = [
 [[package]]
 name = "regex-syntax"
 version = "0.8.11"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 
 [[package]]
 name = "regex-syntax"
@@ -7207,7 +7208,7 @@ dependencies = [
 [[package]]
 name = "runtime-catalog"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "core-llm",
  "sceneworks-gen-core",
@@ -7217,7 +7218,7 @@ dependencies = [
 [[package]]
 name = "runtime-cuda"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-audio-catalog",
  "candle-gen-catalog",
@@ -7229,7 +7230,7 @@ dependencies = [
 [[package]]
 name = "runtime-macos"
 version = "0.0.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "candle-audio-catalog",
  "mlx-gen-catalog",
@@ -7550,7 +7551,7 @@ dependencies = [
 [[package]]
 name = "sceneworks-gen-backend"
 version = "0.1.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "sceneworks-gen-core",
  "thiserror 2.0.18",
@@ -7559,7 +7560,7 @@ dependencies = [
 [[package]]
 name = "sceneworks-gen-core"
 version = "0.1.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "core-llm",
  "libc",
@@ -7579,7 +7580,7 @@ dependencies = [
 [[package]]
 name = "sceneworks-gen-core-checkpoint"
 version = "0.1.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "safetensors 0.4.5",
  "sceneworks-gen-core",
@@ -7595,7 +7596,7 @@ dependencies = [
 [[package]]
 name = "sceneworks-gen-core-dist"
 version = "0.1.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "libc",
  "sceneworks-gen-core",
@@ -7607,7 +7608,7 @@ dependencies = [
 [[package]]
 name = "sceneworks-gen-core-family"
 version = "0.1.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "sceneworks-gen-core",
  "serde",
@@ -7618,7 +7619,7 @@ dependencies = [
 [[package]]
 name = "sceneworks-gen-core-flux3"
 version = "0.1.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "image",
  "sceneworks-gen-core",
@@ -7631,7 +7632,7 @@ dependencies = [
 [[package]]
 name = "sceneworks-gen-core-h3"
 version = "0.1.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "image",
  "sceneworks-gen-core",
@@ -7643,7 +7644,7 @@ dependencies = [
 [[package]]
 name = "sceneworks-gen-core-iris"
 version = "0.1.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "image",
  "safetensors 0.4.5",
@@ -7657,7 +7658,7 @@ dependencies = [
 [[package]]
 name = "sceneworks-gen-core-ltx"
 version = "0.1.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "safetensors 0.4.5",
  "sceneworks-gen-core",
@@ -7672,7 +7673,7 @@ dependencies = [
 [[package]]
 name = "sceneworks-gen-core-memory-wan"
 version = "0.1.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "sceneworks-gen-core",
  "serde_json",
@@ -7682,7 +7683,7 @@ dependencies = [
 [[package]]
 name = "sceneworks-gen-core-moss-image"
 version = "0.1.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "image",
  "libc",
@@ -7697,7 +7698,7 @@ dependencies = [
 [[package]]
 name = "sceneworks-gen-core-moss-image-policy"
 version = "0.1.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "sceneworks-gen-core-pag-policy",
  "serde",
@@ -7706,7 +7707,7 @@ dependencies = [
 [[package]]
 name = "sceneworks-gen-core-nag-policy"
 version = "0.1.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "serde",
 ]
@@ -7714,7 +7715,7 @@ dependencies = [
 [[package]]
 name = "sceneworks-gen-core-pag-policy"
 version = "0.1.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "serde",
 ]
@@ -7722,7 +7723,7 @@ dependencies = [
 [[package]]
 name = "sceneworks-gen-core-supra2-policy"
 version = "0.1.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "serde",
 ]
@@ -7730,7 +7731,7 @@ dependencies = [
 [[package]]
 name = "sceneworks-gen-core-telemetry"
 version = "0.1.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "libc",
  "serde",
@@ -7741,7 +7742,7 @@ dependencies = [
 [[package]]
 name = "sceneworks-gen-core-testkit"
 version = "0.1.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "image",
  "sceneworks-gen-core",
@@ -7757,7 +7758,7 @@ dependencies = [
 [[package]]
 name = "sceneworks-gen-core-tokenizer"
 version = "0.1.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "core-llm",
  "sceneworks-gen-core",
@@ -7767,7 +7768,7 @@ dependencies = [
 [[package]]
 name = "sceneworks-gen-core-train"
 version = "0.1.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "image",
  "sceneworks-gen-core",
@@ -7779,7 +7780,7 @@ dependencies = [
 [[package]]
 name = "sceneworks-gen-cv"
 version = "0.1.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "image",
  "mlx-gen",
@@ -7793,7 +7794,7 @@ dependencies = [
 [[package]]
 name = "sceneworks-gen-model-flux3"
 version = "0.1.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "sceneworks-gen-backend",
  "sceneworks-gen-core",
@@ -7803,7 +7804,7 @@ dependencies = [
 [[package]]
 name = "sceneworks-gen-model-supra2"
 version = "0.1.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 dependencies = [
  "sceneworks-gen-backend",
  "sceneworks-gen-core",
@@ -7829,7 +7830,7 @@ dependencies = [
 [[package]]
 name = "sceneworks-load-progress"
 version = "0.1.0"
-source = "git+https://github.com/SceneWorks/inference?rev=126b09e7d4f4be0924bb9cb524d12ece28585c5e#126b09e7d4f4be0924bb9cb524d12ece28585c5e"
+source = "git+https://github.com/SceneWorks/inference?rev=d52dfa6d7687136b88a888b8bd353548d5d57f68#d52dfa6d7687136b88a888b8bd353548d5d57f68"
 
 [[package]]
 name = "sceneworks-mcp"

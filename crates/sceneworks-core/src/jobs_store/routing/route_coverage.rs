@@ -2039,7 +2039,12 @@ mod tests {
             assert!(yue2.memory.supports_sequential_offload);
             assert_eq!(
                 yue2.memory.request_memory_strategies,
-                ["staged_residency", "bounded_decode", "bounded_attention"]
+                [
+                    "staged_residency",
+                    "bounded_decode",
+                    "bounded_attention",
+                    "bounded_transformer_residency"
+                ]
             );
             assert_eq!(yue2.memory.residency_phases.len(), 2);
         }

@@ -263,8 +263,9 @@ test("current and legacy Illustrious download selectors fail closed independentl
   // SW-F384 removes eleven retired listings, leaving 182.
   // SW-F385 adds the two CPU detector listings, bringing the census to 184.
   // SW-F394 adds the Qwen4-35B-A3B listings (187 keys).
+  // SW-F397 adds the Gemma 4 31B, Gemma 4 26B-A4B, and Gemma 4 31B assistant listings (192 keys).
   assert.equal(current.downloadEvidenceSha256,
-    "6c2e4ec5fa60eb1ed521bbde8621892b962b970af4b717e1b15eeb513ef4b20e");
+    "6b935b2cc64dc46faf2b4655e71c72171f78530b77f2966faf7007fec84cbad2");
   assert.equal(current.artifactExpectedFiles["illustrious-v1-q4"].length, 19);
   assert.equal(current.artifactExpectedFiles["illustrious-v2-q4"].length, 19);
 

@@ -685,8 +685,11 @@ fn scail2_animation_plan_rows_synthesize_typed_carrier_on_live_candle_catalog() 
                     "geometry": row["geometry"],
                 },
                 "strategy": {
-                    "rung": row["strategy"]["rung"],
-                    "engagedRungs": row["strategy"]["engagedRungs"],
+                    "rung": row["strategy"]["rung"].as_str().unwrap_or("resident"),
+                    "engagedRungs": row["strategy"]
+                        .get("engagedRungs")
+                        .cloned()
+                        .unwrap_or_else(|| json!(["resident"])),
                     "parameters": {},
                 },
             },

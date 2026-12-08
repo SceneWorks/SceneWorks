@@ -5596,32 +5596,38 @@ fn the_fit_check_before_verification_reads_the_tier_its_handler_checks() {
 /// download): a tiered describer's batch and both "Prompt from image" tasks, and Loop's batch,
 /// prompt refinement and training caption. `(job, refusal the check makes)` per tier.
 fn guarded_describer_jobs() -> Vec<(JobSnapshot, String)> {
+    use sceneworks_core::dataset_batch_describe::{GEMMA4_26B_A4B_DESCRIBER, GEMMA4_31B_DESCRIBER};
     use sceneworks_core::loop_utility;
     let tripwire = json!({"kind": "explicit_download"});
-    let describer = &QWEN4_35B_A3B_DESCRIBER;
     let mut jobs = Vec::new();
-    for tier in describer.tiers {
-        let refusal = format!("The {tier} tier of the {} needs ", describer.display_name());
-        for (job_type, payload) in [
-            (
-                "dataset_batch_describe",
-                json!({"model": describer.repo, "variant": tier}),
-            ),
-            (
-                "prompt_refine",
-                json!({"task": "image_describe", "model": describer.repo, "variant": tier,
-                    "imagePath": "absent.png"}),
-            ),
-            (
-                "prompt_refine",
-                json!({"task": "image_caption", "model": describer.repo, "variant": tier,
-                    "imagePath": "absent.png"}),
-            ),
-        ] {
-            let mut job = describer_job(job_type, describer, payload);
-            job.payload
-                .insert("modelArtifactOperation".to_owned(), tripwire.clone());
-            jobs.push((job, refusal.clone()));
+    for describer in [
+        &QWEN4_35B_A3B_DESCRIBER,
+        &GEMMA4_31B_DESCRIBER,
+        &GEMMA4_26B_A4B_DESCRIBER,
+    ] {
+        for tier in describer.tiers {
+            let refusal = format!("The {tier} tier of the {} needs ", describer.display_name());
+            for (job_type, payload) in [
+                (
+                    "dataset_batch_describe",
+                    json!({"model": describer.repo, "variant": tier}),
+                ),
+                (
+                    "prompt_refine",
+                    json!({"task": "image_describe", "model": describer.repo, "variant": tier,
+                        "imagePath": "absent.png"}),
+                ),
+                (
+                    "prompt_refine",
+                    json!({"task": "image_caption", "model": describer.repo, "variant": tier,
+                        "imagePath": "absent.png"}),
+                ),
+            ] {
+                let mut job = describer_job(job_type, describer, payload);
+                job.payload
+                    .insert("modelArtifactOperation".to_owned(), tripwire.clone());
+                jobs.push((job, refusal.clone()));
+            }
         }
     }
     let loop_entry = crate::test_env::shipped_catalog_entry(loop_utility::MODEL_ID);
@@ -5644,7 +5650,7 @@ fn guarded_describer_jobs() -> Vec<(JobSnapshot, String)> {
                     "modelNameOrPath": loop_utility::MODEL_REPO, "variant": tier}),
             ),
         ] {
-            let mut job = describer_job(job_type, describer, payload);
+            let mut job = describer_job(job_type, &QWEN4_35B_A3B_DESCRIBER, payload);
             job.payload
                 .insert("modelManifestEntries".to_owned(), entry.clone());
             job.payload
@@ -5750,4 +5756,171 @@ fn an_unfit_describer_tier_is_refused_before_the_source_guard_runs() {
             assert!(failed.contains(GUARD), "{case}: {failed}");
         }
     }
+}
+
+/// SW-7415 (E11, D2): Gemma 4 31B and 26B-A4B vision requests set `image_soft_token_budget` to
+/// `560`, Fast sends thinking off, Thorough sends thinking on, and neither text-only condense nor
+/// Qwen3.8/Qwen4/VisionCaptioner/Loop set `image_soft_token_budget`.
+#[test]
+fn gemma4_describe_requests_carry_560_soft_token_budget_and_review_modes() {
+    use gen_core::core_llm::gemma4::ImageSoftTokenBudget;
+    use gen_core::core_llm::{
+        ImageRef, KvCompressionPolicy, Speculative, TextLlmCapabilities, ThinkingMode,
+    };
+    use sceneworks_core::dataset_batch_describe::{
+        GEMMA4_26B_A4B_DESCRIBER, GEMMA4_31B_DESCRIBER, QWEN38_27B_DESCRIBER,
+        QWEN4_35B_A3B_DESCRIBER,
+    };
+
+    let caps = TextLlmCapabilities {
+        supports_vision: true,
+        supports_thinking: true,
+        image_soft_token_budgets: ImageSoftTokenBudget::SUPPORTED.to_vec(),
+        ..Default::default()
+    };
+    let dummy_image = || ImageRef::new(16, 16, vec![0u8; 16 * 16 * 3]).unwrap();
+
+    for describer in [&GEMMA4_31B_DESCRIBER, &GEMMA4_26B_A4B_DESCRIBER] {
+        let model = DescribeModel::from_payload(Some(describer.repo)).unwrap();
+        assert_eq!(model, DescribeModel::Tiered(describer));
+        assert_eq!(model.speculative(), Some(Speculative::Auto));
+        assert_eq!(
+            model.image_soft_token_budget(),
+            Some(ImageSoftTokenBudget::B560)
+        );
+
+        let fast = describe_request_for_model(
+            model,
+            "sys".to_owned(),
+            "usr".to_owned(),
+            dummy_image(),
+            &caps,
+            DescribeReviewMode::Fast,
+            CancelFlag::new(),
+            KvCompressionPolicy::Off,
+        );
+        assert_eq!(
+            fast.image_soft_token_budget,
+            Some(ImageSoftTokenBudget::B560)
+        );
+        assert_eq!(fast.thinking, ThinkingMode::Disabled);
+        assert_eq!(fast.speculative, Some(Speculative::Auto));
+
+        let thorough = describe_request_for_model(
+            model,
+            "sys".to_owned(),
+            "usr".to_owned(),
+            dummy_image(),
+            &caps,
+            DescribeReviewMode::Thorough,
+            CancelFlag::new(),
+            KvCompressionPolicy::Off,
+        );
+        assert_eq!(
+            thorough.image_soft_token_budget,
+            Some(ImageSoftTokenBudget::B560)
+        );
+        assert_eq!(thorough.thinking, ThinkingMode::Enabled);
+
+        // Text-only condense never sets `image_soft_token_budget`.
+        let condense = condense_request(
+            model.speculative(),
+            "sys".to_owned(),
+            "usr".to_owned(),
+            CancelFlag::new(),
+            KvCompressionPolicy::Off,
+        );
+        assert_eq!(condense.image_soft_token_budget, None);
+    }
+
+    // Qwen3.8, Qwen4, VisionCaptioner, and Loop never set `image_soft_token_budget`.
+    for other in [
+        DescribeModel::VisionCaptioner,
+        DescribeModel::JoyCaption,
+        DescribeModel::Loop,
+        DescribeModel::Tiered(&QWEN38_27B_DESCRIBER),
+        DescribeModel::Tiered(&QWEN4_35B_A3B_DESCRIBER),
+    ] {
+        assert_eq!(other.image_soft_token_budget(), None, "{other:?}");
+        let req = describe_request_for_model(
+            other,
+            "sys".to_owned(),
+            "usr".to_owned(),
+            dummy_image(),
+            &caps,
+            DescribeReviewMode::Fast,
+            CancelFlag::new(),
+            KvCompressionPolicy::Off,
+        );
+        assert_eq!(req.image_soft_token_budget, None, "{other:?}");
+    }
+}
+
+#[tokio::test]
+async fn vision_captioner_describer_retries_an_all_empty_json_reply() {
+    use sceneworks_core::dataset_batch_describe::GEMMA4_26B_A4B_DESCRIBER;
+    let real_describer = VisionCaptionerDescriber {
+        model: DescribeModel::Tiered(&GEMMA4_26B_A4B_DESCRIBER),
+        weights_dir: PathBuf::from("/tmp/unused"),
+        job_id: "job-empty-retry".to_owned(),
+        block_draft: None,
+        mtp_head_source: None,
+        decode: Default::default(),
+    };
+    assert_eq!(
+        real_describer.parse_retries(),
+        VISION_CAPTIONER_PARSE_RETRIES
+    );
+
+    struct RetryingStrictStub {
+        inner: StubDescriber,
+    }
+    impl BatchDescriber for RetryingStrictStub {
+        fn describe(
+            &self,
+            image: image::DynamicImage,
+            prompt: &DescribePrompt,
+            cancel: CancelFlag,
+        ) -> DescribeFuture {
+            self.inner.describe(image, prompt, cancel)
+        }
+        fn parse_retries(&self) -> usize {
+            VISION_CAPTIONER_PARSE_RETRIES
+        }
+    }
+
+    let (url, api) = spawn_stub_api().await;
+    let stage = stage(url);
+    let empty_object = r#"{"description":"","style":"","camera":"","composition":"","lighting":"","environment":"","pose":[]}"#;
+    let two_fields = r#"{"description":"","style":"minimalist digital graphic","camera":"","composition":"a blue square centered in the frame","lighting":"","environment":"","pose":[]}"#;
+    let describer = RetryingStrictStub {
+        inner: StubDescriber::new(vec![
+            Ok(Ok(empty_object.to_owned())),
+            Ok(Ok(two_fields.to_owned())),
+        ]),
+    };
+    run_job(
+        &stage,
+        one_image_payload(&stage, VISION_CAPTIONER_REPO),
+        &describer,
+    )
+    .await
+    .expect("completes after retry");
+    let calls = describer.inner.calls.lock().unwrap();
+    assert_eq!(calls.len(), 2, "one retry");
+    assert!(
+        !calls[0].1.contains(EMPTY_REPLY_RETRY_NOTE),
+        "attempt 0 keeps the unmodified user prompt"
+    );
+    assert!(
+        calls[1].1.contains(EMPTY_REPLY_RETRY_NOTE),
+        "retry after an all-empty reply appends the non-empty guidance"
+    );
+    drop(calls);
+    let completed = terminal(&api, "completed");
+    assert_eq!(completed["message"], "Described 1 image(s).");
+    let item = &stored_items(&api)[0];
+    assert_eq!(item["failed"], false);
+    assert_eq!(item["style"], "minimalist digital graphic");
+    assert_eq!(item["composition"], "a blue square centered in the frame");
 }

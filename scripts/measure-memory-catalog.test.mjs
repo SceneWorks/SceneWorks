@@ -4089,13 +4089,15 @@ test("the engine's strategy declaration is parsed per rung, and an unreadable sh
     /cannot\s+read/,
   );
   // And the live wiring: candle SCAIL-2's real declaration, when a pinned checkout is reachable.
+  // At the pinned inference revision (SW-F398), Candle SCAIL-2 unconditionally implements staged
+  // residency as well as resident.
   const closures = JSON.parse(await readFile(path.join(ROOT, "config/anchor-loader-closures.json"), "utf8"));
   const live = await readDeclaredStrategySupport("scail2_14b", "candle", closures);
   if (live === null) {
     assert.ok(!process.env.CI, "on CI the pinned inference checkout must supply the SCAIL-2 declaration");
   } else {
     assert.equal(live("resident"), "Implemented");
-    assert.equal(live("staged_residency"), "Missing");
+    assert.equal(live("staged_residency"), "Implemented");
   }
   // A model the closure does not declare has no entry point to read, so it yields null.
   assert.equal(await readDeclaredStrategySupport("not_a_model", "candle", closures), null);
