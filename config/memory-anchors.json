@@ -20043,6 +20043,78 @@
       }
     },
     {
+      "id": "regime:krea_2_raw:mlx:bf16:base:base:optimized:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-348becc191ee4cc27622",
+      "modelQuantId": "krea_2_raw:mlx:bf16",
+      "modelId": "krea_2_raw",
+      "modelFamily": "krea_2",
+      "route": "krea_2_raw",
+      "provider": "krea_2_raw",
+      "backend": "mlx",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/krea-2-raw-bf16-mlx-optimized-evidence.json",
+        "sha256": "9e1fa65503542a8e955cd979bfbae425c52411b757e1f73b33cb3060040b659b",
+        "recordId": "imc-348becc191ee4cc27622",
+        "calibrationFingerprint": "krea-2-raw-bf16-mlx-shared-ladder-v1",
+        "loaderClosureDigest": "aae9b23cc94befb0038242113a4ce3e3188d6ef8247fda28ee1f8114f2893bb2"
+      },
+      "geometry": {
+        "width": 768,
+        "height": 768,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 26800827020,
+        "denoise": 30153156244,
+        "decode": 31018071780
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 26842049676,
+        "denoise": 36979455168,
+        "decode": 31018071780
+      },
+      "overallAllocatorEnvelopeBytes": 37844370704,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 7457173394,
+        "transformer": 28053176103,
+        "decoder": 167772160
+      },
+      "modeComponentBytes": {
+        "edit_image": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 48,
+        "headDim": 128,
+        "transformerBlocks": 28,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:krea_2_turbo:candle:bf16:base:base:optimized:krea-2-turbo-bf16-cuda-phase-curves-v1:imc-7c475c5e78e212771270",
       "modelQuantId": "krea_2_turbo:candle:bf16",
       "modelId": "krea_2_turbo",
