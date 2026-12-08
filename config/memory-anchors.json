@@ -146,7 +146,7 @@
       }
     },
     {
-      "id": "chroma1_base:candle:bf16:base:base:chroma1-base-bf16-cuda-request-scoped-staged-residency-v1:imc-b1813ea0729c95602205",
+      "id": "chroma1_base:candle:bf16:base:base:chroma1-base-bf16-cuda-request-scoped-staged-residency-v1:imc-975c3dd40e5d6bcc4afc",
       "modelQuantId": "chroma1_base:candle:bf16",
       "modelId": "chroma1_base",
       "modelFamily": "chroma",
@@ -174,11 +174,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/chroma1-base-bf16-candle-evidence.json",
-        "sha256": "745019b6dd9a05bb60601ac6553dd14887fb8397c5567c4fd9a8453f29247e8f",
-        "recordId": "imc-b1813ea0729c95602205",
+        "path": "docs/calibration/sw-f398/chroma1-base-bf16-candle-evidence.json",
+        "sha256": "287da570701477b6e58d1aee0722205f16bb682966bf0c93b1b3c5e8556781a6",
+        "recordId": "imc-975c3dd40e5d6bcc4afc",
         "calibrationFingerprint": "chroma1-base-bf16-cuda-request-scoped-staged-residency-v1",
-        "loaderClosureDigest": "346e29ba7b74b6ebca91811a776a92a07e404a14a664aadc5c461322b77671c5"
+        "loaderClosureDigest": "773f92bc6f5e7685f25b2593cc03bd1739d1d931adb2c0ad6170039390c1437b"
       },
       "geometry": {
         "width": 1024,
@@ -187,16 +187,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 40939552768,
-        "denoise": 46174044160,
-        "decode": 40908095488
+        "conditioning": 41092644864,
+        "denoise": 46297776128,
+        "decode": 41063284736
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 40939552768,
-        "denoise": 46174044160,
-        "decode": 40908095488
+        "conditioning": 41092644864,
+        "denoise": 46297776128,
+        "decode": 41063284736
       },
-      "overallAllocatorEnvelopeBytes": 46174044160,
+      "overallAllocatorEnvelopeBytes": 46297776128,
       "componentBytes": {
         "conditioning": 12296516041,
         "transformer": 15029075161,
