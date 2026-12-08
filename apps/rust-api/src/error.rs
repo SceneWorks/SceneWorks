@@ -16,7 +16,7 @@ use sceneworks_core::jobs_store::JobsStoreError;
 use sceneworks_core::model_artifacts::external_library::ExternalLibraryUnavailableContext;
 use sceneworks_core::project_store::ProjectStoreError;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct ApiError {
     pub(crate) status: StatusCode,
     pub(crate) detail: String,

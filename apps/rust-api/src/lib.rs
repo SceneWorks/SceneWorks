@@ -1583,6 +1583,7 @@ fn create_app_with_state_mode(
             StartupMaintenance::complete()
         },
         progress_side_effects_lock: Arc::new(AsyncMutex::new(())),
+        terminal_commit_tails: Arc::new(Mutex::new(HashMap::new())),
         catalog_scan_supervisor: Arc::new(catalog_scan_supervisor::CatalogScanSupervisor::default()),
         film_controller_shutdown,
         api_shutdown,
