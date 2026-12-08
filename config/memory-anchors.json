@@ -685,7 +685,7 @@
       }
     },
     {
-      "id": "chroma1_flash:candle:q8:base:base:chroma1-flash-q8-cuda-request-scoped-staged-residency-v1:imc-25b65ae124dc5818c8c3",
+      "id": "chroma1_flash:candle:q8:base:base:chroma1-flash-q8-cuda-request-scoped-staged-residency-v1:imc-c8c99991104438761158",
       "modelQuantId": "chroma1_flash:candle:q8",
       "modelId": "chroma1_flash",
       "modelFamily": "chroma",
@@ -713,11 +713,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/chroma1-flash-q8-candle-evidence.json",
-        "sha256": "1faa5204e962ce4f8eecc66d49566a249fc56d47def70ba9f4ec2af2d5525dec",
-        "recordId": "imc-25b65ae124dc5818c8c3",
+        "path": "docs/calibration/sw-f398/chroma1-flash-q8-candle-evidence.json",
+        "sha256": "87746ba03d3f3f6b8451623bf265353d71a68ed04f34dea8768cf070657a6fad",
+        "recordId": "imc-c8c99991104438761158",
         "calibrationFingerprint": "chroma1-flash-q8-cuda-request-scoped-staged-residency-v1",
-        "loaderClosureDigest": "89e183da4ef22b7dd38e4c4315080ad8b9659bc1c2fabea71d3dd7203e392d16"
+        "loaderClosureDigest": "15a4a6031ade69f7cc47128b7b3e9d37326a1de48d489e5da63669f4d78a965f"
       },
       "geometry": {
         "width": 1024,
@@ -726,16 +726,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 12082741248,
-        "denoise": 17183014912,
-        "decode": 12049186816
+        "conditioning": 11329863680,
+        "denoise": 16530800640,
+        "decode": 11331960832
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 12082741248,
-        "denoise": 17183014912,
-        "decode": 12049186816
+        "conditioning": 11329863680,
+        "denoise": 16530800640,
+        "decode": 11331960832
       },
-      "overallAllocatorEnvelopeBytes": 17183014912,
+      "overallAllocatorEnvelopeBytes": 16530800640,
       "componentBytes": {
         "conditioning": 8665511023,
         "transformer": 10591180139,
