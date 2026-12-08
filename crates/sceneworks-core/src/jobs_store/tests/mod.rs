@@ -46,6 +46,7 @@ mod bulk_reload_tests;
 mod candle_routing_tests;
 mod claim_cache_tests;
 mod claim_projection_tests;
+mod claim_scan_index_tests;
 mod connection_pool_tests;
 mod derive_job_title_truncate_tests;
 mod llm_affinity_tests;
