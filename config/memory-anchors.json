@@ -19903,6 +19903,75 @@
       }
     },
     {
+      "id": "regime:flux_schnell:mlx:q8:base:base:optimized:flux1-schnell-q8-mlx-shared-ladder-v1:imc-7de8210a7e0bef883bee",
+      "modelQuantId": "flux_schnell:mlx:q8",
+      "modelId": "flux_schnell",
+      "modelFamily": "flux",
+      "route": "flux1_schnell",
+      "provider": "flux1_schnell",
+      "backend": "mlx",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/flux-schnell-q8-mlx-optimized-evidence.json",
+        "sha256": "4e36d19bc586e02a85005e3e87e2088ff33e9de3bbbf015f807bd6d30c9356ac",
+        "recordId": "imc-7de8210a7e0bef883bee",
+        "calibrationFingerprint": "flux1-schnell-q8-mlx-shared-ladder-v1",
+        "loaderClosureDigest": "d462663557e673a72ea1e56bf80970e2ffd37a3dd417511e00fe8408cdb94ef2"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 18842380622,
+        "denoise": 19890927942,
+        "decode": 33349866074
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 19705656234,
+        "denoise": 24242023724,
+        "decode": 75637874052
+      },
+      "overallAllocatorEnvelopeBytes": 75637874052,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 6062677205,
+        "transformer": 11768726338,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 57,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:krea_2_raw:candle:bf16:base:base:resident:krea-2-raw-bf16-cuda-staged-residency-v1:imc-596fc324bcdc2c01d6e0",
       "modelQuantId": "krea_2_raw:candle:bf16",
       "modelId": "krea_2_raw",
