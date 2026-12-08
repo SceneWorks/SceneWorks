@@ -2598,6 +2598,10 @@ pub fn reference_sweep(request: &Value, result: &str) -> Result<Value, String> {
         {
             // Non-numeric discrete selector: kept in the executed case parameters without being
             // promoted to a numeric axis, matching `exact_tuple_sweep`.
+        } else if name == "stageResidency" && value.is_boolean() {
+            // Non-numeric boolean toggle: kept in the executed case parameters without being
+            // promoted to a numeric axis, matching `exact_tuple_sweep` and
+            // `five_rung_reference_sweep`.
         } else {
             return Err(format!(
                 "fresh-reference strategy parameter {name} must be an unsigned integer"

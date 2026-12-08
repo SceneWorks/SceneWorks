@@ -11712,7 +11712,7 @@
         "frames": 1
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-base-bf16",
       "fixture": "fresh-five-rung-ideogram-4-bf16-1024-seed16402-step2-optimized",
       "strategy": {
@@ -11745,7 +11745,7 @@
         "frames": 1
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-base-q4",
       "fixture": "fresh-five-rung-ideogram-4-q4-1024-seed16402-step2-optimized",
       "strategy": {
@@ -11778,7 +11778,7 @@
         "frames": 1
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-base-q8",
       "fixture": "fresh-five-rung-ideogram-4-q8-1024-seed16402-step2-optimized",
       "strategy": {
@@ -11811,7 +11811,7 @@
         "frames": 1
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-turbo-bf16",
       "fixture": "fresh-five-rung-ideogram-4-turbo-bf16-1024-seed16402-step2-optimized",
       "strategy": {
@@ -11844,7 +11844,7 @@
         "frames": 1
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-turbo-q4",
       "fixture": "fresh-five-rung-ideogram-4-turbo-q4-1024-seed16402-step2-optimized",
       "strategy": {
@@ -11877,7 +11877,7 @@
         "frames": 1
       },
       "evidenceScope": "authoritative",
-      "loadShape": "eager_materialization",
+      "loadShape": "deferred_materialization",
       "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-turbo-q8",
       "fixture": "fresh-five-rung-ideogram-4-turbo-q8-1024-seed16402-step2-optimized",
       "strategy": {

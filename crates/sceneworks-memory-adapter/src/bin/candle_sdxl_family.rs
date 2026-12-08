@@ -110,7 +110,16 @@ pub(super) fn sdxl_candle_spec(request: &Value, spec: LoadSpec) -> Result<LoadSp
     for (component, env) in SDXL_COMPONENTS {
         let root = std::fs::canonicalize(PathBuf::from(protocol::required_env(env)?))
             .map_err(|error| format!("canonicalize {env}: {error}"))?;
-        spec = spec.with_component(component, WeightsSource::Dir(root));
+        let exact_file = match component {
+            "tokenizer_clip_l" | "tokenizer_clip_bigg" => Some(root.join("tokenizer.json")),
+            "vae_fp16_fix" => Some(root.join("diffusion_pytorch_model.safetensors")),
+            _ => None,
+        };
+        let source = match exact_file {
+            Some(path) if path.is_file() => WeightsSource::File(path),
+            _ => WeightsSource::Dir(root),
+        };
+        spec = spec.with_component(component, source);
     }
     Ok(spec)
 }

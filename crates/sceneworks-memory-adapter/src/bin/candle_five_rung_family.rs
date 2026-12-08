@@ -797,7 +797,11 @@ pub(super) fn run_five_rung_reference_loaded(
             reference_count: u32::from(edit),
         },
         reference_resources: None,
-        overlay: None,
+        overlay: if provider_id == KOLORS_ID {
+            runtime_cuda::calibration::kolors::memory_strategy::provider_overlay_identity(&contract)
+        } else {
+            None
+        },
         budget: MemoryBudget {
             total_bytes: hardware_bytes,
             committed_bytes: 0,

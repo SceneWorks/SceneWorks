@@ -5254,7 +5254,7 @@ export const CO_TENANT_RESERVE_MIB = 2048;
  * With no requirement estimate for a cell, fit cannot be computed, so the card must be close to
  * empty: at most this much of it in use. Matches `observedOperatingConditions.foreignProcessLimitBytes`.
  */
-export const CO_TENANT_UNKNOWN_REQUIREMENT_MAX_USED_MIB = 1024;
+export const CO_TENANT_UNKNOWN_REQUIREMENT_MAX_USED_MIB = 2048;
 /** The same busy-device ceiling the CI lease uses (`SHARED_MAX_UTILIZATION_PERCENT`). */
 export const CO_TENANT_MAX_UTILIZATION_PERCENT = 30;
 /** How long a cell waits for an active co-tenant to go idle, or for memory to free, before refusing. */
@@ -5321,14 +5321,22 @@ export function captureRequirement(row, { store, models }) {
   const parts = anchorParts(row.key);
   const allAnchors = [...(store?.anchors ?? []), ...(store?.regimeAnchors ?? [])]
     .filter((anchor) => anchor.modelId === parts.modelId && anchor.tier === parts.tier && anchor.backend === parts.backend);
+  const matchesRegime = (anchor, regime) => {
+    if (anchor.regime === regime) return true;
+    if (regime === "optimized") return anchor.anchorRole === "optimized" || anchor.anchorRole === "resident_and_optimized";
+    if (regime === "resident") return anchor.anchorRole === "resident" || anchor.anchorRole === "resident_and_optimized";
+    return false;
+  };
   const matching = parts.regime
-    ? allAnchors.filter((anchor) => anchor.regime === parts.regime)
-    : allAnchors.filter((anchor) => !anchor.regime);
-  const anchors = matching.length > 0 ? matching : allAnchors;
+    ? allAnchors.filter((anchor) => matchesRegime(anchor, parts.regime))
+    : allAnchors.filter((anchor) => !anchor.regime && anchor.anchorRole !== "resident");
+  // Never block an `:optimized` capture with a much larger resident/interim envelope when no
+  // optimized anchor has been measured yet; fall through to the manifest minimum instead.
+  const anchors = matching.length > 0 ? matching : (parts.regime === "optimized" ? [] : allAnchors);
   const envelope = Math.max(0, ...anchors.map((anchor) => anchor.overallAllocatorEnvelopeBytes ?? 0));
   if (envelope > 0) return { bytes: envelope, source: `packaged ${row.key} anchor envelope` };
   const lane = (models ?? []).find((entry) => entry.id === parts.modelId)?.[parts.backend];
-  const tierGb = lane?.vramGbByTier?.[parts.tier];
+  const tierGb = parts.regime === "optimized" ? null : lane?.vramGbByTier?.[parts.tier];
   if (Number.isFinite(tierGb) && tierGb > 0) return { bytes: Math.round(tierGb * 1e9), source: `manifest ${parts.backend}.vramGbByTier.${parts.tier}` };
   if (Number.isFinite(lane?.minMemoryGb) && lane.minMemoryGb > 0) return { bytes: Math.round(lane.minMemoryGb * 1e9), source: `manifest ${parts.backend}.minMemoryGb` };
   return { bytes: null, source: "no packaged anchor or manifest memory figure" };
