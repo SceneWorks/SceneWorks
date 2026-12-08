@@ -22909,6 +22909,77 @@
       }
     },
     {
+      "id": "regime:qwen_image_edit_2511:candle:q4:base:base:resident:qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-3bc8d92e5460a8c71321",
+      "modelQuantId": "qwen_image_edit_2511:candle:q4",
+      "modelId": "qwen_image_edit_2511",
+      "modelFamily": "qwen-image",
+      "route": "qwen_image_edit",
+      "provider": "qwen_image_edit",
+      "backend": "candle",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "edit_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/qwen-image-edit-2511-q4-candle-resident-evidence.json",
+        "sha256": "6be2394dc8289517a8fef88dce7083ee83b85d1016ba64cab09a887cdb176a91",
+        "recordId": "imc-3bc8d92e5460a8c71321",
+        "calibrationFingerprint": "qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
+        "loaderClosureDigest": "cf8a3e041aa8cebf0a5f97fc7445104292fdd2e247670b573fd7132a12e3f661"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 47302311936,
+        "denoise": 47302311936,
+        "decode": 57335087104
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 47302311936,
+        "denoise": 47302311936,
+        "decode": 57335087104
+      },
+      "overallAllocatorEnvelopeBytes": 57335087104,
+      "componentBytes": {
+        "conditioning": 10807972324,
+        "transformer": 20071948601,
+        "decoder": 254000000
+      },
+      "modeComponentBytes": {
+        "character_image": 650000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 60,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:realvisxl:candle:bf16:base:base:resident:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-e1b9ad49e2c1aa1c3173",
       "modelQuantId": "realvisxl:candle:bf16",
       "modelId": "realvisxl",
