@@ -1799,6 +1799,10 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         ),
     ),
     (
+        "docs/calibration/sw-f398/ideogram-4-turbo-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ideogram-4-turbo-q4-candle-evidence.json"),
+    ),
+    (
         "docs/calibration/sw-f398/iris-3b-bf16-candle-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/iris-3b-bf16-candle-evidence.json"),
     ),
