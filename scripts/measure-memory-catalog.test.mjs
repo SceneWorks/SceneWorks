@@ -6029,6 +6029,27 @@ test("fit admission: the requirement is the cell's own packaged envelope, then t
   assert.deepEqual(captureRequirement({ key: "wan_2_2_t2v_14b:q4:candle" }, { store, models }), { bytes: 22_130_000_000, source: "manifest candle.vramGbByTier.q4" });
   assert.deepEqual(captureRequirement({ key: "lonely:q8:candle" }, { store, models }), { bytes: 12e9, source: "manifest candle.minMemoryGb" });
   assert.equal(captureRequirement({ key: "absent:q4:candle" }, { store, models }).bytes, null);
+  const regimeStore = {
+    anchors: [
+      { modelId: "minimax_h3_image", tier: "q8", backend: "candle", overallAllocatorEnvelopeBytes: 70 * GiB },
+    ],
+    regimeAnchors: [
+      { modelId: "minimax_h3_image", tier: "q8", backend: "candle", regime: "optimized", overallAllocatorEnvelopeBytes: 4 * GiB },
+      { modelId: "minimax_h3_image", tier: "q8", backend: "candle", regime: "resident", overallAllocatorEnvelopeBytes: 96 * GiB },
+    ],
+  };
+  assert.deepEqual(
+    captureRequirement({ key: "minimax_h3_image:q8:candle:optimized" }, { store: regimeStore, models }),
+    { bytes: 4 * GiB, source: "packaged minimax_h3_image:q8:candle:optimized anchor envelope" },
+  );
+  assert.deepEqual(
+    captureRequirement({ key: "minimax_h3_image:q8:candle:resident" }, { store: regimeStore, models }),
+    { bytes: 96 * GiB, source: "packaged minimax_h3_image:q8:candle:resident anchor envelope" },
+  );
+  assert.deepEqual(
+    captureRequirement({ key: "minimax_h3_image:q8:candle" }, { store: regimeStore, models }),
+    { bytes: 70 * GiB, source: "packaged minimax_h3_image:q8:candle anchor envelope" },
+  );
 });
 
 test("fit admission: the census reads memory, activity and full names from nvidia-smi", async () => {

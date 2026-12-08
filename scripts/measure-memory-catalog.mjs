@@ -5319,8 +5319,12 @@ export async function cardCensus(gpu, { env = process.env, runCommand = run, clo
  */
 export function captureRequirement(row, { store, models }) {
   const parts = anchorParts(row.key);
-  const anchors = [...(store?.anchors ?? []), ...(store?.regimeAnchors ?? [])]
+  const allAnchors = [...(store?.anchors ?? []), ...(store?.regimeAnchors ?? [])]
     .filter((anchor) => anchor.modelId === parts.modelId && anchor.tier === parts.tier && anchor.backend === parts.backend);
+  const matching = parts.regime
+    ? allAnchors.filter((anchor) => anchor.regime === parts.regime)
+    : allAnchors.filter((anchor) => !anchor.regime);
+  const anchors = matching.length > 0 ? matching : allAnchors;
   const envelope = Math.max(0, ...anchors.map((anchor) => anchor.overallAllocatorEnvelopeBytes ?? 0));
   if (envelope > 0) return { bytes: envelope, source: `packaged ${row.key} anchor envelope` };
   const lane = (models ?? []).find((entry) => entry.id === parts.modelId)?.[parts.backend];

@@ -5324,13 +5324,7 @@
       "evidenceScope": "authoritative",
       "loadShape": "eager_materialization",
       "calibrationFingerprint": "supra2-candle-v1",
-      "fixture": "supra2-img-candle-bf16-256-seed0-step50",
-      "strategy": {
-        "rung": "resident",
-        "engagedRungs": [
-          "resident"
-        ]
-      }
+      "fixture": "supra2-img-candle-bf16-256-seed0-step50"
     },
     "supra2_img:bf16:mlx": {
       "provider": "supra2_img",
