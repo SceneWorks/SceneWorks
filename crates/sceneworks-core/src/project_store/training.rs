@@ -235,6 +235,18 @@ impl ProjectStore {
         TrainingDatasetStore::new(project_path).update_dataset(project_id, dataset_id, input)
     }
 
+    /// Add items after a dataset's current ones under the project lock (the Asset Library's
+    /// "add to dataset" action), so it cannot interleave with an editor save.
+    pub fn append_training_dataset_items(
+        &self,
+        project_id: &str,
+        dataset_id: &str,
+        input: TrainingDatasetAppendItemsInput,
+    ) -> ProjectStoreResult<TrainingDatasetAppendItemsResult> {
+        let (project_path, _project_guard) = self.lock_project(project_id)?;
+        TrainingDatasetStore::new(project_path).append_dataset_items(project_id, dataset_id, input)
+    }
+
     /// Run the catalog's registered-source check only for a save that would remove owned media.
     pub fn update_training_dataset_with_video_removal_check(
         &self,

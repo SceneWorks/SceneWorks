@@ -98,6 +98,7 @@ DELETE	/api/v1/projects/:project_id/training/datasets/:dataset_id	token
 GET	/api/v1/projects/:project_id/training/datasets/:dataset_id	token
 HEAD	/api/v1/projects/:project_id/training/datasets/:dataset_id	token
 PATCH	/api/v1/projects/:project_id/training/datasets/:dataset_id	token
+POST	/api/v1/projects/:project_id/training/datasets/:dataset_id/items	token
 GET	/api/v1/projects/:project_id/training/datasets/:dataset_id/video-export	token
 HEAD	/api/v1/projects/:project_id/training/datasets/:dataset_id/video-export	token
 POST	/api/v1/projects/:project_id/training/datasets/:dataset_id/move	token

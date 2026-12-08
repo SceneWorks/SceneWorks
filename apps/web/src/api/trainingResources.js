@@ -14,6 +14,9 @@ export const trainingApi = {
     apiFetch(datasetsPath(projectId), token, options),
   dataset: (projectId, datasetId, token, options = {}) =>
     apiFetch(datasetPath(projectId, datasetId), token, options),
+  // Append items after the dataset's current ones (POST { items }); the kept items are not re-sent.
+  appendItems: (projectId, datasetId, token, options = {}) =>
+    apiFetch(`${datasetPath(projectId, datasetId)}/items`, token, options),
   moveDataset: (projectId, datasetId, token, options = {}) =>
     apiFetch(`${datasetPath(projectId, datasetId)}/move`, token, options),
   readiness: (projectId, datasetId, querySuffix, token, options = {}) =>

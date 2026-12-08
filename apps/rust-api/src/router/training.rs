@@ -53,6 +53,10 @@ pub(super) fn routes() -> Router<AppState> {
                 .delete(delete_training_dataset),
         )
         .route(
+            "/api/v1/projects/:project_id/training/datasets/:dataset_id/items",
+            post(append_training_dataset_items),
+        )
+        .route(
             "/api/v1/projects/:project_id/training/datasets/:dataset_id/video-export",
             get(crate::catalogs::local_videos::export_video_dataset),
         )
