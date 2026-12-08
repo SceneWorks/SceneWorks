@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:0c036997d2d62bcb4ca258df154b12378150ce5bff42f10259c9a955994c20e5",
+    "sceneWorksRevision": "source-tree:9ae91a4595eb64ca332b40d118df81edd4d63256c90b870facc07c54e40e9019",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "8dba2a55a0b6b1999f1a7cf712c9ca559d7a75847a53ac8f904da35202fa60a0"
+        "sha256": "a56a2800247e55c79952479002e135549fd8321b1f98fa8a513716ed3f39d99b"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "6c51171b4bad3b4a94c893e11adb3a5c4e80174b91c8c55dbdce47312192764d"
+        "sha256": "957e425bb0d495eb7ea48a33d9046207b2ce070f0674bc12af0574f02ddbc44c"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -236083,11 +236083,11 @@
       "decoder": null,
       "residentAnchorId": null,
       "residentPeakBytes": null,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 6095372288,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#flux_dev:candle:q8:base:base:flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1:imc-b43f3af248c24e3bb92b",
+      "optimizedAnchorId": "regime:flux_dev:candle:q8:base:base:optimized:flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1:imc-fe6c9908cb3c8eb02755",
+      "optimizedPeakBytes": 6061817856,
+      "minimumBytes": 6061817856,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:flux_dev:candle:q8:base:base:optimized:flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1:imc-fe6c9908cb3c8eb02755",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
