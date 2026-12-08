@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:6d71cf9acbc7af53f60a02a9ddb57b081a3ab2498e662350a18d934ff19fe6d3",
+    "sceneWorksRevision": "source-tree:66e8b604ceaa1f82e08419cfe78ef150535c7e4da91b06372fae95973c9cb1fc",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "de130798160fef96e4d9307de75de8f541e6fb9265ea5e469a654451c15531c2"
+        "sha256": "e4430b322fe5e0a914a30abd3595945fe83b7e9f6f4b97fcdf9848d427db2047"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "6b35333d6f733b5a85e7c8dda454d2224b6c69aa7141964b9e73b551697609a9"
+        "sha256": "1657fc0479db605749851ae45a4c461d6c4f51cf6ab4650bff71f9d1fc95789f"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -256600,13 +256600,13 @@
       "decoder": null,
       "residentAnchorId": "krea_2_raw:mlx:q8:base:base:krea-2-raw-q8-mlx-shared-ladder-v1:imc-88acbe87abfa85de9cec",
       "residentPeakBytes": 24455190764,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 19638437060,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#krea_2_raw:mlx:q8:base:base:krea-2-raw-q8-mlx-shared-ladder-v1:imc-88acbe87abfa85de9cec",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "optimizedAnchorId": "regime:krea_2_raw:mlx:q8:base:base:optimized:krea-2-raw-q8-mlx-shared-ladder-v1:imc-2d4a79f55e6ab0710804",
+      "optimizedPeakBytes": 19301152484,
+      "minimumBytes": 19301152484,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:krea_2_raw:mlx:q8:base:base:optimized:krea-2-raw-q8-mlx-shared-ladder-v1:imc-2d4a79f55e6ab0710804",
+      "residentDerivedOptimizedBytes": 19638437060,
+      "residentDerivedGapBytes": 337284576
     },
     {
       "modelQuantId": "krea_2_turbo:candle:bf16",
