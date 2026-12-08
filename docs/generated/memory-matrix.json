@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:cd985985592154bb2c1a0c806628207b3b8fd2bd4b8771fa05e04642cb6dc189",
+    "sceneWorksRevision": "source-tree:35c04f6eed5ebdafd133acb9f612740c89d0888557db6f133abe163bd44477df",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "712b3ab00fe1658ff071f59f4dbdfff8319f22962a2a910e049c3f4a5e12079b"
+        "sha256": "4a570bf594728b18f13bed8c1a16f76cb2d008633268ca09c96258d87614e6b9"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "5bc7be9c5b5801dd55bf8ce724f38ca0689a12d3878d4242ee2d94a693fa55a0"
+        "sha256": "8967df373c59191cca978123ebdd38d2ab131de314bcdbbbdf9f7b9c59a28e86"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -235829,15 +235829,15 @@
       "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": null,
-      "residentPeakBytes": null,
+      "residentAnchorId": "regime:chroma1_flash:candle:bf16:base:base:resident:chroma1-flash-bf16-cuda-request-scoped-staged-residency-v1:imc-a05d14beea4788d0851c",
+      "residentPeakBytes": 57873006592,
       "optimizedAnchorId": "chroma1_flash:candle:bf16:base:base:chroma1-flash-bf16-cuda-request-scoped-staged-residency-v1:imc-e11a3d5b5858c56f3ca4",
       "optimizedPeakBytes": 46294630400,
       "minimumBytes": 46294630400,
       "minimumBasis": "measured",
       "minimumSource": "config/memory-anchors.json#chroma1_flash:candle:bf16:base:base:chroma1-flash-bf16-cuda-request-scoped-staged-residency-v1:imc-e11a3d5b5858c56f3ca4",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "residentDerivedOptimizedBytes": 44332879249,
+      "residentDerivedGapBytes": -1961751151
     },
     {
       "modelQuantId": "chroma1_flash:candle:q4",
