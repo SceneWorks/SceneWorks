@@ -85,7 +85,12 @@ export const initialExclusions = Object.freeze({
   "Simple UI": ["/src/simple/SimpleShell.jsx", "/src/simple/studioParts.jsx"],
   "Setup Wizard": ["/src/screens/SetupWizard.jsx"],
   "Batch operations": ["/src/components/BatchOperationsPanel.jsx"],
-  "Workflow replay offer": ["/src/components/WorkflowDropPanel.jsx"],
+  "Workflow replay offer": [
+    "/src/components/WorkflowDropPanel.jsx",
+    "/src/components/WorkflowDropHost.jsx",
+    "/src/hooks/useWorkflowDrop.js",
+    "/src/workflowReplayValidation.js",
+  ],
   "Offline model catalog": ["/src/data/previewSupport.json"],
 });
 

@@ -21,6 +21,21 @@ export async function click(element) {
   await act(async () => waitForLazyScreenImports());
 }
 
+// Opens the OverflowMenu called `menu` (its aria-label, else its text) and returns its items by
+// text. Scoped to that menu — it renders beside its button — so another open menu's items never mix
+// in. Items include on/off (menuitemcheckbox) entries.
+export async function openMenu(root, menu) {
+  const button = [...root.querySelectorAll('button[aria-haspopup="menu"]')].find(
+    (node) => (node.getAttribute("aria-label") ?? node.textContent.trim()) === menu,
+  );
+  if (button.getAttribute("aria-expanded") !== "true") await click(button);
+  return new Map([...button.parentElement.querySelectorAll('[role^="menuitem"]')].map((item) => [item.textContent, item]));
+}
+
+export async function chooseMenuItem(root, menu, item) {
+  await click((await openMenu(root, menu)).get(item));
+}
+
 // Set a controlled <input> value through the native setter (bypassing React's
 // value-tracking) and fire the `input` event React listens for. Synchronous —
 // callers wrap in `act` when they need the update flushed before asserting.

@@ -272,6 +272,102 @@ async fn uploaded_replacement_mask_persists_and_invalid_uploads_are_field_errors
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
+/// SW-7468: the Training extras subject-mask cell removes a mask. DELETE drops a generated or an
+/// uploaded mask (record and PNG) and answers with the coverage report; the mask job writes it again.
+#[tokio::test]
+async fn deleting_a_subject_mask_removes_generated_and_uploaded_masks_until_regenerated() {
+    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let (app, project_id, dataset_id, item_ids, hashes) = masked_dataset_fixture(&temp_dir).await;
+    let base = format!("/api/v1/projects/{project_id}/training/datasets/{dataset_id}");
+    let b64 = |bytes: Vec<u8>| base64::engine::general_purpose::STANDARD.encode(bytes);
+    let generate = json!({
+        "space": "sam3-person",
+        "items": [
+            { "contentHash": hashes[0], "maskPng": b64(png_mask(16, 8, 255)) },
+            { "contentHash": hashes[1], "maskPng": b64(png_mask(16, 8, 0)) },
+        ]
+    });
+    let (status, stored) = request(
+        app.clone(),
+        "POST",
+        &format!("{base}/subject-masks"),
+        generate.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{stored}");
+    let (status, report) = request_multipart_upload(
+        app.clone(),
+        &format!("{base}/items/{}/subject-mask", item_ids[2]),
+        "mask.png",
+        "image/png",
+        &png_mask(16, 8, 255),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{report}");
+    assert_eq!(
+        (report["masked"].as_u64(), report["uploaded"].as_u64()),
+        (Some(3), Some(1))
+    );
+    let generated_file = format!(
+        "/api/v1/projects/{project_id}/files/{}",
+        report["items"][0]["maskPath"].as_str().expect("mask path")
+    );
+
+    // A generated mask: its record and its file go.
+    let endpoint = |index: usize| format!("{base}/items/{}/subject-mask", item_ids[index]);
+    let (status, report) = request(app.clone(), "DELETE", &endpoint(0), Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{report}");
+    assert_eq!(report["masked"], 2);
+    assert_eq!(report["items"][0]["hasMask"], false);
+    assert_eq!(report["items"][1]["hasMask"], true);
+    let (status, _, _) = request_raw(app.clone(), "GET", &generated_file, Body::empty(), &[]).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // An uploaded mask goes the same way, and the removal persists.
+    let (status, report) = request(app.clone(), "DELETE", &endpoint(2), Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{report}");
+    assert_eq!(
+        (report["masked"].as_u64(), report["uploaded"].as_u64()),
+        (Some(1), Some(0))
+    );
+    let (_, reread) = request(
+        app.clone(),
+        "GET",
+        &format!("{base}/subject-masks"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(reread["masked"], 1);
+    assert_eq!(reread["items"][2]["hasMask"], false);
+
+    // Removing an absent mask is a no-op; an unknown item is not found.
+    let (status, report) = request(app.clone(), "DELETE", &endpoint(0), Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{report}");
+    assert_eq!(report["masked"], 1);
+    let (status, _) = request(
+        app.clone(),
+        "DELETE",
+        &format!("{base}/items/not_an_item/subject-mask"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // The mask job writes a removed mask again.
+    let (status, stored) = request(
+        app.clone(),
+        "POST",
+        &format!("{base}/subject-masks"),
+        generate,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{stored}");
+    assert_eq!(stored["report"]["items"][0]["hasMask"], true);
+    assert_eq!(stored["report"]["items"][0]["source"], "auto");
+    let (status, _, _) = request_raw(app, "GET", &generated_file, Body::empty(), &[]).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
 /// Review fix (sc-2126): a mask whose image left the dataset while the GPU job ran is skipped — the
 /// worker POST succeeds, the live mask is stored, and the vanished hash is reported, instead of a
 /// 404 that throws away every generated mask.

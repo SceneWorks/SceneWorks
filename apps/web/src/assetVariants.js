@@ -71,14 +71,17 @@ export function findFoldedAssetById(foldedAssets, assetId) {
 // gallery rendered; we resolve each against the live folded assets (so trashed/
 // purged items drop out and upscale variants stay folded) and keep the
 // collection's order. A null/empty scope means "everything" (legacy callers).
-export function restrictFoldedToScope(foldedAssets, scopeIds) {
+// `fallbackById` (optional Map id -> asset) supplies the launching gallery's own
+// asset object for ids the folded set lacks, e.g. dataset-owned images that were
+// never in the project catalog, so they stay in the navigable sequence.
+export function restrictFoldedToScope(foldedAssets, scopeIds, fallbackById = null) {
   if (!scopeIds) {
     return foldedAssets;
   }
   const seen = new Set();
   const scoped = [];
   for (const id of scopeIds) {
-    const folded = findFoldedAssetById(foldedAssets, id);
+    const folded = findFoldedAssetById(foldedAssets, id) ?? fallbackById?.get(id);
     if (folded && !seen.has(folded.id)) {
       seen.add(folded.id);
       scoped.push(folded);

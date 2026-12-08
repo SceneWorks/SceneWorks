@@ -14,6 +14,12 @@ export function imageAssetName(asset) {
   return String(path).replaceAll("\\", "/").split("/").pop() || "asset";
 }
 
+// The name a dataset card shows: the item's display name, else its file name (SW-7471). A
+// dataset-owned item's stored path is a generated `images/item_0010.png`, never the visible name.
+export function assetDisplayName(asset) {
+  return asset?.displayName ?? imageAssetName(asset);
+}
+
 export function datasetItemCount(dataset) {
   const value = Number(dataset.itemCount ?? dataset.items?.length ?? 0);
   return Number.isFinite(value) ? value : 0;
@@ -25,6 +31,18 @@ export function captionText(item) {
 
 export function datasetItemSelectionKey(dataset, item, index = 0) {
   return item?.assetId || `dataset-item:${dataset?.id ?? "draft"}:${item?.id ?? index}`;
+}
+
+// Human label for a caption draft's source (sc-2025), shared by the caption card and the large
+// viewer's dataset panel so the two never disagree. An auto caption made in a non-default mode
+// (sc-24829) names that mode. It lives here because both already import this module: a separate
+// module would become its own chunk and grow the initial bundle's preload map.
+const captionModeLabels = { subjectOnly: "subject only", triggerOnly: "trigger words" };
+
+export function captionSourceLabel(source, mode) {
+  if (source === "imported") return "Imported";
+  if (source === "auto") return captionModeLabels[mode] ? `Auto · ${captionModeLabels[mode]}` : "Auto";
+  return "Manual";
 }
 
 // Caption edit state keyed by selection id (sc-2025): the single source of
@@ -57,7 +75,7 @@ function datasetOwnedAsset(dataset, projectId, catalogIds, source, id) {
     datasetOwned: true,
     projectId,
     type: dataset.modality === "video" ? "video" : "image",
-    displayName: source.displayName ?? imageAssetName(source),
+    displayName: assetDisplayName(source),
     file: {
       path,
       mimeType: dataset.modality === "video" ? "video/mp4" : `image/${String(path).split(".").pop() || "png"}`,
@@ -120,12 +138,34 @@ export function selectionAfterDuplicateRemoval({ dataset, currentSelection = [],
   };
 }
 
+// Filenames collide case-insensitively: the duplicate-filename count and the Duplicate names filter
+// share this key so they agree on what a collision is. The key is a file name (SW-7471): for a
+// dataset's own items and fresh uploads that is the display name (the original file name; their
+// stored paths are generated, e.g. `images/item_0010.png`), so two cards that both read
+// `teahouse.png` collide. A Library asset keeps its file's base name: its display name is a prompt
+// excerpt, which repeated generations share without being duplicate files.
+function filenameKey(asset) {
+  const name = asset?.datasetOwned || asset?.datasetOnly ? assetDisplayName(asset) : imageAssetName(asset);
+  return name.toLowerCase();
+}
+
+// Ids of every member whose filename collides with another member's — all the copies, where
+// `datasetHealth().duplicateFilenames` counts only the extras. Drives the Duplicate names filter.
+export function duplicateFilenameAssetIds(assets) {
+  const idsByName = new Map();
+  for (const asset of assets ?? []) {
+    const key = filenameKey(asset);
+    idsByName.set(key, [...(idsByName.get(key) ?? []), asset.id]);
+  }
+  return new Set([...idsByName.values()].filter((ids) => ids.length > 1).flat());
+}
+
 export function datasetHealth({ activeDataset, imageAssets, selectedAssetIds }) {
   const assetsById = new Map(imageAssets.map((asset) => [asset.id, asset]));
   const selectedAssets = selectedAssetIds.map((id) => assetsById.get(id)).filter(Boolean);
   const missingAssets = selectedAssetIds.filter((id) => !assetsById.has(id)).length;
   const disabledItems = selectedAssets.filter((asset) => asset.status?.rejected || asset.status?.trashed).length + missingAssets;
-  const names = selectedAssets.map((asset) => imageAssetName(asset).toLowerCase());
+  const names = selectedAssets.map(filenameKey);
   const duplicateFilenames = names.filter((name, index) => names.indexOf(name) !== index).length;
   const captionsByAssetId = new Map(
     (activeDataset?.items ?? []).map((item, index) => [datasetItemSelectionKey(activeDataset, item, index), captionText(item)]),
@@ -244,7 +284,7 @@ export function datasetPayload({
             ...(reference.datasetOwned || reference.datasetOnly
               ? { path: reference.file?.path }
               : { assetId: reference.id }),
-            displayName: reference.displayName ?? imageAssetName(reference),
+            displayName: assetDisplayName(reference),
           };
         });
         return {
@@ -252,7 +292,7 @@ export function datasetPayload({
           ...(previous?.id ? { id: previous.id } : {}),
           ...(previous?.controlImagePath ? { controlImagePath: previous.controlImagePath } : {}),
           ...source,
-          displayName: asset.displayName ?? imageAssetName(asset),
+          displayName: assetDisplayName(asset),
           caption,
           ...(namedCaptionsById[selectionId] && Object.keys(namedCaptionsById[selectionId]).length
             ? { captions: namedCaptionsById[selectionId] }
@@ -264,6 +304,44 @@ export function datasetPayload({
       })
       .filter(Boolean),
   };
+}
+
+// SW-7468: the item fields the immediate per-item extras actions change on the server — the LTX
+// prepared bundle (upload / remove) and the Iris depth and restoration sidecars (attach / remove).
+const ITEM_EXTRA_FIELDS = [
+  "ltxPreparedBundlePath", "ltxPreparedBundleSize", "ltxPreparedBundleSha256", "irisDepth", "irisDegradedImage",
+];
+const itemExtrasMerges = new WeakSet();
+
+// The dataset an immediate per-item extras action answered, folded into the editor's dataset: only
+// that item's extras fields and the dataset version/updatedAt change, so unsaved caption, selection
+// and reference drafts survive, and the next save neither brings a removed extra back nor carries an
+// old version. An answer for another dataset (or an item it no longer has) leaves `current` as is.
+export function mergeDatasetItemExtras(current, answered, itemId) {
+  if (!current || !answered || current.id !== answered.id) return current;
+  const source = (answered.items ?? []).find((item) => item.id === itemId);
+  if (!source || !(current.items ?? []).some((item) => item.id === itemId)) return current;
+  const merged = {
+    ...current,
+    version: answered.version ?? current.version,
+    updatedAt: answered.updatedAt ?? current.updatedAt,
+    items: current.items.map((item) => {
+      if (item.id !== itemId) return item;
+      const next = { ...item };
+      for (const field of ITEM_EXTRA_FIELDS) {
+        if (field in source) next[field] = source[field];
+        else delete next[field];
+      }
+      return next;
+    }),
+  };
+  itemExtrasMerges.add(merged);
+  return merged;
+}
+
+// Whether `dataset` came from `mergeDatasetItemExtras` — the editor keeps its drafts for it.
+export function isDatasetItemExtrasMerge(dataset) {
+  return Boolean(dataset) && itemExtrasMerges.has(dataset);
 }
 
 // Keep background caption results when saving an unrelated edit from a stale editor.

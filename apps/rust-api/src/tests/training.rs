@@ -2106,6 +2106,86 @@ async fn ltx_prepared_upload_saves_reopens_and_rejects_wrong_schema() {
     assert!(error.to_string().contains("ltx-prepared-v1"));
 }
 
+/// SW-7468: the Training extras LTX cell removes a bundle. DELETE detaches the item's
+/// `ltxPreparedBundle*` fields, persists that, and deletes the file the upload installed.
+#[tokio::test]
+async fn ltx_prepared_bundle_delete_detaches_the_item_and_removes_its_file() {
+    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let app = create_app(test_settings(&temp_dir)).expect("app creates");
+    let (_, project) =
+        crate::tests::support::create_project(app.clone(), &"LTX bundle removal").await;
+    let project_id = project["id"].as_str().unwrap();
+    let (status, upload) = request_multipart_upload(
+        app.clone(),
+        &format!("/api/v1/projects/{project_id}/training/uploads"),
+        "item.png",
+        "image/png",
+        b"dataset-only-png",
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, dataset) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/projects/{project_id}/training/datasets"),
+        json!({
+            "name": "Prepared",
+            "items": [{ "path": upload["file"]["path"], "displayName": "item.png" }]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{dataset}");
+    let dataset_id = dataset["id"].as_str().unwrap();
+    let item_id = dataset["items"][0]["id"].as_str().unwrap();
+    let base = format!("/api/v1/projects/{project_id}/training/datasets/{dataset_id}");
+    let endpoint = format!("{base}/items/{item_id}/ltx-prepared-bundle");
+    let bundle_file = format!(
+        "/api/v1/projects/{project_id}/files/training/datasets/{dataset_id}/prepared/{item_id}.safetensors"
+    );
+    let (status, attached) = request_multipart_upload(
+        app.clone(),
+        &endpoint,
+        "prepared.safetensors",
+        "application/octet-stream",
+        &ltx_prepared_bundle_bytes("ltx-prepared-v1"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{attached}");
+    let (status, _, _) = request_raw(app.clone(), "GET", &bundle_file, Body::empty(), &[]).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, removed) = request(app.clone(), "DELETE", &endpoint, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{removed}");
+    for field in [
+        "ltxPreparedBundlePath",
+        "ltxPreparedBundleSize",
+        "ltxPreparedBundleSha256",
+    ] {
+        assert!(
+            removed["items"][0].get(field).is_none(),
+            "{field}: {removed}"
+        );
+    }
+    assert!(removed["version"].as_u64() > attached["version"].as_u64());
+    let (_, reopened) = request(app.clone(), "GET", &base, Value::Null).await;
+    assert!(reopened["items"][0].get("ltxPreparedBundlePath").is_none());
+    let (status, _, _) = request_raw(app.clone(), "GET", &bundle_file, Body::empty(), &[]).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Removing again is a no-op (no version bump); an unknown item is not found.
+    let (status, again) = request(app.clone(), "DELETE", &endpoint, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(again["version"], removed["version"], "{again}");
+    let (status, _) = request(
+        app,
+        "DELETE",
+        &format!("{base}/items/not_an_item/ltx-prepared-bundle"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
 #[tokio::test]
 async fn training_dataset_readiness_reports_and_persists_tier0_cache() {
     assert!(training_dataset_readiness_fixture(false).await.is_none());
