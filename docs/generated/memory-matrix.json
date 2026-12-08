@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:4c4a9ffb4f53397649f06b8b04cb5fee06bdf6ec2268ab0cb0aa668386c4793e",
+    "sceneWorksRevision": "source-tree:b1f7b6a76ddcc0da020968c4ce426ef2ef13b6a195843ee9a97dd2d86e892a0a",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "c5e2dade48ec0f33504de77449eb5211c19e0bc196907e39bc6dc93c1427384f"
+        "sha256": "4b75f44d9d3c2769a3def3c23c22a48772cf5c9579fb53205d9ecfa93c944476"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "57f694e78d6317f77974566fde4814e515ea1edbc14c716c0eaf7a28a3e50e06"
+        "sha256": "3f15d30fc3c7c1f16a3cb0627fa65229e1581acae81acf5a7870f4df8e372349"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -236405,15 +236405,15 @@
       "tier": "q8",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": null,
-      "residentPeakBytes": null,
+      "residentAnchorId": "regime:flux2_klein_9b_kv:candle:q8:base:base:resident:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-51b1bec4c2a244a5fdfc",
+      "residentPeakBytes": 47805628416,
       "optimizedAnchorId": "regime:flux2_klein_9b_kv:candle:q8:base:base:optimized:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-76f0719d89d5936241a1",
       "optimizedPeakBytes": 24751636480,
       "minimumBytes": 24751636480,
       "minimumBasis": "measured",
       "minimumSource": "config/memory-anchors.json#regime:flux2_klein_9b_kv:candle:q8:base:base:optimized:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-76f0719d89d5936241a1",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "residentDerivedOptimizedBytes": 20365483653,
+      "residentDerivedGapBytes": -4386152827
     },
     {
       "modelQuantId": "flux2_klein_9b_kv:mlx:bf16",
