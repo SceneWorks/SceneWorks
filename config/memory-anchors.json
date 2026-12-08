@@ -18341,6 +18341,74 @@
       }
     },
     {
+      "id": "regime:chroma1_hd:candle:q4:base:base:resident:chroma1-hd-q4-cuda-request-scoped-staged-residency-v1:imc-e7903c5689fea51eb803",
+      "modelQuantId": "chroma1_hd:candle:q4",
+      "modelId": "chroma1_hd",
+      "modelFamily": "chroma",
+      "route": "chroma1_hd",
+      "provider": "chroma1_hd",
+      "backend": "candle",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/chroma1-hd-q4-candle-resident-evidence.json",
+        "sha256": "3b2efd91c0c236953d39179963f7242736a5ebb95cac71746bcb0316b3aa25db",
+        "recordId": "imc-e7903c5689fea51eb803",
+        "calibrationFingerprint": "chroma1-hd-q4-cuda-request-scoped-staged-residency-v1",
+        "loaderClosureDigest": "5a26b93bc47eb8425b211ac26e2dccdb674390654fb789b8173557d5eaf90706"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 17135828992,
+        "denoise": 22338863104,
+        "decode": 24385683456
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 17135828992,
+        "denoise": 22338863104,
+        "decode": 24385683456
+      },
+      "overallAllocatorEnvelopeBytes": 24385683456,
+      "componentBytes": {
+        "conditioning": 6971064607,
+        "transformer": 8520190075,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 57,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
       "id": "regime:flux2_dev:candle:q4:base:base:optimized:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-9d3e5bba4b34ac19ca3f",
       "modelQuantId": "flux2_dev:candle:q4",
       "modelId": "flux2_dev",
