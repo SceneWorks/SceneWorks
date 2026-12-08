@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:fbba63f67e6fd42b6d266deafe8964e13ab3a0da5843007e321940d2dae37aad",
+    "sceneWorksRevision": "source-tree:f82a5ac48753df36acc464a103bff1a8f648f3b4cdc73902e1476cced85a7977",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "8dd4489ad967b926863062c8bae0ebe703bdd09f8973602eb4da465c07f27f3c"
+        "sha256": "27bde12d95c3624cffa7a972ce76ae8990ffe6708a786aefe80735dfa00ec70c"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "761351a0185f10529edc12c25cd1b63fcf610c52b7d23e3bdd3e1f8cc0d52b34"
+        "sha256": "02036411b1105cb0c72db8a42b2e00974c38cf959e434542660162b91885b1c9"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -235937,15 +235937,15 @@
       "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": null,
-      "residentPeakBytes": null,
+      "residentAnchorId": "regime:chroma1_hd:candle:bf16:base:base:resident:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-0c4ddfd262a6c9bd44e1",
+      "residentPeakBytes": 57871958016,
       "optimizedAnchorId": "chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7ca154014c83287d4da3",
       "optimizedPeakBytes": 46295678976,
       "minimumBytes": 46295678976,
       "minimumBasis": "measured",
       "minimumSource": "config/memory-anchors.json#chroma1_hd:candle:bf16:base:base:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-7ca154014c83287d4da3",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "residentDerivedOptimizedBytes": 44333927843,
+      "residentDerivedGapBytes": -1961751133
     },
     {
       "modelQuantId": "chroma1_hd:candle:q4",
