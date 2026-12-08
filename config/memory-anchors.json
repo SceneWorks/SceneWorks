@@ -3408,7 +3408,7 @@
       }
     },
     {
-      "id": "ideogram_4:candle:bf16:base:base:ideogram4-candle-request-scoped-staged-residency-v1-base-bf16:imc-78e4bffde30c168cc4f4",
+      "id": "ideogram_4:candle:bf16:base:base:ideogram4-candle-request-scoped-staged-residency-v1-base-bf16:imc-65eddd915d394c0955ed",
       "modelQuantId": "ideogram_4:candle:bf16",
       "modelId": "ideogram_4",
       "modelFamily": "ideogram",
@@ -3436,11 +3436,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/ideogram-4-bf16-candle-evidence.json",
-        "sha256": "a503c05a692d74f7d3066fe3756d3c7e05a96b8e0ccb464ed4571737a0abc6ca",
-        "recordId": "imc-78e4bffde30c168cc4f4",
+        "path": "docs/calibration/sw-f398/ideogram-4-bf16-candle-evidence.json",
+        "sha256": "5f611b3432f5f7903357da7e1c38604e19e5b693ebe5b1eae59cbc27edcb1798",
+        "recordId": "imc-65eddd915d394c0955ed",
         "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-base-bf16",
-        "loaderClosureDigest": "079dd79ff08c35aa9f364423f6a6febad350c1090b1e577b10b88605c41df665"
+        "loaderClosureDigest": "9d39c4f9ef024b32b1c909ce3986a90ebb48885f35b5e8d3ebf3e43c67851ff5"
       },
       "geometry": {
         "width": 1024,
@@ -3449,16 +3449,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 43187699712,
-        "denoise": 43187699712,
-        "decode": 37821087744
+        "conditioning": 41665167360,
+        "denoise": 41765830656,
+        "decode": 38209060864
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 43187699712,
-        "denoise": 43187699712,
-        "decode": 37821087744
+        "conditioning": 41665167360,
+        "denoise": 41765830656,
+        "decode": 38209060864
       },
-      "overallAllocatorEnvelopeBytes": 43187699712,
+      "overallAllocatorEnvelopeBytes": 41765830656,
       "componentBytes": {
         "conditioning": 19048851046,
         "transformer": 35376437658,
