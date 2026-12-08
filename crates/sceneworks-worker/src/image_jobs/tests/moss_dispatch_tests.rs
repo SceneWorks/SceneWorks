@@ -1306,7 +1306,7 @@ async fn exercise_multi_reference_dispatch(variant: MossImageVariant, backend: &
     assert_eq!(
         writes[0]["rawAdapterSettings"][sceneworks_core::moss_image::EDIT_REPORT_KEY]["references"]
             [0]["original_dimensions"],
-        json!([32, 32])
+        json!([16, 16])
     );
     assert_eq!(control.loads.load(Ordering::SeqCst), 1);
     let before = (

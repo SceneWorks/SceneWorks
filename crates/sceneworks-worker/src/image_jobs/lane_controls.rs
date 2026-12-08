@@ -1845,7 +1845,7 @@ mod tests {
                         )
                         .unwrap()
                         .expect("ordinary img2img source");
-                    assert_eq!((image.width, image.height), (64, 64));
+                    assert_eq!((image.width, image.height), (req.width, req.height));
                     assert_eq!(strength, 0.25);
                 }
 
@@ -1867,7 +1867,7 @@ mod tests {
                         conditioning.flux_source_image
                     };
                     let (image, strength) = image_and_strength.expect("MLX img2img source");
-                    assert_eq!((image.width, image.height), (64, 64));
+                    assert_eq!((image.width, image.height), (req.width, req.height));
                     assert_eq!(strength, 0.25);
                 }
             }
