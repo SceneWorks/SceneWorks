@@ -19554,6 +19554,78 @@
       }
     },
     {
+      "id": "regime:flux_dev:mlx:q4:base:base:optimized:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-158d641aeced8a18b63b",
+      "modelQuantId": "flux_dev:mlx:q4",
+      "modelId": "flux_dev",
+      "modelFamily": "flux",
+      "route": "flux1_dev",
+      "provider": "flux1_dev",
+      "backend": "mlx",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/flux-dev-q4-mlx-optimized-evidence.json",
+        "sha256": "4f9b313fde3ea448577bdbbf2c9989ae670e5f9d167abef1b0dc7c3e0f7296c2",
+        "recordId": "imc-158d641aeced8a18b63b",
+        "calibrationFingerprint": "flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1",
+        "loaderClosureDigest": "1e9c9bc2364974a7fc4c1569955f3c340e833a2c04238c1c0d60256e092dd5a7"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 10928711990,
+        "denoise": 11510359358,
+        "decode": 24972213850
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 12253742178,
+        "denoise": 16678203398,
+        "decode": 67583338598
+      },
+      "overallAllocatorEnvelopeBytes": 67583338598,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 3212851258,
+        "transformer": 6236711265,
+        "decoder": 167772160
+      },
+      "modeComponentBytes": {
+        "character_image": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 57,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:flux_schnell:candle:bf16:base:base:optimized:flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1:imc-55f52416ed44d3fa4837",
       "modelQuantId": "flux_schnell:candle:bf16",
       "modelId": "flux_schnell",
