@@ -19349,6 +19349,79 @@
       }
     },
     {
+      "id": "regime:flux2_klein_9b_kv:candle:q4:base:base:optimized:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-3804a0b07c45e3974fe6",
+      "modelQuantId": "flux2_klein_9b_kv:candle:q4",
+      "modelId": "flux2_klein_9b_kv",
+      "modelFamily": "flux2-klein",
+      "route": "flux2_klein_9b",
+      "provider": "flux2_klein_9b",
+      "backend": "candle",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/flux2-klein-9b-kv-q4-candle-optimized-evidence.json",
+        "sha256": "0503a585dc48e32704261e585f12d526238bd1b5ca9d5415a76bb0af1c5b234e",
+        "recordId": "imc-3804a0b07c45e3974fe6",
+        "calibrationFingerprint": "flux2-klein-cuda-shared-ladder-provider-abi-v2",
+        "loaderClosureDigest": "87f9c181a9b965c15ebe8f57b875dfb96e560fb49cd2a197ef707a79c69a3f9e"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 24751636480,
+        "denoise": 24650973184,
+        "decode": 1565523968
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 24751636480,
+        "denoise": 24650973184,
+        "decode": 1565523968
+      },
+      "overallAllocatorEnvelopeBytes": 24751636480,
+      "componentBytes": {
+        "conditioning": 10294943196,
+        "transformer": 11609191263,
+        "decoder": 335544320
+      },
+      "modeComponentBytes": {
+        "character_image": 167772160,
+        "edit_image": 167772160,
+        "image_to_image": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 32,
+        "headDim": 128,
+        "transformerBlocks": 32,
+        "patchSize": 2,
+        "latentChannels": 32,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
       "id": "regime:flux_dev:candle:bf16:base:base:optimized:flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1:imc-b6d38c4d30f4cf18672c",
       "modelQuantId": "flux_dev:candle:bf16",
       "modelId": "flux_dev",
