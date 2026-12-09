@@ -6,11 +6,15 @@ import { Modal } from "../../components/Modal.jsx";
 import { usePageLeaveGuard } from "../../hooks/usePageLeaveGuard.js";
 import {
   assemblePrompt,
+  categoryState,
   emptyBuild,
   filledStepCount,
   hasUnreturnedWork,
+  isOptionPinned,
   isOptionSelected,
   isStepEdited,
+  isStepPinned,
+  isVariantPinned,
   reducePromptBuild,
   stepText,
   switchVariant,
@@ -18,6 +22,19 @@ import {
 import { catalogView, PROMPT_BUILDER_CATALOG, SUBJECT_VARIANT_TITLES, SUBJECT_VARIANTS } from "./catalog.js";
 import { activeConflicts, describeConflict } from "./exclusions.js";
 import { PROMPT_BUILDER_APPEND, PROMPT_BUILDER_REPLACE } from "./returnPrompt.js";
+import {
+  canGoBack,
+  canGoForward,
+  createRng,
+  emptyRollHistory,
+  historyPosition,
+  moveInHistory,
+  randomSeed,
+  recordRoll,
+  restoreSnapshot,
+  rollBuildDetailed,
+} from "./roulette.js";
+import { CategoryStateControl, describeRoll, describeShownRoll, PinToggle, RouletteBar } from "./RouletteControls.jsx";
 import { SEARCH_RESULT_LIMIT, searchCatalog, searchTerms } from "./search.js";
 import "./PromptBuilder.css";
 
@@ -28,6 +45,11 @@ import "./PromptBuilder.css";
 //
 // SW-7475 adds the Man / Woman / Person subject variant switcher (E7), warnings for picked
 // combinations the catalog excludes (E13), and a search across every step (E12).
+//
+// SW-7476 adds Roulette (E14-E16): a Roulette button with Back and Forward through the rolls, a
+// Roll / Pinned / Off control per category, and pins on picked tiles, on each step (side panel) and
+// on the subject variant. The roll itself is roulette.js `rollBuildDetailed`; roll history lives in
+// this component, not in the build, because only rolled selections are history.
 //
 // `launch` is the App-level launch object: `{ studioLabel, modelLabel, onReturn({ prompt, mode }) }`.
 // The studio that opened the builder stays mounted underneath, so `onReturn` writes straight into
@@ -43,36 +65,56 @@ export const DISCARD_PROMPT_BUILD_CONFIRM = Object.freeze({
 
 const CONFLICTS_ID = "prompt-builder-conflicts";
 
-function OptionTile({ option, selected, conflicted, onToggle }) {
+export const UNPIN_EDITED_STEP_CONFIRM = Object.freeze({
+  title: "Unpin this edited step?",
+  message: "You typed this step's text by hand, which keeps it pinned. Unpinning it replaces your text with the text of its picks, and Roulette can then change it.",
+  confirmLabel: "Unpin and discard text",
+  cancelLabel: "Keep my text",
+  tone: "danger",
+});
+
+// A picked tile carries its own pin (E14); the pin is a sibling button, never nested in the tile.
+function OptionTile({ option, selected, pinned, conflicted, onToggle, onTogglePin }) {
   const [imageFailed, setImageFailed] = useState(false);
   const showImage = Boolean(option.image) && !imageFailed;
   return (
-    <button
-      aria-describedby={conflicted ? CONFLICTS_ID : undefined}
-      aria-pressed={selected}
-      className={`prompt-builder-tile${showImage ? "" : " text-only"}${selected ? " selected" : ""}${conflicted ? " conflicted" : ""}`}
-      onClick={onToggle}
-      title={option.phrase}
-      type="button"
-    >
-      {showImage ? (
-        <span aria-hidden="true" className="prompt-builder-tile-image">
-          <img alt="" loading="lazy" onError={() => setImageFailed(true)} src={option.image} />
-        </span>
-      ) : null}
-      <span className="prompt-builder-tile-title">{option.title}</span>
+    <div className="prompt-builder-tile-wrap">
+      <button
+        aria-describedby={conflicted ? CONFLICTS_ID : undefined}
+        aria-pressed={selected}
+        className={`prompt-builder-tile${showImage ? "" : " text-only"}${selected ? " selected" : ""}${conflicted ? " conflicted" : ""}`}
+        onClick={onToggle}
+        title={option.phrase}
+        type="button"
+      >
+        {showImage ? (
+          <span aria-hidden="true" className="prompt-builder-tile-image">
+            <img alt="" loading="lazy" onError={() => setImageFailed(true)} src={option.image} />
+          </span>
+        ) : null}
+        <span className="prompt-builder-tile-title">{option.title}</span>
+        {selected ? (
+          <span aria-hidden="true" className="prompt-builder-tile-check">
+            <Icon.Check size={13} />
+          </span>
+        ) : null}
+      </button>
       {selected ? (
-        <span aria-hidden="true" className="prompt-builder-tile-check">
-          <Icon.Check size={13} />
-        </span>
+        <PinToggle
+          className="prompt-builder-tile-pin"
+          label={`Pin ${option.title}`}
+          onToggle={onTogglePin}
+          pinned={pinned}
+          title={pinned ? `${option.title} is pinned: Roulette keeps it` : `Pin ${option.title} so Roulette keeps it`}
+        />
       ) : null}
-    </button>
+    </div>
   );
 }
 
 // One category's heading and tiles, in the build's variant. A variant category the variant does not
 // offer at all (facial hair for Woman) says so instead of showing an empty group.
-function CategorySection({ category, idPrefix, build, conflictedIds, variantTitle, onToggle }) {
+function CategorySection({ category, idPrefix, build, conflictedIds, variantTitle, onToggle, onTogglePin, onSetState }) {
   const headingId = `${idPrefix}-${category.id}`;
   const modeId = `${idPrefix}-mode-${category.id}`;
   return (
@@ -82,6 +124,12 @@ function CategorySection({ category, idPrefix, build, conflictedIds, variantTitl
         <span className="prompt-builder-category-mode" id={modeId}>
           {category.selection === "multiple" ? "Pick any" : "Pick one"}
         </span>
+        <CategoryStateControl
+          categoryTitle={category.title}
+          edited={isStepEdited(build, category.stepId)}
+          onChange={(state) => onSetState(category.id, state)}
+          state={categoryState(build, category.id)}
+        />
       </div>
       {category.options.length ? (
         <div aria-describedby={modeId} aria-labelledby={headingId} className="prompt-builder-tiles" role="group">
@@ -90,7 +138,9 @@ function CategorySection({ category, idPrefix, build, conflictedIds, variantTitl
               conflicted={conflictedIds.has(option.id)}
               key={option.id}
               onToggle={() => onToggle(category.id, option.id)}
+              onTogglePin={() => onTogglePin(category.id, option.id)}
               option={option}
+              pinned={isOptionPinned(build, category.id, option.id)}
               selected={isOptionSelected(build, category.id, option.id)}
             />
           ))}
@@ -202,7 +252,9 @@ function StepTabs({ steps, activeStepId, filledStepIds, panelShown, onSelect }) 
   );
 }
 
-export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_CATALOG }) {
+// `rng` (optional) is the random source Roulette rolls with; tests pass a seeded one. Without it the
+// builder seeds its own once.
+export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_CATALOG, rng }) {
   const [build, dispatch] = useReducer(
     (state, action) => reducePromptBuild(state, action, catalog),
     undefined,
@@ -212,6 +264,9 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
   const [copyStatus, setCopyStatus] = useState("");
   const [query, setQuery] = useState("");
   const [variantNotice, setVariantNotice] = useState(null);
+  const [rollHistory, setRollHistory] = useState(emptyRollHistory);
+  const [rollStatus, setRollStatus] = useState("");
+  const rngRef = useRef(null);
   const assembled = assemblePrompt(build, catalog);
   const dirty = hasUnreturnedWork(build);
   const dirtyRef = useRef(dirty);
@@ -292,6 +347,38 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
     toolbarRef.current?.querySelector('button[aria-pressed="true"]')?.focus();
   };
   const toggle = (categoryId, optionId) => dispatch({ type: "toggle", categoryId, optionId });
+  const togglePin = (categoryId, optionId) => dispatch({ type: "toggleOptionPin", categoryId, optionId });
+  const setState = (categoryId, state) => dispatch({ type: "setCategoryState", categoryId, state });
+
+  // Roulette (E14/E15): roll outside the reducer (the random source is stateful) and record it.
+  const roll = () => {
+    rngRef.current ??= rng ?? createRng(randomSeed());
+    const result = rollBuildDetailed(build, catalog, rngRef.current);
+    const history = recordRoll(rollHistory, build, result.build);
+    dispatch({ type: "replace", build: result.build });
+    setRollHistory(history);
+    const variantChanged = result.build.variant !== build.variant;
+    setRollStatus(describeRoll({
+      roll: historyPosition(history).roll,
+      rolledPicks: result.rolledPicks,
+      unfilled: result.unfilled,
+      variantTitle: variantChanged ? SUBJECT_VARIANT_TITLES[result.build.variant] : null,
+    }));
+  };
+  // Back and Forward (E16) restore a recorded roll's picks; pins, states and edits stay as they are.
+  const moveRoll = (step) => {
+    const history = moveInHistory(rollHistory, step);
+    if (history === rollHistory) return;
+    dispatch({ type: "replace", build: restoreSnapshot(build, catalog, history.entries[history.index]) });
+    setRollHistory(history);
+    setRollStatus(describeShownRoll(historyPosition(history)));
+  };
+  // An edited step counts as pinned (E15); unpinning it discards the typed text, so ask first.
+  const toggleStepPin = async (step) => {
+    const pinned = isStepPinned(build, catalog, step.id);
+    if (pinned && isStepEdited(build, step.id) && !(await appConfirm(UNPIN_EDITED_STEP_CONFIRM))) return;
+    dispatch({ type: "setStepPinned", stepId: step.id, pinned: !pinned });
+  };
   const showStep = (stepId) => {
     setQuery("");
     setActiveStepId(stepId);
@@ -303,7 +390,8 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
   const filledStepIds = new Set(catalog.steps.filter((step) => stepText(build, catalog, step.id).trim()).map((step) => step.id));
   const conflicts = activeConflicts(build, catalog);
   const conflictedIds = new Set(conflicts.flatMap((conflict) => [conflict.option, ...conflict.others].map((pick) => pick.optionId)));
-  const categoryProps = { build, conflictedIds, variantTitle, onToggle: toggle };
+  const categoryProps = { build, conflictedIds, variantTitle, onToggle: toggle, onTogglePin: togglePin, onSetState: setState };
+  const variantPinned = isVariantPinned(build);
   const target = [launch?.studioLabel, launch?.modelLabel].filter(Boolean).join(" · ");
 
   return (
@@ -339,7 +427,23 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
         <div className="prompt-builder-main">
           <div className="prompt-builder-toolbar" ref={toolbarRef}>
             <VariantSwitcher onChange={changeVariant} variant={build.variant} />
+            <PinToggle
+              className="prompt-builder-variant-pin"
+              label="Pin subject variant"
+              onToggle={() => dispatch({ type: "setVariantPinned", pinned: !variantPinned })}
+              pinned={variantPinned}
+              title={variantPinned ? `Subject variant pinned: Roulette keeps ${variantTitle}` : "Pin subject variant so Roulette keeps it"}
+            />
             <SearchBox onChange={setQuery} query={query} />
+            <RouletteBar
+              canBack={canGoBack(rollHistory)}
+              canForward={canGoForward(rollHistory)}
+              onBack={() => moveRoll(-1)}
+              onForward={() => moveRoll(1)}
+              onRoll={roll}
+              position={historyPosition(rollHistory)}
+              status={rollStatus}
+            />
           </div>
           <StepTabs
             activeStepId={activeStep?.id}
@@ -437,6 +541,12 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
                   <div className="prompt-builder-step-text-head">
                     <label htmlFor={`prompt-builder-text-${step.id}`}>{step.title}</label>
                     {edited ? <span className="prompt-builder-edited">Edited</span> : null}
+                    <PinToggle
+                      label={`Pin ${step.title} step`}
+                      onToggle={() => toggleStepPin(step)}
+                      pinned={isStepPinned(build, catalog, step.id)}
+                      title={edited ? `${step.title} is edited, so Roulette keeps it as typed` : `Pin every category in ${step.title}`}
+                    />
                     <button
                       aria-label={`Clear ${step.title}`}
                       className="prompt-builder-clear"

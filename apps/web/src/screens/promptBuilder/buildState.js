@@ -1,10 +1,20 @@
-// Prompt Builder build state (SW-7472/SW-7475, feature SW-F401 E7/E8/E10).
+// Prompt Builder build state (SW-7472/SW-7475/SW-7476, feature SW-F401 E7/E8/E10/E14/E15).
 //
 // Pure and React-free so later items (Roulette, saved builds, batch) can reuse it.
 // A build is plain serializable data:
 //
 //   { version: 1, variant: "man" | "woman" | "person",
-//     selections: { [categoryId]: [optionId, ...] }, edits: { [stepId]: text } }
+//     selections: { [categoryId]: [optionId, ...] }, edits: { [stepId]: text },
+//     roulette: { variantPinned: boolean,
+//                 categoryStates: { [categoryId]: "pinned" | "off" },
+//                 pinnedOptions: { [categoryId]: [optionId, ...] } } }
+//
+// `roulette` holds the Roulette pins and states (E14, SW-7476); roulette.js reads them. A category
+// missing from `categoryStates` is in the Roll state. `pinnedOptions` only ever names picked
+// options: unpicking an option unpins it, and an Off category holds no option pins. A step has no
+// pin of its own: pinning a step pins each of its categories, and a step counts as pinned when all
+// its categories are pinned or its text is hand-edited (E15). `roulette` was added to version 1
+// without a bump, like `variant`: `normalizeBuild` gives a build without it the defaults.
 //
 // `variant` is the subject variant (E7); every text the build produces uses that variant's
 // wording (catalog.js `catalogView`). It was added to version 1 without a bump: the field is
@@ -22,8 +32,24 @@ import { catalogView, DEFAULT_SUBJECT_VARIANT, isSubjectVariant } from "./catalo
 
 export const PROMPT_BUILD_VERSION = 1;
 
+// Roulette category states (E14). Roll is the default and is never stored.
+export const CATEGORY_ROLL = "roll";
+export const CATEGORY_PINNED = "pinned";
+export const CATEGORY_OFF = "off";
+export const CATEGORY_STATES = Object.freeze([CATEGORY_ROLL, CATEGORY_PINNED, CATEGORY_OFF]);
+
+export function emptyRoulette() {
+  return { variantPinned: false, categoryStates: {}, pinnedOptions: {} };
+}
+
 export function emptyBuild(variant = DEFAULT_SUBJECT_VARIANT) {
-  return { version: PROMPT_BUILD_VERSION, variant: isSubjectVariant(variant) ? variant : DEFAULT_SUBJECT_VARIANT, selections: {}, edits: {} };
+  return {
+    version: PROMPT_BUILD_VERSION,
+    variant: isSubjectVariant(variant) ? variant : DEFAULT_SUBJECT_VARIANT,
+    selections: {},
+    edits: {},
+    roulette: emptyRoulette(),
+  };
 }
 
 function isPlainObject(value) {
@@ -54,6 +80,10 @@ function optionTitle(catalog, categoryId, optionId) {
  *   string text for known steps.
  * - `dropped` lists every pick left out as `{ categoryId, optionId, title, reason }` (reason is
  *   one of the DROP_* constants; title comes from the catalog when the option exists).
+ * - Roulette pins and states (SW-7476): `variantPinned` is kept when it is a boolean, otherwise
+ *   false; a category state is kept for a known category when it is "pinned" or "off"; an option
+ *   pin is kept only for an option the normalized build picked, and never in an Off category.
+ *   Anything else is dropped silently, and a build without `roulette` gets the defaults.
  */
 export function normalizeBuild(raw, catalog) {
   if (raw === null || raw === undefined) return { build: emptyBuild(), dropped: [], unreadable: null };
@@ -91,7 +121,26 @@ export function normalizeBuild(raw, catalog) {
   for (const [stepId, text] of Object.entries(isPlainObject(raw.edits) ? raw.edits : {})) {
     if (typeof text === "string" && catalog.stepById.has(stepId)) build.edits[stepId] = text;
   }
+  build.roulette = normalizeRoulette(raw.roulette, build, catalog);
   return { build, dropped, unreadable: null };
+}
+
+function normalizeRoulette(raw, build, catalog) {
+  const roulette = emptyRoulette();
+  if (!isPlainObject(raw)) return roulette;
+  roulette.variantPinned = raw.variantPinned === true;
+  for (const [categoryId, state] of Object.entries(isPlainObject(raw.categoryStates) ? raw.categoryStates : {})) {
+    if (catalog.categoryById.has(categoryId) && (state === CATEGORY_PINNED || state === CATEGORY_OFF)) {
+      roulette.categoryStates[categoryId] = state;
+    }
+  }
+  for (const [categoryId, ids] of Object.entries(isPlainObject(raw.pinnedOptions) ? raw.pinnedOptions : {})) {
+    if (roulette.categoryStates[categoryId] === CATEGORY_OFF || !Array.isArray(ids)) continue;
+    const picked = selectedOptionIds(build, categoryId);
+    const kept = [...new Set(ids)].filter((id) => picked.includes(id));
+    if (kept.length) roulette.pinnedOptions[categoryId] = kept;
+  }
+  return roulette;
 }
 
 // A phrase as it joins a comma-separated prompt: trimmed, without trailing sentence punctuation.
@@ -163,6 +212,104 @@ export function isStepEdited(build, stepId) {
   return Object.prototype.hasOwnProperty.call(build.edits, stepId);
 }
 
+// Roulette pins and states (E14). Every reader tolerates a build without `roulette`.
+export function rouletteOf(build) {
+  return build.roulette ?? emptyRoulette();
+}
+
+export function categoryState(build, categoryId) {
+  return rouletteOf(build).categoryStates[categoryId] ?? CATEGORY_ROLL;
+}
+
+export function pinnedOptionIds(build, categoryId) {
+  return rouletteOf(build).pinnedOptions[categoryId] ?? [];
+}
+
+export function isOptionPinned(build, categoryId, optionId) {
+  return pinnedOptionIds(build, categoryId).includes(optionId);
+}
+
+export function isVariantPinned(build) {
+  return rouletteOf(build).variantPinned === true;
+}
+
+// A step counts as pinned when its text is hand-edited (E15) or every one of its categories is.
+export function isStepPinned(build, catalog, stepId) {
+  if (isStepEdited(build, stepId)) return true;
+  const step = catalog.stepById.get(stepId);
+  return Boolean(step?.categories.length) && step.categories.every((category) => categoryState(build, category.id) === CATEGORY_PINNED);
+}
+
+// Drop option pins whose option is no longer picked, so `pinnedOptions` only names picks.
+function withPinsOnPicks(build) {
+  const roulette = rouletteOf(build);
+  let changed = false;
+  const pinnedOptions = {};
+  for (const [categoryId, ids] of Object.entries(roulette.pinnedOptions)) {
+    const picked = selectedOptionIds(build, categoryId);
+    const kept = ids.filter((id) => picked.includes(id));
+    if (kept.length !== ids.length) changed = true;
+    if (kept.length) pinnedOptions[categoryId] = kept;
+  }
+  return changed ? { ...build, roulette: { ...roulette, pinnedOptions } } : build;
+}
+
+/** Put a category in the Roll, Pinned or Off state. Off also unpins the category's options. */
+export function setCategoryState(build, catalog, categoryId, state) {
+  if (!catalog.categoryById.has(categoryId) || !CATEGORY_STATES.includes(state)) return build;
+  const roulette = rouletteOf(build);
+  const categoryStates = { ...roulette.categoryStates };
+  if (state === CATEGORY_ROLL) delete categoryStates[categoryId];
+  else categoryStates[categoryId] = state;
+  const pinnedOptions = { ...roulette.pinnedOptions };
+  if (state === CATEGORY_OFF) delete pinnedOptions[categoryId];
+  return { ...build, roulette: { ...roulette, categoryStates, pinnedOptions } };
+}
+
+/**
+ * Pin or unpin a whole step. Pinning puts every category in it in the Pinned state. Unpinning puts
+ * every category back to Roll and drops the step's hand edit, because an edited step counts as
+ * pinned (E15) and would otherwise stay pinned; the caller confirms before discarding typed text.
+ */
+export function setStepPinned(build, catalog, stepId, pinned) {
+  const step = catalog.stepById.get(stepId);
+  if (!step) return build;
+  let next = build;
+  for (const category of step.categories) next = setCategoryState(next, catalog, category.id, pinned ? CATEGORY_PINNED : CATEGORY_ROLL);
+  if (!pinned && isStepEdited(next, stepId)) {
+    const edits = { ...next.edits };
+    delete edits[stepId];
+    next = { ...next, edits };
+  }
+  return next;
+}
+
+/**
+ * Pin or unpin one option. Pinning an option the build has not picked picks it first (an option the
+ * variant does not offer is ignored), and an Off category goes back to Roll, since a pin asks
+ * Roulette to keep the pick.
+ */
+export function toggleOptionPin(build, catalog, categoryId, optionId) {
+  if (isOptionPinned(build, categoryId, optionId)) {
+    const roulette = rouletteOf(build);
+    const ids = pinnedOptionIds(build, categoryId).filter((id) => id !== optionId);
+    const pinnedOptions = { ...roulette.pinnedOptions };
+    if (ids.length) pinnedOptions[categoryId] = ids;
+    else delete pinnedOptions[categoryId];
+    return { ...build, roulette: { ...roulette, pinnedOptions } };
+  }
+  let next = isOptionSelected(build, categoryId, optionId) ? build : toggleOption(build, catalog, categoryId, optionId);
+  if (!isOptionSelected(next, categoryId, optionId)) return build;
+  if (categoryState(next, categoryId) === CATEGORY_OFF) next = setCategoryState(next, catalog, categoryId, CATEGORY_ROLL);
+  const roulette = rouletteOf(next);
+  const pinnedOptions = { ...roulette.pinnedOptions, [categoryId]: [...pinnedOptionIds(next, categoryId), optionId] };
+  return { ...next, roulette: { ...roulette, pinnedOptions } };
+}
+
+export function setVariantPinned(build, pinned) {
+  return { ...build, roulette: { ...rouletteOf(build), variantPinned: Boolean(pinned) } };
+}
+
 function selectedOptions(build, category) {
   return selectedOptionIds(build, category.id)
     .map((optionId) => category.options.find((option) => option.id === optionId))
@@ -221,7 +368,7 @@ export function toggleOption(build, catalog, categoryId, optionId) {
     if (!wasSelected) text = appendPhrase(text, option.phrase);
     edits = { ...build.edits, [category.stepId]: text };
   }
-  return { ...build, selections, edits };
+  return withPinsOnPicks({ ...build, selections, edits });
 }
 
 /**
@@ -265,7 +412,7 @@ export function switchVariant(build, catalog, variant) {
       else delete selections[category.id];
     }
   }
-  return { build: { ...build, variant, selections, edits }, dropped };
+  return { build: withPinsOnPicks({ ...build, variant, selections, edits }), dropped };
 }
 
 export function editStep(build, stepId, text) {
@@ -279,7 +426,7 @@ export function clearStep(build, catalog, stepId) {
   for (const category of step.categories) delete selections[category.id];
   const edits = { ...build.edits };
   delete edits[stepId];
-  return { ...build, selections, edits };
+  return withPinsOnPicks({ ...build, selections, edits });
 }
 
 // useReducer adapter: `useReducer((state, action) => reducePromptBuild(state, action, catalog), …)`.
@@ -294,8 +441,24 @@ export function reducePromptBuild(build, action, catalog) {
     case "setVariant":
       return switchVariant(build, catalog, action.variant).build;
     case "clearAll":
-      // Clear all empties the picks and text; the subject variant is a setting, not work, and stays.
-      return emptyBuild(build.variant);
+      // Clear all empties the picks and text. The subject variant, the variant pin and the category
+      // states are settings, not work, and stay; option pins go with the picks they pinned.
+      return {
+        ...emptyBuild(build.variant),
+        roulette: { ...rouletteOf(build), categoryStates: { ...rouletteOf(build).categoryStates }, pinnedOptions: {} },
+      };
+    case "setCategoryState":
+      return setCategoryState(build, catalog, action.categoryId, action.state);
+    case "setStepPinned":
+      return setStepPinned(build, catalog, action.stepId, action.pinned);
+    case "toggleOptionPin":
+      return toggleOptionPin(build, catalog, action.categoryId, action.optionId);
+    case "setVariantPinned":
+      return setVariantPinned(build, action.pinned);
+    case "replace":
+      // A whole build computed outside the reducer: a roll (roulette.js takes a random source, so it
+      // must not run inside a reducer) or a history restore.
+      return action.build ?? build;
     default:
       return build;
   }
