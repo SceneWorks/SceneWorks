@@ -174,6 +174,11 @@ test("a cancel or job timeout stops the worker with SIGTERM only, before the art
   const source = await read("scripts/ci/prompt-builder-tiles/run.mjs");
   assert.match(source, /pids\.json/);
   assert.match(source, /sleep\(300_000\)/);
+  // The tile script runs while the worker and the API stay watched (run 48348776406 queued every
+  // job after the guard stopped the worker), under a cap above the measured 49.8 GiB peak.
+  assert.match(source, /const tileRun = spawn\(/);
+  assert.match(source, /tileRun\.kill\("SIGTERM"\)/);
+  assert.match(source, /PB_TILES_WORKER_CAP_GIB \|\| 80\)/);
 });
 
 test("the tile workflow is manual-only, pinned to nax-macos-2, per-run and uploads tiles plus the report", async () => {

@@ -29,7 +29,9 @@
 // PB_TILES_HF_HOME (model library root; unset
 // keeps the runner's own HF cache settings, i.e. the app's default ~/.cache/huggingface unless the
 // runner exports HF_HOME/HF_HUB_CACHE), PB_TILES_WORKER_CAP_GIB
-// (default 40), CARGO_TARGET_DIR (default ~/sceneworks-prompt-builder-tiles-target).
+// (default 80: run 48348776406's worker peaked at 49.8 GiB phys_footprint rendering z_image_turbo at
+// 1024 px on nax-macos-2 and the old 40 GiB cap stopped it after the first tile; the run still
+// refuses to start with less than cap + 10 GiB free), CARGO_TARGET_DIR (default ~/sceneworks-prompt-builder-tiles-target).
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import http from "node:http";
@@ -263,7 +265,7 @@ async function main(env = process.env) {
   }
   const target = env.PB_TILES_RUNNER_TARGET || "secondary";
   const args = tileArgs(env.PB_TILES_OPTIONS);
-  const capGiB = Number(env.PB_TILES_WORKER_CAP_GIB || 40);
+  const capGiB = Number(env.PB_TILES_WORKER_CAP_GIB || 80);
   const hfHome = env.PB_TILES_HF_HOME ? path.resolve(env.PB_TILES_HF_HOME) : null;
   const tileScript = path.join(root, "apps/web/scripts/generate-prompt-builder-tiles.mjs");
   mkdirSync(output, { recursive: true });
@@ -353,7 +355,13 @@ async function main(env = process.env) {
   const alive = () => {
     if (api.exitCode !== null || api.signalCode !== null) throw new Error("API exited; see logs/api.log");
     if (worker && (worker.exitCode !== null || worker.signalCode !== null)) {
-      throw new Error("worker exited; see logs/worker.log and worker-guard.txt");
+      let guard = "";
+      try {
+        guard = readFileSync(path.join(output, "worker-guard.txt"), "utf8").trim().split("\n").slice(-2).join(" | ");
+      } catch {
+        // no guard record
+      }
+      throw new Error(`worker exited (${guard || "no guard record"}); see logs/worker.log`);
     }
   };
   let status = 1;
@@ -447,8 +455,10 @@ async function main(env = process.env) {
       }
     }
 
-    // 5. Tiles.
-    const run = spawnSync(
+    // 5. Tiles. Run asynchronously so the worker and the API stay watched: if either exits, the tile
+    // script (plain node, no GPU) is stopped and the run fails with the reason, instead of every
+    // later job waiting queued with no worker to claim it (run 48348776406).
+    const tileRun = spawn(
       process.execPath,
       [
         tileScript,
@@ -468,7 +478,28 @@ async function main(env = process.env) {
       ],
       { cwd: path.join(root, "apps/web"), env, stdio: "inherit" },
     );
-    status = run.status ?? 1;
+    let appGone = null;
+    status = await new Promise((resolve, reject) => {
+      const watch = setInterval(() => {
+        try {
+          alive();
+        } catch (err) {
+          clearInterval(watch);
+          appGone = err;
+          progress(`stopping the tile script: ${err.message}`);
+          tileRun.kill("SIGTERM");
+        }
+      }, 1000);
+      tileRun.once("error", (err) => {
+        clearInterval(watch);
+        reject(err);
+      });
+      tileRun.once("exit", (code) => {
+        clearInterval(watch);
+        resolve(code ?? 1);
+      });
+    });
+    if (appGone) throw appGone;
   } finally {
     // 6. Stop the worker first (SIGTERM only: the worker's graceful stop path, and the guard then
     // reports its peak; up to 300 s so an in-flight MLX command buffer can finish), then the API.

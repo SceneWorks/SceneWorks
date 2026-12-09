@@ -27,8 +27,8 @@
 #
 # CI_IMPACT: none on ordinary CI. One manual job per dispatch on one Mac: release API build
 # (incremental in ~/sceneworks-prompt-builder-tiles-target), a ~5.9 GB q4 model download only if
-# the model library lacks it, then the selected renders under the host Metal lease and a 40 GiB
-# worker footprint cap.
+# the model library lacks it, then the selected renders under the host Metal lease and an 80 GiB
+# worker footprint cap (the worker peaked at 49.8 GiB in run 48348776406).
 name: Prompt Builder preview tiles
 
 on:

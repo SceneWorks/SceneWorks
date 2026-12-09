@@ -33,6 +33,16 @@ describe("rust-api image client failure reports", () => {
     const long = describeJob({ message: "x".repeat(5000) });
     expect(long.length).toBeLessThan(2100);
     expect(long).toMatch(/… \(\d+ chars\)$/);
+    const brief = JSON.parse(
+      describeJob({
+        id: "j",
+        status: "queued",
+        workerId: null,
+        message: "waiting",
+        payload: { model: "z_image_turbo", width: 1024, modelManifestEntry: { huge: "x".repeat(40_000) } },
+      }),
+    );
+    expect(brief).toEqual({ id: "j", status: "queued", workerId: null, message: "waiting", payload: { model: "z_image_turbo", width: 1024 } });
   });
 
   it("puts the API's refusal body in the error", async () => {

@@ -117,9 +117,25 @@ export async function submitJob(base, payload) {
   return snap.id;
 }
 
-/** A job snapshot for an error message: the whole snapshot as JSON, bounded. */
+/**
+ * A job snapshot for an error message, bounded. The payload is reduced to the request's own fields:
+ * its embedded model manifest entry runs to tens of KB and pushed status, worker and message out
+ * of the bound in run 48348776406.
+ */
 export function describeJob(snap) {
-  const text = JSON.stringify(snap ?? null);
+  const payload = snap?.payload;
+  const brief =
+    payload && typeof payload === "object"
+      ? {
+          ...snap,
+          payload: Object.fromEntries(
+            ["model", "mode", "width", "height", "count", "seed", "tier", "quantization", "advanced"]
+              .filter((key) => key in payload)
+              .map((key) => [key, payload[key]]),
+          ),
+        }
+      : (snap ?? null);
+  const text = JSON.stringify(brief);
   return text.length > 2000 ? `${text.slice(0, 2000)}… (${text.length} chars)` : text;
 }
 
