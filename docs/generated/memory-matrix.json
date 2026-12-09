@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:316a1d7997533b6fcf2711d5a2ca6cbd9246fb55c57b1d6e473c66c7f6ac0a67",
+    "sceneWorksRevision": "source-tree:8c00c0ed06f740797235637d5ccb2082167296150c705f22cb26674a7fc47675",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "bedf88ba58718ea9607e0c6a3233a2b8c0a2ccf84627771b092a73b21e4f9d08"
+        "sha256": "ea051d4bc2d085cc945d820aadb658a2c3abe5d1630edf4b5642f527bd2056df"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "2c38dee182adaace517162eae3358d1e49c966c4b9d37f5a71ee1b97021f91a4"
+        "sha256": "6bdedf11e5b39f2f4e19e27fdc8541084f1590d5c26217e9d43b299515b04596"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -193,7 +193,7 @@
     "anchors": 229,
     "analyticOnlyCells": 102,
     "anchoredCells": 4069,
-    "staleAnchors": 91,
+    "staleAnchors": 90,
     "attestedAnchors": 0,
     "fullModels": 0
   },
@@ -8482,7 +8482,7 @@
       "cells": 20
     },
     {
-      "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
+      "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
       "modelId": "z_image_edit",
       "backend": "mlx",
       "tier": "q8",
@@ -8494,8 +8494,8 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/z-image-edit-q8-mlx-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/z-image-edit-q8-mlx-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 20
     },
@@ -237877,10 +237877,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
+        "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
         "tier": "q8",
-        "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
-        "current": false,
+        "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -237897,7 +237897,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1"
+            "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b"
           }
         ]
       }
@@ -237943,10 +237943,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
+        "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
         "tier": "q8",
-        "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
-        "current": false,
+        "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -237963,7 +237963,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1"
+            "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b"
           }
         ]
       }
@@ -238023,10 +238023,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
+        "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
         "tier": "q8",
-        "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
-        "current": false,
+        "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -238043,7 +238043,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1"
+            "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b"
           }
         ]
       }
@@ -238070,10 +238070,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
+        "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
         "tier": "q8",
-        "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
-        "current": false,
+        "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -238090,7 +238090,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1"
+            "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b"
           }
         ]
       }
@@ -238123,10 +238123,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
+        "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
         "tier": "q8",
-        "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
-        "current": false,
+        "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -238143,7 +238143,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1"
+            "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b"
           }
         ]
       }
@@ -238193,10 +238193,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
+        "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
         "tier": "q8",
-        "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
-        "current": false,
+        "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -238213,7 +238213,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1"
+            "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b"
           }
         ]
       }
@@ -238259,10 +238259,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
+        "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
         "tier": "q8",
-        "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
-        "current": false,
+        "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -238279,7 +238279,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1"
+            "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b"
           }
         ]
       }
@@ -238339,10 +238339,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
+        "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
         "tier": "q8",
-        "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
-        "current": false,
+        "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -238359,7 +238359,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1"
+            "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b"
           }
         ]
       }
@@ -238386,10 +238386,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
+        "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
         "tier": "q8",
-        "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
-        "current": false,
+        "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -238406,7 +238406,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1"
+            "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b"
           }
         ]
       }
@@ -238439,10 +238439,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
+        "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
         "tier": "q8",
-        "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
-        "current": false,
+        "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -238459,7 +238459,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1"
+            "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b"
           }
         ]
       }
@@ -238509,10 +238509,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
+        "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
         "tier": "q8",
-        "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
-        "current": false,
+        "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -238529,7 +238529,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1"
+            "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b"
           }
         ]
       }
@@ -238575,10 +238575,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
+        "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
         "tier": "q8",
-        "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
-        "current": false,
+        "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -238595,7 +238595,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1"
+            "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b"
           }
         ]
       }
@@ -238655,10 +238655,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
+        "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
         "tier": "q8",
-        "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
-        "current": false,
+        "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -238675,7 +238675,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1"
+            "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b"
           }
         ]
       }
@@ -238702,10 +238702,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
+        "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
         "tier": "q8",
-        "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
-        "current": false,
+        "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -238722,7 +238722,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1"
+            "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b"
           }
         ]
       }
@@ -238755,10 +238755,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
+        "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
         "tier": "q8",
-        "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
-        "current": false,
+        "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -238775,7 +238775,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1"
+            "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b"
           }
         ]
       }
@@ -238825,10 +238825,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
+        "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
         "tier": "q8",
-        "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
-        "current": false,
+        "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -238845,7 +238845,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1"
+            "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b"
           }
         ]
       }
@@ -238891,10 +238891,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
+        "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
         "tier": "q8",
-        "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
-        "current": false,
+        "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -238911,7 +238911,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1"
+            "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b"
           }
         ]
       }
@@ -238971,10 +238971,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
+        "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
         "tier": "q8",
-        "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
-        "current": false,
+        "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -238991,7 +238991,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1"
+            "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b"
           }
         ]
       }
@@ -239018,10 +239018,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
+        "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
         "tier": "q8",
-        "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
-        "current": false,
+        "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -239038,7 +239038,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1"
+            "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b"
           }
         ]
       }
@@ -239071,10 +239071,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
+        "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
         "tier": "q8",
-        "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
-        "current": false,
+        "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -239091,7 +239091,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1"
+            "source": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b"
           }
         ]
       }
@@ -259982,13 +259982,13 @@
       "tier": "q8",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
-      "residentPeakBytes": 19618558360,
+      "residentAnchorId": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
+      "residentPeakBytes": 19511236246,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
-      "minimumBytes": 10997906504,
+      "minimumBytes": 4949132043,
       "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
+      "minimumSource": "config/memory-anchors.json#z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
