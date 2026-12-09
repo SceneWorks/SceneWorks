@@ -3526,9 +3526,156 @@ def test_prompt_builder_schema_rejects_a_category_with_both_options_and_a_refere
 
 def test_prompt_builder_schema_requires_option_phrase_and_tag():
     manifest = _load_prompt_builder_manifest()
-    del manifest["steps"][0]["categories"][0]["options"][0]["tag"]
+    category = _prompt_builder_category(manifest, "subject-hair-colour")
+    del category["options"][0]["tag"]
     errors = _schema_errors(manifest, PROMPT_BUILDER_SCHEMA_PATH)
     assert any(error.validator == "required" and "tag" in error.validator_value for error in errors)
+
+
+# SW-7475 (E7, E13): subject variants and exclusions.
+PROMPT_BUILDER_VARIANT_STEPS = {"subject", "pose", "clothing"}
+PROMPT_BUILDER_STYLES_PATH = ROOT / "apps" / "web" / "src" / "data" / "styles.json"
+PROMPT_BUILDER_APPEARANCE_PATH = ROOT / "config" / "manifests" / "builtin.appearance.json"
+
+
+def _prompt_builder_category(manifest: dict, category_id: str) -> dict:
+    return next(
+        category
+        for step in manifest["steps"]
+        for category in step["categories"]
+        if category["id"] == category_id
+    )
+
+
+def _prompt_builder_ids(manifest: dict) -> tuple[dict, set]:
+    """(option id -> category id, category ids) for the resolved catalog: authored options plus
+    every styles.json / builtin.appearance.json entry a category references by its existing id."""
+    styles = _cached_json(PROMPT_BUILDER_STYLES_PATH)
+    appearance = _cached_json(PROMPT_BUILDER_APPEARANCE_PATH)
+    option_category: dict = {}
+    category_ids: set = set()
+    for step in manifest["steps"]:
+        for category in step["categories"]:
+            category_ids.add(category["id"])
+            ref = category.get("ref")
+            if ref and ref["catalog"] == "styles":
+                group = next(group for group in styles["groups"] if group["id"] == ref["group"])
+                ids = [group["id"], *(style["id"] for style in group["styles"])]
+            elif ref and ref["catalog"] == "appearance":
+                ids = [entry["id"] for entry in appearance["entries"] if entry["axis"] == ref["axis"]]
+            else:
+                ids = [option["id"] for option in category["options"]]
+            for option_id in ids:
+                assert option_id not in option_category, f"option id {option_id} appears twice"
+                option_category[option_id] = category["id"]
+    return option_category, category_ids
+
+
+def test_prompt_builder_variant_categories_live_only_in_subject_pose_and_clothing():
+    manifest = _load_prompt_builder_manifest()
+    variant_steps = {
+        step["id"]
+        for step in manifest["steps"]
+        for category in step["categories"]
+        if category.get("subjectVariants")
+    }
+    assert variant_steps == PROMPT_BUILDER_VARIANT_STEPS
+    # Variant-free categories are allowed in those steps too: not every category depends on it.
+    assert any(
+        not category.get("subjectVariants")
+        for step in manifest["steps"]
+        if step["id"] in PROMPT_BUILDER_VARIANT_STEPS
+        for category in step["categories"]
+    )
+    # Some option exists in only some variants (for example facial hair).
+    assert any(
+        set(option["variants"]) != {"man", "woman", "person"}
+        for step in manifest["steps"]
+        for category in step["categories"]
+        if category.get("subjectVariants")
+        for option in category["options"]
+    )
+
+
+def test_prompt_builder_schema_rejects_a_variant_category_outside_subject_pose_and_clothing():
+    manifest = _load_prompt_builder_manifest()
+    environment = next(step for step in manifest["steps"] if step["id"] == "environment")
+    environment["categories"][0]["subjectVariants"] = True
+    environment["categories"][0]["options"] = [
+        {"id": "env-variant", "title": "Variant", "variants": {"man": {"phrase": "a place", "tag": "place"}}}
+    ]
+    errors = _schema_errors(manifest, PROMPT_BUILDER_SCHEMA_PATH)
+    assert [(error.validator, list(error.absolute_path)) for error in errors] == [
+        ("not", ["steps", 4, "categories", 0])
+    ]
+
+
+def test_prompt_builder_schema_rejects_subject_variants_on_a_reference_category():
+    manifest = _load_prompt_builder_manifest()
+    style_step = next(step for step in manifest["steps"] if step["id"] == "style")
+    style_step["categories"][0]["subjectVariants"] = True
+    assert _schema_errors(manifest, PROMPT_BUILDER_SCHEMA_PATH)
+
+
+def test_prompt_builder_schema_checks_variant_option_shape():
+    # A variant form needs a phrase and tag.
+    manifest = _load_prompt_builder_manifest()
+    age = _prompt_builder_category(manifest, "subject-age")
+    del age["options"][0]["variants"]["woman"]["phrase"]
+    errors = _schema_errors(manifest, PROMPT_BUILDER_SCHEMA_PATH)
+    assert any(error.validator == "required" and "phrase" in error.validator_value for error in errors)
+    # Only man, woman and person are variants, and an option must exist in at least one.
+    manifest = _load_prompt_builder_manifest()
+    _prompt_builder_category(manifest, "subject-age")["options"][0]["variants"]["child"] = {"phrase": "x", "tag": "x"}
+    assert _schema_errors(manifest, PROMPT_BUILDER_SCHEMA_PATH)
+    manifest = _load_prompt_builder_manifest()
+    _prompt_builder_category(manifest, "subject-age")["options"][0]["variants"] = {}
+    assert _schema_errors(manifest, PROMPT_BUILDER_SCHEMA_PATH)
+    # A plain option cannot sit in a variant category, nor a variant option in a plain one.
+    manifest = _load_prompt_builder_manifest()
+    _prompt_builder_category(manifest, "subject-age")["options"][0] = {
+        "id": "plain", "title": "Plain", "phrase": "plain", "tag": "plain"
+    }
+    assert _schema_errors(manifest, PROMPT_BUILDER_SCHEMA_PATH)
+    manifest = _load_prompt_builder_manifest()
+    _prompt_builder_category(manifest, "subject-hair-colour")["options"][0] = {
+        "id": "variant", "title": "Variant", "variants": {"man": {"phrase": "v", "tag": "v"}}
+    }
+    assert _schema_errors(manifest, PROMPT_BUILDER_SCHEMA_PATH)
+
+
+def test_prompt_builder_exclusions_resolve_and_are_declared_once():
+    manifest = _load_prompt_builder_manifest()
+    option_category, category_ids = _prompt_builder_ids(manifest)
+    assert manifest["exclusions"], "the starter catalog exercises E13 with at least one exclusion"
+    seen = set()
+    for exclusion in manifest["exclusions"]:
+        if "options" in exclusion:
+            for option_id in exclusion["options"]:
+                assert option_id in option_category, f"exclusion names unknown option {option_id}"
+            key = ("options", *sorted(exclusion["options"]))
+        else:
+            assert exclusion["option"] in option_category, f"exclusion names unknown option {exclusion['option']}"
+            assert exclusion["category"] in category_ids, f"exclusion names unknown category {exclusion['category']}"
+            assert option_category[exclusion["option"]] != exclusion["category"], "an option cannot exclude its own category"
+            key = ("category", exclusion["option"], exclusion["category"])
+        assert key not in seen, f"exclusion {key} is declared twice; one declaration applies both ways"
+        seen.add(key)
+    kinds = {"options" if "options" in exclusion else "category" for exclusion in manifest["exclusions"]}
+    assert kinds == {"options", "category"}
+
+
+def test_prompt_builder_schema_rejects_a_malformed_exclusion():
+    for bad in (
+        {"options": ["subject-hair-shaved"]},
+        {"options": ["subject-hair-shaved", "subject-hair-shaved"]},
+        {"options": ["a", "b", "c"]},
+        {"option": "subject-hair-shaved"},
+        {"option": "subject-hair-shaved", "category": "subject-hair-colour", "options": ["a", "b"]},
+    ):
+        manifest = _load_prompt_builder_manifest()
+        manifest["exclusions"] = [bad]
+        assert _schema_errors(manifest, PROMPT_BUILDER_SCHEMA_PATH), bad
 
 
 # --- Recipe-preset catalog (builtin.recipe-presets.jsonc) -------------------
