@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:69f9ee6ab2ad59d707fac8f4f4cec7ac0debd1f3db513c288423eacd2152162c",
+    "sceneWorksRevision": "source-tree:d7714a379ec33627ceb989f43de8cae94e039891b08efd50304e5bb33349c66d",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "0a771b52ead5c399031b122fd7193dfe89545497697ac43797788d08fa38b73e"
+        "sha256": "f262520f638cf4648fcdb985cf2b001d6908175d314c219239ae3b0afd283ba2"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "a6d735c1a19951ecd3861459fe7bf0eff5b72deb84903949f53a8b5c76bb9c4b"
+        "sha256": "1a70e533621bf34c595fba2dbcbb27a5f980344b59259f82e5c07b4fbf68f122"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -193,7 +193,7 @@
     "anchors": 229,
     "analyticOnlyCells": 102,
     "anchoredCells": 4069,
-    "staleAnchors": 103,
+    "staleAnchors": 100,
     "attestedAnchors": 0,
     "fullModels": 0
   },
@@ -6394,7 +6394,7 @@
       "cells": 42
     },
     {
-      "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+      "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
       "modelId": "ltx_2_5",
       "backend": "mlx",
       "tier": "q4",
@@ -6406,26 +6406,26 @@
         "frames": 145,
         "fps": 24
       },
-      "source": "docs/calibration/sc-22738/ltx-2-5-q4-mlx-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/ltx-2-5-q4-mlx-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 42
     },
     {
-      "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+      "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
       "modelId": "ltx_2_5",
       "backend": "mlx",
       "tier": "q8",
       "provider": "ltx_2_5",
       "mode": "text_to_video",
       "geometry": {
-        "width": 704,
-        "height": 1280,
+        "width": 512,
+        "height": 768,
         "frames": 145,
         "fps": 24
       },
-      "source": "docs/calibration/sc-18791/ltx25-mlx-evidence.seed.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/ltx-2-5-q8-mlx-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 42
     },
@@ -8302,7 +8302,7 @@
       "cells": 18
     },
     {
-      "id": "supra2_img:mlx:bf16:base:base:supra2-img-mlx-resident-v1:imc-130e60e9f989be2191bc",
+      "id": "supra2_img:mlx:bf16:base:base:supra2-mlx-v1:imc-f8e3f9c5666071a6afaf",
       "modelId": "supra2_img",
       "backend": "mlx",
       "tier": "bf16",
@@ -8314,8 +8314,8 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-24217/supra2-img-bf16-mlx-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/supra2-img-bf16-mlx-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 2
     },
@@ -130570,10 +130570,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
         "tier": "q4",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -130590,7 +130590,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c"
           }
         ]
       }
@@ -130637,10 +130637,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
         "tier": "q4",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -130657,7 +130657,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c"
           }
         ]
       }
@@ -130701,10 +130701,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
         "tier": "q4",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -130721,7 +130721,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c"
           }
         ]
       }
@@ -130767,10 +130767,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
         "tier": "q4",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -130787,7 +130787,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c"
           }
         ]
       }
@@ -130834,10 +130834,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
         "tier": "q4",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -130854,7 +130854,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c"
           }
         ]
       }
@@ -130901,10 +130901,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
         "tier": "q4",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -130921,7 +130921,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c"
           }
         ]
       }
@@ -130965,10 +130965,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
         "tier": "q4",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -130985,7 +130985,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c"
           }
         ]
       }
@@ -131031,10 +131031,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
         "tier": "q4",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -131051,7 +131051,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c"
           }
         ]
       }
@@ -131098,10 +131098,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
         "tier": "q4",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -131118,7 +131118,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c"
           }
         ]
       }
@@ -131162,10 +131162,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
         "tier": "q4",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -131182,7 +131182,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c"
           }
         ]
       }
@@ -131228,10 +131228,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
         "tier": "q4",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -131248,7 +131248,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c"
           }
         ]
       }
@@ -131295,10 +131295,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
         "tier": "q4",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -131315,7 +131315,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c"
           }
         ]
       }
@@ -131362,10 +131362,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
         "tier": "q4",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -131382,7 +131382,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c"
           }
         ]
       }
@@ -131426,10 +131426,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
         "tier": "q4",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -131446,7 +131446,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c"
           }
         ]
       }
@@ -131492,10 +131492,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
         "tier": "q4",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -131512,7 +131512,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c"
           }
         ]
       }
@@ -131559,10 +131559,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
         "tier": "q4",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -131579,7 +131579,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c"
           }
         ]
       }
@@ -131623,10 +131623,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
         "tier": "q4",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -131643,7 +131643,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c"
           }
         ]
       }
@@ -131689,10 +131689,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
         "tier": "q4",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -131709,7 +131709,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c"
           }
         ]
       }
@@ -131756,10 +131756,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
         "tier": "q4",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -131776,7 +131776,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c"
           }
         ]
       }
@@ -131823,10 +131823,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
         "tier": "q4",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -131843,7 +131843,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c"
           }
         ]
       }
@@ -131887,10 +131887,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
         "tier": "q4",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -131907,7 +131907,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c"
           }
         ]
       }
@@ -131953,10 +131953,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
         "tier": "q4",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -131973,7 +131973,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c"
           }
         ]
       }
@@ -132020,10 +132020,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
         "tier": "q4",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -132040,7 +132040,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c"
           }
         ]
       }
@@ -132084,10 +132084,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
         "tier": "q4",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -132104,7 +132104,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c"
           }
         ]
       }
@@ -132150,10 +132150,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
         "tier": "q4",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -132170,7 +132170,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c"
           }
         ]
       }
@@ -132217,10 +132217,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
         "tier": "q4",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -132237,7 +132237,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c"
           }
         ]
       }
@@ -132284,10 +132284,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
         "tier": "q4",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -132304,7 +132304,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c"
           }
         ]
       }
@@ -132348,10 +132348,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
         "tier": "q4",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -132368,7 +132368,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c"
           }
         ]
       }
@@ -132414,10 +132414,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
         "tier": "q4",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -132434,7 +132434,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c"
           }
         ]
       }
@@ -132481,10 +132481,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
         "tier": "q4",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -132501,7 +132501,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c"
           }
         ]
       }
@@ -132545,10 +132545,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
         "tier": "q4",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -132565,7 +132565,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c"
           }
         ]
       }
@@ -132611,10 +132611,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
         "tier": "q4",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -132631,7 +132631,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c"
           }
         ]
       }
@@ -132678,10 +132678,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
         "tier": "q4",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -132698,7 +132698,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c"
           }
         ]
       }
@@ -132745,10 +132745,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
         "tier": "q4",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -132765,7 +132765,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c"
           }
         ]
       }
@@ -132809,10 +132809,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
         "tier": "q4",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -132829,7 +132829,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c"
           }
         ]
       }
@@ -132875,10 +132875,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
         "tier": "q4",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -132895,7 +132895,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c"
           }
         ]
       }
@@ -132942,10 +132942,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
         "tier": "q4",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -132962,7 +132962,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c"
           }
         ]
       }
@@ -133006,10 +133006,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
         "tier": "q4",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -133026,7 +133026,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c"
           }
         ]
       }
@@ -133072,10 +133072,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
         "tier": "q4",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -133092,7 +133092,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c"
           }
         ]
       }
@@ -133139,10 +133139,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
         "tier": "q4",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -133159,7 +133159,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c"
           }
         ]
       }
@@ -133206,10 +133206,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
         "tier": "q4",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -133226,7 +133226,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c"
           }
         ]
       }
@@ -133270,10 +133270,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
+        "id": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
         "tier": "q4",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -133290,7 +133290,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c"
           }
         ]
       }
@@ -133336,10 +133336,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -133356,7 +133356,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87"
           }
         ]
       }
@@ -133403,10 +133403,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -133423,7 +133423,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87"
           }
         ]
       }
@@ -133467,10 +133467,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -133487,7 +133487,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87"
           }
         ]
       }
@@ -133533,10 +133533,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -133553,7 +133553,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87"
           }
         ]
       }
@@ -133600,10 +133600,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -133620,7 +133620,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87"
           }
         ]
       }
@@ -133667,10 +133667,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -133687,7 +133687,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87"
           }
         ]
       }
@@ -133731,10 +133731,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -133751,7 +133751,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87"
           }
         ]
       }
@@ -133797,10 +133797,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -133817,7 +133817,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87"
           }
         ]
       }
@@ -133864,10 +133864,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -133884,7 +133884,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87"
           }
         ]
       }
@@ -133928,10 +133928,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -133948,7 +133948,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87"
           }
         ]
       }
@@ -133994,10 +133994,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -134014,7 +134014,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87"
           }
         ]
       }
@@ -134061,10 +134061,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -134081,7 +134081,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87"
           }
         ]
       }
@@ -134128,10 +134128,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -134148,7 +134148,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87"
           }
         ]
       }
@@ -134192,10 +134192,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -134212,7 +134212,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87"
           }
         ]
       }
@@ -134258,10 +134258,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -134278,7 +134278,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87"
           }
         ]
       }
@@ -134325,10 +134325,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -134345,7 +134345,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87"
           }
         ]
       }
@@ -134389,10 +134389,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -134409,7 +134409,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87"
           }
         ]
       }
@@ -134455,10 +134455,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -134475,7 +134475,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87"
           }
         ]
       }
@@ -134522,10 +134522,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -134542,7 +134542,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87"
           }
         ]
       }
@@ -134589,10 +134589,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -134609,7 +134609,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87"
           }
         ]
       }
@@ -134653,10 +134653,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -134673,7 +134673,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87"
           }
         ]
       }
@@ -134719,10 +134719,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -134739,7 +134739,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87"
           }
         ]
       }
@@ -134786,10 +134786,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -134806,7 +134806,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87"
           }
         ]
       }
@@ -134850,10 +134850,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -134870,7 +134870,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87"
           }
         ]
       }
@@ -134916,10 +134916,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -134936,7 +134936,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87"
           }
         ]
       }
@@ -134983,10 +134983,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -135003,7 +135003,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87"
           }
         ]
       }
@@ -135050,10 +135050,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -135070,7 +135070,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87"
           }
         ]
       }
@@ -135114,10 +135114,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -135134,7 +135134,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87"
           }
         ]
       }
@@ -135180,10 +135180,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -135200,7 +135200,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87"
           }
         ]
       }
@@ -135247,10 +135247,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -135267,7 +135267,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87"
           }
         ]
       }
@@ -135311,10 +135311,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -135331,7 +135331,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87"
           }
         ]
       }
@@ -135377,10 +135377,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -135397,7 +135397,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87"
           }
         ]
       }
@@ -135444,10 +135444,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -135464,7 +135464,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87"
           }
         ]
       }
@@ -135511,10 +135511,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -135531,7 +135531,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87"
           }
         ]
       }
@@ -135575,10 +135575,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -135595,7 +135595,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87"
           }
         ]
       }
@@ -135641,10 +135641,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -135661,7 +135661,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87"
           }
         ]
       }
@@ -135708,10 +135708,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -135728,7 +135728,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87"
           }
         ]
       }
@@ -135772,10 +135772,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -135792,7 +135792,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87"
           }
         ]
       }
@@ -135838,10 +135838,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -135858,7 +135858,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87"
           }
         ]
       }
@@ -135905,10 +135905,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -135925,7 +135925,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87"
           }
         ]
       }
@@ -135972,10 +135972,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -135992,7 +135992,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87"
           }
         ]
       }
@@ -136036,10 +136036,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
+        "id": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
         "tier": "q8",
-        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a",
-        "current": false,
+        "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -136056,7 +136056,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-beaa0f2aacf0832ea28a"
+            "source": "config/memory-anchors.json#ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87"
           }
         ]
       }
@@ -229693,10 +229693,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "supra2_img:mlx:bf16:base:base:supra2-img-mlx-resident-v1:imc-130e60e9f989be2191bc",
+        "id": "supra2_img:mlx:bf16:base:base:supra2-mlx-v1:imc-f8e3f9c5666071a6afaf",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#supra2_img:mlx:bf16:base:base:supra2-img-mlx-resident-v1:imc-130e60e9f989be2191bc",
-        "current": false,
+        "source": "config/memory-anchors.json#supra2_img:mlx:bf16:base:base:supra2-mlx-v1:imc-f8e3f9c5666071a6afaf",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -229713,7 +229713,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#supra2_img:mlx:bf16:base:base:supra2-img-mlx-resident-v1:imc-130e60e9f989be2191bc"
+            "source": "config/memory-anchors.json#supra2_img:mlx:bf16:base:base:supra2-mlx-v1:imc-f8e3f9c5666071a6afaf"
           }
         ]
       }
@@ -229737,10 +229737,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "supra2_img:mlx:bf16:base:base:supra2-img-mlx-resident-v1:imc-130e60e9f989be2191bc",
+        "id": "supra2_img:mlx:bf16:base:base:supra2-mlx-v1:imc-f8e3f9c5666071a6afaf",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#supra2_img:mlx:bf16:base:base:supra2-img-mlx-resident-v1:imc-130e60e9f989be2191bc",
-        "current": false,
+        "source": "config/memory-anchors.json#supra2_img:mlx:bf16:base:base:supra2-mlx-v1:imc-f8e3f9c5666071a6afaf",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -229757,7 +229757,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#supra2_img:mlx:bf16:base:base:supra2-img-mlx-resident-v1:imc-130e60e9f989be2191bc"
+            "source": "config/memory-anchors.json#supra2_img:mlx:bf16:base:base:supra2-mlx-v1:imc-f8e3f9c5666071a6afaf"
           }
         ]
       }
@@ -256852,11 +256852,11 @@
       "decoder": null,
       "residentAnchorId": "ltx_2_3:mlx:bf16:base:base:sc-20772-ltx-2-3-bf16-mlx-memory-ladder-v2:imc-64a6dd93181faec86f4f",
       "residentPeakBytes": 47195843608,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": null,
-      "minimumBasis": "none",
-      "minimumSource": null,
+      "optimizedAnchorId": "regime:ltx_2_3:mlx:bf16:base:base:optimized:sc-20772-ltx-2-3-bf16-mlx-memory-ladder-v2:imc-90b533632e9ab8eb564c",
+      "optimizedPeakBytes": 47195843608,
+      "minimumBytes": 47195843608,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:ltx_2_3:mlx:bf16:base:base:optimized:sc-20772-ltx-2-3-bf16-mlx-memory-ladder-v2:imc-90b533632e9ab8eb564c",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
@@ -256870,11 +256870,11 @@
       "decoder": null,
       "residentAnchorId": "ltx_2_3:mlx:q4:base:base:sc-20772-ltx-2-3-q4-mlx-memory-ladder-v2:imc-fd55c097d2cebb6e16ea",
       "residentPeakBytes": 38260579432,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": null,
-      "minimumBasis": "none",
-      "minimumSource": null,
+      "optimizedAnchorId": "regime:ltx_2_3:mlx:q4:base:base:optimized:sc-20772-ltx-2-3-q4-mlx-memory-ladder-v2:imc-74444220492a9a1fc9cf",
+      "optimizedPeakBytes": 38260579432,
+      "minimumBytes": 38260579432,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:ltx_2_3:mlx:q4:base:base:optimized:sc-20772-ltx-2-3-q4-mlx-memory-ladder-v2:imc-74444220492a9a1fc9cf",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
@@ -256888,11 +256888,11 @@
       "decoder": null,
       "residentAnchorId": "ltx_2_3:mlx:q8:base:base:sc-20772-ltx-2-3-mlx-memory-ladder-v2:imc-42d729810ce80f38eb64",
       "residentPeakBytes": 38260579432,
-      "optimizedAnchorId": "regime:ltx_2_3:mlx:q8:base:base:optimized:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
-      "optimizedPeakBytes": 54153098156,
-      "minimumBytes": 54153098156,
-      "minimumBasis": "measured",
-      "minimumSource": "config/memory-anchors.json#regime:ltx_2_3:mlx:q8:base:base:optimized:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
+      "optimizedAnchorId": null,
+      "optimizedPeakBytes": null,
+      "minimumBytes": null,
+      "minimumBasis": "none",
+      "minimumSource": null,
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
@@ -256960,13 +256960,13 @@
       "decoder": "conv",
       "residentAnchorId": "ltx_2_5:mlx:bf16:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-7d4a7639c5c332c6b45b",
       "residentPeakBytes": 52463267402,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 14525636726,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#ltx_2_5:mlx:bf16:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-7d4a7639c5c332c6b45b",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "optimizedAnchorId": "regime:ltx_2_5:mlx:bf16:dev:conv:optimized:sc-18797-ltx-2-5-mlx-ladder-v1:imc-cc020b3319a57110760e",
+      "optimizedPeakBytes": 51789073676,
+      "minimumBytes": 51789073676,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:ltx_2_5:mlx:bf16:dev:conv:optimized:sc-18797-ltx-2-5-mlx-ladder-v1:imc-cc020b3319a57110760e",
+      "residentDerivedOptimizedBytes": 14525636726,
+      "residentDerivedGapBytes": -37263436950
     },
     {
       "modelQuantId": "ltx_2_5:mlx:bf16:dev:diffvae",
@@ -257030,15 +257030,15 @@
       "tier": "q4",
       "transformerVariant": "dev",
       "decoder": "conv",
-      "residentAnchorId": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-      "residentPeakBytes": 25851312740,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 14525636726,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-f78ef9654a39b858821a",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "residentAnchorId": "ltx_2_5:mlx:q4:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-9b9783d5cf85ae48d67c",
+      "residentPeakBytes": 25851265108,
+      "optimizedAnchorId": "regime:ltx_2_5:mlx:q4:dev:conv:optimized:sc-18797-ltx-2-5-mlx-ladder-v1:imc-b208974241308fe39180",
+      "optimizedPeakBytes": 25163631884,
+      "minimumBytes": 25163631884,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:ltx_2_5:mlx:q4:dev:conv:optimized:sc-18797-ltx-2-5-mlx-ladder-v1:imc-b208974241308fe39180",
+      "residentDerivedOptimizedBytes": 14525636726,
+      "residentDerivedGapBytes": -10637995158
     },
     {
       "modelQuantId": "ltx_2_5:mlx:q4:dev:diffvae",
@@ -257066,15 +257066,15 @@
       "tier": "q8",
       "transformerVariant": "dev",
       "decoder": "conv",
-      "residentAnchorId": "regime:ltx_2_5:mlx:q8:dev:conv:resident:sc-18797-ltx-2-5-mlx-ladder-v1:imc-038c5bc9be604ae9f70e",
-      "residentPeakBytes": 35112335972,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 14525636726,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#regime:ltx_2_5:mlx:q8:dev:conv:resident:sc-18797-ltx-2-5-mlx-ladder-v1:imc-038c5bc9be604ae9f70e",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "residentAnchorId": "ltx_2_5:mlx:q8:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-d07f02c71f17452c1a87",
+      "residentPeakBytes": 35112288340,
+      "optimizedAnchorId": "regime:ltx_2_5:mlx:q8:dev:conv:optimized:sc-18797-ltx-2-5-mlx-ladder-v1:imc-0460585b5d3dce4280c1",
+      "optimizedPeakBytes": 34424655116,
+      "minimumBytes": 34424655116,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:ltx_2_5:mlx:q8:dev:conv:optimized:sc-18797-ltx-2-5-mlx-ladder-v1:imc-0460585b5d3dce4280c1",
+      "residentDerivedOptimizedBytes": 14525636726,
+      "residentDerivedGapBytes": -19899018390
     },
     {
       "modelQuantId": "ltx_2_5:mlx:q8:dev:diffvae",
@@ -259496,13 +259496,13 @@
       "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": "supra2_img:mlx:bf16:base:base:supra2-img-mlx-resident-v1:imc-130e60e9f989be2191bc",
+      "residentAnchorId": "supra2_img:mlx:bf16:base:base:supra2-mlx-v1:imc-f8e3f9c5666071a6afaf",
       "residentPeakBytes": 4276945936,
-      "optimizedAnchorId": "supra2_img:mlx:bf16:base:base:supra2-img-mlx-resident-v1:imc-130e60e9f989be2191bc",
+      "optimizedAnchorId": "supra2_img:mlx:bf16:base:base:supra2-mlx-v1:imc-f8e3f9c5666071a6afaf",
       "optimizedPeakBytes": 4276945936,
       "minimumBytes": 4276945936,
       "minimumBasis": "measured",
-      "minimumSource": "config/memory-anchors.json#supra2_img:mlx:bf16:base:base:supra2-img-mlx-resident-v1:imc-130e60e9f989be2191bc",
+      "minimumSource": "config/memory-anchors.json#supra2_img:mlx:bf16:base:base:supra2-mlx-v1:imc-f8e3f9c5666071a6afaf",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
