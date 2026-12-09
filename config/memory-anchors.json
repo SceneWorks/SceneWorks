@@ -11625,7 +11625,7 @@
       }
     },
     {
-      "id": "sd3_5_medium:candle:q8:base:base:sd35-medium-candle-resident-staged-v1:imc-75c540104f2946323e05",
+      "id": "sd3_5_medium:candle:q8:base:base:sd35-medium-candle-resident-staged-v1:imc-2ec918cb58241706163a",
       "modelQuantId": "sd3_5_medium:candle:q8",
       "modelId": "sd3_5_medium",
       "modelFamily": "sd3",
@@ -11653,11 +11653,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/sd3-5-medium-q8-candle-evidence.json",
-        "sha256": "e367fe7263c7e35abb9a496fc36d43668798f4af9b3ece138f24b26ecadf4542",
-        "recordId": "imc-75c540104f2946323e05",
+        "path": "docs/calibration/sw-f398/sd3-5-medium-q8-candle-evidence.json",
+        "sha256": "b4770f81d57493336485584e4740f1100c1c1587197ce70787f2560b585c3622",
+        "recordId": "imc-2ec918cb58241706163a",
         "calibrationFingerprint": "sd35-medium-candle-resident-staged-v1",
-        "loaderClosureDigest": "c567cb03f8e0a30d650276d90975a9ce5d0153009e786e069b181d4b8d37832c"
+        "loaderClosureDigest": "9149ba1aa256c4bf17b07b49bed03c7de75644343443eeab85c212bf1b1a19c8"
       },
       "geometry": {
         "width": 1024,
@@ -11666,16 +11666,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 13551796224,
-        "denoise": 13520338944,
-        "decode": 11372855296
+        "conditioning": 13578010624,
+        "denoise": 13546553344,
+        "decode": 9419358208
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 13551796224,
-        "denoise": 13520338944,
-        "decode": 11372855296
+        "conditioning": 13578010624,
+        "denoise": 13546553344,
+        "decode": 9419358208
       },
-      "overallAllocatorEnvelopeBytes": 13551796224,
+      "overallAllocatorEnvelopeBytes": 13578010624,
       "componentBytes": {
         "conditioning": 17616756212,
         "transformer": 7550038376,
