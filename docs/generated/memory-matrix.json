@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:8ab920e8bfec3d97864656141613ac58c893ea7050f37b68057b054dd7cebff3",
+    "sceneWorksRevision": "source-tree:60024e5284edeac93d9787474fe81d5c5b07cadc5bb4e21b37eebcfe0c6a13f9",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "8bdcede6ad85205c51e0424f4dc3b5f019492002b2077b531d452e149ddec9b2"
+        "sha256": "9492187f864f8eb30b7556d2e7e1a98743c3373f30da19e28a817e0678f2fcf2"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "d5d7235df306de51c9fa21656795e28184ff39e59da1142e4b6430024e57023f"
+        "sha256": "8911fb054767b1fd3c3acd24cdc14cc439313b4bdd04589bc5b7baaf239b88ed"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -258202,13 +258202,13 @@
       "decoder": null,
       "residentAnchorId": "sana_1600m:mlx:q8:base:base:sana-base-q8-mlx-full-ladder-v1-resident:imc-654f73bae11d3b22329e",
       "residentPeakBytes": 21264733460,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 4131661099,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#sana_1600m:mlx:q8:base:base:sana-base-q8-mlx-full-ladder-v1-resident:imc-654f73bae11d3b22329e",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "optimizedAnchorId": "regime:sana_1600m:mlx:q8:base:base:optimized:sana-base-q8-mlx-full-ladder-v1-resident:imc-d2c558bf68779d11f520",
+      "optimizedPeakBytes": 21264733460,
+      "minimumBytes": 21264733460,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:sana_1600m:mlx:q8:base:base:optimized:sana-base-q8-mlx-full-ladder-v1-resident:imc-d2c558bf68779d11f520",
+      "residentDerivedOptimizedBytes": 4131661099,
+      "residentDerivedGapBytes": -17133072361
     },
     {
       "modelQuantId": "sana_sprint_1600m:candle:bf16",
