@@ -879,11 +879,12 @@ export function App() {
   // the builder's return payload unchanged. In the Advanced shell the move to another page goes
   // through the page-exit guards; a refusal returns false and the builder stays open. The Simple
   // shell has no page guards and moves by screen id.
-  const openPromptBuilderForStudio = useCallback(({ view, label, model }) => {
+  const openPromptBuilderForStudio = useCallback(({ view, studio, label, model }) => {
     // The shell on screen now is the one the builder belongs to (openPromptBuilder stamps the same).
     const shell = promptBuilderHostShellRef.current;
     openPromptBuilder({
       owner: {},
+      studio,
       studioLabel: label,
       modelLabel: model?.name ?? "",
       onReturn: (result) => {

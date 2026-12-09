@@ -77,6 +77,7 @@ const CHARACTER_PANEL_BASE_DIMENSION = 1024;
 function CharacterPromptBuilderAction({ launchPromptBuilder, model, setPrompt }) {
   if (typeof launchPromptBuilder !== "function" || !promptBuilderSupportsModel(model)) return null;
   const open = () => launchPromptBuilder({
+    studio: "character",
     studioLabel: "Character Studio",
     modelLabel: model?.name ?? "",
     onReturn: ({ prompt: built, mode }) => setPrompt((current) => applyBuiltPrompt(current, built, mode)),

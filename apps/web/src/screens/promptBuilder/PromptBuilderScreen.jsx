@@ -52,7 +52,8 @@ import "./PromptBuilder.css";
 // this component, not in the build, because only rolled selections are history.
 //
 // SW-7477 adds the session (E19: reopening for the same target studio restores the last build;
-// usePromptBuilderSession.js) and saved builds (E20: Save build / Load build; SavedBuildsDialog.jsx).
+// usePromptBuilderSession.js, keyed by `launch.shell` and the launch's `studio` id: "image",
+// "video" or "character") and saved builds (E20: Save build / Load build; SavedBuildsDialog.jsx).
 // Unsaved work, for the Exit guard, is work changed since the builder opened or since the last
 // load or save; a restored session alone is not.
 //

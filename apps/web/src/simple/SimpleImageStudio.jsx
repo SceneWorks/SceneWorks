@@ -231,6 +231,7 @@ export function SimpleImageStudio() {
   };
   const onOpenPromptBuilder = launchPromptBuilder && promptBuilderSupportsModel(selectedModel)
     ? () => launchPromptBuilder({
+      studio: "image",
       studioLabel: "Image Studio",
       modelLabel: selectedModel?.name ?? "",
       onReturn: applyPromptBuilderResult,

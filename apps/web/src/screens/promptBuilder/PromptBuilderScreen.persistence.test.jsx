@@ -8,6 +8,7 @@ import { resetNavigationPreferenceQueueForTests } from "../../uiPreferences.js";
 import { catalogView, PROMPT_BUILDER_CATALOG } from "./catalog.js";
 import { DISCARD_PROMPT_BUILD_CONFIRM, PromptBuilderScreen } from "./PromptBuilderScreen.jsx";
 import { promptBuilderSessionKey, resetPromptBuilderSessionWritesForTests } from "./persistence.js";
+import { PROMPT_BUILDER_TARGET_STUDIOS } from "./promptBuilderTargets.js";
 import { REPLACE_BUILD_CONFIRM } from "./SavedBuildsDialog.jsx";
 
 // SW-7477 (E19 session restore, E20 saved builds), driven through the real screen. The server is a
@@ -18,9 +19,9 @@ vi.mock("../../appConfirm.jsx", () => {
   return { appConfirm, useConfirm: () => appConfirm, ConfirmHost: () => null };
 });
 
-const IMAGE = { studioLabel: "Image Studio", shell: "advanced" };
-const VIDEO = { studioLabel: "Video Studio", shell: "advanced" };
-const SIMPLE_IMAGE = { studioLabel: "Image Studio", shell: "simple" };
+const IMAGE = { studio: "image", studioLabel: "Image Studio", shell: "advanced" };
+const VIDEO = { studio: "video", studioLabel: "Video Studio", shell: "advanced" };
+const SIMPLE_IMAGE = { studio: "image", studioLabel: "Image Studio", shell: "simple" };
 
 const woman = catalogView(PROMPT_BUILDER_CATALOG, "woman");
 const subjectStep = woman.steps[0];
@@ -143,12 +144,18 @@ async function expectPinnedBuildShown() {
 }
 
 describe("Prompt Builder session restore (SW-7477, E19)", () => {
-  it("keys the session by shell and studio, never by model", () => {
-    expect(promptBuilderSessionKey({ ...IMAGE, modelLabel: "Z-Image" })).toBe("advanced-image");
-    expect(promptBuilderSessionKey({ ...IMAGE, modelLabel: "FLUX" })).toBe("advanced-image");
+  it("keys the session by shell and studio id, never by model or display label", () => {
+    expect(promptBuilderSessionKey({ ...IMAGE, model: { id: "z_image_turbo" } })).toBe("advanced-image");
+    expect(promptBuilderSessionKey({ ...IMAGE, model: { id: "flux_dev" } })).toBe("advanced-image");
+    expect(promptBuilderSessionKey({ ...IMAGE, studioLabel: "Bildstudio" })).toBe("advanced-image");
     expect(promptBuilderSessionKey(SIMPLE_IMAGE)).toBe("simple-image");
-    expect(promptBuilderSessionKey({ studioLabel: "Character Studio", shell: "advanced" })).toBe("advanced-character");
-    expect(promptBuilderSessionKey({ studioLabel: "Somewhere else" })).toBeNull();
+    expect(promptBuilderSessionKey({ studio: "character", shell: "advanced" })).toBe("advanced-character");
+    expect(promptBuilderSessionKey({ studioLabel: "Image Studio", shell: "advanced" })).toBeNull();
+    expect(promptBuilderSessionKey({ studio: "audio", shell: "advanced" })).toBeNull();
+    // The main-navigation targets carry the same ids, so their launches share the studio's session.
+    for (const [shell, targets] of Object.entries(PROMPT_BUILDER_TARGET_STUDIOS)) {
+      for (const target of targets) expect(promptBuilderSessionKey({ studio: target.studio, shell })).toBe(`${shell}-${target.studio}`);
+    }
   });
 
   it("AC1: reopening for the same target studio restores selections, step text, variant, pins and states; other studios start fresh", async () => {

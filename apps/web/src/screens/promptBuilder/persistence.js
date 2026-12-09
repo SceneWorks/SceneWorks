@@ -30,18 +30,14 @@ import {
 } from "./buildState.js";
 import { SUBJECT_VARIANT_TITLES } from "./catalog.js";
 
-// The studios a launch can come from, by the label every launch already carries (the studios' own
-// buttons and the main-navigation targets use the same three labels).
-const SESSION_STUDIOS = Object.freeze({
-  "Image Studio": "image",
-  "Video Studio": "video",
-  "Character Studio": "character",
-});
+// The studio ids a launch carries in `launch.studio` (set by each studio's Prompt Builder button and
+// by the main-navigation targets, promptBuilderTargets.js), never the display label.
+const SESSION_STUDIOS = Object.freeze(["image", "video", "character"]);
 
 /** The session key for a launch, or null when the launch names no known studio. */
 export function promptBuilderSessionKey(launch) {
-  const studio = SESSION_STUDIOS[launch?.studioLabel];
-  if (!studio) return null;
+  const studio = launch?.studio;
+  if (!SESSION_STUDIOS.includes(studio)) return null;
   return `${launch?.shell === "simple" ? "simple" : "advanced"}-${studio}`;
 }
 
