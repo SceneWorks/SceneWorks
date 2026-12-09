@@ -11223,7 +11223,7 @@
       }
     },
     {
-      "id": "sd3_5_large_turbo:candle:q8:base:base:sd35-large-turbo-candle-resident-staged-v1:imc-6f809bdf9267f77e6b95",
+      "id": "sd3_5_large_turbo:candle:q8:base:base:sd35-large-turbo-candle-resident-staged-v1:imc-ee71530093923912784a",
       "modelQuantId": "sd3_5_large_turbo:candle:q8",
       "modelId": "sd3_5_large_turbo",
       "modelFamily": "sd3",
@@ -11251,11 +11251,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/sd3-5-large-turbo-q8-candle-evidence.json",
-        "sha256": "c3e62b8065bb48671488a6cf41c6d96f5fa34bf24c44c6453376719fbbbaab5e",
-        "recordId": "imc-6f809bdf9267f77e6b95",
+        "path": "docs/calibration/sw-f398/sd3-5-large-turbo-q8-candle-evidence.json",
+        "sha256": "aa7358acefc87ebfd5ff5a59256d0b8ceaff56dea5c28df686e213f1cea71c50",
+        "recordId": "imc-ee71530093923912784a",
         "calibrationFingerprint": "sd35-large-turbo-candle-resident-staged-v1",
-        "loaderClosureDigest": "024e342a35816f2b042775d23d92d0a10918e252471fc27641e1b2b3c718c402"
+        "loaderClosureDigest": "8db5f0efcc2fb5e45aba68915882b97bcc2df67d0a87cbdd3c98dbec0dd45a27"
       },
       "geometry": {
         "width": 1024,
@@ -11264,16 +11264,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 14222884864,
-        "denoise": 21774729216,
-        "decode": 14191427584
+        "conditioning": 14181990400,
+        "denoise": 14620295168,
+        "decode": 14184087552
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 14222884864,
-        "denoise": 21774729216,
-        "decode": 14191427584
+        "conditioning": 14181990400,
+        "denoise": 14620295168,
+        "decode": 14184087552
       },
-      "overallAllocatorEnvelopeBytes": 21774729216,
+      "overallAllocatorEnvelopeBytes": 14620295168,
       "componentBytes": {
         "conditioning": 18021432864,
         "transformer": 13050003109,
