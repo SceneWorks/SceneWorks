@@ -1,6 +1,6 @@
 import { jobsApi } from "./api/jobsResources.js";
 import { retainPageJobs, pageNeedsJobDetails } from "./pageJobState.js";
-import { useImageBatchController } from "./hooks/useImageBatchController.js";
+import { useBatchController } from "./hooks/useBatchController.js";
 import { isSettingsRefusal, SettingsRefusal } from "./components/SettingsRefusal.jsx";
 import { hydrationDomainsForRoute } from "./appHydration.js";
 import { useAppDomainValue } from "./context/useAppDomainValue.js";
@@ -1006,7 +1006,11 @@ export function App() {
   }, [hydrationRoute, simpleHydrationRoute, activeProject?.id, projectsLoaded, ready, token, setJobs, setDomainError]);
 
   const { jobAction, cancelJobs, context: jobActionsContext } = useJobActions({ token, setJobs, setError });
-  const backgroundImageBatch = useImageBatchController({ activeProject, jobs, jobAction, cancelJobs });
+  const backgroundImageBatch = useBatchController({ activeProject, jobs, jobAction, cancelJobs });
+  // SW-7479: Video and Character Studio's Batch Roulette runs, owned here like Image Studio's so a
+  // run keeps queueing and reporting progress when its studio is closed.
+  const backgroundVideoBatch = useBatchController({ activeProject, jobs, jobAction, cancelJobs });
+  const backgroundCharacterBatch = useBatchController({ activeProject, jobs, jobAction, cancelJobs });
 
   const { createVideoJob, context: jobCreatorsContext } = useJobCreators({
     token, activeProject, requestedGpu, setJobs, setError, setActiveView, activeViewRef, confirmWorkflowEmbeddingBeforeGeneration
@@ -1854,6 +1858,8 @@ export function App() {
   // Owner-memoized domain values are composed without mirrored dependency lists.
   const appLiveValue = useAppDomainValue({
     backgroundImageBatch,
+    backgroundVideoBatch,
+    backgroundCharacterBatch,
     // Jobs / queue (high-churn — new identity per SSE tick)
     jobs,
     filteredJobs,

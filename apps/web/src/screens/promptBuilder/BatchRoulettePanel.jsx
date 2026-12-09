@@ -21,7 +21,8 @@ import {
 // Batch Roulette (SW-7478, feature SW-F401 E17/E18/E25): a count, Roll batch, the review list with
 // Reroll and Remove on each entry, and Generate, which saves the list as a prompt batch and hands it
 // to the studio. The rolls themselves are batchRoulette.js; this file holds the list state and its
-// controls.
+// controls. SW-7479: a studio with no prompt-batch list (Video and Character Studio, launch
+// `batchList: false`) gets the list without a saved prompt batch.
 
 const COUNT_ID = "prompt-builder-batch-count";
 const COUNT_ERROR_ID = "prompt-builder-batch-count-error";
@@ -52,11 +53,13 @@ export function useBatchRoulette({ build, catalog, randomSource, formatOf }) {
      * Save the list as a global prompt batch named for when it was generated, then `deliver` the
      * batch result with the saved batch as `batch` (see PROMPT_BUILDER_BATCH in batchRoulette.js).
      * A list already saved unchanged is not saved again. A failed save keeps the builder open with
-     * the list and says why.
+     * the list and says why. With `save: false` (a studio with no prompt-batch list, SW-7479) the
+     * result is delivered without a saved batch.
      */
-    async generate(deliver) {
+    async generate(deliver, { save = true } = {}) {
       if (saving) return;
       const result = batchResult(entries);
+      if (!save) return deliver(result);
       const key = JSON.stringify(result.prompts);
       let saved = savedRef.current?.key === key ? savedRef.current.batch : null;
       if (!saved) {
@@ -114,6 +117,11 @@ export const REPLACE_UNSAVED_BATCH_CONFIRM = Object.freeze({
 // Why Generate is off, or null when it is on. `batch` is the launch's batch support (see
 // PROMPT_BUILDER_BATCH in batchRoulette.js); `running` and `noProject` say the studio cannot start
 // a batch now.
+//
+// SW-7479: each studio that runs Batch Roulette has its own background batch in the app, found by
+// the launch's `studio` (an Image Studio launch may leave it out).
+const BACKGROUND_BATCH = { video: "backgroundVideoBatch", character: "backgroundCharacterBatch" };
+const backgroundBatch = (app, studio) => app?.[BACKGROUND_BATCH[studio] ?? "backgroundImageBatch"];
 function generateBlocker({ entries, batch, studio, running, noProject }) {
   if (batch === false) {
     return `${studio} cannot run a prompt batch in its current mode. Image Studio runs them in Text to image and Character mode; its Edit batch runs one prompt over a dataset.`;
@@ -136,10 +144,10 @@ export function BatchRoulettePanel({ id, state, launch, onGenerate }) {
   const rollButtonRef = useRef(null);
   const focusAfterRemove = useRef(null);
   const savedBatches = useAppStaticOptional()?.promptBatches;
-  // Image Studio's batch runs on in the app with the studio closed (useImageBatchController), so its
-  // state and the open project come from the app, live: Generate turns on when a batch finishes.
+  // A studio's batch runs on in the app with the studio closed (useBatchController), so its state
+  // and the open project come from the app, live: Generate turns on when a batch finishes.
   const app = useAppContextOptional();
-  const running = Boolean(app?.backgroundImageBatch?.batchRun?.submitting);
+  const running = Boolean(backgroundBatch(app, launch?.studio)?.batchRun?.submitting);
   const noProject = Boolean(app) && !app.activeProject;
   const countProblem = batchCountProblem(countText);
   const count = batchCount(countText);
@@ -147,14 +155,16 @@ export function BatchRoulettePanel({ id, state, launch, onGenerate }) {
   const duplicates = duplicateCount(entries);
   const studio = launch?.studioLabel || "This studio";
   const blocker = generateBlocker({ entries, batch: launch?.batch, studio, running, noProject });
-  const replaces = launch?.batch === true
+  // Only a studio with a prompt-batch list (Image Studio) has one for Generate to replace.
+  const hasList = launch?.batch === true && launch.batchList !== false;
+  const replaces = hasList
     ? `Generate replaces ${studio}'s current batch list with these prompts and runs them.`
     : null;
   const noteIds = [blocker ? GENERATE_NOTE_ID : null, replaces ? REPLACES_NOTE_ID : null].filter(Boolean).join(" ");
 
   // Generate replaces the studio's batch list; when that list has unsaved changes, ask first.
   const generate = async () => {
-    if (launch?.batch === true && hasUnsavedBatchList(launch.batchText, savedBatches, joinPromptLines)
+    if (hasList && hasUnsavedBatchList(launch.batchText, savedBatches, joinPromptLines)
       && !(await appConfirm(REPLACE_UNSAVED_BATCH_CONFIRM))) return;
     onGenerate();
   };

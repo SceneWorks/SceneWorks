@@ -579,7 +579,7 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
             <BatchRoulettePanel
               id="prompt-builder-batch"
               launch={launch}
-              onGenerate={() => batch.generate(deliver)}
+              onGenerate={() => batch.generate(deliver, { save: launch?.batchList !== false })}
               state={batch}
             />
           ) : null}

@@ -10,6 +10,8 @@ import {
   usePromptBuilderStudioLaunch,
 } from "../screens/promptBuilder/usePromptBuilderLaunch.js";
 import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
+import { isPromptBatchResult, usePromptBatchRun } from "../hooks/usePromptBatchRun.js";
+import { PromptBatchStatus } from "../components/PromptBatchStatus.jsx";
 import { portableFeedbackBlocks, portableFeedbackStatus } from "../portableFeedbackState.js";
 import { videoModelServesMode, wanPairedLoraAvailable } from "../modelEligibility.js";
 import { buildSimpleVideoRequest } from "./simpleJobs.js";
@@ -69,6 +71,7 @@ export function SimpleVideoStudio() {
     loras = [],
     jobs = [],
     activeProject,
+    backgroundVideoBatch,
     openPromptBuilder,
     releasePromptBuilder,
     studioLaunch,
@@ -105,9 +108,12 @@ export function SimpleVideoStudio() {
 
   // SW-7473: the full-window Prompt Builder writes into this prompt box — see the same block in
   // SimpleImageStudio. Simple Video has no negative prompt box, so a result's negative phrases are
-  // not used here.
+  // not used here. SW-7479: a Batch Roulette list runs as a batch through the same background video
+  // batch as the Advanced studio (`promptBatch`, below); Generate saves no prompt batch.
   const launchPromptBuilder = usePromptBuilderLaunch({ openPromptBuilder, releasePromptBuilder });
-  const applyPromptBuilderResult = ({ prompt: built, format, mode: returnMode }) => {
+  const applyPromptBuilderResult = (result) => {
+    if (isPromptBatchResult(result)) return promptBatch.queue(result);
+    const { prompt: built, format, mode: returnMode } = result;
     setPrompt((current) => applyBuiltPrompt(current, built, returnMode, format));
   };
   const onOpenPromptBuilder = launchPromptBuilder && promptBuilderSupportsModel(selectedModel)
@@ -116,6 +122,8 @@ export function SimpleVideoStudio() {
       studioLabel: "Video Studio",
       model: selectedModel,
       onReturn: applyPromptBuilderResult,
+      batch: true,
+      batchList: false,
     })
     : null;
   usePromptBuilderStudioLaunch(studioLaunch, "video", ({ model: launchModel, result }) => {
@@ -215,6 +223,23 @@ export function SimpleVideoStudio() {
   });
   const portableFeedback = usePortableFeedback("video", portableDraft, selectedModel, Boolean(selectedModel && (promptless || prompt.trim())));
   const portableRefusal = portableFeedback?.state === "invalid" ? portableFeedback.refusal : null;
+  // SW-7479 (E18): one video job per Batch Roulette prompt, with this studio's model, size, duration,
+  // style, reference frames and LoRAs. The same gates as Generate, short of the prompt box.
+  const promptBatch = usePromptBatchRun({
+    controller: backgroundVideoBatch,
+    activeProject,
+    settledKey: model,
+    prepare: ({ prompts }) => {
+      if (!model || !resolution) return { error: "choose a model and a size first." };
+      if (needsSource) return { error: "attach a start frame to render Image → Video clips." };
+      const requests = prompts.map((entry) => buildSimpleVideoRequest({
+        prompt: entry.prompt.trim(), mode, model, resolution, duration, styleId,
+        sourceAssetId, lastFrameAssetId, selectedModel, loras: lora.serializedLoras,
+      }));
+      if (requests.some((request) => !request)) return { error: "that resolution isn’t valid." };
+      return { requests, renders: requests.length, createJob: createVideoJob, fallbackError: "Could not enqueue video job." };
+    },
+  });
 
   async function generate() {
     if (!canGenerate || portableFeedbackBlocks(portableFeedback)) {
@@ -479,6 +504,7 @@ export function SimpleVideoStudio() {
       {portableRefusal ? <p className="su-error" role="alert">{portableRefusal.detail}</p> : null}
       {portableFeedbackStatus(portableFeedback) ? <p role="status">{portableFeedbackStatus(portableFeedback)}</p> : null}
       {needsSource ? <p className="su-empty">Attach a start frame to render an Image → Video clip.</p> : null}
+      <PromptBatchStatus batch={promptBatch} noun="videos" />
 
       {/* Live run strip: progress + Cancel + the outcome, right under Generate. */}
       <StudioRunStatus job={latestJob} />

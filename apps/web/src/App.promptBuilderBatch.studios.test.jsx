@@ -1,0 +1,371 @@
+import React, { act } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { App } from "./App.jsx";
+import { resetAccessTokenForTests } from "./accessToken.js";
+import { changeField, FakeEventSource, response, settle } from "./main.testSupport.jsx";
+import { click, mountRoot, unmountRoot } from "./testUtils/dom.js";
+import { writeWorkflowEmbedNoticeSeen } from "./workflowEmbed.js";
+
+// SW-7479: Batch Roulette from Video Studio (both shells) and Character Studio (Test and Angles),
+// end to end through the real App, the real builder and the real studios, with the HTTP API stubbed.
+// Generate queues one job per prompt with the studio's current settings through the shared batch
+// fan-out (batchFanOut.js), shows progress in the studio and cancels the rest. No model runs.
+// The render-cap confirmation tests lower the shared cap (constants.js, 100 renders) to 3 so a batch
+// of four rolls meets it; every other test runs with the real cap.
+const renderCap = vi.hoisted(() => ({ override: null }));
+vi.mock("./constants.js", async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    get BATCH_RENDER_CAP() {
+      return renderCap.override ?? actual.BATCH_RENDER_CAP;
+    },
+  };
+});
+
+let root;
+let container;
+let posts;
+// Every job the stubbed API created, in order.
+let created;
+
+const WAN = {
+  id: "wan_t2v", name: "Wan T2V", type: "video", capabilities: ["text_to_video", "image_to_video"], recommended: true,
+  limits: { durations: [4, 6, 8], fps: [24, 25, 30], resolutions: ["768x512", "1280x720"] },
+  defaults: { duration: 6, resolution: "1280x720", fps: 24 },
+};
+// A second video model whose sizes and durations the first does not share, so a batch built with
+// the first model's settings is visible in its jobs.
+const LTX = {
+  id: "ltx_2_3", name: "LTX", type: "video", capabilities: ["text_to_video", "image_to_video"],
+  limits: { durations: [5, 10], fps: [24, 25, 30], resolutions: ["960x544"] },
+  defaults: { duration: 10, resolution: "960x544", fps: 25 },
+};
+const ANGLE_MODEL = { id: "instantid", name: "InstantID", type: "image", family: "sdxl", ui: { viewAngles: ["front", "left", "right"] } };
+const MODELS = [
+  { id: "z_image_turbo", name: "Z-Image", type: "image", family: "z-image" },
+  ANGLE_MODEL,
+  WAN,
+  LTX,
+];
+const CHARACTER = {
+  id: "character-1", name: "Mira", type: "person", description: "", looks: [], loras: [],
+  references: [{ assetId: "ref-1", approved: true }], approvedReferences: [{ assetId: "ref-1" }],
+};
+
+function createJob(kind, payload) {
+  const number = created.length + 1;
+  const job = {
+    id: `${kind}-job-${number}`, type: `${kind}_generate`, projectId: "project-1", status: "queued", revision: 0,
+    createdAt: new Date(Date.UTC(2026, 11, 9, 10, 0, number)).toISOString(),
+    updatedAt: new Date(Date.UTC(2026, 11, 9, 10, 0, number)).toISOString(), payload, result: {},
+  };
+  created.push(job);
+  return job;
+}
+
+beforeEach(() => {
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  ({ root, container } = mountRoot());
+  localStorage.clear();
+  resetAccessTokenForTests();
+  window.innerWidth = 1440;
+  writeWorkflowEmbedNoticeSeen(true);
+  FakeEventSource.instances = [];
+  window.EventSource = FakeEventSource;
+  posts = [];
+  created = [];
+  renderCap.override = null;
+  vi.stubGlobal("fetch", vi.fn(async (url, options = {}) => {
+    const path = new URL(url).pathname;
+    if (path.endsWith("/health")) return response({ status: "ok" });
+    if (path.endsWith("/access")) return response({ authRequired: false });
+    if (path.endsWith("/projects")) return response([{ id: "project-1", name: "Noir" }]);
+    if (path.endsWith("/ui-preferences")) return response({ simpleUi: false });
+    if (path.endsWith("/jobs/events/ticket")) return response({ ticket: "ticket" });
+    if (path.endsWith("/models")) return response(MODELS);
+    if (path.endsWith("/characters") && options.method !== "POST") return response([CHARACTER]);
+    if (options.method === "POST") {
+      const body = JSON.parse(options.body ?? "{}");
+      if (path.endsWith("/jobs/cancel")) {
+        posts.push({ path, body });
+        return response({ jobs: created.filter((job) => body.jobIds.includes(job.id)).map((job) => ({ ...job, status: "canceled", revision: 5 })) });
+      }
+      const kind = path.endsWith("/video/jobs") ? "video" : path.endsWith("/image/jobs") ? "image" : path.endsWith("/test-jobs") ? "test" : null;
+      if (kind) {
+        posts.push({ path, body });
+        return response(createJob(kind, body));
+      }
+    }
+    return response([]);
+  }));
+});
+
+afterEach(() => {
+  resetAccessTokenForTests();
+  unmountRoot(root, container);
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const builder = () => document.querySelector('.prompt-builder[role="dialog"]');
+const picker = () => document.querySelector(".prompt-builder-target[role='dialog']");
+const buttonByText = (scope, text) => [...scope.querySelectorAll("button")].find((button) => button.textContent.trim() === text);
+const listed = () => [...builder().querySelectorAll(".prompt-builder-batch-list .prompt-builder-batch-prompt")].map((item) => item.textContent);
+const generateButton = () => [...builder().querySelectorAll(".prompt-builder-batch button")].find((button) => button.textContent.startsWith("Generate"));
+const posted = (suffix) => posts.filter((entry) => entry.path.endsWith(suffix)).map((entry) => entry.body);
+const savedBatchPosts = () => globalThis.fetch.mock.calls.filter(([url, options]) => String(url).endsWith("/prompt-batches") && options?.method === "POST");
+
+async function renderApp() {
+  await act(async () => root.render(<App />));
+  await settle();
+}
+
+async function navigate(label) {
+  await click([...container.querySelectorAll(".nav-item")].find((button) => button.textContent === label));
+  await settle({ lazy: true });
+}
+
+async function openBuilder(button) {
+  expect(button).toBeTruthy();
+  await click(button);
+  await settle({ lazy: true });
+  expect(builder()).not.toBeNull();
+}
+
+async function openFromNavigation(studio, modelName) {
+  await navigate("Prompt Builder");
+  const radio = [...picker().querySelectorAll('input[type="radio"]')].find((input) => input.parentElement.textContent.trim() === studio);
+  await click(radio);
+  if (modelName) {
+    const select = picker().querySelector("select");
+    await changeField(select, [...select.options].find((option) => option.textContent === modelName).value);
+  }
+  await click(buttonByText(picker(), "Open Prompt Builder"));
+  await settle({ lazy: true });
+  expect(builder()).not.toBeNull();
+}
+
+// Roulette once, pin the Subject step and roll a batch of four (the Style step pinned empty, as in
+// App.promptBuilderBatch.test.jsx, keeps every prompt under the model's length limit).
+async function rollFour() {
+  await click(builder().querySelector('button[aria-label="Pin Style step"]'));
+  await click(buttonByText(builder(), "Roulette"));
+  await click(builder().querySelector('button[aria-label="Pin Subject step"]'));
+  await click(buttonByText(builder(), "Batch Roulette"));
+  await click(buttonByText(builder(), "Roll batch"));
+  const prompts = listed();
+  expect(prompts).toHaveLength(4);
+  expect(new Set(prompts).size).toBe(4);
+  return prompts;
+}
+
+async function generate() {
+  expect(generateButton().disabled).toBe(false);
+  // A studio with no prompt-batch list: no "replaces the batch list" note.
+  expect(builder().querySelector("#prompt-builder-batch-replaces-note")).toBeNull();
+  await click(generateButton());
+  await settle({ lazy: true });
+  expect(builder()).toBeNull();
+}
+
+async function completeJob(job, revision = 1) {
+  await act(async () => FakeEventSource.instances[0].listeners["job.updated"]({
+    data: JSON.stringify({ ...job, status: "completed", revision, updatedAt: new Date(Date.UTC(2026, 11, 9, 11, 0, revision)).toISOString() }),
+  }));
+}
+
+// Progress shows, one job completes, and Cancel remaining cancels the other three in one request.
+async function expectProgressAndCancel(scope, jobs) {
+  const status = () => scope().querySelector(".prompt-batch-status");
+  await vi.waitFor(() => expect(status().textContent).toContain("Batch Roulette: 0/4 done"));
+  await completeJob(jobs[0]);
+  await vi.waitFor(() => expect(status().textContent).toContain("Batch Roulette: 1/4 done"));
+  await click(buttonByText(status(), "Cancel remaining"));
+  await settle();
+  expect(posted("/jobs/cancel")).toEqual([{ jobIds: jobs.slice(1).map((job) => job.id) }]);
+}
+
+const createdJobs = (kind) => created.filter((job) => job.id.startsWith(`${kind}-job-`));
+
+describe("Batch Roulette from Video Studio (SW-7479 AC1)", () => {
+  it("Advanced: N = 4 queues 4 video jobs with the studio's settings, each its own prompt, shows progress and cancels the rest", async () => {
+    await renderApp();
+    await navigate("Video");
+    const studio = () => container.querySelector(".video-studio");
+    const promptBox = () => studio().querySelector('textarea[aria-label="Prompt"]');
+    const typed = promptBox().value;
+    await openBuilder(studio().querySelector('button[data-tool="promptBuilder"]'));
+    const prompts = await rollFour();
+    await generate();
+
+    await vi.waitFor(() => expect(posted("/video/jobs")).toHaveLength(4));
+    const jobs = posted("/video/jobs");
+    expect(jobs.map((job) => job.prompt)).toEqual(prompts);
+    for (const job of jobs) {
+      expect(job).toMatchObject({ model: "wan_t2v", mode: "text_to_video", width: 1280, height: 720, duration: 6, fps: 24 });
+    }
+    // Generate saves no prompt batch for Video Studio, and the prompt box keeps what it had.
+    expect(savedBatchPosts()).toEqual([]);
+    expect(promptBox().value).toBe(typed);
+    expect(studio()).not.toBeNull();
+    await expectProgressAndCancel(studio, createdJobs("video"));
+  });
+
+  it("from the main navigation with another model: the batch runs with that model's defaults, not the old model's", async () => {
+    // Video Studio was left on Wan at 1280x720 for 8 s; LTX offers neither, so its defaults apply.
+    localStorage.setItem("sceneworks-studio-video-project-1", JSON.stringify({ model: "wan_t2v", resolution: "1280x720", duration: 8 }));
+    await renderApp();
+    await openFromNavigation("Video Studio", "LTX");
+    const prompts = await rollFour();
+    await generate();
+
+    expect(container.querySelector(".video-studio")).not.toBeNull();
+    await vi.waitFor(() => expect(posted("/video/jobs")).toHaveLength(4));
+    const jobs = posted("/video/jobs");
+    expect(jobs.map((job) => job.prompt)).toEqual(prompts);
+    for (const job of jobs) {
+      expect(job).toMatchObject({ model: "ltx_2_3", width: 960, height: 544, duration: 10 });
+    }
+  });
+
+  it("Simple: N = 4 queues 4 video jobs with the studio's model, each its own prompt, with progress and cancel", async () => {
+    await renderApp();
+    await click(buttonByText(container.querySelector(".sidebar-footer"), "Simple"));
+    await settle({ lazy: true });
+    await click([...container.querySelectorAll(".su-nav-item")].find((button) => button.textContent.trim() === "Video"));
+    await settle({ lazy: true });
+    await openBuilder(container.querySelector('button[data-tool="promptBuilder"]'));
+    const prompts = await rollFour();
+    await generate();
+
+    await vi.waitFor(() => expect(posted("/video/jobs")).toHaveLength(4));
+    const jobs = posted("/video/jobs");
+    expect(jobs.map((job) => job.prompt)).toEqual(prompts);
+    for (const job of jobs) expect(job).toMatchObject({ model: "wan_t2v", width: 1280, height: 720, duration: 6 });
+    expect(container.querySelector("#su-video-prompt").value).toBe("");
+    await expectProgressAndCancel(() => container.querySelector(".su-root"), createdJobs("video"));
+  });
+
+  it("a running Video batch turns Generate off with its reason; Image Studio's batch does not", async () => {
+    let release;
+    const hold = new Promise((resolve) => { release = resolve; });
+    const fallback = globalThis.fetch.getMockImplementation();
+    globalThis.fetch.mockImplementation(async (url, options = {}) => {
+      if (new URL(url).pathname.endsWith("/video/jobs") && options.method === "POST") await hold;
+      return fallback(url, options);
+    });
+    await renderApp();
+    await navigate("Video");
+    await openBuilder(container.querySelector('.video-studio button[data-tool="promptBuilder"]'));
+    await rollFour();
+    await generate();
+    // The job API has not answered, so the batch is still queueing.
+    await openBuilder(container.querySelector('.video-studio button[data-tool="promptBuilder"]'));
+    await click(buttonByText(builder(), "Batch Roulette"));
+    await click(buttonByText(builder(), "Roll batch"));
+    expect(generateButton().disabled).toBe(true);
+    expect(builder().querySelector("#prompt-builder-batch-generate-note").textContent).toMatch(/^Video Studio is still running a batch/);
+    release();
+  });
+});
+
+describe("Batch Roulette from Character Studio (SW-7479 AC2)", () => {
+  it("Test tab: N = 4 queues 4 test jobs with the tab's settings, each its own prompt, shows progress and cancels the rest", async () => {
+    await renderApp();
+    await navigate("Characters");
+    await click(container.querySelector("#character-tab-test"));
+    const panel = () => container.querySelector("#character-panel-test");
+    await openBuilder(panel().querySelector('button[data-tool="promptBuilder"]'));
+    const prompts = await rollFour();
+    await generate();
+
+    await vi.waitFor(() => expect(posted("/test-jobs")).toHaveLength(4));
+    const jobs = posted("/test-jobs");
+    expect(posts.every((entry) => !entry.path.endsWith("/test-jobs") || entry.path.includes("/characters/character-1/"))).toBe(true);
+    expect(jobs.map((job) => job.prompt)).toEqual(prompts);
+    for (const job of jobs) expect(job).toMatchObject({ model: "z_image_turbo", count: 4, width: 1024, height: 1024, lookId: null });
+    // The studio stays on Character Studio (a single test opens the Queue), and no batch is saved.
+    expect(container.querySelector("#character-panel-test")).not.toBeNull();
+    expect(savedBatchPosts()).toEqual([]);
+    await expectProgressAndCancel(panel, createdJobs("test"));
+  });
+
+  it("Angles tab: N = 4 queues 4 angle-set jobs with the panel's backbone, reference and negative prompt, each its own prompt", async () => {
+    await renderApp();
+    await navigate("Characters");
+    await click(container.querySelector("#character-tab-angles"));
+    const panel = () => container.querySelector("#character-panel-angles");
+    await openBuilder(panel().querySelector('button[data-tool="promptBuilder"]'));
+    const prompts = await rollFour();
+    await generate();
+
+    await vi.waitFor(() => expect(posted("/image/jobs")).toHaveLength(4));
+    const jobs = posted("/image/jobs");
+    expect(jobs.map((job) => job.prompt)).toEqual(prompts);
+    for (const job of jobs) {
+      expect(job).toMatchObject({ mode: "character_image", model: "instantid", characterId: "character-1", referenceAssetId: "ref-1", count: 1 });
+      expect(job.advanced.angleSet).toBe(true);
+      // The panel's seeded angle-set negative prompt rides on every job.
+      expect(job.negativePrompt).toMatch(/^hat, hood, hoodie/);
+    }
+    await expectProgressAndCancel(panel, createdJobs("image"));
+  });
+
+  it("from the main navigation: Character Studio opens on the Test tab with the batch running on the picked model", async () => {
+    await renderApp();
+    await openFromNavigation("Character Studio", "InstantID");
+    const prompts = await rollFour();
+    await generate();
+
+    expect(container.querySelector("#character-tab-test").getAttribute("aria-selected")).toBe("true");
+    await vi.waitFor(() => expect(posted("/test-jobs")).toHaveLength(4));
+    const jobs = posted("/test-jobs");
+    expect(jobs.map((job) => job.prompt)).toEqual(prompts);
+    for (const job of jobs) expect(job.model).toBe("instantid");
+  });
+});
+
+describe("Batch Roulette render-cap confirmation (SW-7479)", () => {
+  const confirmation = (scope) => scope.querySelector('.prompt-batch-status [role="alertdialog"]');
+
+  it("Video Studio: a batch over the render cap waits for Queue N; Cancel queues nothing", async () => {
+    renderCap.override = 3;
+    await renderApp();
+    await navigate("Video");
+    const studio = () => container.querySelector(".video-studio");
+    await openBuilder(studio().querySelector('button[data-tool="promptBuilder"]'));
+    await rollFour();
+    await generate();
+    await vi.waitFor(() => expect(confirmation(studio())).not.toBeNull());
+    expect(confirmation(studio()).textContent).toContain("Queue 4 videos? That’s a large batch.");
+    expect(posted("/video/jobs")).toEqual([]);
+    await click(buttonByText(confirmation(studio()), "Cancel"));
+    expect(confirmation(studio())).toBeNull();
+    expect(posted("/video/jobs")).toEqual([]);
+
+    await openBuilder(studio().querySelector('button[data-tool="promptBuilder"]'));
+    await click(buttonByText(builder(), "Batch Roulette"));
+    await click(buttonByText(builder(), "Roll batch"));
+    await generate();
+    await vi.waitFor(() => expect(confirmation(studio())).not.toBeNull());
+    await click(buttonByText(confirmation(studio()), "Queue 4"));
+    await vi.waitFor(() => expect(posted("/video/jobs")).toHaveLength(4));
+  });
+
+  it("Character Studio Angles: the cap counts every view the jobs make (4 prompts × 3 angles)", async () => {
+    renderCap.override = 3;
+    await renderApp();
+    await navigate("Characters");
+    await click(container.querySelector("#character-tab-angles"));
+    const panel = () => container.querySelector("#character-panel-angles");
+    await openBuilder(panel().querySelector('button[data-tool="promptBuilder"]'));
+    await rollFour();
+    await generate();
+    await vi.waitFor(() => expect(confirmation(panel())).not.toBeNull());
+    expect(confirmation(panel()).textContent).toContain("Queue 12 images? That’s a large batch.");
+    expect(posted("/image/jobs")).toEqual([]);
+    await click(buttonByText(confirmation(panel()), "Queue 12"));
+    await vi.waitFor(() => expect(posted("/image/jobs")).toHaveLength(4));
+  });
+});

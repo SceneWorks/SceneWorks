@@ -61,14 +61,17 @@ describe("promptBuilderTargets (SW-7473)", () => {
     expect(ids(simpleI2v.models)).toEqual(["svd"]);
   });
 
-  it("SW-7478: only Advanced Image Studio outside Edit mode runs a Batch Roulette", () => {
-    expect(promptBuilderTargets("advanced", catalogs).map((target) => [target.view, target.batch])).toEqual([
-      ["Image", true], ["Video", undefined], ["Characters", undefined],
+  it("SW-7478/SW-7479: Advanced Image Studio outside Edit mode, Video Studio and Character Studio run a Batch Roulette", () => {
+    expect(promptBuilderTargets("advanced", catalogs).map((target) => [target.view, target.batch, target.batchList])).toEqual([
+      ["Image", true, undefined], ["Video", true, false], ["Characters", true, false],
     ]);
     const editMode = () => ({ mode: "edit_image" });
     expect(promptBuilderTargets("advanced", { ...catalogs, lastSelection: editMode })[0].batch).toBe(false);
     expect(promptBuilderTargets("advanced", { ...catalogs, lastSelection: () => ({ mode: "character_image" }) })[0].batch).toBe(true);
-    expect(promptBuilderTargets("simple", catalogs).map((target) => target.batch)).toEqual([undefined, undefined]);
+    // Simple Image Studio has no batch mode; Simple Video Studio runs one like the Advanced studio.
+    expect(promptBuilderTargets("simple", catalogs).map((target) => [target.view, target.batch, target.batchList])).toEqual([
+      ["image", undefined, undefined], ["video", true, false],
+    ]);
   });
 
   it("preselects the studio's last model while it is still offered, otherwise the first offered", () => {
