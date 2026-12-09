@@ -10,10 +10,9 @@ use crate::builtin_manifests::builtin_model_entry;
 use crate::contracts::JsonObject;
 use crate::hf_snapshot::{huggingface_pinned_snapshot_dir, snapshot_tree_contains};
 use crate::model_artifacts::artifact_selection::{
-    is_pending_artifact_download, model_download_for_variant, pattern_matches,
-    retain_downloads_for_os,
+    is_pending_artifact_download, pattern_matches, retain_downloads_for_os,
 };
-use crate::model_artifacts::platform_tiers::download_visible_on_os;
+use crate::model_artifacts::platform_tiers::{download_visible_on_os, tier_download_for_os};
 use crate::training::{
     minimax_h3_image_base_tier, TrainingConfig, MINIMAX_H3_IMAGE_BASE_TIERS as TIERS,
 };
@@ -48,9 +47,8 @@ fn entry_value(entry: &JsonObject) -> Value {
 /// `variant` alone would take the first of a macOS/Windows pair, as the text encoder's did.
 #[doc(hidden)]
 pub fn primary_row(entry: &JsonObject, tier: &str) -> Option<Value> {
-    let mut entry = entry_value(entry);
-    retain_downloads_for_os(&mut entry, std::env::consts::OS);
-    model_download_for_variant(&entry, tier).filter(|row| !is_pending_artifact_download(row))
+    tier_download_for_os(&entry_value(entry), tier, std::env::consts::OS)
+        .filter(|row| !is_pending_artifact_download(row))
 }
 
 fn row_identity(row: &Value) -> Option<(&str, &str)> {
