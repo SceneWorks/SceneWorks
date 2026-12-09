@@ -76,8 +76,8 @@ describe("Prompt Builder Roulette (SW-7476)", () => {
     expect(byLabel("Pin Subject step").getAttribute("aria-pressed")).toBe("true");
     expect(byLabel("Pin Environment step").getAttribute("aria-pressed")).toBe("true");
     await showStep("Clothing");
-    await click(byLabel("Accessories: Off"));
-    expect(byLabel("Accessories: Off").getAttribute("aria-pressed")).toBe("true");
+    await click(byLabel("Jewelry: Off"));
+    expect(byLabel("Jewelry: Off").getAttribute("aria-pressed")).toBe("true");
 
     const others = new Set();
     for (let roll = 2; roll <= 6; roll += 1) {
@@ -89,10 +89,10 @@ describe("Prompt Builder Roulette (SW-7476)", () => {
       others.add(`${texts.clothing}|${texts.style}|${texts["camera-light"]}`);
     }
     expect(others.size).toBeGreaterThan(1);
-    // Accessories is Off: none of its tiles is picked after the rolls.
-    const accessoriesGroup = [...builder().querySelectorAll('.prompt-builder-tiles[role="group"]')]
-      .find((group) => builder().querySelector(`#${group.getAttribute("aria-labelledby")}`).textContent === "Accessories");
-    expect(accessoriesGroup.querySelectorAll('.prompt-builder-tile[aria-pressed="true"]')).toHaveLength(0);
+    // Jewelry is Off: none of its tiles is picked after the rolls.
+    const jewelryGroup = [...builder().querySelectorAll('.prompt-builder-tiles[role="group"]')]
+      .find((group) => builder().querySelector(`#${group.getAttribute("aria-labelledby")}`).textContent === "Jewelry");
+    expect(jewelryGroup.querySelectorAll('.prompt-builder-tile[aria-pressed="true"]')).toHaveLength(0);
     // Rolled picks are unreturned work: Exit asks before discarding them.
     await click(buttonByText("Exit"));
     expect(appConfirm).toHaveBeenCalledWith(DISCARD_PROMPT_BUILD_CONFIRM);
