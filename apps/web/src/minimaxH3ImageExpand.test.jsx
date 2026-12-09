@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import React, { act } from "react";
 import JSON5 from "json5";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { click, imageSize, mountRoot, unmountRoot } from "./testUtils/dom.js";
 import { openPromptTool, openSettingsTab, promptToolButton } from "./screens/imageStudio/studioTestUtils.js";
 import {
@@ -44,6 +44,13 @@ vi.mock("./portableValidation.js", async (importOriginal) => ({
 import { AppContext } from "./context/AppContext.js";
 import { ImageStudio } from "./screens/ImageStudio.jsx";
 import { SimpleShell } from "./simple/SimpleShell.jsx";
+
+// Run batch loads its runtime with a dynamic import (useImageBatchRun.js `loadRuntime`). The
+// batch tests below wait a fixed number of macrotask turns for the run to finish, and a cold
+// import of that module graph takes more turns than that, so whichever batch test runs first
+// would race the import: it lost when this file ran alone and won only when another test file
+// had already transformed the module. Load it once up front so the click resolves it from cache.
+beforeAll(() => import("./screens/imageStudio/imageBatchRuntime.js"));
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const MANIFEST_PATH = resolve(HERE, "../../../config/manifests/builtin.models.jsonc");
