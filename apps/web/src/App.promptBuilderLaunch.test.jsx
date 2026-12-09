@@ -18,7 +18,7 @@ const VIDEO_LIMITS = { durations: [4, 6, 8], fps: [24, 25, 30], resolutions: ["7
 const MODELS = [
   { id: "z_image_turbo", name: "Z-Image", type: "image", family: "z-image" },
   { id: "flux_klein", name: "FLUX Klein", type: "image", family: "flux" },
-  // A structured-prompt model: the builder cannot write its format yet (SW-7474).
+  // A structured-prompt model: the builder writes it directive lines (SW-7474).
   { id: "ideogram_4", name: "Ideogram 4", type: "image", family: "ideogram", structuredPrompt: true },
   { id: "wan_t2v", name: "Wan T2V", type: "video", capabilities: ["text_to_video", "image_to_video"], limits: VIDEO_LIMITS, recommended: true },
   { id: "ltx_2_3", name: "LTX", type: "video", capabilities: ["text_to_video", "image_to_video"], limits: VIDEO_LIMITS },
@@ -200,15 +200,16 @@ describe("Prompt Builder launch points (SW-7473)", () => {
     });
   });
 
-  it("hides the button for a structured-prompt model in the new launch points too", async () => {
+  // SW-7474 AC1: a structured-prompt model gets the button, and the builder returns directive lines.
+  it("shows the button for a structured-prompt model and returns directive lines into its prompt box", async () => {
     mockFetch({ models: [MODELS[2], MODELS[3]] });
     await renderApp();
     await switchToSimple();
-    expect(container.querySelector("#su-image-prompt")).not.toBeNull();
-    expect(builderButton()).toBeNull();
-    // The same rule leaves the video studio (a free-text model) its button.
-    await simpleNavigate("Video");
-    expect(builderButton()).not.toBeNull();
+    await openBuilderFrom(builderButton());
+    expect(builderTarget()).toBe("For Image Studio · Ideogram 4");
+    await pickSubjectTile();
+    await returnWith("Replace prompt");
+    expect(container.querySelector("#su-image-prompt").value).toBe(`Subject: ${subjectPhrase}`);
   });
 
   it("hides the Simple Video Studio button for a promptless model, as the Advanced studio does", async () => {
@@ -306,9 +307,9 @@ describe("Prompt Builder from the main navigation (SW-7473)", () => {
     await navigate("Image");
     await openNavEntry(advancedNavEntry());
     expect(pickerStudios()).toEqual(["Image Studio", "Video Studio", "Character Studio"]);
-    // Each studio offers its own models, minus the structured-prompt one, starting on the model
-    // the studio would use.
-    expect(pickerModels()).toEqual(["Z-Image", "FLUX Klein"]);
+    // Each studio offers its own models (SW-7474: the structured-prompt one too), starting on the
+    // model the studio would use.
+    expect(pickerModels()).toEqual(["Z-Image", "FLUX Klein", "Ideogram 4"]);
     expect(picker().querySelector("select").value).toBe("z_image_turbo");
 
     await chooseTarget("Video Studio", "LTX");
@@ -421,7 +422,7 @@ describe("Prompt Builder from the main navigation (SW-7473)", () => {
     expect(picker().contains(reason)).toBe(true);
     // Opened from Character Studio itself, the picker still starts on a studio that can take it.
     expect(studioRadio("Image Studio").checked).toBe(true);
-    expect(pickerModels()).toEqual(["Z-Image", "FLUX Klein"]);
+    expect(pickerModels()).toEqual(["Z-Image", "FLUX Klein", "Ideogram 4"]);
     expect(buttonByText(picker(), "Open Prompt Builder").disabled).toBe(false);
   });
 
@@ -432,7 +433,7 @@ describe("Prompt Builder from the main navigation (SW-7473)", () => {
     expect(fetchedPaths().some((path) => path.endsWith("/characters"))).toBe(false);
 
     await openNavEntry(advancedNavEntry());
-    expect(pickerModels()).toEqual(["Z-Image", "FLUX Klein"]);
+    expect(pickerModels()).toEqual(["Z-Image", "FLUX Klein", "Ideogram 4"]);
     expect(studioRadio("Character Studio").disabled).toBe(false);
     await chooseTarget("Character Studio", "FLUX Klein");
     expect(builderTarget()).toBe("For Character Studio · FLUX Klein");
@@ -453,7 +454,7 @@ describe("Prompt Builder from the main navigation (SW-7473)", () => {
     await click(buttonByText(alert, "Try again"));
     await settle();
     expect(picker().querySelector('[role="alert"]')).toBeNull();
-    expect(pickerModels()).toEqual(["Z-Image", "FLUX Klein"]);
+    expect(pickerModels()).toEqual(["Z-Image", "FLUX Klein", "Ideogram 4"]);
   });
 
   it("Advanced: a return into Image Studio ends a text Batch so the prompt box shows the prompt", async () => {

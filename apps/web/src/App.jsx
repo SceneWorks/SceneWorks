@@ -412,8 +412,11 @@ export function App() {
   }, [closePreview]);
   const [studioLaunch, setStudioLaunch] = useState(null);
   // SW-7472: the open Prompt Builder, or null. A studio opens it with
-  // `{ owner, studioLabel, modelLabel, onReturn({ prompt, mode }) }` and stays mounted underneath,
-  // so `onReturn` writes into that studio's prompt without touching its other settings.
+  // `{ owner, studio, studioLabel, model, onReturn({ prompt, negative, format, mode }) }` and stays
+  // mounted underneath, so `onReturn` writes into that studio's prompt without touching its other
+  // settings. `studio` is the target studio's id ("image", "video" or "character"), which keys the
+  // builder's stored session (SW-7477); `studioLabel` is only display text, and `model` is the
+  // studio's selected model entry, which sets the prompt format (SW-7474).
   // The builder lives only as long as its owner: `owner` is a token unique to the opening studio
   // instance, and that studio calls `releasePromptBuilder(owner)` when it unmounts — whatever
   // unmounted it (navigation, project or UI-mode switch, the access gate, a settings refusal) — so
@@ -886,7 +889,7 @@ export function App() {
       owner: {},
       studio,
       studioLabel: label,
-      modelLabel: model?.name ?? "",
+      model: model ?? null,
       onReturn: (result) => {
         const launch = { id: crypto.randomUUID(), view, promptBuilder: { model: model?.id ?? null, result } };
         const land = () => {

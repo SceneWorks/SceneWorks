@@ -496,6 +496,68 @@
   line-height: 1.4;
 }
 
+/* SW-7474: what Replace or Append sends, in the target model's format, and its length meter. */
+.prompt-builder-output {
+  margin: var(--gap-4) 0 var(--gap-3);
+  padding-top: var(--gap-3);
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.prompt-builder-output-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--gap-2);
+  margin-bottom: 6px;
+}
+
+.prompt-builder-output-head h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.prompt-builder-format,
+.prompt-builder-meter {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.prompt-builder-output-text,
+.prompt-builder-output-negative {
+  margin: 0 0 6px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.prompt-builder-meter {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.prompt-builder-meter.over {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.prompt-builder-meter-warning:not(:empty) {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--warn);
+  border-radius: var(--r-sm);
+  background: var(--warn-soft);
+}
+
+.prompt-builder-meter-warning:empty {
+  margin: 0;
+}
+
 .prompt-builder-side-actions {
   display: flex;
   align-items: center;

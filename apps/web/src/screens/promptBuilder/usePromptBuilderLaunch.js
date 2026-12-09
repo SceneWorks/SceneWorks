@@ -14,19 +14,21 @@ export function usePromptBuilderLaunch({ openPromptBuilder, releasePromptBuilder
 }
 
 // SW-7473: the one rule for which models get the Prompt Builder button (and which models the
-// main-navigation entry offers). The builder writes plain prompt text, so models that take a
-// structured prompt are left out until the builder can write their format (SW-7474), and so are
-// promptless models (SVD and the like), which have no prompt box to write into.
+// main-navigation entry offers). SW-7474: the builder writes every model's format (phrases, tags or
+// directive lines), so only promptless models (SVD and the like), which have no prompt box to
+// write into, are left out.
 export function promptBuilderSupportsModel(model) {
-  return !model?.structuredPrompt && !model?.promptless;
+  return !model?.promptless;
 }
 
 // SW-7473: a studio's side of the main-navigation entry. The entry has no studio behind it, so its
 // return goes through the ordinary studio launch: `{ id, view, promptBuilder: { model, result } }`,
 // where `model` is the model picked with the target studio and `result` is exactly the payload a
-// studio's own `onReturn` receives (`{ prompt, mode }` today). The studio applies it with the same
-// function its own button uses, so the two paths can never write differently. Applied once per
-// launch id: a launch stays in app state, and a studio that remounts must not apply it again.
+// studio's own `onReturn` receives (`{ prompt, negative, format, mode }`, SW-7474: `negative` is the
+// picked options' negative phrases, `format` the PROMPT_FORMAT_* value the prompt was written in).
+// The studio applies it with the same function its own button uses, so the two paths can never
+// write differently. Applied once per launch id: a launch stays in app state, and a studio that
+// remounts must not apply it again.
 export function usePromptBuilderStudioLaunch(studioLaunch, view, apply) {
   useStudioLaunchOnce(
     studioLaunch,
