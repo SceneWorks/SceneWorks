@@ -246,6 +246,14 @@ const PromptBuilderScreen = lazyInteraction(
   "Prompt Builder",
   { modal: true },
 );
+// SW-7473: the main-navigation entry's target-studio picker.
+const PromptBuilderTargetPicker = lazyInteraction(
+  () => import("./screens/promptBuilder/PromptBuilderTargetPicker.jsx"),
+  "PromptBuilderTargetPicker",
+  "Prompt Builder",
+  { modal: true },
+);
+const NO_HELD_CATALOGS = Object.freeze([]);
 
 export { navSections, viewTitles } from "./components/shell/ShellChrome.jsx";
 
@@ -409,9 +417,27 @@ export function App() {
   // instance, and that studio calls `releasePromptBuilder(owner)` when it unmounts — whatever
   // unmounted it (navigation, project or UI-mode switch, the access gate, a settings refusal) — so
   // a return can never target a studio that is gone. A release from a stale owner is ignored.
+  //
+  // SW-7473: a launch also belongs to the SHELL that was on screen when it opened (`shell`,
+  // "advanced" or "simple", stamped here so no caller can get it wrong). It renders only in that
+  // shell and is dropped as soon as that shell is not the one rendered (see
+  // `promptBuilderHostShell` below). The main-navigation entry's launch has no studio behind it, so
+  // this shell rule is what ends it.
   const [promptBuilderLaunch, setPromptBuilderLaunch] = useState(null);
-  const openPromptBuilder = useCallback((launch) => setPromptBuilderLaunch(launch ?? null), []);
+  const promptBuilderHostShellRef = useRef(null);
+  const openPromptBuilder = useCallback((launch) => {
+    setPromptBuilderLaunch(launch ? { ...launch, shell: promptBuilderHostShellRef.current } : null);
+  }, []);
   const closePromptBuilder = useCallback(() => setPromptBuilderLaunch(null), []);
+  // SW-7473: the Advanced main-navigation entry's target picker (the Simple shell owns its own).
+  const [promptBuilderPickerOpen, setPromptBuilderPickerOpen] = useState(false);
+  // Catalogs a dialog keeps loaded over whatever page it opens on: the picker lists every studio's
+  // models and the project's characters from any page. `holdCatalogDomains` returns the release.
+  const [heldCatalogDomains, setHeldCatalogDomains] = useState(NO_HELD_CATALOGS);
+  const holdCatalogDomains = useCallback((domains) => {
+    setHeldCatalogDomains(domains);
+    return () => setHeldCatalogDomains((current) => (current === domains ? NO_HELD_CATALOGS : current));
+  }, []);
   const releasePromptBuilder = useCallback((owner) => {
     setPromptBuilderLaunch((current) => (current && current.owner === owner ? null : current));
   }, []);
@@ -845,6 +871,35 @@ export function App() {
     if (viewId === activeViewRef.current) return true;
     return requestPageExit(() => setActiveView(viewId));
   }, [requestPageExit]);
+  // SW-7473 (E5): the main-navigation entry. After its picker names a target studio and model, the
+  // builder opens with no studio behind it; its return opens that studio with the prompt applied.
+  // The prompt travels through the ordinary studio launch, `{ id, view, promptBuilder: { model,
+  // result } }`, which the target studio applies once (usePromptBuilderStudioLaunch); `result` is
+  // the builder's return payload unchanged. In the Advanced shell the move to another page goes
+  // through the page-exit guards; a refusal returns false and the builder stays open. The Simple
+  // shell has no page guards and moves by screen id.
+  const openPromptBuilderForStudio = useCallback(({ view, label, model }) => {
+    // The shell on screen now is the one the builder belongs to (openPromptBuilder stamps the same).
+    const shell = promptBuilderHostShellRef.current;
+    openPromptBuilder({
+      owner: {},
+      studioLabel: label,
+      modelLabel: model?.name ?? "",
+      onReturn: (result) => {
+        const launch = { id: crypto.randomUUID(), view, promptBuilder: { model: model?.id ?? null, result } };
+        const land = () => {
+          if (shell === "simple") setSimpleActiveScreen(view);
+          else setActiveView(view);
+          setStudioLaunch(launch);
+        };
+        if (shell === "simple" || view === activeViewRef.current) {
+          land();
+          return true;
+        }
+        return requestPageExit(land);
+      },
+    });
+  }, [openPromptBuilder, requestPageExit]);
   const changeUiMode = useCallback((next) => {
     if (next === uiMode) return true;
     return requestPageExit(() => setUiModeOverride(next));
@@ -908,7 +963,8 @@ export function App() {
   const residentDomains = useMemo(() => new Set(ready ? [
     ...hydrationDomainsForRoute(hydrationRoute, { simple: simpleHydrationRoute }),
     ...hydrationDomainsForRoute(hydrationRoute, { simple: simpleHydrationRoute, deferred: true }),
-  ] : []), [hydrationRoute, simpleHydrationRoute, ready]);
+    ...heldCatalogDomains,
+  ] : []), [hydrationRoute, simpleHydrationRoute, ready, heldCatalogDomains]);
 
   useInsertionEffect(() => {
     assetsResidentRef.current = residentDomains.has("assets");
@@ -1349,7 +1405,7 @@ export function App() {
           }
         }
         const persistedView = prefs?.activeView;
-        if (navSections.some((section) => section.items.some((item) => item.id === persistedView))) {
+        if (navSections.some((section) => section.items.some((item) => item.id === persistedView && !item.opens))) {
           setActiveView(persistedView);
         }
       })
@@ -1750,13 +1806,23 @@ export function App() {
   // clause here too; it now short-circuits BOTH shells from the early return below.)
   const shellGated = showSetupWizard || setupGateLoading || needsFirstProject;
   const showSimpleShell = uiMode === SIMPLE_MODE && !shellGated;
-  // SW-7472: the builder renders only in the Advanced shell below. Whenever that shell is not on
-  // screen (access gate, settings refusal, Simple shell) any launch is dropped, owned or not, so a
-  // builder never reappears later with a return aimed at something that has since remounted.
-  const promptBuilderHostShown = gateStatus === "open" && !studioSettingsRefusal && !showSimpleShell;
+  // SW-7472 / SW-7473: the shell that can host the builder right now — "advanced", "simple", or
+  // null while neither is on screen (access gate, settings refusal). A launch renders only in the
+  // shell it was opened from, and whenever that shell stops being the rendered one (gate lock,
+  // settings refusal, a switch to the other shell) the launch is dropped, owned or not, so a builder
+  // never reappears later with a return aimed at something that has since remounted. The
+  // main-navigation picker follows the same rule.
+  const promptBuilderHostShell = gateStatus === "open" && !studioSettingsRefusal
+    ? (showSimpleShell ? "simple" : "advanced")
+    : null;
+  promptBuilderHostShellRef.current = promptBuilderHostShell;
   useEffect(() => {
-    if (!promptBuilderHostShown) setPromptBuilderLaunch(null);
-  }, [promptBuilderHostShown]);
+    setPromptBuilderLaunch((current) => (current && current.shell !== promptBuilderHostShell ? null : current));
+    if (promptBuilderHostShell !== "advanced") setPromptBuilderPickerOpen(false);
+  }, [promptBuilderHostShell]);
+  const promptBuilderShown = promptBuilderLaunch && promptBuilderLaunch.shell === promptBuilderHostShell
+    ? promptBuilderLaunch
+    : null;
 
   // sc-1651 Phase B: shared primitives screens read via useAppContext() instead of
   // drilled props. Screens build any screen-specific wrappers from these (e.g. a
@@ -1794,6 +1860,8 @@ export function App() {
 
   const shellContext = useAppDomainValue({
     activeProject,
+    heldCatalogDomains,
+    holdCatalogDomains,
     mediaAssets,
     setPreviewAsset: openPreview,
     assets,
@@ -1838,6 +1906,7 @@ export function App() {
     trainingTargetsError,
     setActiveView: navTo,
     openPromptBuilder,
+    openPromptBuilderForStudio,
     releasePromptBuilder,
     registerLeaveGuard,
     registerProjectSwitchGuard,
@@ -1930,6 +1999,11 @@ export function App() {
             simpleDefault={simpleUiDefault}
             workspaceSwitcher={workspaceSwitcher}
           />
+          {/* SW-7473: a builder opened from this shell (a Simple studio or its navigation entry).
+              The Simple shell's own confirm host answers its discard question. */}
+          {promptBuilderShown ? (
+            <PromptBuilderScreen launch={promptBuilderShown} onClose={closePromptBuilder} />
+          ) : null}
           {workflowEmbedNoticeOpen ? (
             <WorkflowEmbedDecisionModal
               error={workflowEmbedDecisionError}
@@ -1980,13 +2054,16 @@ export function App() {
                   const IconComponent = item.icon;
                   const active = activeIndicators[item.id];
                   const label = item.label ?? item.id;
+                  // SW-7473: an entry that opens a tool over the current page instead of a page.
+                  const opensPromptBuilder = item.opens === "promptBuilder";
                   return (
                     <button
                       aria-label={label}
-                      aria-current={activeView === item.id ? "page" : undefined}
-                      className={activeView === item.id ? "nav-item active" : "nav-item"}
+                      aria-current={!opensPromptBuilder && activeView === item.id ? "page" : undefined}
+                      aria-haspopup={opensPromptBuilder ? "dialog" : undefined}
+                      className={!opensPromptBuilder && activeView === item.id ? "nav-item active" : "nav-item"}
                       key={item.id}
-                      onClick={() => navTo(item.id)}
+                      onClick={() => (opensPromptBuilder ? setPromptBuilderPickerOpen(true) : navTo(item.id))}
                       title={label}
                       type="button"
                     >
@@ -2232,8 +2309,18 @@ export function App() {
       {/* SW-7472: the full-window Prompt Builder, above the whole shell (sidebar and header
           included). Its Modal portals to the document body before the confirm host's dialog
           does, so a discard confirmation still stacks on top of it. */}
-      {promptBuilderLaunch ? (
-        <PromptBuilderScreen launch={promptBuilderLaunch} onClose={closePromptBuilder} />
+      {promptBuilderShown ? (
+        <PromptBuilderScreen launch={promptBuilderShown} onClose={closePromptBuilder} />
+      ) : null}
+      {promptBuilderPickerOpen ? (
+        <PromptBuilderTargetPicker
+          onChoose={(target) => {
+            setPromptBuilderPickerOpen(false);
+            openPromptBuilderForStudio(target);
+          }}
+          onClose={() => setPromptBuilderPickerOpen(false)}
+          shell="advanced"
+        />
       ) : null}
 
       <ConfirmHost />

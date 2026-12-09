@@ -20,9 +20,9 @@
 // The resolver is pure and React-free. It never drops a broken entry silently: an unknown
 // reference, an unknown exclusion id or a duplicate id is reported in `problems` (and the shipped
 // catalog's test asserts there are none).
-import manifest from "../../../../../config/manifests/builtin.prompt-builder.json";
-import appearanceCatalog from "../../../../../config/manifests/builtin.appearance.json";
-import styleCatalog from "../../data/styles.json";
+import manifest from "../../../../../config/manifests/builtin.prompt-builder.json" with { type: "json" };
+import appearanceCatalog from "../../../../../config/manifests/builtin.appearance.json" with { type: "json" };
+import styleCatalog from "../../data/styles.json" with { type: "json" };
 
 const STYLE_THUMB_BASE = "/style-thumbs";
 

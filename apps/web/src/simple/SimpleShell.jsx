@@ -5,7 +5,7 @@ import { ConfirmHost } from "../appConfirm.jsx";
 import { findFoldedAssetById, foldUpscaledAssetVariants } from "../assetVariants.js";
 import { useAppContext } from "../context/AppContext.js";
 import { assetCanRenderAsAudio } from "../components/assetMedia.jsx";
-import { lazyScreen } from "../components/LazyScreen.jsx";
+import { lazyInteraction, lazyScreen } from "../components/LazyScreen.jsx";
 import { terminalStatuses } from "../constants.js";
 import { breakpointFor, contentMaxWidth } from "./breakpoint.js";
 import { ADVANCED_MODE } from "./uiMode.js";
@@ -53,6 +53,13 @@ const SimpleLicenses = lazyScreen(
   "SimpleLicenses",
   "Licenses",
 );
+// SW-7473: the navigation entry's target-studio picker (Image or Video here).
+const PromptBuilderTargetPicker = lazyInteraction(
+  () => import("../screens/promptBuilder/PromptBuilderTargetPicker.jsx"),
+  "PromptBuilderTargetPicker",
+  "Prompt Builder",
+  { modal: true },
+);
 
 export const SIMPLE_SCREENS = [
   {
@@ -60,6 +67,9 @@ export const SIMPLE_SCREENS = [
     items: [
       { id: "image", label: "Image", icon: Icon.Image, title: "Image Studio", sub: "Text & Edit" },
       { id: "video", label: "Video", icon: Icon.Video, title: "Video Studio", sub: "Text & Image to Video" },
+      // SW-7473 (E5): opens the Prompt Builder over the current screen; `opens` marks an entry
+      // that is not a screen.
+      { id: "promptBuilder", label: "Prompt Builder", icon: Icon.Columns, opens: "promptBuilder" },
       { id: "audio", label: "Audio", icon: Icon.Audio, title: "Audio Studio", sub: "Music · Speech · SFX" },
       { id: "assets", label: "Assets", icon: Icon.Library, title: "Assets", sub: "Images, clips & audio" },
     ],
@@ -75,7 +85,9 @@ export const SIMPLE_SCREENS = [
   },
 ];
 
-const SCREEN_BY_ID = new Map(SIMPLE_SCREENS.flatMap((group) => group.items).map((item) => [item.id, item]));
+const SCREEN_BY_ID = new Map(
+  SIMPLE_SCREENS.flatMap((group) => group.items).filter((item) => !item.opens).map((item) => [item.id, item]),
+);
 
 const TOAST_MS = 1900;
 // How long the studios go quiet before their settings are written through to the durable
@@ -110,7 +122,9 @@ export function SimpleShell({
     setActiveView,
     sendAssetToVideo,
     activeProject,
+    openPromptBuilderForStudio,
   } = useAppContext();
+  const [promptBuilderPickerOpen, setPromptBuilderPickerOpen] = useState(false);
 
   const [rootRef, width] = useContainerWidth();
   const breakpoint = breakpointFor(width);
@@ -398,14 +412,24 @@ export function SimpleShell({
                   >
                     {group.items.map((item) => {
                       const IconComponent = item.icon;
+                      const opensPromptBuilder = item.opens === "promptBuilder";
+                      if (opensPromptBuilder && !openPromptBuilderForStudio) return null;
                       return (
                         <button
                           aria-label={compactSidebar ? item.label : undefined}
                           title={compactSidebar ? item.label : undefined}
                           aria-current={screen === item.id ? "page" : undefined}
+                          aria-haspopup={opensPromptBuilder ? "dialog" : undefined}
                           className={screen === item.id ? "su-nav-item active" : "su-nav-item"}
                           key={item.id}
-                          onClick={() => goTo(item.id)}
+                          onClick={() => {
+                            if (!opensPromptBuilder) {
+                              goTo(item.id);
+                              return;
+                            }
+                            setDrawer(false);
+                            setPromptBuilderPickerOpen(true);
+                          }}
                           type="button"
                         >
                           <IconComponent size={group.group === "Studios" ? 19 : 18} />
@@ -513,6 +537,18 @@ export function SimpleShell({
         ) : null}
 
         {guideOpen ? <PromptGuideSheet onClose={() => setGuideOpen(false)} phone={phone} /> : null}
+
+        {promptBuilderPickerOpen ? (
+          <PromptBuilderTargetPicker
+            onChoose={(target) => {
+              setPromptBuilderPickerOpen(false);
+              openPromptBuilderForStudio(target);
+            }}
+            onClose={() => setPromptBuilderPickerOpen(false)}
+            shell="simple"
+            studioState={studioStateRef.current}
+          />
+        ) : null}
 
         {previewAsset ? (
           <SimplePreview

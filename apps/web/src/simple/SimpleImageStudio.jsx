@@ -11,6 +11,13 @@ import { MossReferencePicker } from "../components/MossReferencePicker.jsx";
 import { assetCanRenderAsImage } from "../components/assetMedia.jsx";
 import { EditPromptTemplates } from "../components/EditPromptTemplates.jsx";
 import { useAppContext } from "../context/AppContext.js";
+import { PromptBuilderButton } from "../screens/promptBuilder/PromptBuilderButton.jsx";
+import { applyBuiltPrompt } from "../screens/promptBuilder/returnPrompt.js";
+import {
+  promptBuilderSupportsModel,
+  usePromptBuilderLaunch,
+  usePromptBuilderStudioLaunch,
+} from "../screens/promptBuilder/usePromptBuilderLaunch.js";
 import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
 import { portableFeedbackBlocks, portableFeedbackStatus } from "../portableFeedbackState.js";
 import { imageModelServesMode, servedBackend } from "../modelEligibility.js";
@@ -132,6 +139,9 @@ export function SimpleImageStudio() {
     characters = [],
     importAsset,
     token,
+    openPromptBuilder,
+    releasePromptBuilder,
+    studioLaunch,
   } = useAppContext();
   const { breakpoint, openSheet, closeSheet, openGuide, toast, referenceRequest, clearReferenceRequest } =
     useSimpleUi();
@@ -212,6 +222,25 @@ export function SimpleImageStudio() {
       setModel(models[0].id);
     }
   }, [models, model, setModel]);
+
+  // SW-7473: the full-window Prompt Builder writes into this prompt box (Replace or Append). The
+  // studio stays mounted underneath; unmounting it closes the builder it opened.
+  const launchPromptBuilder = usePromptBuilderLaunch({ openPromptBuilder, releasePromptBuilder });
+  const applyPromptBuilderResult = ({ prompt: built, mode: returnMode }) => {
+    setPrompt((current) => applyBuiltPrompt(current, built, returnMode));
+  };
+  const onOpenPromptBuilder = launchPromptBuilder && promptBuilderSupportsModel(selectedModel)
+    ? () => launchPromptBuilder({
+      studioLabel: "Image Studio",
+      modelLabel: selectedModel?.name ?? "",
+      onReturn: applyPromptBuilderResult,
+    })
+    : null;
+  // The main-navigation entry's return, with the model picked alongside this studio.
+  usePromptBuilderStudioLaunch(studioLaunch, "image", ({ model: launchModel, result }) => {
+    if (launchModel) setModel(launchModel);
+    applyPromptBuilderResult(result);
+  });
 
   const resolutions = useMemo(() => {
     const declared = selectedModel?.limits?.resolutions?.length
@@ -960,10 +989,15 @@ export function SimpleImageStudio() {
           <label className="su-field-label" htmlFor="su-image-prompt">
             Prompt
           </label>
-          <button className="su-pill-btn" onClick={openGuide} type="button">
-            <Icon.Book size={13} />
-            Prompt guide
-          </button>
+          <span className="su-pill-row">
+            {onOpenPromptBuilder ? (
+              <PromptBuilderButton className="su-pill-btn" iconSize={13} onClick={onOpenPromptBuilder} />
+            ) : null}
+            <button className="su-pill-btn" onClick={openGuide} type="button">
+              <Icon.Book size={13} />
+              Prompt guide
+            </button>
+          </span>
         </div>
         <textarea
           {...promptTokenInsertion.textareaProps}

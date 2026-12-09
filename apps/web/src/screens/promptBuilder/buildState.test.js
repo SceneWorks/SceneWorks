@@ -209,7 +209,7 @@ function pickIn(build, ...picks) {
 
 describe("Prompt Builder subject variants (SW-7475)", () => {
   it("starts a fresh build as Person and keeps the variant through Clear all", () => {
-    expect(emptyBuild()).toEqual({ version: 1, variant: "person", selections: {}, edits: {} });
+    expect(emptyBuild()).toEqual({ version: 1, variant: "person", selections: {}, edits: {}, roulette: { variantPinned: false, categoryStates: {}, pinnedOptions: {} } });
     expect(emptyBuild("man").variant).toBe("man");
     expect(emptyBuild("robot").variant).toBe("person");
     const build = pickIn(emptyBuild("woman"), ["age", "young"]);
@@ -218,7 +218,7 @@ describe("Prompt Builder subject variants (SW-7475)", () => {
 
   it("normalizeBuild reads an older build without a variant or version as a Person version 1 build", () => {
     expect(normalizeBuild({ selections: { age: ["young"] }, edits: { subject: "typed" } }, variantCatalog)).toEqual({
-      build: { version: 1, variant: "person", selections: { age: ["young"] }, edits: { subject: "typed" } },
+      build: { version: 1, variant: "person", selections: { age: ["young"] }, edits: { subject: "typed" }, roulette: { variantPinned: false, categoryStates: {}, pinnedOptions: {} } },
       dropped: [],
       unreadable: null,
     });
@@ -251,7 +251,7 @@ describe("Prompt Builder subject variants (SW-7475)", () => {
       selections: { age: ["young"], beard: ["full-beard"], outfit: ["gown", 3, "ghost"], gone: ["x"] },
       edits: { subject: "typed", nowhere: "lost", clothing: 7 },
     }, variantCatalog);
-    expect(build).toEqual({ version: 1, variant: "woman", selections: { age: ["young"], outfit: ["gown"] }, edits: { subject: "typed" } });
+    expect(build).toEqual({ version: 1, variant: "woman", selections: { age: ["young"], outfit: ["gown"] }, edits: { subject: "typed" }, roulette: { variantPinned: false, categoryStates: {}, pinnedOptions: {} } });
     expect(dropped).toEqual([
       { categoryId: "beard", optionId: "full-beard", title: "full-beard", reason: DROP_NOT_IN_VARIANT },
       { categoryId: "outfit", optionId: "ghost", title: "ghost", reason: DROP_UNKNOWN_OPTION },

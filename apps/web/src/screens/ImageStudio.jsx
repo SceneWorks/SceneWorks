@@ -165,7 +165,7 @@ import { useImageReferenceStatus } from "../hooks/useImageReferenceStatus.js";
 import { useDatasetSourceAssets } from "../hooks/useDatasetSourceAssets.js";
 import { useImageRefMods } from "./imageStudio/useImageRefMods.js";
 import { applyBuiltPrompt } from "./promptBuilder/returnPrompt.js";
-import { usePromptBuilderLaunch } from "./promptBuilder/usePromptBuilderLaunch.js";
+import { promptBuilderSupportsModel, useLaunchOutsidePromptBuilder, usePromptBuilderLaunch, usePromptBuilderStudioLaunch } from "./promptBuilder/usePromptBuilderLaunch.js";
 import { jobPresetId } from "../hooks/useRefModPreset.js";
 import { useH3Expander } from "../minimaxH3ImageExpand.js";
 import { usePortableBatchFeedback, usePortableFeedback } from "../hooks/usePortableFeedback.js";
@@ -401,7 +401,7 @@ export function ImageStudio() {
     () => (recentImageAssets ?? latestImageAssets).filter((asset) => !asset.status?.trashed),
     [recentImageAssets, latestImageAssets],
   );
-  const launchRequest = studioLaunch;
+  const launchRequest = useLaunchOutsidePromptBuilder(studioLaunch);
   const nonRecipeLaunchIdRef = useRef(null);
   const trackedLocalJobs = imageLocalJobs;
   const onCancelJob = (job) => jobAction(job, "cancel");
@@ -1014,17 +1014,26 @@ export function ImageStudio() {
   // the studio stays mounted underneath, so every other setting is untouched. Unmounting this
   // studio closes the builder it opened.
   const launchPromptBuilder = usePromptBuilderLaunch({ openPromptBuilder, releasePromptBuilder });
-  const onOpenPromptBuilder = launchPromptBuilder
+  const applyPromptBuilderResult = ({ prompt: built, mode: returnMode }) => {
+    promptEdited.current = true;
+    setPrompt((current) => applyBuiltPrompt(current, built, returnMode));
+    setSubmitError("");
+  };
+  const onOpenPromptBuilder = launchPromptBuilder && promptBuilderSupportsModel(selectedModel)
     ? () => launchPromptBuilder({
       studioLabel: "Image Studio",
       modelLabel: selectedModel?.name ?? "",
-      onReturn: ({ prompt: built, mode: returnMode }) => {
-        promptEdited.current = true;
-        setPrompt((current) => applyBuiltPrompt(current, built, returnMode));
-        setSubmitError("");
-      },
+      onReturn: applyPromptBuilderResult,
     })
     : null;
+  // SW-7473: the main-navigation entry's return lands here as a studio launch carrying the model
+  // picked with this studio and the builder's result. Text/character Batch hides the prompt box,
+  // so the return ends it; a dataset (edit) batch keeps its one prompt box and stays.
+  usePromptBuilderStudioLaunch(studioLaunch, "Image", ({ model: launchModel, result }) => {
+    if (launchModel) handleModelChange(launchModel);
+    if (mode !== "edit_image") setBatchMode(false);
+    applyPromptBuilderResult(result);
+  });
   // An untouched negative draft follows the current model's curated default. Authored text,
   // including a deliberately empty or replayed prompt, survives CFG and model changes.
   const defaultNegativePrompt = seedsNegativeInMode(mode) && selectedModel?.image?.supportsNegativePrompt !== false

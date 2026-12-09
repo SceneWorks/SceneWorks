@@ -1,0 +1,837 @@
+// SW-7481 (feature SW-F401, requirement E23) — render one Prompt Builder preview tile per option
+// and subject variant through the local rust-api, the same way generate-style-thumbnails.mjs
+// renders the Style picker thumbnails (and through the same client, lib/rust-api-image-client.mjs).
+//
+// WHAT IT RENDERS. Every option the shipped catalog declares — the manifest
+// config/manifests/builtin.prompt-builder.json resolved by
+// apps/web/src/screens/promptBuilder/catalog.js — except Style options, which already have
+// thumbnails in apps/web/public/style-thumbs. Appearance entries (builtin.appearance.json, the
+// Camera and light step's camera/film/look/lighting references) get a tile here too. A tile whose
+// catalog `image` already points somewhere other than its tile path below is left alone. The
+// script reads whatever the manifest declares, so the full catalog (SW-7480) needs no change here.
+//
+// TILE PATH SCHEME (relative to --out, default apps/web/public/prompt-builder; the app serves it
+// as /prompt-builder/..., which is what an option's `image` field holds — see the schema pattern
+// in packages/schemas/prompt-builder.schema.json, which allows no dots in the stem):
+//
+//   <step>/<option-id>.webp            an option that does not depend on the subject variant
+//   <step>/<variant>/<option-id>.webp  one tile per subject variant (man | woman | person) an
+//                                      option of a `subjectVariants` category exists in (E7)
+//   appearance/<entry-id>.webp         a builtin.appearance.json entry, keyed by its existing id
+//                                      whatever step references it (E21)
+//
+// VARIANTS. In a category with `subjectVariants`, the resolver keeps each option as
+// `{ id, title, variants: { man|woman|person: { phrase, tag, negative, image } } }` listing only
+// the variants it exists in (SW-7475). Each listed variant renders its own tile from its own
+// phrase on that variant's subject (SUBJECT_NOUNS); the tile is skipped only when that variant's
+// own `image` names another file — never because of an option-level image. Options of other
+// categories render once, on the gender-neutral "person" subject.
+//
+// SUBJECT PROMPTS. Each tile's prompt makes the option the visible subject on a fixed setup, so
+// the option is the only thing that changes between tiles of a category (tilePrompt):
+//   - Subject / Pose / Clothing: the option on a person in a plain grey studio, framed by
+//     category (portrait for hair/face/expression/headwear..., waist-up for hand accessories,
+//     full body for build/body pose/outfits/footwear). Every Subject and Pose tile, and every
+//     Clothing tile outside the outfit categories (footwear, headwear, accessories...), says
+//     "fully clothed" and dresses the person in one neutral full outfit; only an outfit
+//     category's tile (OUTFIT_CATEGORY: there the option is the outfit) leaves it out.
+//   - Environment: the setting as an empty scene, or time-of-day / weather on a fixed empty square;
+//   - Camera and light (shot size, angle, camera, film, look, lighting): the option applied to
+//     one fixed reference scene.
+// Every tile uses the same --seed and z_image_turbo's own defaults (steps, guidance) at --size.
+// No negative prompt is sent: z_image_turbo honours one only with classifier-free guidance on, and
+// at its default guidance 0 the worker refuses a non-empty negative (image_jobs/lane_controls.rs),
+// so content safety rests on the positive wording above.
+//
+// ENCODER. Tiles are 256 px WebP. The PNG the API returns is decoded, resized (lanczos3) and
+// encoded in-process by WebAssembly codecs (lib/webp-tile-encoder.mjs: @jsquash/png, /resize and
+// /webp, apps/web devDependencies), so every host takes the same code path and needs no image
+// tool; an encoder that cannot load fails before any render. Each tile is written to a hidden
+// `.<name>.webp.tmp` beside it and renamed, so an interrupted run never leaves a partial `*.webp`
+// that the resume rule would skip; leftover temp files under --out are removed at start.
+//
+// RESUMABLE. An existing tile is skipped unless --force. Each tile retries 3 times and a failure
+// is recorded and skipped; the run continues and exits 1 at the end if anything failed.
+//
+// MEASUREMENT REPORT (--report <file.json>, plus <file>.md beside it). Rewritten after every tile:
+// per-tile KB and seconds (submit to tile written, plus the job's own started→completed time),
+// model, seed, source SHA and host, and projections of the total size and render time against the
+// 50 MB bundle threshold of E24: to the whole current catalog and to --projected-tiles-by-step
+// (e.g. subject=700,pose=600), both weighting each step's measured means by its tile count, and
+// to --projected-tiles (one total at the unweighted overall means).
+//
+// Usage (from apps/web):
+//   npm run gen:prompt-builder-tiles -- --dry-run                    # list every tile + payload
+//   npm run gen:prompt-builder-tiles -- --dry-run --sample 20       # the 20-tile measurement set
+//   npm run gen:prompt-builder-tiles -- --sample 20 --report /tmp/r.json
+//   npm run gen:prompt-builder-tiles -- --steps subject,pose --project <projectId>
+//
+// The rust-api base URL resolves exactly like generate-style-thumbnails.mjs: --base, else
+// http://{--host|SCENEWORKS_API_HOST|127.0.0.1}:{--port|SCENEWORKS_API_PORT|8000}.
+
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpus, totalmem } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { PROMPT_BUILDER_CATALOG, SUBJECT_VARIANTS, VARIANT_STEP_IDS } from "../src/screens/promptBuilder/catalog.js";
+import {
+  assertApiReachable,
+  buildJobPayload,
+  createScratchProject,
+  parsePort,
+  renderImage,
+  resolveBaseUrl,
+  shouldSkip,
+  withRetries,
+} from "./lib/rust-api-image-client.mjs";
+import { loadTileEncoder, WEBP_METHOD, webpSize } from "./lib/webp-tile-encoder.mjs";
+
+// Repo root (this file lives at apps/web/scripts/). Under Vitest import.meta.url is not a file:
+// URL, so fall back to the CWD (apps/web) → repo root; tests never use the default paths.
+const REPO_ROOT = (() => {
+  try {
+    return fileURLToPath(new URL("../../../", import.meta.url));
+  } catch {
+    return resolve(process.cwd(), "..", "..");
+  }
+})();
+
+/** Steps whose categories may depend on the subject variant (E7); their tiles show a person. */
+export const VARIANT_STEPS = new Set(VARIANT_STEP_IDS);
+
+/** Subject wording per variant; `person` is the gender-neutral default for variant-free options. */
+export const SUBJECT_NOUNS = Object.freeze({
+  person: "an adult person",
+  man: "a man",
+  woman: "a woman",
+});
+export const DEFAULT_VARIANT = "person";
+
+const PORTRAIT = "head-and-shoulders portrait photograph";
+const WAIST_UP = "waist-up photograph";
+const FULL_BODY = "full-body photograph";
+
+// Framing by category id (first match wins), then by step. Category ids follow `<step>-<name>`.
+// Clothing categories whose options ARE the whole outfit (the requirements' "outfits by type":
+// casual, formal, traditional, uniform, partywear, sleepwear, swimwear). Their tiles carry no
+// neutral outfit; every other person tile does.
+export const OUTFIT_CATEGORY = /-(?:outfits?|casual|formal|traditional|uniforms?|partywear|sleepwear|swimwear)\b/;
+
+const CATEGORY_FRAMING = [
+  [OUTFIT_CATEGORY, FULL_BODY],
+  [/-(?:build|body|legs|footwear)\b/, FULL_BODY],
+  [/-(?:hands|accessories|bags|gloves|belts|watches)\b/, WAIST_UP],
+  [/-(?:age|skin|hair|facial-hair|eyes|lips|ethnicity|expression|gaze|orientation|headwear|eyewear|jewelry|scarves)\b/, PORTRAIT],
+];
+const STEP_FRAMING = { subject: PORTRAIT, pose: FULL_BODY, clothing: FULL_BODY };
+
+const STUDIO = "Plain light-grey studio backdrop, soft even lighting, photorealistic, sharp focus.";
+const NEUTRAL_OUTFIT = "Fully clothed in a plain grey crew-neck t-shirt and dark full-length trousers.";
+const EMPTY_SQUARE =
+  "Wide photograph of an empty village square with a stone fountain and leafy trees, no people";
+const REFERENCE_SCENE =
+  "Photograph of a person in a denim jacket standing beside a red bicycle on a quiet tree-lined street";
+
+/** Capitalize the first letter and make sure the text ends with sentence punctuation. */
+function sentence(text) {
+  const t = String(text ?? "").trim();
+  if (!t) return "";
+  const capped = t[0].toUpperCase() + t.slice(1);
+  return /[.!?]$/.test(capped) ? capped : `${capped}.`;
+}
+
+function framingFor(stepId, categoryId) {
+  for (const [pattern, framing] of CATEGORY_FRAMING) {
+    if (pattern.test(categoryId)) return framing;
+  }
+  return STEP_FRAMING[stepId] ?? FULL_BODY;
+}
+
+/**
+ * The image prompt for one tile: the option's phrase on the fixed setup of its step (see the
+ * header). Pure; `variant` picks the subject wording for Subject/Pose/Clothing.
+ */
+export function tilePrompt({ stepId, categoryId, phrase, variant }) {
+  const noun = SUBJECT_NOUNS[variant ?? DEFAULT_VARIANT] ?? SUBJECT_NOUNS[DEFAULT_VARIANT];
+  const text = String(phrase ?? "").trim().replace(/[.!?]+$/, "");
+  if (VARIANT_STEPS.has(stepId)) {
+    const framing = framingFor(stepId, categoryId);
+    const outfit = stepId === "clothing" && OUTFIT_CATEGORY.test(categoryId) ? "" : ` ${NEUTRAL_OUTFIT}`;
+    // Clothing phrases name the item ("white canvas sneakers"); outfit phrases already say "wearing".
+    const shown = stepId === "clothing" && !/^wearing\b/i.test(text) ? `wearing ${text}` : text;
+    return `${sentence(`${framing} of ${noun}, ${shown}`)}${outfit} ${STUDIO}`;
+  }
+  if (stepId === "environment") {
+    if (/-(?:time|weather|season)\b/.test(categoryId)) {
+      return `${sentence(`${EMPTY_SQUARE}, ${text}`)} Photorealistic.`;
+    }
+    return `${sentence(`wide photograph of an empty scene ${text}, no people`)} Natural light, photorealistic.`;
+  }
+  if (stepId === "camera-light") {
+    return `${sentence(REFERENCE_SCENE)} ${sentence(text)}`;
+  }
+  return `${sentence(text)} Photorealistic.`;
+}
+
+/**
+ * The tiles one resolved option needs, as `[{ variant, phrase, image }]`: one per variant it exists
+ * in (SUBJECT_VARIANTS order) when its category depends on the subject variant, else one with
+ * `variant: null`. A variant tile's `image` is that variant's own only: an option-level image (the
+ * schema allows none on a variant option, and the resolver drops one) would name a single file for
+ * all variants, so falling back to it would suppress the other variants' tiles.
+ */
+function optionForms(category, option) {
+  if (!category.subjectVariants) return [{ variant: null, phrase: option.phrase, image: option.image ?? null }];
+  return SUBJECT_VARIANTS.filter((variant) => option.variants?.[variant]).map((variant) => {
+    const form = option.variants[variant];
+    return { variant, phrase: form.phrase, image: form.image ?? null };
+  });
+}
+
+/** Tile path relative to --out (see TILE PATH SCHEME). */
+export function tileRelativePath({ stepId, optionId, variant, appearance }) {
+  if (appearance) return `appearance/${optionId}.webp`;
+  return variant ? `${stepId}/${variant}/${optionId}.webp` : `${stepId}/${optionId}.webp`;
+}
+
+/** The URL path the app serves a tile at — the value an option's catalog `image` holds. */
+export function tilePublicPath(relativePath) {
+  return `/prompt-builder/${relativePath}`;
+}
+
+/**
+ * Every tile the resolved catalog needs, in catalog order: one per authored option (or one per
+ * variant it exists in) and one per appearance entry. Style options are excluded (they use the
+ * existing style thumbnails), and so is an option whose `image` already names a different file.
+ * Each tile is `{ key, stepId, categoryId, optionId, variant, source, phrase, prompt, path }`.
+ */
+export function enumerateTiles(catalog) {
+  const tiles = [];
+  const seen = new Set();
+  for (const step of catalog.steps) {
+    for (const category of step.categories) {
+      for (const option of category.options) {
+        const sourceCatalog = option.source?.catalog ?? "authored";
+        if (sourceCatalog === "styles") continue;
+        const appearance = sourceCatalog === "appearance";
+        for (const { variant, phrase, image } of optionForms(category, option)) {
+          const path = tileRelativePath({ stepId: step.id, optionId: option.id, variant, appearance });
+          if (image && image !== tilePublicPath(path)) continue;
+          if (seen.has(path)) continue;
+          seen.add(path);
+          tiles.push({
+            key: path.replace(/\.webp$/, ""),
+            stepId: step.id,
+            categoryId: category.id,
+            optionId: option.id,
+            variant,
+            source: sourceCatalog,
+            phrase,
+            prompt: tilePrompt({ stepId: step.id, categoryId: category.id, phrase, variant }),
+            path,
+          });
+        }
+      }
+    }
+  }
+  return tiles;
+}
+
+/** `k` items spread evenly over `items`, in order. */
+function spread(items, k) {
+  if (k >= items.length) return items;
+  return Array.from({ length: k }, (_, i) => items[Math.floor((i * items.length) / k)]);
+}
+
+/**
+ * Narrow the tile list: --steps and --ids filter (an id matches an option id or a tile key), then
+ * --sample N keeps N tiles shared as equally as possible between the steps and spread evenly
+ * within each step (deterministic, so the 20-tile measurement covers every step's kind of picture
+ * — studio person, empty scene, reference scene — rather than the first categories), then --limit
+ * keeps the first N.
+ */
+export function selectTiles(tiles, { steps = null, ids = null, sample = null, limit = null } = {}) {
+  let out = tiles;
+  if (steps?.length) {
+    const wanted = new Set(steps);
+    out = out.filter((tile) => wanted.has(tile.stepId));
+  }
+  if (ids?.length) {
+    const wanted = new Set(ids);
+    out = out.filter((tile) => wanted.has(tile.optionId) || wanted.has(tile.key));
+  }
+  if (sample != null && sample < out.length) {
+    const groups = [...Map.groupBy(out, (tile) => tile.stepId).values()];
+    const take = groups.map(() => 0);
+    for (let left = sample; left > 0; ) {
+      groups.forEach((group, i) => {
+        if (left > 0 && take[i] < group.length) {
+          take[i] += 1;
+          left -= 1;
+        }
+      });
+    }
+    out = groups.flatMap((group, i) => spread(group, take[i]));
+  }
+  if (limit != null) {
+    out = out.slice(0, limit);
+  }
+  return out;
+}
+
+const DEFAULTS = Object.freeze({
+  model: "z_image_turbo",
+  seed: 20240719,
+  // z_image_turbo's catalog default resolution; the tile is a downscale of it.
+  size: 1024,
+  tile: 256,
+  quality: 80,
+  base: undefined,
+  host: undefined,
+  port: undefined,
+  out: resolve(REPO_ROOT, "apps/web/public/prompt-builder"),
+  report: null,
+  project: null,
+  steps: null,
+  ids: null,
+  sample: null,
+  limit: null,
+  projectedTiles: null,
+  projectedTilesByStep: null,
+  sourceSha: null,
+  dryRun: false,
+  force: false,
+});
+
+const list = (raw) =>
+  String(raw)
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+
+/**
+ * Parse argv into options (DEFAULTS overlaid). Unknown flags throw. `env` is injected so the
+ * base-URL resolution is testable without mutating process.env.
+ */
+export function parseArgs(argv, env = process.env) {
+  const opts = { ...DEFAULTS };
+  const toInt = (flag, raw, min = 0) => {
+    const n = Number.parseInt(raw, 10);
+    if (!/^\d+$/.test(String(raw).trim()) || n < min) {
+      throw new Error(`${flag} expects an integer >= ${min}, got "${raw}"`);
+    }
+    return n;
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    const next = () => {
+      const v = argv[i + 1];
+      if (v === undefined) {
+        throw new Error(`${arg} expects a value`);
+      }
+      i += 1;
+      return v;
+    };
+    switch (arg) {
+      case "--model":
+        opts.model = next();
+        break;
+      case "--seed":
+        opts.seed = toInt(arg, next());
+        break;
+      case "--size":
+        opts.size = toInt(arg, next(), 64);
+        break;
+      case "--tile":
+        opts.tile = toInt(arg, next(), 16);
+        break;
+      case "--quality":
+        opts.quality = toInt(arg, next());
+        if (opts.quality > 100) throw new Error(`--quality expects 0-100, got ${opts.quality}`);
+        break;
+      case "--project":
+        opts.project = next();
+        break;
+      case "--base":
+        opts.base = next().replace(/\/+$/, "");
+        break;
+      case "--host":
+        opts.host = next();
+        break;
+      case "--port":
+        opts.port = parsePort(next(), "--port");
+        break;
+      case "--out":
+        opts.out = resolve(next());
+        break;
+      case "--report":
+        opts.report = resolve(next());
+        break;
+      case "--steps":
+        opts.steps = list(next());
+        break;
+      case "--ids":
+        opts.ids = list(next());
+        break;
+      case "--sample":
+        opts.sample = toInt(arg, next(), 1);
+        break;
+      case "--limit":
+        opts.limit = toInt(arg, next(), 1);
+        break;
+      case "--projected-tiles":
+        opts.projectedTiles = toInt(arg, next(), 1);
+        break;
+      case "--projected-tiles-by-step":
+        opts.projectedTilesByStep = Object.fromEntries(
+          list(next()).map((pair) => {
+            const [stepId, count, extra] = pair.split("=").map((part) => part.trim());
+            if (!stepId || count === undefined || extra !== undefined) {
+              throw new Error(`${arg} expects <step>=<count>[,...], got "${pair}"`);
+            }
+            return [stepId, toInt(`${arg} ${stepId}`, count, 1)];
+          }),
+        );
+        break;
+      case "--source-sha":
+        opts.sourceSha = next();
+        break;
+      case "--dry-run":
+        opts.dryRun = true;
+        break;
+      case "--force":
+        opts.force = true;
+        break;
+      case "--help":
+      case "-h":
+        opts.help = true;
+        break;
+      default:
+        throw new Error(`Unknown flag: ${arg}`);
+    }
+  }
+  opts.base = resolveBaseUrl({ base: opts.base, host: opts.host, port: opts.port }, env);
+  return opts;
+}
+
+// ---------------------------------------------------------------------------
+// Measurement report (pure).
+// ---------------------------------------------------------------------------
+
+const round = (n, digits = 2) => (Number.isFinite(n) ? Number(n.toFixed(digits)) : null);
+const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+function percentile(xs, p) {
+  if (!xs.length) return null;
+  const sorted = [...xs].sort((a, b) => a - b);
+  return sorted[Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1)];
+}
+
+/** Bundle threshold from E24: tiles ship inside the app when the total is at most this. */
+export const BUNDLE_THRESHOLD_MB = 50;
+
+/** Tile count per step id, e.g. `{ subject: 13, ..., appearance tiles under camera-light }`. */
+export function countByStep(tiles) {
+  const counts = {};
+  for (const tile of tiles) counts[tile.stepId] = (counts[tile.stepId] ?? 0) + 1;
+  return counts;
+}
+
+/**
+ * Summarize tile records into the measurement: size and time statistics over the tiles this run
+ * RENDERED (skipped tiles have no timing), the first tile's time separately (it includes the model
+ * load), per-step means, and projections. The catalog projection weights each step's mean by that
+ * step's tile count in `catalogStepCounts` (a step with no rendered sample uses the overall mean),
+ * because a studio portrait and a busy street scene compress differently. `projectedTilesByStep`
+ * (e.g. `{ subject: 700, pose: 600 }`, the full catalog's estimated tiles per step) is weighted the
+ * same way. `projectedTiles` (one total) uses the unweighted overall means.
+ */
+export function summarize(
+  records,
+  { catalogStepCounts = {}, projectedTiles = null, projectedTilesByStep = null } = {},
+) {
+  const rendered = records.filter((r) => r.status === "rendered");
+  const kb = rendered.map((r) => r.kb);
+  const seconds = rendered.map((r) => r.seconds);
+  const warm = seconds.slice(1);
+  const meanKB = mean(kb);
+  const warmMeanSeconds = mean(warm.length ? warm : seconds);
+  const firstKey = rendered[0]?.key;
+  const byStep = {};
+  for (const [stepId, group] of Map.groupBy(rendered, (r) => r.stepId)) {
+    const warmGroup = group.filter((r) => r.key !== firstKey);
+    byStep[stepId] = {
+      rendered: group.length,
+      meanKB: round(mean(group.map((r) => r.kb))),
+      warmMeanSeconds: round(mean((warmGroup.length ? warmGroup : group).map((r) => r.seconds))),
+    };
+  }
+  const projection = (count, totalKB, totalSeconds) => ({
+    tiles: count,
+    totalMB: round(totalKB / 1024),
+    hours: totalSeconds == null ? null : round(totalSeconds / 3600),
+    withinBundleThreshold: totalKB / 1024 <= BUNDLE_THRESHOLD_MB,
+  });
+  // Each step's count times that step's means; a step with no rendered sample uses the overall ones.
+  const weighted = (stepCounts) => {
+    const tiles = Object.values(stepCounts ?? {}).reduce((a, b) => a + b, 0);
+    if (tiles === 0 || meanKB == null) return null;
+    let totalKB = 0;
+    let totalSeconds = 0;
+    for (const [stepId, count] of Object.entries(stepCounts)) {
+      totalKB += count * (byStep[stepId]?.meanKB ?? meanKB);
+      totalSeconds += count * (byStep[stepId]?.warmMeanSeconds ?? warmMeanSeconds);
+    }
+    return projection(tiles, totalKB, totalSeconds);
+  };
+  const projected =
+    projectedTiles == null || meanKB == null
+      ? null
+      : projection(projectedTiles, meanKB * projectedTiles, warmMeanSeconds * projectedTiles);
+  return {
+    rendered: rendered.length,
+    skipped: records.filter((r) => r.status === "skipped").length,
+    failed: records.filter((r) => r.status === "failed").length,
+    totalKB: round(kb.reduce((a, b) => a + b, 0)),
+    meanKB: round(meanKB),
+    medianKB: round(percentile(kb, 50)),
+    p95KB: round(percentile(kb, 95)),
+    maxKB: round(kb.length ? Math.max(...kb) : null),
+    meanSeconds: round(mean(seconds)),
+    medianSeconds: round(percentile(seconds, 50)),
+    firstTileSeconds: round(seconds[0] ?? null),
+    warmMeanSeconds: round(warmMeanSeconds),
+    byStep,
+    bundleThresholdMB: BUNDLE_THRESHOLD_MB,
+    projection: {
+      catalog: weighted(catalogStepCounts),
+      projectedByStep: weighted(projectedTilesByStep),
+      projectedTiles: projected,
+    },
+  };
+}
+
+/** Markdown rendering of a report: the per-tile table, then the summary and projection. */
+export function formatMarkdown(report) {
+  const s = report.summary;
+  const lines = [
+    `# Prompt Builder tile measurement`,
+    "",
+    `- source SHA: \`${report.sourceSha ?? "unknown"}\``,
+    `- host: ${report.host.runnerName ?? "local"} (${report.host.platform}/${report.host.arch}, ${report.host.cpu}, ${report.host.memoryGiB} GiB)`,
+    `- model: \`${report.model}\`, seed ${report.seed}, render ${report.size}px, tile ${report.tile}px WebP (${report.encoder.name} ${report.encoder.version}, q${report.encoder.quality})`,
+    `- selected ${report.selection.selectedTiles} of ${report.catalogTileCount} catalog tiles`,
+    "",
+    "| # | tile | status | KB | seconds | job seconds | backend |",
+    "|---|---|---|---|---|---|---|",
+    ...report.tiles.map(
+      (t, i) =>
+        `| ${i + 1} | ${t.key} | ${t.status} | ${t.kb ?? ""} | ${t.seconds ?? ""} | ${t.jobSeconds ?? ""} | ${t.backend ?? ""} |`,
+    ),
+    "",
+    `Rendered ${s.rendered}, skipped ${s.skipped}, failed ${s.failed}.`,
+    `KB per tile: mean ${s.meanKB}, median ${s.medianKB}, p95 ${s.p95KB}, max ${s.maxKB}; total ${s.totalKB} KB.`,
+    `Seconds per tile: mean ${s.meanSeconds}, median ${s.medianSeconds}; first tile ${s.firstTileSeconds} (includes model load), warm mean ${s.warmMeanSeconds}.`,
+    "",
+    "| step | rendered | mean KB | warm mean seconds | catalog tiles |",
+    "|---|---|---|---|---|",
+    ...Object.entries(report.catalogStepCounts).map(
+      ([stepId, count]) =>
+        `| ${stepId} | ${s.byStep[stepId]?.rendered ?? 0} | ${s.byStep[stepId]?.meanKB ?? ""} | ${s.byStep[stepId]?.warmMeanSeconds ?? ""} | ${count} |`,
+    ),
+    "",
+  ];
+  for (const [label, p] of [
+    ["whole current catalog, weighted by step", s.projection.catalog],
+    ["--projected-tiles-by-step, weighted by step", s.projection.projectedByStep],
+    ["--projected-tiles, unweighted overall means", s.projection.projectedTiles],
+  ]) {
+    if (p) {
+      lines.push(
+        `Projection (${label}): ${p.tiles} tiles ≈ ${p.totalMB} MB, ≈ ${p.hours} h at the warm means; ` +
+          `${p.withinBundleThreshold ? "within" : "OVER"} the ${s.bundleThresholdMB} MB bundle threshold.`,
+      );
+    }
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+// ---------------------------------------------------------------------------
+// I/O (only reached by main()).
+// ---------------------------------------------------------------------------
+
+/** The hidden name a tile is written under before its rename: `.<name>.webp.tmp` beside it. */
+export function tileTempPath(outPath) {
+  return join(dirname(outPath), `.${basename(outPath)}.tmp`);
+}
+
+const TEMP_TILE = /^\.[^/\\]+\.webp\.tmp$/;
+
+/** Write a tile through its temp name and a rename, so no partial `*.webp` is ever visible. */
+export function writeTileAtomically(outPath, bytes) {
+  mkdirSync(dirname(outPath), { recursive: true });
+  const tmp = tileTempPath(outPath);
+  try {
+    writeFileSync(tmp, bytes);
+    renameSync(tmp, outPath);
+  } catch (error) {
+    rmSync(tmp, { force: true });
+    throw error;
+  }
+}
+
+/** Delete the temp tiles an interrupted run left under `out`; returns their paths relative to it. */
+export function removeStaleTemps(out) {
+  if (!existsSync(out)) return [];
+  const stale = readdirSync(out, { recursive: true })
+    .map(String)
+    .filter((rel) => TEMP_TILE.test(basename(rel)));
+  for (const rel of stale) rmSync(join(out, rel), { force: true });
+  return stale;
+}
+
+function sourceSha(opts) {
+  if (opts.sourceSha) return opts.sourceSha;
+  try {
+    return execFileSync("git", ["rev-parse", "HEAD"], { cwd: REPO_ROOT, encoding: "utf8" }).trim();
+  } catch {
+    return null;
+  }
+}
+
+// No host name, home path or user name in the report: a runner is identified by its runner name.
+function hostFacts(env) {
+  return {
+    runnerName: env.RUNNER_NAME ?? null,
+    platform: process.platform,
+    arch: process.arch,
+    cpu: cpus()[0]?.model ?? "unknown",
+    memoryGiB: Math.round(totalmem() / 2 ** 30),
+    node: process.version,
+  };
+}
+
+const seconds = (fromIso, toIso) => {
+  const ms = Date.parse(toIso) - Date.parse(fromIso);
+  return Number.isFinite(ms) ? round(ms / 1000) : null;
+};
+
+async function renderTile(opts, encoder, tile) {
+  const started = Date.now();
+  const payload = buildJobPayload({
+    prompt: tile.prompt,
+    model: opts.model,
+    seed: opts.seed,
+    size: opts.size,
+    projectId: opts.project,
+  });
+  const { png, job } = await renderImage(opts.base, payload);
+  const webp = await encoder.encodePng(png, opts);
+  const size = webpSize(webp);
+  if (size?.width !== opts.tile || size?.height !== opts.tile) {
+    throw new Error(`encoded tile is ${size ? `${size.width}x${size.height}` : "not WebP"}, expected ${opts.tile}x${opts.tile}`);
+  }
+  writeTileAtomically(join(opts.out, tile.path), webp);
+  return {
+    kb: round(webp.byteLength / 1024),
+    seconds: round((Date.now() - started) / 1000),
+    jobSeconds: seconds(job.startedAt, job.completedAt),
+    jobId: job.id,
+    backend: job.backend ?? null,
+    workerId: job.workerId ?? null,
+  };
+}
+
+/**
+ * The resumable batch loop. For each tile: skip it when its file exists (unless `force`), else
+ * `render` it with retries; a tile that still fails is recorded as failed and the loop goes on.
+ * `onRecord` receives each record as it lands (the caller rewrites the report). `render`, `exists`
+ * and `sizeKB` are injected so the loop is unit-testable without an API or files.
+ */
+export async function runTiles(
+  tiles,
+  {
+    out,
+    force = false,
+    render,
+    onRecord = () => {},
+    exists = existsSync,
+    sizeKB = (path) => round(statSync(path).size / 1024),
+    attempts = 3,
+    backoffMs = 1000,
+    log = console,
+  },
+) {
+  const records = [];
+  for (let i = 0; i < tiles.length; i += 1) {
+    const tile = tiles[i];
+    const label = `[${i + 1}/${tiles.length}] ${tile.key}`;
+    const outPath = join(out, tile.path);
+    const base = { key: tile.key, stepId: tile.stepId, path: tile.path, prompt: tile.prompt };
+    let record;
+    if (shouldSkip(outPath, force, exists)) {
+      record = { ...base, status: "skipped", kb: sizeKB(outPath) };
+      log.log(`${label} SKIP (exists)`);
+    } else {
+      const { ok, value, error } = await withRetries(() => render(tile), { attempts, backoffMs, label, log: log.warn });
+      if (ok) {
+        record = { ...base, status: "rendered", ...value };
+        log.log(`${label} ✓ ${value.kb} KB, ${value.seconds} s`);
+      } else {
+        record = { ...base, status: "failed", error: error?.message ?? "unknown" };
+        log.error(`${label} FAIL(${record.error})`);
+      }
+    }
+    records.push(record);
+    onRecord(record);
+  }
+  return records;
+}
+
+function printHelp() {
+  console.log(
+    [
+      "generate-prompt-builder-tiles — one 256 px WebP preview per Prompt Builder option/variant (SW-7481)",
+      "",
+      "Selection:",
+      "  --steps <a,b>         only these step ids (subject,pose,clothing,environment,camera-light)",
+      "  --ids <a,b>           only these option ids or tile keys (e.g. subject/man/subject-age-thirties)",
+      "  --sample <n>          n tiles spread evenly over the selection (the 20-tile measurement)",
+      "  --limit <n>           first n tiles of the selection",
+      "Rendering:",
+      "  --model <id>          generation model (default z_image_turbo)",
+      "  --seed <int>          fixed seed for every tile (default 20240719)",
+      "  --size <px>           native render size, width = height (default 1024)",
+      "  --tile <px>           tile size (default 256)",
+      "  --quality <0-100>     WebP quality (default 80)",
+      "  --project <id>        target project (omit → auto-create a scratch project)",
+      "  --base <url> | --host <h> --port <n>   rust-api (default http://127.0.0.1:8000 or env)",
+      "Output:",
+      "  --out <dir>           tile root (default apps/web/public/prompt-builder)",
+      "  --report <file.json>  write the measurement report (+ .md) after every tile",
+      "  --projected-tiles-by-step <step=n,...>  project size/time to these per-step tile counts,",
+      "                        weighted by each step's measured means (e.g. subject=700,pose=600)",
+      "  --projected-tiles <n> also project to n tiles at the unweighted overall means",
+      "  --source-sha <sha>    recorded in the report (default: git rev-parse HEAD)",
+      "  --dry-run             print tiles, prompts and payloads; no network, no files",
+      "  --force               re-render tiles that already exist (default: skip them)",
+    ].join("\n"),
+  );
+}
+
+async function main() {
+  const opts = parseArgs(process.argv.slice(2));
+  if (opts.help) {
+    printHelp();
+    return;
+  }
+
+  const catalog = PROMPT_BUILDER_CATALOG;
+  if (catalog.problems.length) {
+    throw new Error(`Prompt Builder catalog has problems:\n  ${catalog.problems.join("\n  ")}`);
+  }
+  const allTiles = enumerateTiles(catalog);
+  const catalogStepCounts = countByStep(allTiles);
+  const unknownSteps = Object.keys(opts.projectedTilesByStep ?? {}).filter((stepId) => !(stepId in catalogStepCounts));
+  if (unknownSteps.length) {
+    throw new Error(
+      `--projected-tiles-by-step names step(s) with no tiles: ${unknownSteps.join(", ")} (tile steps: ${Object.keys(catalogStepCounts).join(", ")})`,
+    );
+  }
+  const tiles = selectTiles(allTiles, opts);
+  // Load the codecs first, so a broken encoder stops the run before any render.
+  const encoder = await loadTileEncoder();
+
+  if (opts.dryRun) {
+    console.log(`DRY RUN — ${tiles.length} of ${allTiles.length} catalog tile(s); no network calls, no files written.`);
+    console.log(`target base: ${opts.base}\nout: ${opts.out}\nencoder: ${encoder.name} ${encoder.version} (loaded)\n`);
+    tiles.forEach((tile, i) => {
+      const payload = buildJobPayload({
+        prompt: tile.prompt,
+        model: opts.model,
+        seed: opts.seed,
+        size: opts.size,
+        projectId: opts.project ?? "<auto-created-at-runtime>",
+      });
+      console.log(`[${i + 1}/${tiles.length}] ${tile.key} → ${join(opts.out, tile.path)}`);
+      console.log(`  payload: ${JSON.stringify(payload)}\n`);
+    });
+    return;
+  }
+
+  await assertApiReachable(opts.base);
+  if (!opts.project) {
+    opts.project = await createScratchProject(opts.base, "Prompt Builder Tiles");
+    console.log(`Auto-created scratch project: ${opts.project}`);
+  }
+  mkdirSync(opts.out, { recursive: true });
+  for (const rel of removeStaleTemps(opts.out)) console.log(`removed stale temp tile ${rel}`);
+
+  const report = {
+    schemaVersion: 1,
+    kind: "prompt_builder_tile_measurement",
+    startedAt: new Date().toISOString(),
+    sourceSha: sourceSha(opts),
+    host: hostFacts(process.env),
+    model: opts.model,
+    seed: opts.seed,
+    size: opts.size,
+    tile: opts.tile,
+    encoder: { name: encoder.name, version: encoder.version, quality: opts.quality, method: WEBP_METHOD },
+    catalogTileCount: allTiles.length,
+    catalogStepCounts,
+    projectedTilesByStep: opts.projectedTilesByStep,
+    projectedTiles: opts.projectedTiles,
+    selection: {
+      steps: opts.steps,
+      ids: opts.ids,
+      sample: opts.sample,
+      limit: opts.limit,
+      selectedTiles: tiles.length,
+    },
+    tiles: [],
+    summary: null,
+  };
+  const summaryOf = (records) =>
+    summarize(records, {
+      catalogStepCounts,
+      projectedTiles: opts.projectedTiles,
+      projectedTilesByStep: opts.projectedTilesByStep,
+    });
+  const saveReport = () => {
+    if (!opts.report) return;
+    report.summary = summaryOf(report.tiles);
+    mkdirSync(dirname(opts.report), { recursive: true });
+    writeFileSync(opts.report, `${JSON.stringify(report, null, 2)}\n`);
+    writeFileSync(opts.report.replace(/\.json$/, "") + ".md", formatMarkdown(report));
+  };
+
+  await runTiles(tiles, {
+    out: opts.out,
+    force: opts.force,
+    render: (tile) => renderTile(opts, encoder, tile),
+    onRecord: (record) => {
+      report.tiles.push(record);
+      saveReport();
+    },
+  });
+
+  report.finishedAt = new Date().toISOString();
+  saveReport();
+  const summary = summaryOf(report.tiles);
+  console.log("\n─── Summary ───");
+  console.log(formatMarkdown({ ...report, summary }));
+  console.log(`tiles: ${opts.out}${opts.report ? `\nreport: ${opts.report}` : ""}`);
+  if (summary.failed > 0) {
+    process.exitCode = 1;
+  }
+}
+
+// Only run main() when invoked directly (not when imported by the test).
+if (process.argv[1] && basename(process.argv[1]) === "generate-prompt-builder-tiles.mjs") {
+  main().catch((err) => {
+    console.error(`fatal: ${err.message}`);
+    process.exitCode = 1;
+  });
+}
