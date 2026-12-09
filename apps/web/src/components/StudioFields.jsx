@@ -1,9 +1,10 @@
 import React from "react";
 import { Icon } from "./Icons.jsx";
+import { trackedLazyImport } from "./LazyScreen.jsx";
 
 // Modal-only (with Markdown parser); keep out of Image/Video Studio initial route chunks.
 const PromptGuideModal = React.lazy(() =>
-  import("./PromptGuideModal.jsx").then((mod) => ({ default: mod.PromptGuideModal })),
+  trackedLazyImport(() => import("./PromptGuideModal.jsx")).then((mod) => ({ default: mod.PromptGuideModal })),
 );
 
 export function CharacterLookFields({ characters, characterId, lookId, onCharacterChange, onLookChange,

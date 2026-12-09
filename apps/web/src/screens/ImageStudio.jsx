@@ -216,9 +216,8 @@ import { batchClipNotice, fitPromptToLimit, imagePromptCharLimit } from "../imag
 import { fixedStepsForModel, guidanceDefaultFromModel, guidanceMethodDefaultFromModel, guidanceMethodOptionsFromModel, negativePromptInertAtGuidance, guidanceIsOff, patchGridHint, nativeResolutionHint, promptTokenLimitHint } from "../samplerOptions.js";
 
 // Fetched when its settings tab is first opened (SW-7367): only MiniMax-H3-Image shows it.
-const ImageRefModSettings = React.lazy(() => import("./imageStudio/ImageRefModSettings.jsx"));
+const ImageRefModSettings = React.lazy(() => trackedLazyImport(() => import("./imageStudio/ImageRefModSettings.jsx")));
 // Fetched only when Edit mode is active; keeps template corpus out of the initial Image Studio route chunk.
-// Tracked so a settled render (waitForLazyScreenImports) includes the pills.
 const EditPromptTemplates = React.lazy(() =>
   trackedLazyImport(() => import("../components/EditPromptTemplates.jsx")).then((mod) => ({ default: mod.EditPromptTemplates })),
 );
