@@ -42,7 +42,7 @@ imageproc = { workspace = true }
 # before allocation and removes the vulnerable external `thrift` dependency.
 parquet = { workspace = true }
 nix = { workspace = true, features = ["process"] }
-reqwest = { workspace = true, features = ["json", "stream"] }
+reqwest = { workspace = true, features = ["json", "multipart", "stream"] }
 rusqlite = { workspace = true }
 sceneworks-core = { path = "../sceneworks-core" }
 # Backend-neutral inference contracts; pinned with both platform bundles to one canonical commit.

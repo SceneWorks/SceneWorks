@@ -186,7 +186,12 @@ impl OutputSink for LegacyImageOutputSink<'_> {
         Box::pin(async move {
             // SW-7059 (§4.4): non-terminal progress updates NEVER stream `assetWrites`; outputs
             // remain privately staged until the winning attempt commits terminal `Completed`.
-            let result = slim_step_result_with_live_preview(self.plan, update.preview.as_ref());
+            let preview = if self.plan.requires_content_screening() {
+                None
+            } else {
+                update.preview.as_ref()
+            };
+            let result = slim_step_result_with_live_preview(self.plan, preview);
             update_job(
                 self.api,
                 &self.job.id,
@@ -469,6 +474,7 @@ pub(crate) struct AttemptImageAttemptPublisher<'a> {
     backend: &'a str,
     upscale_mult: u32,
     stager: SharedAttemptStager,
+    screened_outputs: Option<Vec<(String, String)>>,
 }
 
 impl<'a> AttemptImageAttemptPublisher<'a> {
@@ -489,7 +495,13 @@ impl<'a> AttemptImageAttemptPublisher<'a> {
             backend,
             upscale_mult,
             stager,
+            screened_outputs: None,
         }
+    }
+
+    pub(crate) fn with_screened_outputs(mut self, screened: Option<Vec<(String, String)>>) -> Self {
+        self.screened_outputs = screened;
+        self
     }
 }
 
@@ -513,11 +525,20 @@ impl AttemptPublisher for AttemptImageAttemptPublisher<'_> {
             // even on unkeyed claims that cannot publish a trusted execution receipt.
             let stager_for_verify = self.stager.clone();
             let verify_writes = asset_writes.to_vec();
+            let screening_required = self.plan.requires_content_screening();
+            let screened_outputs = self.screened_outputs.clone();
             crate::load_progress::spawn_blocking(move || {
                 let guard = stager_for_verify
                     .lock()
                     .unwrap_or_else(|poison| poison.into_inner());
-                if verify_writes.iter().any(|fact| {
+                if screening_required {
+                    let expected = screened_outputs.as_ref().filter(|outputs| !outputs.is_empty());
+                    if expected != Some(&guard.verify_and_hash_manifest(&verify_writes)?) {
+                        return Err(WorkerError::InvalidPayload(
+                            "Ideogram 4.6 staged images changed or did not pass screening. Retry the job.".to_owned(),
+                        ));
+                    }
+                } else if verify_writes.iter().any(|fact| {
                     fact.get(sceneworks_core::attempt_staging::STAGED_MEDIA_PATH_KEY)
                         .is_some()
                 }) {

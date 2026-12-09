@@ -723,7 +723,10 @@ async fn generate_candle_registry_stream_using(
     // The single-reference + mask slots and the registry editors' ordered `edit_refs`, resolved once
     // — see `resolve_candle_lane_inputs`, which is also what the sc-24110 live-path test drives.
     let (edit_reference, edit_mask, edit_refs, edit_ref_alpha) =
-        resolve_candle_lane_inputs(request, settings, project_path, is_ideogram)?;
+        match plan.screened_ideogram_references()? {
+            Some(images) => (None, None, images, Vec::new()),
+            None => resolve_candle_lane_inputs(request, settings, project_path, is_ideogram)?,
+        };
     // The RefMods and composition a MiniMax-H3-Image request conditions on (SW-7367, SW-7368), read
     // and checked against the reference slots the native references leave before anything loads.
     let (ref_mods, ref_mod_workspace_bytes) = crate::ref_mod_conditioning::load_image_ref_mods(
@@ -2740,6 +2743,10 @@ async fn generate_candle_registry_stream_using(
     // `admission::budget` once the load succeeds, so failed plans never pollute the pool and
     // image lanes perform zero manual `note_loaded_peak` bookkeeping.
     let run_gpu_id = settings.gpu_id.clone();
+    let ideogram_screening = plan
+        .ideogram_screened_inputs
+        .as_ref()
+        .map(|inputs| inputs.moderation.clone());
     let (cancel, rx, blocking) = start_cached_gen_stream_with_request_state_using_prepared(
         job.id.clone(),
         engine_id,
@@ -3201,6 +3208,11 @@ async fn generate_candle_registry_stream_using(
                     let pag_report = std::cell::RefCell::new(None);
                     let nag_report = std::cell::RefCell::new(None);
                     let low_res_start_report = std::cell::RefCell::new(None);
+                    let recording = prompt_enhancement.for_prompt(&prompt);
+                    let enhancement_sink = ideogram_screening.as_ref().map_or_else(
+                        || recording.clone(),
+                        |screening| screening.guard_enhancement(&cancel, recording.clone()),
+                    );
                     let render = |seed: i64, on_progress: &mut dyn FnMut(Progress)| {
                         let surface = LaneRgbaSurface {
                             multi_reference_alpha: &edit_ref_alpha,
@@ -3269,7 +3281,7 @@ async fn generate_candle_registry_stream_using(
                                 hires_first_pass_memory_context.as_ref(),
                                 memory_strategy_context.as_ref(),
                                 &enhance,
-                                prompt_enhancement.for_prompt(&prompt),
+                                enhancement_sink.clone(),
                                 &surface,
                                 on_progress,
                             )
@@ -3296,7 +3308,7 @@ async fn generate_candle_registry_stream_using(
                                 generation_memory,
                                 memory_strategy_context.as_ref(),
                                 &enhance,
-                                prompt_enhancement.for_prompt(&prompt),
+                                enhancement_sink.clone(),
                                 preview.clone(),
                                 &surface,
                                 &cancel,

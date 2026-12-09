@@ -28,6 +28,9 @@ pub const ATTEMPT_MARKER_FILENAME: &str = ".attempt.json";
 /// `assetWrites` key pointing to the attempt-private staged media file before promotion.
 pub const STAGED_MEDIA_PATH_KEY: &str = "stagedMediaPath";
 
+/// Private asset fact binding the screened bytes to terminal publication and recovery.
+pub const SCREENED_MEDIA_SHA256_KEY: &str = "screenedMediaSha256";
+
 /// `assetWrites` key holding companion files (e.g. vector `preview.png`, `comparison-512.png`,
 /// `provider-terminal.json`) that must be promoted atomically alongside `stagedMediaPath`.
 pub const STAGED_COMPANIONS_KEY: &str = "stagedCompanions";
@@ -297,6 +300,46 @@ pub fn validate_asset_writes_staging(
         }
     }
     Ok(resolved_attempt)
+}
+
+/// Verify that promotion or a retried publication still owns the exact bytes cleared by screening.
+pub fn verify_screened_media(
+    project_path: &Path,
+    job_id: &str,
+    expected_attempt_id: Option<&str>,
+    fact: &Value,
+) -> Result<(), AttemptStagingError> {
+    let failure = || {
+        AttemptStagingError::InvalidPath(
+            "Ideogram 4.6 staged image changed or lacks a screening digest. Retry the job."
+                .to_owned(),
+        )
+    };
+    let expected = fact
+        .get(SCREENED_MEDIA_SHA256_KEY)
+        .and_then(Value::as_str)
+        .ok_or_else(failure)?;
+    let staged = fact
+        .get(STAGED_MEDIA_PATH_KEY)
+        .and_then(Value::as_str)
+        .ok_or_else(failure)?;
+    let target = fact
+        .get("mediaPath")
+        .and_then(Value::as_str)
+        .ok_or_else(failure)?;
+    validate_staged_relative_path(staged, job_id, expected_attempt_id)?;
+    validate_generated_output_target_rel(target)?;
+    let staged = confine_under(project_path, staged, Confinement::SymlinkSafe)?;
+    let path = if staged.is_file() {
+        staged
+    } else {
+        // A previous publication may have renamed this file before the API was interrupted.
+        confine_under(project_path, target, Confinement::SymlinkSafe)?
+    };
+    if !path.is_file() || crate::hashing::sha256_file(&path)? != expected {
+        return Err(failure());
+    }
+    Ok(())
 }
 
 /// Write `.attempt.json` inside `<project_path>/.staging/attempts/<job_id>/<attempt_id>/`.
@@ -1032,5 +1075,31 @@ mod tests {
             staged_primary_abs.is_file(),
             "primary staged file must remain untouched when companion validation fails"
         );
+    }
+
+    #[test]
+    fn screened_media_rejects_replaced_staged_and_recovered_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path();
+        let target = "assets/images/gs/synthetic.png";
+        let staged = staged_relative_path("job_1", "att_1", target).unwrap();
+        let path = project.join(&staged);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, b"synthetic cleared bytes").unwrap();
+        let mut fact = json!({"mediaPath": target, STAGED_MEDIA_PATH_KEY: staged});
+        let verify = |fact: &Value| verify_screened_media(project, "job_1", Some("att_1"), fact);
+        assert!(verify(&fact).is_err());
+
+        fact[SCREENED_MEDIA_SHA256_KEY] =
+            json!(crate::hashing::sha256_bytes(b"synthetic cleared bytes"));
+        assert!(verify(&fact).is_ok());
+        fs::write(&path, b"changed").unwrap();
+        assert!(verify(&fact).is_err());
+
+        fs::write(&path, b"synthetic cleared bytes").unwrap();
+        promote_staged_file(project, "job_1", Some("att_1"), &staged, target).unwrap();
+        assert!(verify(&fact).is_ok());
+        fs::write(project.join(target), b"changed after promotion").unwrap();
+        assert!(verify(&fact).is_err());
     }
 }

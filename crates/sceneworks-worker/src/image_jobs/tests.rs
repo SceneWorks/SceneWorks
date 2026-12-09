@@ -1822,7 +1822,7 @@ impl Generator for HiresProbeGenerator {
                 .emit(gen_core::PromptEnhancementReport::enhanced(
                     req.prompt.clone(),
                     format!("{} enhanced", req.prompt),
-                ));
+                ))?;
         }
         on_progress(Progress::Decoding);
         Ok(GenerationOutput::Images(vec![Image {
@@ -24570,7 +24570,8 @@ mod preview_stream_tests {
                     .emit(gen_core::PromptEnhancementReport::enhanced(
                         original.to_owned(),
                         effective.to_owned(),
-                    ));
+                    ))
+                    .expect("record mock prompt enhancement");
                 let face_likeness = json!({ "score": likeness })
                     .as_object()
                     .expect("likeness fact object")

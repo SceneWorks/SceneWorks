@@ -375,6 +375,17 @@ pub(crate) async fn create_image_job(
                 ApiError::internal("image model canonicalization returned no catalog entry")
             })?
     };
+    if sceneworks_core::image_request::requires_ideogram_46_screening(
+        &model_id,
+        model_manifest_entry.as_object(),
+    ) {
+        // Preserve the typed caller prompt before preset/style composition. The worker screens it
+        // and the final request prompt, including for retry and replay.
+        job_payload.insert(
+            "ideogram46AuthoredPrompt".to_owned(),
+            Value::String(payload.prompt.clone()),
+        );
+    }
     // Overlay the authored text-encoder selection onto the canonical entry and re-stamp it, so the
     // worker sees the resolved encoder rather than the catalog default. The decoder gate then runs
     // against the same server-owned entry.
