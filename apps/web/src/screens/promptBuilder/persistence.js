@@ -16,7 +16,7 @@
 // Every stored build, session or saved, is read through buildState.js `normalizeBuild`, and what it
 // left out is described with `describeDroppedPick` so the user is told rather than surprised.
 import { PROMPT_BUILDER_SESSIONS_STORAGE_KEY, readPromptBuilderSessionCache } from "../../promptBuilderSessionStore.js";
-import { persistNavigationPreferences, putUiPreferences } from "../../uiPreferences.js";
+import { putUiPreferences } from "../../uiPreferences.js";
 import {
   DROP_NOT_IN_VARIANT,
   DROP_PIN_INVALID,
@@ -52,25 +52,29 @@ export function readPromptBuilderSession(key, catalog) {
   return normalizeBuild(sessions[key], catalog);
 }
 
-// The durable write is coalesced: typing in a step box changes the build on every key, and each
-// PUT rewrites the preferences file. The cache write is immediate.
+// What reaches the server, and when. The cache write is immediate. The server write is immediate
+// too, coalesced rather than delayed: a change is sent at once when no session PUT is in flight;
+// otherwise it waits only for that PUT to settle, and then one PUT carries every change made
+// meanwhile (typing in a step box changes the build on every key, so at most one request is in
+// flight and one is pending). Nothing waits on a timer, so a change is on the server one PUT round
+// trip after it is made (a few milliseconds against the desktop's local API).
 //
-// What reaches the server, and when: a change goes out SESSION_WRITE_DELAY_MS after the last one,
-// and at once when the builder closes. A session stays unconfirmed until a PUT carrying it succeeds;
-// a failed PUT leaves it unconfirmed, and the next flush (the next change, the builder closing, the
-// page being hidden or unloaded) sends it again. When the page is hidden or unloaded the unconfirmed
-// sessions are sent with `keepalive`, which lets the request outlive the page, but the browser may
-// still drop it (a keepalive body is capped at 64 KiB, and a killed process sends nothing). A change
-// that never reached the server is still in this browser's cache, and the next launch sends it
-// (promptBuilderSessionStore.js). The desktop shell gives the page no quit event to flush on, and
-// its cache does not outlive a launch, so a change made within SESSION_WRITE_DELAY_MS of quitting
-// the desktop app can be lost.
-export const SESSION_WRITE_DELAY_MS = 750;
+// A session stays unconfirmed until a PUT carrying it succeeds. A failed PUT leaves it unconfirmed,
+// and the next send (the next change, the builder closing, the page being hidden or unloaded)
+// carries it again. When the page is hidden or unloaded the unconfirmed sessions are also sent with
+// `keepalive`, which lets the request outlive the page, but the browser may still drop it (a
+// keepalive body is capped at 64 KiB). A change whose PUT was still in flight when the app was
+// killed, or when the desktop app quit (its shell tells the page nothing and stops the API), can be
+// lost: the desktop cache does not outlive a launch. In a browser the cache does, and the next
+// launch sends a change that never reached the server (promptBuilderSessionStore.js).
 let unconfirmedSessions = {};
-let writeTimer = null;
+let sendInFlight = null;
+let sendAgain = false;
+// Bumped by the test reset, so a request from an earlier test cannot touch the next one's state.
+let sendGeneration = 0;
 let pageExitFlushInstalled = false;
 
-/** Store `build` as the session for `key`: now in the cache, shortly after on the server. */
+/** Store `build` as the session for `key`: now in the cache, and on the server as soon as it can go. */
 export function writePromptBuilderSession(key, build) {
   if (!key) return;
   // The stamp lets the launch seed keep the newer of the cached and the server copy.
@@ -84,8 +88,7 @@ export function writePromptBuilderSession(key, build) {
   }
   unconfirmedSessions = { ...unconfirmedSessions, [key]: session };
   installPageExitFlush();
-  clearTimeout(writeTimer);
-  writeTimer = setTimeout(flushPromptBuilderSessions, SESSION_WRITE_DELAY_MS);
+  flushPromptBuilderSessions();
 }
 
 // A PUT carrying `sessions` succeeded: those entries are on the server, unless a newer write for
@@ -98,27 +101,42 @@ function confirmSessions(sessions) {
   unconfirmedSessions = remaining;
 }
 
-/**
- * Send every unconfirmed session now (the builder calls this when it closes). Resolves true when
- * they were stored. The patch repeats every unconfirmed studio, because the shared preference
- * queue replaces a waiting patch's `promptBuilderSessions` with the newer one.
- */
-export function flushPromptBuilderSessions() {
-  clearTimeout(writeTimer);
-  writeTimer = null;
+// One PUT of every unconfirmed session. When it settles, a send asked for meanwhile goes out at once
+// with whatever is unconfirmed then; the promise resolves after that one too.
+function sendUnconfirmed() {
   const sessions = unconfirmedSessions;
   if (!Object.keys(sessions).length) return Promise.resolve(true);
-  return persistNavigationPreferences({ promptBuilderSessions: sessions }).then((stored) => {
-    if (stored) confirmSessions(sessions);
-    return stored;
-  });
+  const generation = sendGeneration;
+  sendInFlight = putUiPreferences({ promptBuilderSessions: sessions })
+    .then(() => {
+      if (generation === sendGeneration) confirmSessions(sessions);
+      return true;
+    }, () => false)
+    .then((stored) => {
+      if (generation !== sendGeneration) return stored;
+      sendInFlight = null;
+      if (!sendAgain) return stored;
+      sendAgain = false;
+      return sendUnconfirmed();
+    });
+  return sendInFlight;
 }
 
-// The page is going away (or may be discarded while hidden): the preference queue would wait for
-// any PUT already in flight, so this request goes straight out with `keepalive`.
+/**
+ * Send every unconfirmed session now, or right after the session PUT in flight (each change, and
+ * the builder closing, call this). Resolves true when the last PUT it waited for was stored.
+ */
+export function flushPromptBuilderSessions() {
+  if (sendInFlight) {
+    sendAgain = true;
+    return sendInFlight;
+  }
+  return sendUnconfirmed();
+}
+
+// The page is going away (or may be discarded while hidden): a session PUT already in flight would
+// hold the next one back, so this request goes straight out with `keepalive`.
 function flushOnPageExit() {
-  clearTimeout(writeTimer);
-  writeTimer = null;
   const sessions = unconfirmedSessions;
   if (!Object.keys(sessions).length) return;
   try {
@@ -143,8 +161,9 @@ function installPageExitFlush() {
 }
 
 export function resetPromptBuilderSessionWritesForTests() {
-  clearTimeout(writeTimer);
-  writeTimer = null;
+  sendGeneration += 1;
+  sendInFlight = null;
+  sendAgain = false;
   unconfirmedSessions = {};
 }
 

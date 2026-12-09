@@ -7,7 +7,7 @@ import { click, mountRoot, settle, unmountRoot } from "../../testUtils/dom.js";
 import { resetNavigationPreferenceQueueForTests } from "../../uiPreferences.js";
 import { catalogView, PROMPT_BUILDER_CATALOG } from "./catalog.js";
 import { DISCARD_PROMPT_BUILD_CONFIRM, PromptBuilderScreen } from "./PromptBuilderScreen.jsx";
-import { promptBuilderSessionKey, resetPromptBuilderSessionWritesForTests } from "./persistence.js";
+import { promptBuilderSessionKey, resetPromptBuilderSessionWritesForTests, writePromptBuilderSession } from "./persistence.js";
 import { PROMPT_BUILDER_TARGET_STUDIOS } from "./promptBuilderTargets.js";
 import { REPLACE_BUILD_CONFIRM } from "./SavedBuildsDialog.jsx";
 
@@ -40,16 +40,25 @@ let server;
 function fakeServer() {
   const builds = [];
   const preferencePuts = [];
-  const state = { failPreferences: false };
+  // `preferencePuts` holds the UI-preference PUTs the server stored; `preferenceRequests` every one
+  // it received. With `holdPreferences` set, a PUT gets no answer until `releasePreferences()`.
+  const preferenceRequests = [];
+  const held = [];
+  const state = { failPreferences: false, holdPreferences: false };
   const json = (status, payload) => new Response(JSON.stringify(payload), { status, headers: { "Content-Type": "application/json" } });
   const fetch = vi.fn(async (url, init = {}) => {
     const { pathname } = new URL(String(url), "http://localhost");
     const method = init.method ?? "GET";
     const body = init.body ? JSON.parse(init.body) : null;
     if (pathname === "/api/v1/ui-preferences" && method === "PUT") {
-      if (state.failPreferences) return json(503, { detail: "unavailable" });
-      preferencePuts.push(body);
-      return json(200, body);
+      preferenceRequests.push(body);
+      const answer = () => {
+        if (state.failPreferences) return json(503, { detail: "unavailable" });
+        preferencePuts.push(body);
+        return json(200, body);
+      };
+      if (state.holdPreferences) return new Promise((resolve) => held.push(() => resolve(answer())));
+      return answer();
     }
     if (pathname === "/api/v1/prompt-builds" && method === "GET") return json(200, builds);
     if (pathname === "/api/v1/prompt-builds" && method === "POST") {
@@ -62,7 +71,14 @@ function fakeServer() {
     return json(404, { detail: "not stubbed" });
   });
   vi.stubGlobal("fetch", fetch);
-  return { builds, preferencePuts, fetch, state };
+  // Answers the oldest held PUT.
+  const answerPreferencePut = async () => {
+    await act(async () => {
+      held.shift()?.();
+    });
+    await settle();
+  };
+  return { builds, preferencePuts, preferenceRequests, held, fetch, state, answerPreferencePut };
 }
 
 beforeEach(() => {
@@ -335,21 +351,59 @@ describe("Prompt Builder session restore (SW-7477, E19)", () => {
     expect(variantPressed()).toBe("Woman");
   });
 
-  it("sends the unconfirmed sessions with keepalive when the page is hidden or unloaded", async () => {
+  it("sends each change at once, coalesces changes made while a PUT is in flight into one pending PUT, and the final state reaches the server", async () => {
+    server.state.holdPreferences = true;
+    await open(IMAGE);
+    // The first change goes out in the same turn it is made: no timer stands between them.
+    await click(buttonByText(builder(), "Woman"));
+    expect(server.preferenceRequests).toHaveLength(1);
+
+    // Rapid changes while it is in flight send nothing yet.
+    await click(tile(subjectOption.title));
+    await click(byLabel("Pin subject variant"));
+    await typeInto(stepTextBox(editedStep.id), "soft window light, golden hour");
+    expect(server.preferenceRequests).toHaveLength(1);
+
+    // When it settles, ONE request carries everything changed meanwhile, at once.
+    await server.answerPreferencePut();
+    expect(server.preferenceRequests).toHaveLength(2);
+    expect(server.preferenceRequests[1].promptBuilderSessions["advanced-image"]).toEqual(storedSessions()["advanced-image"]);
+    await server.answerPreferencePut();
+    expect(server.preferenceRequests).toHaveLength(2);
+    expect(server.preferencePuts.at(-1).promptBuilderSessions["advanced-image"]).toEqual(storedSessions()["advanced-image"]);
+
+    // Closing with everything confirmed sends nothing more.
+    await close();
+    expect(server.preferenceRequests).toHaveLength(2);
+
+    // A write sends synchronously, before it returns, and arms no timer.
+    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
+    try {
+      writePromptBuilderSession("advanced-video", { version: 1, variant: "man" });
+      expect(server.preferenceRequests).toHaveLength(3);
+      // jsdom's localStorage queues its own `storage` event with a timer; nothing else may.
+      const timers = setTimeoutSpy.mock.calls.filter(([callback]) => !/_dispatchStorageEvent/.test(callback?.name ?? ""));
+      expect(timers).toEqual([]);
+    } finally {
+      setTimeoutSpy.mockRestore();
+    }
+  });
+
+  it("sends the unconfirmed sessions with keepalive when the page is hidden or unloaded, past a PUT in flight", async () => {
+    server.state.holdPreferences = true;
+    const keepaliveBodies = () => server.fetch.mock.calls
+      .filter(([, init]) => init?.keepalive === true)
+      .map(([, init]) => JSON.parse(init.body).promptBuilderSessions);
     await open(IMAGE);
     await click(buttonByText(builder(), "Woman"));
-    const keepalivePuts = () => server.fetch.mock.calls.filter(([, init]) => init?.keepalive === true);
-    expect(server.preferencePuts).toEqual([]);
+    await click(tile(subjectOption.title));
+    expect(server.preferenceRequests).toHaveLength(1);
 
     await act(async () => {
       window.dispatchEvent(new Event("pagehide"));
     });
-    await settle();
-    expect(keepalivePuts()).toHaveLength(1);
-    expect(JSON.parse(keepalivePuts()[0][1].body).promptBuilderSessions["advanced-image"]).toEqual(storedSessions()["advanced-image"]);
-    // Confirmed: neither the debounce timer nor the close sends it again.
-    await close();
-    expect(server.preferencePuts).toHaveLength(1);
+    expect(keepaliveBodies()).toHaveLength(1);
+    expect(keepaliveBodies()[0]["advanced-image"]).toEqual(storedSessions()["advanced-image"]);
 
     await open(VIDEO);
     await click(buttonByText(builder(), "Man"));
@@ -361,9 +415,8 @@ describe("Prompt Builder session restore (SW-7477, E19)", () => {
     } finally {
       delete document.visibilityState;
     }
-    await settle();
-    expect(keepalivePuts()).toHaveLength(2);
-    expect(Object.keys(JSON.parse(keepalivePuts()[1][1].body).promptBuilderSessions)).toEqual(["advanced-video"]);
+    expect(keepaliveBodies()).toHaveLength(2);
+    expect(keepaliveBodies()[1]["advanced-video"]).toEqual(storedSessions()["advanced-video"]);
   });
 
   it("keeps a session whose PUT failed and sends it again on the next flush", async () => {
@@ -371,21 +424,19 @@ describe("Prompt Builder session restore (SW-7477, E19)", () => {
     await open(IMAGE);
     await click(buttonByText(builder(), "Woman"));
     await close();
-    await resetNavigationPreferenceQueueForTests();
+    expect(server.preferenceRequests.length).toBeGreaterThan(0);
     expect(server.preferencePuts).toEqual([]);
 
     // The next flush (here, the next builder closing) carries the failed session.
     server.state.failPreferences = false;
     await open(VIDEO);
     await close();
-    await resetNavigationPreferenceQueueForTests();
     expect(server.preferencePuts).toHaveLength(1);
     expect(server.preferencePuts[0].promptBuilderSessions["advanced-image"]).toEqual(storedSessions()["advanced-image"]);
 
     // Stored now: a further flush has nothing to send.
     await open(VIDEO);
     await close();
-    await resetNavigationPreferenceQueueForTests();
     expect(server.preferencePuts).toHaveLength(1);
   });
 });
