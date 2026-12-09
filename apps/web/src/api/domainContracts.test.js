@@ -48,10 +48,12 @@ describe("domain route contracts", () => {
     await assetsApi.list(hostile, "token");
     await assetsApi.listIncludingHidden(hostile, "token");
     await assetsApi.purgePermanently(hostile, hostile, "token", { method: "DELETE" });
+    await assetsApi.purgeBatch(hostile, "token", { method: "POST", body: "{}" });
     expect(fetch.mock.calls.map(([url]) => url.slice(API_BASE_URL.length))).toEqual([
       `/api/v1/projects/${segment}/assets`,
       `/api/v1/projects/${segment}/assets?includeRejected=true&includeTrashed=true`,
       `/api/v1/projects/${segment}/assets/${segment}/purge?permanent=true`,
+      `/api/v1/projects/${segment}/assets/purge`,
     ]);
   });
 

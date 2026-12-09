@@ -21,6 +21,7 @@ export function LibraryScreen() {
     createVqaJob,
     deleteAsset,
     purgeAsset,
+    purgeAssets,
     characters = [],
     moveAssetToCharacter,
     importAsset,
@@ -214,7 +215,7 @@ export function LibraryScreen() {
             </button>
           </div>
           {assetMode === "trashcan" ? (
-            <EmptyTrashButton assets={trashedInView} purgeAsset={purgeAsset} />
+            <EmptyTrashButton assets={trashedInView} purgeAsset={purgeAsset} purgeAssets={purgeAssets} />
           ) : null}
         </div>
         <div className="stat-strip">

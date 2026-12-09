@@ -390,6 +390,7 @@ export function CharacterTest({
   latestAssets,
   onPreview,
   purgeAsset,
+  purgeAssets,
   selectedCharacter,
   setTestCount,
   setTestLookId,
@@ -527,7 +528,7 @@ export function CharacterTest({
           </div>
         ) : null}
         {showOutputs && showingTrash ? (
-          <EmptyTrashButton assets={trashedAssets} purgeAsset={purgeAsset} />
+          <EmptyTrashButton assets={trashedAssets} purgeAsset={purgeAsset} purgeAssets={purgeAssets} />
         ) : null}
       </div>
       {showOutputs ? (
@@ -1070,6 +1071,7 @@ export function CharacterAssets({
   onPreview,
   deleteAsset,
   purgeAsset,
+  purgeAssets,
   updateAssetStatus,
 }) {
   const [viewMode, setViewMode] = React.useState("active");
@@ -1154,7 +1156,7 @@ export function CharacterAssets({
           Import
         </button>
         {showingTrash ? (
-          <EmptyTrashButton assets={trashedAssets} purgeAsset={purgeAsset} />
+          <EmptyTrashButton assets={trashedAssets} purgeAsset={purgeAsset} purgeAssets={purgeAssets} />
         ) : null}
       </div>
       <div className="toolbar character-asset-search">

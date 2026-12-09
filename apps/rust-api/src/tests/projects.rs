@@ -256,6 +256,89 @@ async fn project_and_asset_routes_persist_contract_state() {
 }
 
 #[tokio::test]
+async fn batch_asset_purge_route_reports_an_outcome_per_asset() {
+    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let app = create_app(test_settings(&temp_dir)).expect("app creates");
+    let (_, created) = crate::tests::support::create_project(app.clone(), &"Empty Trash").await;
+    let project_id = created["id"].as_str().expect("project id").to_owned();
+    let mut asset_ids = Vec::new();
+    for name in ["first.png", "second.png"] {
+        let (status, uploaded) = request_multipart_upload(
+            app.clone(),
+            &format!("/api/v1/projects/{project_id}/assets"),
+            name,
+            "image/png",
+            b"png-bytes",
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        let asset_id = uploaded["id"].as_str().expect("asset id").to_owned();
+        let (status, _) = request(
+            app.clone(),
+            "DELETE",
+            &format!("/api/v1/projects/{project_id}/assets/{asset_id}"),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        asset_ids.push(asset_id);
+    }
+
+    // permanent=true is the deterministic path; the OS-trash default is covered by
+    // the core tests through the trash hook.
+    let (status, purged) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/projects/{project_id}/assets/purge"),
+        json!({
+            "assetIds": [asset_ids[0], "asset_missing", asset_ids[1], "../escape"],
+            "permanent": true
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        purged,
+        json!({ "results": [
+            { "id": asset_ids[0], "status": "purged" },
+            { "id": "asset_missing", "status": "not_found" },
+            { "id": asset_ids[1], "status": "purged" },
+            { "id": "../escape", "status": "failed", "detail": "Invalid asset id" },
+        ] })
+    );
+    let (status, assets) = request(
+        app.clone(),
+        "GET",
+        &format!("/api/v1/projects/{project_id}/assets?includeRejected=true&includeTrashed=true"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(assets, json!([]));
+
+    let too_many: Vec<String> = (0..=sceneworks_core::project_store::MAX_ASSET_PURGE_BATCH)
+        .map(|index| format!("asset_{index}"))
+        .collect();
+    let (status, _) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/projects/{project_id}/assets/purge"),
+        json!({ "assetIds": too_many }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _) = request(
+        app,
+        "POST",
+        "/api/v1/projects/project_missing/assets/purge",
+        json!({ "assetIds": [] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn timeline_routes_persist_and_create_worker_jobs() {
     let temp_dir = tempfile::tempdir().expect("temp dir creates");
     let app = create_app(test_settings(&temp_dir)).expect("app creates");

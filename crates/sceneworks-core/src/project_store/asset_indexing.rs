@@ -126,14 +126,19 @@ pub(super) struct AssetPurgeIntent {
 }
 
 impl AssetPurgeIntent {
-    pub(super) fn record(project_path: &Path, asset_id: &str) -> ProjectStoreResult<Self> {
+    pub(super) fn record(project_path: &Path, asset_ids: &[&str]) -> ProjectStoreResult<Self> {
         let dir = project_path.join(ASSET_PURGE_INTENTS_DIR);
         fs::create_dir_all(&dir)?;
         // One file per purge operation, not per asset: overlapping purges of the same
-        // asset must not resolve (remove) each other's recovery record.
+        // asset must not resolve (remove) each other's recovery record. A batch purge
+        // records a single intent for all of its assets.
         let operation = uuid::Uuid::new_v4().simple();
-        let path = dir.join(format!("{asset_id}-{operation}.json"));
-        write_json(&path, &json!({ "schemaVersion": 1, "assetId": asset_id }))?;
+        let label = match asset_ids {
+            [asset_id] => *asset_id,
+            _ => "batch",
+        };
+        let path = dir.join(format!("{label}-{operation}.json"));
+        write_json(&path, &json!({ "schemaVersion": 1, "assetIds": asset_ids }))?;
         IN_FLIGHT_ASSET_PURGES.lock().push(path.clone());
         Ok(Self {
             path,
@@ -505,34 +510,48 @@ pub(super) fn find_asset_sidecar_path(
     find_asset_sidecar_path_on_connection(&connection, project_path, asset_id)
 }
 
-/// The sidecar path the index currently records for `asset_id`, without the
-/// whole-project sidecar scan [`find_asset_sidecar_path`] falls back to when the
+/// The sidecar paths the index currently records for `asset_ids`, in order, without
+/// the whole-project sidecar scan [`find_asset_sidecar_path`] falls back to when the
 /// file is missing (a purge that just trashed it would pay that scan on every
-/// item). `None` when the asset has no indexed row or no recorded sidecar.
-pub(super) fn indexed_asset_sidecar_path(
+/// item). `None` when an asset has no indexed row or no recorded sidecar.
+pub(super) fn indexed_asset_sidecar_paths(
     project_path: &Path,
-    asset_id: &str,
-) -> ProjectStoreResult<Option<PathBuf>> {
+    asset_ids: &[&str],
+) -> ProjectStoreResult<Vec<Option<PathBuf>>> {
     let connection = connect_project_db(project_path)?;
-    let sidecar: Option<Option<String>> = connection
-        .query_row(
-            "select sidecar_path from assets where id = ?1",
-            params![asset_id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    Ok(sidecar
-        .flatten()
-        .filter(|relative| is_safe_relative_path(relative))
-        .map(|relative| project_path.join(relative)))
+    let mut statement = connection.prepare("select sidecar_path from assets where id = ?1")?;
+    asset_ids
+        .iter()
+        .map(|asset_id| {
+            let sidecar: Option<Option<String>> = statement
+                .query_row(params![asset_id], |row| row.get(0))
+                .optional()?;
+            Ok(sidecar
+                .flatten()
+                .filter(|relative| is_safe_relative_path(relative))
+                .map(|relative| project_path.join(relative)))
+        })
+        .collect()
 }
 
-pub(super) fn purge_asset_record(project_path: &Path, asset_id: &str) -> ProjectStoreResult<()> {
+/// Drop the index rows of purged assets in one transaction.
+pub(super) fn purge_asset_records(
+    project_path: &Path,
+    asset_ids: &[&str],
+) -> ProjectStoreResult<()> {
+    if asset_ids.is_empty() {
+        return Ok(());
+    }
     maybe_fail_asset_index_db_mutation()?;
     let mut connection = connect_project_db(project_path)?;
     apply_project_migrations(&connection)?;
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    transaction.execute("delete from assets where id = ?1", params![asset_id])?;
+    {
+        let mut statement = transaction.prepare("delete from assets where id = ?1")?;
+        for asset_id in asset_ids {
+            statement.execute(params![asset_id])?;
+        }
+    }
     transaction.commit()?;
     Ok(())
 }

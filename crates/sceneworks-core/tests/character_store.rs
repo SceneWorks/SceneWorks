@@ -421,6 +421,97 @@ fn purge_asset_removes_character_references_and_look_ids() {
 }
 
 #[test]
+fn batch_purge_removes_character_references_to_every_purged_asset() {
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let store = ProjectStore::new(temp_dir.path().join("data"), "test-version");
+    let project = store
+        .create_project("Batch Purge References")
+        .expect("project creates");
+    let import = |name: &str| {
+        let source = temp_dir.path().join(name);
+        fs::write(&source, b"png-bytes").expect("source writes");
+        store
+            .import_asset(
+                &project.id,
+                UploadAsset {
+                    filename: name.to_owned(),
+                    content_type: Some("image/png".to_owned()),
+                    source_path: source,
+                    source_asset_id: None,
+                    provenance: None,
+                },
+            )
+            .expect("asset imports")["id"]
+            .as_str()
+            .expect("asset id")
+            .to_owned()
+    };
+    let purged = [import("first.png"), import("second.png")];
+    let kept = import("kept.png");
+    let character_id = store
+        .create_character(
+            &project.id,
+            CharacterCreateInput {
+                name: "Mira".to_owned(),
+                character_type: "person".to_owned(),
+                description: String::new(),
+            },
+        )
+        .expect("character creates")["id"]
+        .as_str()
+        .expect("character id")
+        .to_owned();
+    for asset_id in purged.iter().chain([&kept]) {
+        store
+            .add_character_reference(
+                &project.id,
+                &character_id,
+                CharacterReferenceInput {
+                    asset_id: asset_id.clone(),
+                    approved: true,
+                    role: "reference".to_owned(),
+                    notes: String::new(),
+                },
+            )
+            .expect("reference adds");
+    }
+    store
+        .create_character_look(
+            &project.id,
+            &character_id,
+            CharacterLookInput {
+                name: "Hero".to_owned(),
+                description: String::new(),
+                approved_reference_ids: vec![purged[0].clone(), kept.clone(), purged[1].clone()],
+                recipe_settings: Map::new(),
+            },
+        )
+        .expect("look creates");
+
+    let outcomes = store
+        .purge_assets(&project.id, &purged, true)
+        .expect("batch purges");
+    assert!(outcomes
+        .iter()
+        .all(|(_, outcome)| outcome.status() == "purged"));
+
+    let character = store
+        .get_character(&project.id, &character_id)
+        .expect("character reads");
+    let referenced: Vec<&str> = character["references"]
+        .as_array()
+        .expect("references")
+        .iter()
+        .filter_map(|reference| reference["assetId"].as_str())
+        .collect();
+    assert_eq!(referenced, [kept.as_str()]);
+    assert_eq!(
+        character["looks"][0]["approvedReferenceIds"],
+        json!([kept.as_str()])
+    );
+}
+
+#[test]
 fn looks_loras_and_reindex_are_persisted() {
     let temp_dir = tempfile::tempdir().expect("temp dir");
     let store = ProjectStore::new(temp_dir.path().join("data"), "test-version");

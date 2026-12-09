@@ -169,6 +169,18 @@ pub(crate) struct AssetPurgeQuery {
     pub(crate) permanent: Option<bool>,
 }
 
+/// Body of `POST /api/v1/projects/:project_id/assets/purge` (Empty Trash): purge many
+/// assets in one request, with one OS-trash call for all of them.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AssetBatchPurgeBody {
+    /// At most `MAX_ASSET_PURGE_BATCH` ids; duplicates are purged once.
+    pub(crate) asset_ids: Vec<String>,
+    /// As `AssetPurgeQuery::permanent`: false trashes, true unlinks.
+    #[serde(default)]
+    pub(crate) permanent: bool,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RecipePresetsQuery {
