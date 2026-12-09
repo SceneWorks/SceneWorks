@@ -24879,6 +24879,71 @@
       }
     },
     {
+      "id": "regime:realvisxl_lightning:candle:q8:base:base:resident:sdxl-candle-realvisxl-lightning-staged-decode-attention-v3:imc-12698e990ffda11f8d1e",
+      "modelQuantId": "realvisxl_lightning:candle:q8",
+      "modelId": "realvisxl_lightning",
+      "modelFamily": "sdxl",
+      "route": "sdxl",
+      "provider": "sdxl",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/realvisxl-lightning-q8-candle-resident-evidence.json",
+        "sha256": "00ab06069c61ea710e17e6d4d8abe4c5c00070dfd0ab491e460fe6982d78b1d2",
+        "recordId": "imc-12698e990ffda11f8d1e",
+        "calibrationFingerprint": "sdxl-candle-realvisxl-lightning-staged-decode-attention-v3",
+        "loaderClosureDigest": "2549bc05d6fef278b9eff64a1e4536dba37067813ce07e50f078269e375dc30d"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 3947888640,
+        "denoise": 4654628864,
+        "decode": 8379170816
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 3947888640,
+        "denoise": 4654628864,
+        "decode": 8379170816
+      },
+      "overallAllocatorEnvelopeBytes": 8379170816,
+      "componentBytes": {
+        "conditioning": 1200156461,
+        "transformer": 4017915108,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "headDim": 64,
+        "latentChannels": 4,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:sdxl:candle:bf16:base:base:resident:sdxl-candle-sdxl-staged-decode-attention-v3:imc-c8ea7f3fc9b0fc761b66",
       "modelQuantId": "sdxl:candle:bf16",
       "modelId": "sdxl",
