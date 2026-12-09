@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:b1cc9f002deb6530e50d45aef736039cc7011e4882bae7d751201553f4d1e9cf",
+    "sceneWorksRevision": "source-tree:799d58d37d52e2808054caeb86180c0e50f1bb3e5e6c43d2ab516c4add909e9e",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "5046642922bf54f064bc50492c94997ae9642aee8a64a6986b59f99f484e8011"
+        "sha256": "e0298c3e9ae6b9b5ea31c82ed004f24d63a89de4942fc7eb1be8070f1687432a"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "df3d9284ee8a89f9910a934d75ddfcfbbab8b903816cc321f3c56cbf65db8f0e"
+        "sha256": "aa252e85f212f5b15db59c1e12603463b198ba8bad12c602c6313caf77a89e56"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -193,7 +193,7 @@
     "anchors": 229,
     "analyticOnlyCells": 102,
     "anchoredCells": 4069,
-    "staleAnchors": 118,
+    "staleAnchors": 117,
     "attestedAnchors": 0,
     "fullModels": 0
   },
@@ -6142,7 +6142,7 @@
       "cells": 10
     },
     {
-      "id": "krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-ba1084a0591430489091",
+      "id": "krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-74bc147e1735bcb0696a",
       "modelId": "krea_2_turbo",
       "backend": "candle",
       "tier": "q8",
@@ -6154,8 +6154,8 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/krea-2-turbo-q8-candle-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/krea-2-turbo-q8-candle-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 10
     },
@@ -108175,10 +108175,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-ba1084a0591430489091",
+        "id": "krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-74bc147e1735bcb0696a",
         "tier": "q8",
-        "source": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-ba1084a0591430489091",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-74bc147e1735bcb0696a",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -108195,7 +108195,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-ba1084a0591430489091"
+            "source": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-74bc147e1735bcb0696a"
           }
         ]
       }
@@ -110497,10 +110497,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-ba1084a0591430489091",
+        "id": "krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-74bc147e1735bcb0696a",
         "tier": "q8",
-        "source": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-ba1084a0591430489091",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-74bc147e1735bcb0696a",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -110517,7 +110517,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-ba1084a0591430489091"
+            "source": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-74bc147e1735bcb0696a"
           }
         ]
       }
@@ -110557,10 +110557,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-ba1084a0591430489091",
+        "id": "krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-74bc147e1735bcb0696a",
         "tier": "q8",
-        "source": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-ba1084a0591430489091",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-74bc147e1735bcb0696a",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -110577,7 +110577,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-ba1084a0591430489091"
+            "source": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-74bc147e1735bcb0696a"
           }
         ]
       }
@@ -110617,10 +110617,10 @@
       "strategyParameters": {},
       "implementation": "structurally-na",
       "anchor": {
-        "id": "krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-ba1084a0591430489091",
+        "id": "krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-74bc147e1735bcb0696a",
         "tier": "q8",
-        "source": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-ba1084a0591430489091",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-74bc147e1735bcb0696a",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -110646,7 +110646,7 @@
         ],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-ba1084a0591430489091"
+            "source": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-74bc147e1735bcb0696a"
           }
         ]
       }
@@ -110686,10 +110686,10 @@
       "strategyParameters": {},
       "implementation": "structurally-na",
       "anchor": {
-        "id": "krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-ba1084a0591430489091",
+        "id": "krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-74bc147e1735bcb0696a",
         "tier": "q8",
-        "source": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-ba1084a0591430489091",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-74bc147e1735bcb0696a",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -110715,7 +110715,7 @@
         ],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-ba1084a0591430489091"
+            "source": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-74bc147e1735bcb0696a"
           }
         ]
       }
@@ -110761,10 +110761,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-ba1084a0591430489091",
+        "id": "krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-74bc147e1735bcb0696a",
         "tier": "q8",
-        "source": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-ba1084a0591430489091",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-74bc147e1735bcb0696a",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -110781,7 +110781,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-ba1084a0591430489091"
+            "source": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-74bc147e1735bcb0696a"
           }
         ]
       }
@@ -110826,10 +110826,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-ba1084a0591430489091",
+        "id": "krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-74bc147e1735bcb0696a",
         "tier": "q8",
-        "source": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-ba1084a0591430489091",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-74bc147e1735bcb0696a",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -110846,7 +110846,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-ba1084a0591430489091"
+            "source": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-74bc147e1735bcb0696a"
           }
         ]
       }
@@ -110893,10 +110893,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-ba1084a0591430489091",
+        "id": "krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-74bc147e1735bcb0696a",
         "tier": "q8",
-        "source": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-ba1084a0591430489091",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-74bc147e1735bcb0696a",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -110913,7 +110913,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-ba1084a0591430489091"
+            "source": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-74bc147e1735bcb0696a"
           }
         ]
       }
@@ -110956,10 +110956,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-ba1084a0591430489091",
+        "id": "krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-74bc147e1735bcb0696a",
         "tier": "q8",
-        "source": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-ba1084a0591430489091",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-74bc147e1735bcb0696a",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -110976,7 +110976,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-ba1084a0591430489091"
+            "source": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-74bc147e1735bcb0696a"
           }
         ]
       }
@@ -111019,10 +111019,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-ba1084a0591430489091",
+        "id": "krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-74bc147e1735bcb0696a",
         "tier": "q8",
-        "source": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-ba1084a0591430489091",
-        "current": false,
+        "source": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-74bc147e1735bcb0696a",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -111039,7 +111039,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-ba1084a0591430489091"
+            "source": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-74bc147e1735bcb0696a"
           }
         ]
       }
@@ -256656,9 +256656,9 @@
       "residentPeakBytes": null,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
-      "minimumBytes": 5877760000,
+      "minimumBytes": 5731483648,
       "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-ba1084a0591430489091",
+      "minimumSource": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-74bc147e1735bcb0696a",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
