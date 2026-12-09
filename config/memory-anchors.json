@@ -4330,7 +4330,7 @@
       }
     },
     {
-      "id": "illustrious_xl_v1:candle:q4:base:base:sdxl-candle-illustrious-xl-rev1-staged-decode-attention-v1:imc-e20f537076bb310986c9",
+      "id": "illustrious_xl_v1:candle:q4:base:base:sdxl-candle-illustrious-xl-rev1-staged-decode-attention-v3:imc-73ff0d9bb5ca1109baa4",
       "modelQuantId": "illustrious_xl_v1:candle:q4",
       "modelId": "illustrious_xl_v1",
       "modelFamily": "sdxl",
@@ -4358,11 +4358,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/illustrious-xl-v1-q4-candle-evidence.json",
-        "sha256": "4be295c4b72b6e5bf1b2e9a2491cde9a2c8861f07d6b51e390f1a83e4df00531",
-        "recordId": "imc-e20f537076bb310986c9",
-        "calibrationFingerprint": "sdxl-candle-illustrious-xl-rev1-staged-decode-attention-v1",
-        "loaderClosureDigest": "4f95b6c78d17d9e94bedea9fe29a03a2b84a6672dc9d75f9de200a262b6cdfe8"
+        "path": "docs/calibration/sw-f398/illustrious-xl-v1-q4-candle-evidence.json",
+        "sha256": "19556a8fbe93f0599e229624313aa962519a168cc0bbdd7c646edaac8eea8bd5",
+        "recordId": "imc-73ff0d9bb5ca1109baa4",
+        "calibrationFingerprint": "sdxl-candle-illustrious-xl-rev1-staged-decode-attention-v3",
+        "loaderClosureDigest": "73e941bfe4e944280c93c60235792559ba09af23207205354d6a412823b62bf4"
       },
       "geometry": {
         "width": 768,
@@ -4371,16 +4371,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 2855272448,
-        "denoise": 4904189952,
-        "decode": 8964276224
+        "conditioning": 2740977664,
+        "denoise": 3145728000,
+        "decode": 7709130752
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 2855272448,
-        "denoise": 4904189952,
-        "decode": 8964276224
+        "conditioning": 2740977664,
+        "denoise": 3145728000,
+        "decode": 7709130752
       },
-      "overallAllocatorEnvelopeBytes": 8964276224,
+      "overallAllocatorEnvelopeBytes": 7709130752,
       "componentBytes": {
         "conditioning": 861048668,
         "transformer": 2882641192,
