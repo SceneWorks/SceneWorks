@@ -1168,6 +1168,7 @@ pub(crate) async fn run_prompt_refine_job(
         describer_block_draft,
         describer_load,
         floor_check,
+        describer_tier,
     } = parse_refine_request(settings, job).await?;
     // SW-7102: an expansion runs the request the engine assembled; only its reply contract travels
     // on to the completion.
@@ -1264,7 +1265,33 @@ pub(crate) async fn run_prompt_refine_job(
             &job.payload,
             describer,
             tier,
-            &refine_spec,
+            &mut refine_spec,
+            &refine_reqs,
+        )
+        .await?;
+    } else if let Some(ref reply) = h3_expand_reply {
+        // SW-7362 / SW-7363: Qwen3.8-27B BF16 prompt expansion (MiniMax-H3-Image-PE or the
+        // abliterated describer) also shards across two CUDA GPUs when dual 32+ GB cards are
+        // present and single-GPU BF16 does not fit (or TP=2 is explicitly requested), and reuses
+        // any warm TP=2 checkpoint already in `refine_model_cache`.
+        crate::batch_describe_jobs::maybe_enable_candle_bf16_tp2(
+            settings,
+            &job.payload,
+            &sceneworks_core::dataset_batch_describe::QWEN38_27B_DESCRIBER,
+            reply.tier,
+            Some(61.0),
+            &mut refine_spec,
+            &refine_reqs,
+        )
+        .await?;
+    } else if let Some((describer, tier)) = describer_tier {
+        crate::batch_describe_jobs::maybe_enable_candle_bf16_tp2(
+            settings,
+            &job.payload,
+            describer,
+            Some(tier),
+            None,
+            &mut refine_spec,
             &refine_reqs,
         )
         .await?;

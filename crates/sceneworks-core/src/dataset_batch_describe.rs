@@ -330,6 +330,21 @@ impl TieredDescriber {
             .map(str::to_owned)
     }
 
+    /// Per-GPU Candle/CUDA free-VRAM floor (GiB) when running the unquantized `bf16` tier across
+    /// two GPUs with tensor parallelism (`tensor_parallel = 2`, `SW-7362` / `SW-7363`), or `None`
+    /// for model families that do not support Candle TP=2.
+    ///
+    /// Measured on 2× RTX PRO 6000 (Candle/CUDA):
+    /// - Qwen3.8-27B BF16: ~27.5–30.0 GB/GPU weights+KV (`30.0 GiB` per GPU -> fits dual 32 GB GPUs)
+    /// - Qwen4-35B-A3B BF16: ~38.8 / 33.9 GiB per GPU (`40.0 GiB` per GPU -> fits dual 48 GB GPUs)
+    pub const fn candle_bf16_tp2_per_gpu_gb(&self) -> Option<f64> {
+        match self.model_id.as_bytes() {
+            b"vision_describe_qwen3_8_27b" => Some(30.0),
+            b"vision_describe_qwen4_35b_a3b" => Some(40.0),
+            _ => None,
+        }
+    }
+
     /// The folder of the re-host snapshot that holds `tier` served from `repo`: the first path
     /// segment the catalog row's files share (`q4-full/config.json` ⇒ `q4-full`), so the folder a
     /// tier loads from is whatever the catalog pins, not the tier's name. `None` for a row whose
@@ -369,13 +384,13 @@ pub fn tier_snapshot_holds(snapshot: &std::path::Path, files: &[String]) -> bool
     })
 }
 
-/// The Qwen3.8-27B block drafts (SW-F374 E1, E13), in the order the worker prefers them when more
-/// than one is installed: DFlash2 first (it led the measured linear-check runs: against MTP on MLX
-/// it decoded 1.33x cold / 1.84x reused on the 4-bit tier where DSpine managed 1.29x / 1.07x,
-/// SW-7200), then DSpine. The describer's and the prompt expander's catalog entries ship both as
-/// soft co-requisites; the engine's `auto` decides per backend and tier whether a draft runs.
+/// The Qwen3.8-27B block drafts (SW-F374 E1, E13; SW-F392 E3), in the order the worker prefers
+/// them when more than one is installed: domain-adapted DFlash2 first (distilled on Apache-2.0
+/// Qwen3.8-27B describer JSON and H3 prompt-expansion distributions, SW-7361), then DSpine.
+/// The describer's and the prompt expander's catalog entries ship both as soft co-requisites; the
+/// engine's `auto` decides per backend and tier whether a draft runs.
 pub const QWEN38_27B_BLOCK_DRAFT_REPOS: [&str; 2] = [
-    "SceneWorks/qwen3.8-27b-dflash2",
+    "SceneWorks/qwen3.8-27b-dflash2-domain",
     "SceneWorks/qwen3.8-27b-dspine-b16",
 ];
 

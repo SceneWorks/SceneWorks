@@ -14718,14 +14718,14 @@
         },
         {
           "provider": "huggingface",
-          "repo": "SceneWorks/qwen3.8-27b-dflash2",
-          "revision": "9030fabfb5e3ca0c5c180f84927af86aa9f9a2e9",
+          "repo": "SceneWorks/qwen3.8-27b-dflash2-domain",
+          "revision": "7e2ad844c0abefffd6f84340c7ed7bb654f4df3e",
           "coRequisite": true,
           "required": "soft",
           "license": "Apache-2.0",
           "files": ["config.json", "model.safetensors", "LICENSE"],
-          "estimatedSizeBytes": 3848830679,
-          "footprint": { "diskSizeBytes": 3848830679 }
+          "estimatedSizeBytes": 3848830774,
+          "footprint": { "diskSizeBytes": 3848830774 }
         }
       ],
       // SW-7208 (SW-F374 E7): the expander can also run the abliterated Qwen3.8-27B describer
@@ -15809,14 +15809,14 @@
         },
         {
           "provider": "huggingface",
-          "repo": "SceneWorks/qwen3.8-27b-dflash2",
-          "revision": "9030fabfb5e3ca0c5c180f84927af86aa9f9a2e9",
+          "repo": "SceneWorks/qwen3.8-27b-dflash2-domain",
+          "revision": "7e2ad844c0abefffd6f84340c7ed7bb654f4df3e",
           "coRequisite": true,
           "required": "soft",
           "license": "Apache-2.0",
           "files": ["config.json", "model.safetensors", "LICENSE"],
-          "estimatedSizeBytes": 3848830679,
-          "footprint": { "diskSizeBytes": 3848830679 }
+          "estimatedSizeBytes": 3848830774,
+          "footprint": { "diskSizeBytes": 3848830774 }
         }
       ],
       "paths": {

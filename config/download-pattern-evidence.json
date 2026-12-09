@@ -4726,17 +4726,17 @@
       ]
     },
     {
-      "key": "SceneWorks/qwen3.8-27b-dflash2@9030fabfb5e3ca0c5c180f84927af86aa9f9a2e9",
-      "repo": "SceneWorks/qwen3.8-27b-dflash2",
-      "revision": "9030fabfb5e3ca0c5c180f84927af86aa9f9a2e9",
-      "resolvedSha": "9030fabfb5e3ca0c5c180f84927af86aa9f9a2e9",
-      "servedRepo": "SceneWorks/qwen3.8-27b-dflash2",
+      "key": "SceneWorks/qwen3.8-27b-dflash2-domain@7e2ad844c0abefffd6f84340c7ed7bb654f4df3e",
+      "repo": "SceneWorks/qwen3.8-27b-dflash2-domain",
+      "revision": "7e2ad844c0abefffd6f84340c7ed7bb654f4df3e",
+      "resolvedSha": "7e2ad844c0abefffd6f84340c7ed7bb654f4df3e",
+      "servedRepo": "SceneWorks/qwen3.8-27b-dflash2-domain",
       "gated": false,
       "files": [
         ".gitattributes",
         "LICENSE",
         "README.md",
-        "assets/dflash2-figure.png",
+        "SOURCE_REVISION.json",
         "config.json",
         "model.safetensors"
       ]

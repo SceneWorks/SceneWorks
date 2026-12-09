@@ -119,9 +119,10 @@ fn dflash2_is_preferred_and_the_tier_sets_the_draft_precision() {
 fn choice(precision: &'static str) -> BlockDraftChoice {
     BlockDraftChoice {
         repo: DFLASH2.to_owned(),
-        revision: "9030fabfb5e3ca0c5c180f84927af86aa9f9a2e9".to_owned(),
+        revision: "7e2ad844c0abefffd6f84340c7ed7bb654f4df3e".to_owned(),
         dir: PathBuf::from("/hub/dflash2"),
         precision,
+        lm_head_precision: None,
         decided_for: format!("Mlx {precision}"),
         auto_keeps_mtp: None,
     }
@@ -212,7 +213,7 @@ fn the_record_names_the_proposer_draft_precision_and_per_pass_counts() {
     assert_eq!(record["draft"]["repo"], DFLASH2);
     assert_eq!(
         record["draft"]["revision"],
-        "9030fabfb5e3ca0c5c180f84927af86aa9f9a2e9"
+        "7e2ad844c0abefffd6f84340c7ed7bb654f4df3e"
     );
     assert_eq!(record["draft"]["format"], "dflash2");
     assert_eq!(record["draft"]["precision"], "q4");
@@ -951,6 +952,7 @@ fn decode_tally_and_fallback_handle_draft_model_proposer() {
         revision: "627c5ec1458b9086b841a91e0512fd31fd2fbbf1".to_owned(),
         dir: PathBuf::from("/hub/gemma4-assistant"),
         precision: "bf16",
+        lm_head_precision: None,
         decided_for: "CandleCuda q4".to_owned(),
         auto_keeps_mtp: None,
     };
@@ -1028,4 +1030,102 @@ fn decode_tally_and_fallback_handle_draft_model_proposer() {
         fallback_record["draftFallback"],
         AUTO_DRAFT_MODEL_NOT_ADMITTED
     );
+}
+
+#[test]
+fn decode_tally_accumulates_lookup_cascade_telemetry() {
+    use gen_core::core_llm::AdaptiveSpeculativeReport;
+    let draft = choice("q8");
+    let load = LoadReport {
+        draft: Some(DraftReport::resident("/hub/dflash2")),
+        ..Default::default()
+    };
+    let mut adaptive1 =
+        AdaptiveSpeculativeReport::explicit(ProposerKind::BlockDraft, 7, None, None);
+    adaptive1.lookup_cascade_steps = 6;
+    adaptive1.lookup_cascade_accepted = 31;
+    let gen1 = DecodeReport {
+        proposer: ProposerKind::BlockDraft,
+        verify_steps: 20,
+        proposed_tokens: 140,
+        accepted_tokens: 72,
+        adaptive_speculative: Some(adaptive1),
+        ..Default::default()
+    };
+    let mut adaptive2 =
+        AdaptiveSpeculativeReport::explicit(ProposerKind::BlockDraft, 7, None, None);
+    adaptive2.lookup_cascade_steps = 4;
+    adaptive2.lookup_cascade_accepted = 19;
+    let gen2 = DecodeReport {
+        proposer: ProposerKind::BlockDraft,
+        verify_steps: 15,
+        proposed_tokens: 105,
+        accepted_tokens: 54,
+        adaptive_speculative: Some(adaptive2),
+        ..Default::default()
+    };
+    let mut tally = DecodeTally::default();
+    tally.note(Some(&gen1), Some(&load), Some(&draft));
+    tally.note(Some(&gen2), Some(&load), Some(&draft));
+    let record = tally.record();
+    assert_eq!(record["lookupCascadeSteps"], 10);
+    assert_eq!(record["lookupCascadeAccepted"], 50);
+}
+
+#[test]
+fn with_block_draft_propagates_recommended_draft_lm_head_quantize() {
+    let base = LoadSpec {
+        source: "/hub/bf16".to_owned(),
+        ..Default::default()
+    };
+    let mut draft = choice("q8");
+    draft.lm_head_precision = Some("q8");
+    let loaded = with_block_draft(base.clone(), Some(&draft));
+    assert_eq!(loaded.draft_quantize, Some(Quantize::Q8));
+    assert_eq!(loaded.draft_lm_head_quantize, Some(Quantize::Q8));
+
+    let mut skipped = kept("q8");
+    skipped.lm_head_precision = Some("q8");
+    let skipped_load = with_block_draft(base, Some(&skipped));
+    assert_eq!(skipped_load.draft_source, None);
+    assert_eq!(skipped_load.draft_lm_head_quantize, None);
+}
+
+#[test]
+fn evaluate_installed_draft_populates_recommended_lm_head_precision() {
+    let (data, _guard) = isolated();
+    let dir = install(data.path(), DFLASH2, None);
+
+    let bf16_mlx = evaluate_installed_draft(
+        &QWEN38_27B_DESCRIBER,
+        DecodeBackend::Mlx,
+        Some("bf16"),
+        DFLASH2.to_owned(),
+        "7e2ad844c0abefffd6f84340c7ed7bb654f4df3e".to_owned(),
+        dir.clone(),
+    );
+    assert_eq!(
+        bf16_mlx.lm_head_precision,
+        gen_core::core_llm::recommended_draft_lm_head_quantize(
+            DecodeBackend::Mlx,
+            gen_core::core_llm::BlockDraftFamily::Qwen35,
+            BlockDraftFormat::DFlash2,
+            "bf16",
+        )
+        .and_then(|q| match q {
+            Quantize::Q8 => Some("q8"),
+            Quantize::Q4 => Some("q4"),
+            _ => None,
+        })
+    );
+
+    let q4_mlx = evaluate_installed_draft(
+        &QWEN38_27B_DESCRIBER,
+        DecodeBackend::Mlx,
+        Some("q4"),
+        DFLASH2.to_owned(),
+        "7e2ad844c0abefffd6f84340c7ed7bb654f4df3e".to_owned(),
+        dir,
+    );
+    assert_eq!(q4_mlx.lm_head_precision, None);
 }

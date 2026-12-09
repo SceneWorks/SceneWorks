@@ -397,6 +397,304 @@ pub(crate) fn describer_fit_refusal(
     }
 }
 
+/// Refuse a Candle/CUDA BF16 TP=2 load whose per-GPU floor exceeds the lower visible card's
+/// available VRAM, routed through the shared `AdmissionPipeline` so structured `AdmissionRefusal`
+/// telemetry is preserved (`SW-7363`).
+#[cfg(native_lane)]
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+fn bf16_tp2_refusal(
+    describer: &TieredDescriber,
+    per_gpu_needed_gb: f64,
+    min_pair_available_gb: f64,
+) -> WorkerError {
+    let decision = crate::admission::with_refusal_message(
+        crate::admission::utility::admit_tiered_describer(
+            "candle",
+            describer,
+            "bf16",
+            Some(per_gpu_needed_gb),
+            Some(min_pair_available_gb),
+        ),
+        |_| {
+            format!(
+                "{} {} (bf16 TP=2) needs about {:.0} GB free VRAM per GPU across two GPUs, \
+                 but the lower card has {:.1} GB free. Free VRAM on both GPUs or choose \
+                 a smaller tier ({}).",
+                describer.family,
+                describer.size,
+                per_gpu_needed_gb,
+                min_pair_available_gb,
+                describer.default_tier,
+            )
+        },
+    );
+    match decision {
+        crate::admission::AdmissionDecision::Refuse(refusal) => {
+            crate::admission::refusal_to_worker_error(refusal)
+        }
+        _ => WorkerError::InvalidPayload(format!(
+            "{} {} (bf16 TP=2) needs about {:.0} GB free VRAM per GPU across two GPUs, \
+             but the lower card has {:.1} GB free.",
+            describer.family, describer.size, per_gpu_needed_gb, min_pair_available_gb,
+        )),
+    }
+}
+
+/// Whether a Candle/CUDA BF16 tiered-describer load runs on a single GPU or splits across two GPUs
+/// via `tensor_parallel = 2` (`SW-7362` / `SW-7363`).
+#[cfg(native_lane)]
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Bf16Tp2Plan {
+    /// Stay on one GPU (`tensor_parallel = 1`), preserving single-GPU and q4/q8 fallback behavior.
+    SingleGpu,
+    /// Shard across two CUDA GPUs (`tensor_parallel = 2`) admitted against the per-GPU BF16 floor.
+    TensorParallel2 {
+        per_gpu_needed_gb: f64,
+        min_pair_available_gb: f64,
+    },
+}
+
+/// Decide whether a Candle/CUDA load of `describer` at `tier` should run TP=2 across two GPUs.
+///
+/// Engages TP=2 only for unquantized `bf16` on a model family with a measured TP=2 per-GPU floor
+/// (`Qwen3.8-27B` / `Qwen4-35B-A3B`) when two distinct CUDA GPUs are visible and either TP=2 was
+/// explicitly requested (`gpu_id = "0,1"` or `SCENEWORKS_CANDLE_TP2=1`) or the single-GPU BF16
+/// floor does not fit on the primary card while both cards' total capacity (`pair_total_gb`, or
+/// `pair_avail_gb` when totals are not passed separately) satisfies `per_gpu_needed_gb` (so a cold
+/// auto-TP=2 load can still evict a cached generator before checking final free VRAM).
+#[cfg(native_lane)]
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+pub(crate) fn resolve_bf16_tp2_plan(
+    describer: &TieredDescriber,
+    tier: &str,
+    single_needed_gb: Option<f64>,
+    single_avail_gb: Option<f64>,
+    pair_avail_gb: Option<[f64; 2]>,
+    pair_total_gb: Option<[f64; 2]>,
+    explicit_tp2: bool,
+) -> Bf16Tp2Plan {
+    if tier != "bf16" {
+        return Bf16Tp2Plan::SingleGpu;
+    }
+    let Some(per_gpu_needed_gb) = describer.candle_bf16_tp2_per_gpu_gb() else {
+        return Bf16Tp2Plan::SingleGpu;
+    };
+    let Some([g0_free, g1_free]) = pair_avail_gb else {
+        return Bf16Tp2Plan::SingleGpu;
+    };
+    let min_pair_available_gb = g0_free.min(g1_free);
+    let min_pair_total_gb = pair_total_gb.map_or(min_pair_available_gb, |[t0, t1]| t0.min(t1));
+    let single_gpu_short = match (single_needed_gb, single_avail_gb) {
+        (Some(needed), Some(avail)) => avail < needed,
+        _ => false,
+    };
+    if explicit_tp2 || (single_gpu_short && min_pair_total_gb >= per_gpu_needed_gb) {
+        Bf16Tp2Plan::TensorParallel2 {
+            per_gpu_needed_gb,
+            min_pair_available_gb,
+        }
+    } else {
+        Bf16Tp2Plan::SingleGpu
+    }
+}
+
+/// Outcome of the shared Candle/CUDA BF16 TP=2 admission resolver.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tp2AdmissionOutcome {
+    /// A single-GPU (`tensor_parallel = 1`) load is already warm in the refine cache; keep it.
+    WarmSingleGpu,
+    /// `spec.tensor_parallel` has been set to `Some(2)` (either warm hit or admitted cold load).
+    AdmittedTp2,
+    /// Stay on single-GPU admission / load.
+    FallThroughSingleGpu,
+}
+
+/// Pure post-eviction decision for a Candle/CUDA BF16 TP=2 probe (`SW-7363`).
+///
+/// When both cards meet `per_gpu_needed_gb`, TP=2 is admitted. Otherwise:
+/// - if TP=2 was explicitly requested (`gpu_id = "0,1"` or `SCENEWORKS_CANDLE_TP2=1`), refuse
+///   immediately with the TP=2 per-GPU shortfall;
+/// - if TP=2 was automatic (`!explicit_tp2`), always fall through to the existing single-GPU
+///   admission path so a primary card that now fits after generator eviction (e.g. dual 96 GiB
+///   cards where GPU 1 is busy) is admitted on one GPU rather than falsely refused.
+#[cfg(native_lane)]
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Tp2PostProbeDecision {
+    AdmitTp2,
+    RefuseExplicitTp2,
+    FallThroughSingleGpu,
+}
+
+#[cfg(native_lane)]
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+pub(crate) fn decide_tp2_post_probe(
+    explicit_tp2: bool,
+    per_gpu_needed_gb: f64,
+    final_min_free_gb: f64,
+) -> Tp2PostProbeDecision {
+    if final_min_free_gb >= per_gpu_needed_gb {
+        Tp2PostProbeDecision::AdmitTp2
+    } else if explicit_tp2 {
+        Tp2PostProbeDecision::RefuseExplicitTp2
+    } else {
+        Tp2PostProbeDecision::FallThroughSingleGpu
+    }
+}
+
+/// Shared Candle/CUDA BF16 TP=2 resolver used by both [`tiered_describer_memory_admission`] and
+/// [`maybe_enable_candle_bf16_tp2`] so warm TP=1 preservation, warm TP=2 cache reuse, TP-aware
+/// reclaimable refiner credits capped at `total_gb`, `CUDA_VISIBLE_DEVICES` / `SCENEWORKS_CUDA_VRAM_CAP_GB`
+/// pair probes, and generator eviction before cold load stay in one single path (`SW-7363`).
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+async fn resolve_candle_bf16_tp2_admission(
+    settings: &Settings,
+    describer: &TieredDescriber,
+    tier: &str,
+    single_needed_gb: Option<f64>,
+    spec: &mut gen_core::core_llm::LoadSpec,
+    requirements: &gen_core::core_llm::ModelRequirements,
+) -> WorkerResult<Tp2AdmissionOutcome> {
+    if tier != "bf16" || describer.candle_bf16_tp2_per_gpu_gb().is_none() {
+        return Ok(Tp2AdmissionOutcome::FallThroughSingleGpu);
+    }
+    let explicit_tp2 = explicit_candle_tp2_requested(&settings.gpu_id);
+    if !explicit_tp2 {
+        let (single_access, _) =
+            crate::refine_model_cache::refiner_admission_access(spec, requirements).await?;
+        if single_access == crate::cache_thread::CacheAccess::Warm {
+            return Ok(Tp2AdmissionOutcome::WarmSingleGpu);
+        }
+    }
+    let mut tp2_spec = spec.clone();
+    tp2_spec.tensor_parallel = Some(2);
+    let (tp2_access, tp2_cached) =
+        crate::refine_model_cache::refiner_admission_access(&tp2_spec, requirements).await?;
+    if tp2_access == crate::cache_thread::CacheAccess::Warm {
+        spec.tensor_parallel = Some(2);
+        return Ok(Tp2AdmissionOutcome::AdmittedTp2);
+    }
+    let pair =
+        crate::admission::budget::probe_candle_tp2_pair_budgets_fresh(&settings.gpu_id).await;
+    let single_card = crate::refine_model_cache::fresh_card_budget(&settings.gpu_id).await?;
+    let (credit_g0, credit_g1) = tp2_cached.as_ref().map_or((0.0, 0.0), |info| {
+        crate::refine_model_cache::cached_refiner_gpu_credits_gb(
+            crate::refine_model_cache::cached_refiner_weights_gb(&info.source),
+            info.tensor_parallel,
+        )
+    });
+    let pair_avail = pair.map(|[a, b]| {
+        [
+            crate::fit_gate::with_reclaimable(a, credit_g0).free_gb,
+            crate::fit_gate::with_reclaimable(b, credit_g1).free_gb,
+        ]
+    });
+    let pair_total = pair.map(|[a, b]| [a.total_gb, b.total_gb]);
+    let single_avail = single_card.map(|c| crate::fit_gate::with_reclaimable(c, credit_g0).free_gb);
+    if let Bf16Tp2Plan::TensorParallel2 {
+        per_gpu_needed_gb,
+        min_pair_available_gb,
+    } = resolve_bf16_tp2_plan(
+        describer,
+        tier,
+        single_needed_gb,
+        single_avail,
+        pair_avail,
+        pair_total,
+        explicit_tp2,
+    ) {
+        let final_min_free = if min_pair_available_gb < per_gpu_needed_gb {
+            if crate::generator_cache::evict_cached_generator().await? {
+                tracing::info!(
+                    event = "refiner_tp2_admission_evicted_cached_generator",
+                    "BF16 TP=2 admission evicted the cached generator before reading fresh pair VRAM"
+                );
+                crate::admission::budget::probe_candle_tp2_pair_budgets_fresh(&settings.gpu_id)
+                    .await
+                    .map(|[a, b]| {
+                        crate::fit_gate::with_reclaimable(a, credit_g0)
+                            .free_gb
+                            .min(crate::fit_gate::with_reclaimable(b, credit_g1).free_gb)
+                    })
+                    .unwrap_or(min_pair_available_gb)
+            } else {
+                min_pair_available_gb
+            }
+        } else {
+            min_pair_available_gb
+        };
+        match decide_tp2_post_probe(explicit_tp2, per_gpu_needed_gb, final_min_free) {
+            Tp2PostProbeDecision::AdmitTp2 => {
+                spec.tensor_parallel = Some(2);
+                return Ok(Tp2AdmissionOutcome::AdmittedTp2);
+            }
+            Tp2PostProbeDecision::RefuseExplicitTp2 => {
+                return Err(bf16_tp2_refusal(
+                    describer,
+                    per_gpu_needed_gb,
+                    final_min_free,
+                ));
+            }
+            Tp2PostProbeDecision::FallThroughSingleGpu => {
+                return Ok(Tp2AdmissionOutcome::FallThroughSingleGpu);
+            }
+        }
+    }
+    Ok(Tp2AdmissionOutcome::FallThroughSingleGpu)
+}
+
+/// Read the Candle single-GPU BF16 floor from the job payload's catalog entry (`modelManifestEntry`
+/// or `modelManifestEntries`) so `maybe_enable_candle_bf16_tp2` stays in lockstep with the catalog
+/// rather than duplicating a hardcoded floor.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+fn candle_bf16_single_needed_gb(
+    payload: &JsonObject,
+    describer: &TieredDescriber,
+    fallback_gb: Option<f64>,
+) -> Option<f64> {
+    describer_catalog_entry(payload, describer)
+        .or_else(|| payload.get("modelManifestEntry").and_then(Value::as_object))
+        .and_then(|entry| crate::vram_gate::predicted_peak_gb(entry, "bf16"))
+        .or(fallback_gb)
+}
+
+/// Whether `SCENEWORKS_CANDLE_TP2` or an explicit comma-separated GPU pair (`"0,1"`) requests TP=2.
+#[cfg(native_lane)]
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+pub(crate) fn explicit_candle_tp2_requested(gpu_id: &str) -> bool {
+    if crate::gpu::explicit_tp2_gpu_pair(gpu_id).is_some() {
+        return true;
+    }
+    std::env::var("SCENEWORKS_CANDLE_TP2")
+        .ok()
+        .is_some_and(|v| {
+            matches!(
+                v.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            )
+        })
+}
+
 /// The Candle decision once the refine cache has answered: a tier already resident there is reused
 /// and needs no new VRAM, so only a cold load is checked against the free VRAM it will see (with
 /// any other cached refiner's weights credited, since the load drops it first). Pure, so it runs
@@ -444,7 +742,7 @@ pub(crate) async fn tiered_describer_memory_admission(
     payload: &JsonObject,
     describer: &TieredDescriber,
     tier: &str,
-    spec: &gen_core::core_llm::LoadSpec,
+    spec: &mut gen_core::core_llm::LoadSpec,
     requirements: &gen_core::core_llm::ModelRequirements,
 ) -> WorkerResult<()> {
     #[cfg(target_os = "macos")]
@@ -461,6 +759,21 @@ pub(crate) async fn tiered_describer_memory_admission(
     {
         let needed_gb = describer_catalog_entry(payload, describer)
             .and_then(|entry| crate::vram_gate::predicted_peak_gb(entry, tier));
+        match resolve_candle_bf16_tp2_admission(
+            settings,
+            describer,
+            tier,
+            needed_gb,
+            spec,
+            requirements,
+        )
+        .await?
+        {
+            Tp2AdmissionOutcome::WarmSingleGpu | Tp2AdmissionOutcome::AdmittedTp2 => {
+                return Ok(());
+            }
+            Tp2AdmissionOutcome::FallThroughSingleGpu => {}
+        }
         let (access, available_gb) = crate::refine_model_cache::candle_refiner_budget(
             spec,
             requirements,
@@ -469,6 +782,52 @@ pub(crate) async fn tiered_describer_memory_admission(
         )
         .await?;
         describer_cached_fit_refusal(access, describer, tier, needed_gb, available_gb)
+    }
+}
+
+/// Optional Candle/CUDA BF16 TP=2 upgrade for Qwen3.8-27B / Qwen4 prompt-refine and prompt-expand
+/// loads that do not run [`tiered_describer_memory_admission`] (e.g. `MiniMaxH3ImageExpand` or
+/// `ImageDescribe` / `Rewrite` / `FilmPlan` on Qwen3.8-27B BF16).
+#[cfg(native_lane)]
+pub(crate) async fn maybe_enable_candle_bf16_tp2(
+    settings: &Settings,
+    payload: &JsonObject,
+    describer: &TieredDescriber,
+    tier: Option<&str>,
+    fallback_single_needed_gb: Option<f64>,
+    spec: &mut gen_core::core_llm::LoadSpec,
+    requirements: &gen_core::core_llm::ModelRequirements,
+) -> WorkerResult<()> {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = (
+            settings,
+            payload,
+            describer,
+            tier,
+            fallback_single_needed_gb,
+            spec,
+            requirements,
+        );
+        Ok(())
+    }
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    {
+        let Some(tier) = tier else {
+            return Ok(());
+        };
+        let single_needed_gb =
+            candle_bf16_single_needed_gb(payload, describer, fallback_single_needed_gb);
+        let _ = resolve_candle_bf16_tp2_admission(
+            settings,
+            describer,
+            tier,
+            single_needed_gb,
+            spec,
+            requirements,
+        )
+        .await?;
+        Ok(())
     }
 }
 
@@ -590,6 +949,39 @@ pub(crate) async fn refuse_unfit_describer_before_verification(
             .await?
             .map(|card| card.total_gb)
     };
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    if let EarlyFitCheck::Tiered(describer, tier) = check {
+        if tier == "bf16" && describer.candle_bf16_tp2_per_gpu_gb().is_some() {
+            let explicit_tp2 = explicit_candle_tp2_requested(&settings.gpu_id);
+            let pair_totals =
+                crate::admission::budget::probe_candle_tp2_pair_budgets_fresh(&settings.gpu_id)
+                    .await
+                    .map(|[a, b]| [a.total_gb, b.total_gb]);
+            if let Bf16Tp2Plan::TensorParallel2 {
+                per_gpu_needed_gb,
+                min_pair_available_gb,
+            } = resolve_bf16_tp2_plan(
+                describer,
+                tier,
+                Some(needed_gb),
+                available_gb,
+                pair_totals,
+                pair_totals,
+                explicit_tp2,
+            ) {
+                if min_pair_available_gb >= per_gpu_needed_gb {
+                    return Ok(());
+                }
+                if explicit_tp2 {
+                    return Err(bf16_tp2_refusal(
+                        describer,
+                        per_gpu_needed_gb,
+                        min_pair_available_gb,
+                    ));
+                }
+            }
+        }
+    }
     #[cfg(target_os = "macos")]
     let _ = settings;
     match check {
@@ -1421,6 +1813,8 @@ pub(crate) struct VisionCaptionerDescriber {
     pub(crate) block_draft: Option<crate::block_draft::BlockDraftChoice>,
     /// The companion declared by this Loop job's frozen manifest; engine admission is optional.
     mtp_head_source: Option<String>,
+    /// Optional tensor-parallel world size (`Some(2)` for Candle/CUDA BF16 TP=2, `SW-7362`/`SW-7363`).
+    tensor_parallel: Option<usize>,
     /// What this job's generations decoded with, for the job record's `decode` block.
     pub(crate) decode: crate::block_draft::SharedDecodeTally,
 }
@@ -1435,6 +1829,7 @@ impl VisionCaptionerDescriber {
             job_id,
             block_draft: None,
             mtp_head_source: None,
+            tensor_parallel: None,
             decode: match model {
                 DescribeModel::Tiered(describer) => {
                     crate::block_draft::DescribeDecode::shared(describer.no_block_draft)
@@ -1456,6 +1851,12 @@ impl VisionCaptionerDescriber {
     /// The same describer naming Loop's installed MTP head `source` in its load.
     pub(crate) fn with_mtp_head_source(mut self, source: Option<String>) -> Self {
         self.mtp_head_source = source;
+        self
+    }
+
+    /// The same describer requesting tensor parallelism (`Some(2)` for Candle/CUDA BF16 TP=2).
+    pub(crate) fn with_tensor_parallel(mut self, tensor_parallel: Option<usize>) -> Self {
+        self.tensor_parallel = tensor_parallel;
         self
     }
 }
@@ -1485,6 +1886,12 @@ fn emit_generation_stats(job_id: &str, phase: &str, output: &gen_core::core_llm:
             "draftTokens": decode.and_then(|d| d.draft_tokens),
             "proposedTokens": decode.map(|d| d.proposed_tokens),
             "acceptedTokens": decode.map(|d| d.accepted_tokens),
+            "lookupCascadeSteps": decode
+                .and_then(|d| d.adaptive_speculative.as_ref())
+                .map(|a| a.lookup_cascade_steps),
+            "lookupCascadeAccepted": decode
+                .and_then(|d| d.adaptive_speculative.as_ref())
+                .map(|a| a.lookup_cascade_accepted),
             "targetForwards": decode.map(|d| d.target_forwards),
             "sampler": decode.map(|d| d.sampler.clone()),
             "cudaGraphsReplayed": decode.map(|d| d.cuda_graphs.replayed),
@@ -1586,12 +1993,14 @@ impl VisionCaptionerDescriber {
         gen_core::core_llm::LoadSpec,
         gen_core::core_llm::ModelRequirements,
     ) {
-        describer_load(
+        let (mut spec, requirements) = describer_load(
             self.model,
             &self.weights_dir,
             self.block_draft.as_ref(),
             self.mtp_head_source.clone(),
-        )
+        );
+        spec.tensor_parallel = self.tensor_parallel;
+        (spec, requirements)
     }
 }
 
@@ -2932,19 +3341,21 @@ pub(crate) async fn run_dataset_batch_describe_job(
                 tiered.model_id,
                 Some(tier),
             );
-            let (spec, requirements) = vision_describer_load(&weights_dir, block_draft.as_ref());
+            let (mut spec, requirements) =
+                vision_describer_load(&weights_dir, block_draft.as_ref());
             tiered_describer_memory_admission(
                 settings,
                 &job.payload,
                 tiered,
                 tier,
-                &spec,
+                &mut spec,
                 &requirements,
             )
             .await?;
             Box::new(
                 VisionCaptionerDescriber::new(request.model, weights_dir, job.id.clone())
-                    .with_block_draft(block_draft),
+                    .with_block_draft(block_draft)
+                    .with_tensor_parallel(spec.tensor_parallel),
             )
         }
         DescribeModel::Loop => Box::new(

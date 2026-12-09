@@ -35,9 +35,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use gen_core::core_llm::{
-    auto_block_draft_decision, gemma4_31b_draft_preference, BlockDraftFamily, BlockDraftFormat,
-    DecodeBackend, DecodeReport, LoadReport, LoadSpec, Quantize, Speculative, SpeculativeProposer,
-    SpeculativeVerify, AUTO_BLOCK_DRAFT_NOT_ADMITTED, AUTO_DRAFT_MODEL_NOT_ADMITTED,
+    auto_block_draft_decision, gemma4_31b_draft_preference, recommended_draft_lm_head_quantize,
+    BlockDraftFamily, BlockDraftFormat, DecodeBackend, DecodeReport, LoadReport, LoadSpec,
+    Quantize, Speculative, SpeculativeProposer, SpeculativeVerify, AUTO_BLOCK_DRAFT_NOT_ADMITTED,
+    AUTO_DRAFT_MODEL_NOT_ADMITTED,
 };
 use sceneworks_core::dataset_batch_describe::{TieredDescriber, GEMMA4_31B_DESCRIBER_MODEL_ID};
 use serde_json::{json, Value};
@@ -57,7 +58,7 @@ const DRAFT_BACKEND: DecodeBackend = if cfg!(target_os = "macos") {
 /// An installed block draft of a catalog entry, and whether `auto` runs it here.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct BlockDraftChoice {
-    /// The draft's repository (`SceneWorks/qwen3.8-27b-dflash2`).
+    /// The draft's repository (`SceneWorks/qwen3.8-27b-dflash2-domain`).
     pub(crate) repo: String,
     /// Its pinned revision.
     pub(crate) revision: String,
@@ -65,6 +66,9 @@ pub(crate) struct BlockDraftChoice {
     pub(crate) dir: PathBuf,
     /// The load precision (`q8`, `q4`).
     pub(crate) precision: &'static str,
+    /// Optional draft-only shadow `lm_head` quantization precision (`"q8"` / `"q4"`) recommended for
+    /// dense BF16 targets (`core_llm::recommended_draft_lm_head_quantize`, SW-7353 / SW-7363).
+    pub(crate) lm_head_precision: Option<&'static str>,
     /// The backend and target tier `auto`'s decision was taken for (`Mlx q4`).
     pub(crate) decided_for: String,
     /// `None` when `auto` prefers this draft on [`decided_for`](Self::decided_for), so the load
@@ -79,6 +83,15 @@ impl BlockDraftChoice {
         match self.precision {
             "q4" => Some(Quantize::Q4),
             "q8" => Some(Quantize::Q8),
+            _ => None,
+        }
+    }
+
+    /// Optional draft-only shadow `lm_head` quantization for dense BF16 targets.
+    fn lm_head_quantize(&self) -> Option<Quantize> {
+        match self.lm_head_precision {
+            Some("q4") => Some(Quantize::Q4),
+            Some("q8") => Some(Quantize::Q8),
             _ => None,
         }
     }
@@ -281,6 +294,18 @@ pub(crate) fn evaluate_installed_draft(
 ) -> BlockDraftChoice {
     let decided_for = format!("{backend:?} {}", tier.unwrap_or("(no tier)"));
     if let Some(format) = BlockDraftFormat::of_dir(&dir) {
+        let lm_head_precision = tier.and_then(|tier| {
+            draft_family(describer)
+                .filter(|_| describer.block_draft_measured)
+                .and_then(|family| {
+                    recommended_draft_lm_head_quantize(backend, family, format, tier)
+                })
+                .and_then(|q| match q {
+                    Quantize::Q8 => Some("q8"),
+                    Quantize::Q4 => Some("q4"),
+                    _ => None,
+                })
+        });
         return BlockDraftChoice {
             auto_keeps_mtp: auto_keeps_mtp(describer, backend, Some(format), tier),
             decided_for,
@@ -288,6 +313,7 @@ pub(crate) fn evaluate_installed_draft(
             revision,
             dir,
             precision: describer.block_draft_precision(tier),
+            lm_head_precision,
         };
     }
     if is_assistant_draft_dir(&dir) {
@@ -298,6 +324,7 @@ pub(crate) fn evaluate_installed_draft(
             revision,
             dir,
             precision: "bf16",
+            lm_head_precision: None,
         };
     }
     BlockDraftChoice {
@@ -307,6 +334,7 @@ pub(crate) fn evaluate_installed_draft(
         revision,
         dir,
         precision: describer.block_draft_precision(tier),
+        lm_head_precision: None,
     }
 }
 
@@ -405,6 +433,7 @@ pub(crate) fn with_block_draft(mut spec: LoadSpec, draft: Option<&BlockDraftChoi
     if let Some(draft) = draft.filter(|draft| draft.auto_runs()) {
         spec.draft_source = Some(draft.dir.to_string_lossy().into_owned());
         spec.draft_quantize = draft.quantize();
+        spec.draft_lm_head_quantize = draft.lm_head_quantize();
     }
     spec
 }
@@ -475,6 +504,9 @@ pub(crate) struct DecodeTally {
     tree_passes: u64,
     rows_checked: u64,
     accepted_tokens: u64,
+    /// Zero-latency prompt-lookup cascade hits ahead of block drafting (`SW-7360` / `SW-7363`).
+    lookup_cascade_steps: u64,
+    lookup_cascade_accepted: u64,
     demotions: u64,
     draft_fallback: Option<String>,
     fallbacks: Vec<String>,
@@ -628,6 +660,14 @@ impl DecodeTally {
                 self.accepted_tokens += decode.accepted_tokens;
             }
         }
+        if let Some(adaptive) = &decode.adaptive_speculative {
+            self.lookup_cascade_steps = self
+                .lookup_cascade_steps
+                .saturating_add(adaptive.lookup_cascade_steps);
+            self.lookup_cascade_accepted = self
+                .lookup_cascade_accepted
+                .saturating_add(adaptive.lookup_cascade_accepted);
+        }
         if decode.speculative_demoted_at.is_some() {
             self.demotions += 1;
         }
@@ -688,6 +728,8 @@ impl DecodeTally {
             "rowsCheckedPerPass": per_pass(self.rows_checked),
             "acceptedTokens": self.accepted_tokens,
             "acceptedTokensPerPass": per_pass(self.accepted_tokens),
+            "lookupCascadeSteps": self.lookup_cascade_steps,
+            "lookupCascadeAccepted": self.lookup_cascade_accepted,
             "demotions": self.demotions,
             "draftFallback": self.draft_fallback,
             "fallbacks": self.fallbacks,

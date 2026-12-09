@@ -1448,11 +1448,26 @@
       "publisher": "incoai",
       "license": "Apache-2.0",
       "homepage": "https://huggingface.co/incoai/Qwen3.8-27B-DFlash2",
-      "usage": "Block-draft model for faster Qwen3.8-27B decoding. Downloaded with each tier of the Qwen3.8 27B describer and the MiniMax-H3-Image prompt expander; re-hosted by SceneWorks at SceneWorks/qwen3.8-27b-dflash2 with the weights and config unmodified (upstream revision 015e795645c74b1a0eeef3b570031fb62e769bc5). Upstream ships no LICENSE file, so the re-host adds one containing the Apache-2.0 text, plus a provenance note in its README.",
+      "usage": "Block-draft model for faster Qwen3.8-27B decoding. Re-hosted by SceneWorks at SceneWorks/qwen3.8-27b-dflash2 with the weights and config unmodified (upstream revision 015e795645c74b1a0eeef3b570031fb62e769bc5). Upstream ships no LICENSE file, so the re-host adds one containing the Apache-2.0 text, plus a provenance note in its README.",
       "documents": [
         {
           "label": "Apache License 2.0",
           "key": "qwen3.8-27b-dflash2-apache"
+        }
+      ]
+    },
+    {
+      "id": "qwen3.8-27b-dflash2-domain-draft",
+      "models": [],
+      "name": "Domain-adapted DFlash2 draft for Qwen3.8-27B",
+      "publisher": "SceneWorks (adapted from incoai/Qwen3.8-27B-DFlash2)",
+      "license": "Apache-2.0",
+      "homepage": "https://huggingface.co/SceneWorks/qwen3.8-27b-dflash2-domain",
+      "usage": "Domain-adapted DFlash2 block-draft model for faster Qwen3.8-27B describer JSON and prompt-expansion decoding. Downloaded with each tier of the Qwen3.8 27B describer and the MiniMax-H3-Image prompt expander; LoRA-distilled solely from Apache-2.0 huihui-ai/Huihui-Qwen3.8-27B-abliterated (revision 739e3c5b89849f6c238ce1e5b70008612ae42cdd) onto incoai/Qwen3.8-27B-DFlash2 (SceneWorks/qwen3.8-27b-dflash2 revision 9030fabfb5e3ca0c5c180f84927af86aa9f9a2e9) and published at SceneWorks/qwen3.8-27b-dflash2-domain (revision 7e2ad844c0abefffd6f84340c7ed7bb654f4df3e) under Apache-2.0.",
+      "documents": [
+        {
+          "label": "Apache License 2.0",
+          "key": "qwen3.8-27b-dflash2-domain-apache"
         }
       ]
     },

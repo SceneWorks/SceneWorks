@@ -82,6 +82,10 @@ pub(crate) struct RefineModelCacheKey {
     /// draft is not the model a load naming it asks for.
     draft_source: Option<String>,
     draft_quantize: Option<Quantize>,
+    /// Draft-only shadow `lm_head` quantization (SW-7353 / SW-7363).
+    draft_lm_head_quantize: Option<Quantize>,
+    /// Effective tensor-parallel world size (`1` for single-GPU, `2` for CUDA TP=2, SW-7362 / SW-7363).
+    tensor_parallel: usize,
     mtp_head: Option<(String, Fingerprint)>,
     adapter: Option<(LlmAdapterSpec, Fingerprint)>,
     vision: bool,
@@ -106,6 +110,8 @@ impl RefineModelCacheKey {
             quantize: spec.quantize,
             draft_source: spec.draft_source.clone(),
             draft_quantize: spec.draft_quantize,
+            draft_lm_head_quantize: spec.draft_lm_head_quantize,
+            tensor_parallel: spec.effective_tensor_parallel(),
             mtp_head: spec
                 .mtp_head_source
                 .as_ref()
@@ -369,16 +375,45 @@ async fn refiner_resident_from_on(
         .map_err(|_| WorkerError::Engine(REFINE_SEAM_MESSAGES.worker_dropped.to_owned()))
 }
 
+/// Identity of a different resident refiner that a cold load will evict before loading (`SW-7363`).
+#[cfg(any(native_lane, test))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ResidentRefinerInfo {
+    pub(crate) source: PathBuf,
+    pub(crate) tensor_parallel: usize,
+}
+
+/// Split a resident refiner's reclaimable weight footprint across logical CUDA ordinals `[0, 1]`.
+///
+/// A TP=1 resident refiner lives solely on GPU 0 `(weights, 0.0)`; a TP=2 resident refiner splits
+/// its sharded weights evenly across both cards `(weights / 2, weights / 2)`.
+#[cfg(any(native_lane, test))]
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+pub(crate) fn cached_refiner_gpu_credits_gb(
+    total_weights_gb: f64,
+    resident_tp: usize,
+) -> (f64, f64) {
+    if resident_tp >= 2 {
+        let half = total_weights_gb / (resident_tp as f64);
+        (half, half)
+    } else {
+        (total_weights_gb, 0.0)
+    }
+}
+
 /// Ask the cache thread what a load of `spec`/`reqs` would find, evicting nothing:
 /// [`CacheAccess::Warm`] when that exact model is already resident (the job reuses it and needs no
-/// new memory), else [`CacheAccess::Cold`] with the weights source of a different resident
-/// refiner, which the load's own evict-before-load drops first. A memory check credits what that
-/// drop frees; a job it refuses leaves the resident refiner in place.
+/// new memory), else [`CacheAccess::Cold`] with the weights source and tensor-parallel degree of a
+/// different resident refiner, which the load's own evict-before-load drops first. A memory check
+/// credits what that drop frees; a job it refuses leaves the resident refiner in place.
 #[cfg(native_lane)]
 pub(crate) async fn refiner_admission_access(
     spec: &LoadSpec,
     reqs: &ModelRequirements,
-) -> WorkerResult<(cache_thread::CacheAccess, Option<PathBuf>)> {
+) -> WorkerResult<(cache_thread::CacheAccess, Option<ResidentRefinerInfo>)> {
     refiner_admission_access_on(refine_worker(), spec, reqs).await
 }
 
@@ -387,12 +422,18 @@ async fn refiner_admission_access_on(
     worker: &mpsc::Sender<RefineJob>,
     spec: &LoadSpec,
     reqs: &ModelRequirements,
-) -> WorkerResult<(cache_thread::CacheAccess, Option<PathBuf>)> {
+) -> WorkerResult<(cache_thread::CacheAccess, Option<ResidentRefinerInfo>)> {
     let key = RefineModelCacheKey::new(spec, reqs);
     let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
     let job: RefineJob = Box::new(move |cache| {
         let (access, resident) = cache.access_for(&key);
-        let _ = reply_tx.send((access, resident.map(|resident| resident.source.clone())));
+        let _ = reply_tx.send((
+            access,
+            resident.map(|resident| ResidentRefinerInfo {
+                source: resident.source.clone(),
+                tensor_parallel: resident.tensor_parallel,
+            }),
+        ));
     });
     worker
         .send(job)
@@ -512,7 +553,13 @@ pub(crate) async fn candle_refiner_budget(
     needed_gb: Option<f64>,
 ) -> WorkerResult<(cache_thread::CacheAccess, Option<f64>)> {
     let (access, cached) = refiner_admission_access(spec, requirements).await?;
-    let credit_gb = cached.as_deref().map_or(0.0, cached_refiner_weights_gb);
+    let credit_gb = cached.as_ref().map_or(0.0, |info| {
+        cached_refiner_gpu_credits_gb(
+            cached_refiner_weights_gb(&info.source),
+            info.tensor_parallel,
+        )
+        .0
+    });
     let available = refiner_cold_load_free_gb(
         access,
         needed_gb,
@@ -863,6 +910,30 @@ pub(crate) mod tests {
         assert_eq!(same, RefineModelCacheKey::new(&with_head, &requirements));
         with_head.mtp_head_source = Some("/models/other-head".to_owned());
         assert_ne!(same, RefineModelCacheKey::new(&with_head, &requirements));
+    }
+
+    #[test]
+    fn cache_key_distinguishes_tensor_parallel_and_draft_lm_head_quantize() {
+        let requirements = ModelRequirements::default();
+        let base = spec("/models/qwen38-bf16");
+        let tp1 = base.clone().with_tensor_parallel(1);
+        let tp2 = base.clone().with_tensor_parallel(2);
+        // `None` and `Some(1)` both mean single-device (effective world size 1) -> cache hit.
+        assert_eq!(
+            RefineModelCacheKey::new(&base, &requirements),
+            RefineModelCacheKey::new(&tp1, &requirements)
+        );
+        // TP=2 is distinct from single-device -> cache miss (reload across 2 GPUs).
+        assert_ne!(
+            RefineModelCacheKey::new(&base, &requirements),
+            RefineModelCacheKey::new(&tp2, &requirements)
+        );
+        // Draft shadow `lm_head` quantization is part of the resident model identity.
+        let with_q8_head = base.clone().with_draft_lm_head_quantize(Quantize::Q8);
+        assert_ne!(
+            RefineModelCacheKey::new(&base, &requirements),
+            RefineModelCacheKey::new(&with_q8_head, &requirements)
+        );
     }
 
     // A snapshot re-converted/re-imported at the SAME path (new bytes → new dir mtime/size) must

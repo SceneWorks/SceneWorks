@@ -12,8 +12,35 @@ fn extend_capabilities_unique(
     }
 }
 
+/// Parse a comma-separated GPU id selector (e.g. `"0,1"` for TP=2) into trimmed non-empty ids.
+pub(crate) fn parse_gpu_id_list(gpu_id: &str) -> Vec<&str> {
+    gpu_id
+        .split(',')
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .collect()
+}
+
+/// Primary single GPU id from a selector (returns `"0"` for `"0,1"` and `gpu_id` for `"0"`).
+pub(crate) fn primary_gpu_id(gpu_id: &str) -> &str {
+    parse_gpu_id_list(gpu_id)
+        .into_iter()
+        .next()
+        .unwrap_or(gpu_id)
+}
+
+/// Return the two explicit GPU ids when `gpu_id` names a distinct 2-GPU pair (e.g. `"0,1"`).
+pub(crate) fn explicit_tp2_gpu_pair(gpu_id: &str) -> Option<(&str, &str)> {
+    let ids = parse_gpu_id_list(gpu_id);
+    if ids.len() >= 2 && ids[0] != ids[1] {
+        Some((ids[0], ids[1]))
+    } else {
+        None
+    }
+}
+
 pub(crate) async fn discover_gpu(settings: &Settings, health: &GpuHealth) -> DiscoveredGpu {
-    let requested_gpu_id = settings.gpu_id.as_str();
+    let requested_gpu_id = primary_gpu_id(settings.gpu_id.as_str());
     if is_cpu_worker(requested_gpu_id) {
         return cpu_gpu();
     }
@@ -528,12 +555,13 @@ const INT8_CONVROT_MIN_COMPUTE_CAP: f32 = 8.9;
 /// worker as ConvRot-ineligible. Cheap, bounded (3s) subprocess, matching [`query_nvidia_gpus`]; the
 /// `compute_cap` query field is a stable nvidia-smi column (driver R495+, well below any CUDA-12 box).
 pub(crate) async fn nvidia_compute_cap(gpu_id: &str) -> Option<f32> {
-    if gpu_id.trim().is_empty() || gpu_id == "auto" || gpu_id == "cpu" {
+    let primary = primary_gpu_id(gpu_id);
+    if primary.is_empty() || primary == "auto" || primary == "cpu" {
         return None;
     }
     let mut command = Command::new("nvidia-smi");
     command
-        .arg(format!("--id={gpu_id}"))
+        .arg(format!("--id={primary}"))
         .args(["--query-gpu=compute_cap", "--format=csv,noheader,nounits"]);
     let output = run_bounded_command(command, Duration::from_secs(3))
         .await
@@ -750,11 +778,15 @@ async fn query_gpu_utilization(gpu_id: &str) -> Option<WorkerUtilizationSnapshot
     if gpu_id == "mlx" {
         return query_mlx_utilization().await;
     }
-    query_nvidia_gpus()
-        .await
-        .into_iter()
-        .find(|gpu| gpu.id == gpu_id)
-        .and_then(|gpu| gpu.utilization)
+    let primary = primary_gpu_id(gpu_id);
+    let gpus = query_nvidia_gpus().await;
+    if primary.is_empty() || primary == "auto" {
+        gpus.into_iter().next().and_then(|gpu| gpu.utilization)
+    } else {
+        gpus.into_iter()
+            .find(|gpu| gpu.id == primary)
+            .and_then(|gpu| gpu.utilization)
+    }
 }
 
 pub(crate) async fn cached_gpu_utilization_with<F, Fut>(
@@ -858,6 +890,113 @@ pub(crate) fn nvidia_vram_budget_gb_fresh_blocking(
         free_gb: snapshot.memory_free_mb? as f64 / 1024.0,
         total_gb: snapshot.memory_total_mb? as f64 / 1024.0,
     })
+}
+
+/// Fresh per-GPU VRAM budgets for a 2-GPU Candle/CUDA tensor-parallel pair (`SW-7362` / `SW-7363`).
+///
+/// Respects `CUDA_VISIBLE_DEVICES` and maps strictly to the two physical cards that correspond to
+/// logical CUDA ordinals `0` and `1` (the exact devices `candle-llm::device::select_cuda_devices(2)`
+/// opens). Returns `None` when fewer than two distinct CUDA GPUs are visible to this process, when
+/// `gpu_id == "cpu"`, or when an explicit pair does not match logical ordinals `0` and `1`.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+pub(crate) async fn nvidia_tp2_pair_budgets_fresh(
+    gpu_id: &str,
+) -> Option<[crate::fit_gate::VramBudget; 2]> {
+    if is_cpu_worker(gpu_id) {
+        return None;
+    }
+    let gpus = query_nvidia_gpus().await;
+    let visible_env = std::env::var("CUDA_VISIBLE_DEVICES").ok();
+    let [(free0, total0), (free1, total1)] =
+        select_tp2_pair_budgets_for_visible(gpu_id, &gpus, visible_env.as_deref())?;
+    Some([
+        crate::fit_gate::VramBudget {
+            free_gb: free0,
+            total_gb: total0,
+        },
+        crate::fit_gate::VramBudget {
+            free_gb: free1,
+            total_gb: total1,
+        },
+    ])
+}
+
+/// Filter and order `nvidia-smi` GPUs into the logical CUDA ordinal order visible to this process
+/// under `CUDA_VISIBLE_DEVICES`.
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+pub(crate) fn visible_nvidia_gpus<'a>(
+    gpus: &'a [DiscoveredGpu],
+    cuda_visible_devices: Option<&str>,
+) -> Vec<&'a DiscoveredGpu> {
+    let Some(raw) = cuda_visible_devices else {
+        return gpus.iter().collect();
+    };
+    let tokens: Vec<&str> = raw
+        .split(',')
+        .map(str::trim)
+        .filter(|tok| !tok.is_empty())
+        .collect();
+    if tokens.is_empty() {
+        return Vec::new();
+    }
+    let mut visible = Vec::with_capacity(tokens.len());
+    for token in tokens {
+        if token == "-1"
+            || token.eq_ignore_ascii_case("none")
+            || token.eq_ignore_ascii_case("nodevfiles")
+        {
+            return Vec::new();
+        }
+        if let Some(gpu) = gpus.iter().find(|g| g.id == token) {
+            if !visible
+                .iter()
+                .any(|seen: &&DiscoveredGpu| seen.id == gpu.id)
+            {
+                visible.push(gpu);
+            }
+        }
+    }
+    visible
+}
+
+/// Returns `[(free_gb, total_gb); 2]` for the two physical cards backing logical CUDA ordinals `0`
+/// and `1` (the exact devices `candle-llm::device::select_cuda_devices(2)` opens).
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+pub(crate) fn select_tp2_pair_budgets_for_visible(
+    gpu_id: &str,
+    gpus: &[DiscoveredGpu],
+    cuda_visible_devices: Option<&str>,
+) -> Option<[(f64, f64); 2]> {
+    let budget_of = |gpu: &DiscoveredGpu| -> Option<(f64, f64)> {
+        let util = gpu.utilization.as_ref()?;
+        Some((
+            util.memory_free_mb? as f64 / 1024.0,
+            util.memory_total_mb? as f64 / 1024.0,
+        ))
+    };
+    let visible = visible_nvidia_gpus(gpus, cuda_visible_devices);
+    if visible.len() < 2 {
+        return None;
+    }
+    let g0 = visible[0];
+    let g1 = visible[1];
+    if let Some((a, b)) = explicit_tp2_gpu_pair(gpu_id) {
+        let matches_physical = (g0.id == a && g1.id == b) || (g0.id == b && g1.id == a);
+        let matches_logical = (a == "0" && b == "1") || (a == "1" && b == "0");
+        if !matches_physical && !matches_logical {
+            return None;
+        }
+    }
+    // Always preserve logical CUDA ordinal order `[0, 1]` so callers crediting a resident TP=1
+    // refiner on logical GPU 0 (and matching `candle-llm::device::select_cuda_devices(2)`) credit
+    // the exact card holding that model even when `CUDA_VISIBLE_DEVICES` reorders physical indices.
+    Some([budget_of(g0)?, budget_of(g1)?])
 }
 
 /// Apple-Silicon unified-memory + GPU-load snapshot for the `mlx` worker, shaped

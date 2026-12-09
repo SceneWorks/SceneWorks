@@ -146,6 +146,7 @@ import senseNovaLoopApache20 from "../../../desktop/licenses/sensenova-loop-9b/A
 import qwen38DescriberApache20 from "../../../desktop/licenses/qwen3.8-27b-describer/Apache-2.0.txt?url&no-inline";
 import qwen38DspineApache20 from "../../../desktop/licenses/qwen3.8-27b-dspine-draft/Apache-2.0.txt?url&no-inline";
 import qwen38Dflash2Apache20 from "../../../desktop/licenses/qwen3.8-27b-dflash2-draft/Apache-2.0.txt?url&no-inline";
+import qwen38Dflash2DomainApache20 from "../../../desktop/licenses/qwen3.8-27b-dflash2-domain-draft/Apache-2.0.txt?url&no-inline";
 import qwen4DescriberApache20 from "../../../desktop/licenses/qwen4-35b-a3b-describer/Apache-2.0.txt?url&no-inline";
 import qwen4Dflash2NoLicense from "../../../desktop/licenses/qwen4-35b-a3b-dflash2-draft/NO-LICENSE-DECLARED.txt?url&no-inline";
 import gemma431bDescriberApache20 from "../../../desktop/licenses/gemma4-31b-describer/Apache-2.0.txt?url&no-inline";
@@ -309,6 +310,7 @@ const DOCUMENT_URL = {
   "qwen3.8-27b-describer-apache": qwen38DescriberApache20,
   "qwen3.8-27b-dspine-apache": qwen38DspineApache20,
   "qwen3.8-27b-dflash2-apache": qwen38Dflash2Apache20,
+  "qwen3.8-27b-dflash2-domain-apache": qwen38Dflash2DomainApache20,
   "qwen4-35b-a3b-describer-apache": qwen4DescriberApache20,
   "qwen4-35b-a3b-dflash2-no-license": qwen4Dflash2NoLicense,
   "gemma4-31b-describer-apache": gemma431bDescriberApache20,
