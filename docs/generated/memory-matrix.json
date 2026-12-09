@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:25f04010ae0a958c628d18543e3da358adb097cd11dbf7b997270bca290dd611",
+    "sceneWorksRevision": "source-tree:a70f6cb2bc064d7432a3b26108905707195b55ebe10baf829d87658ac61c3777",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "d63b8135db53ce883129b29df1502290caf03739544416d3ec994dcb76d126b0"
+        "sha256": "4d073184d726d78af97753020cfa46e514db78ba3dbd980d01ca83172e7e0ff5"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "daec184e6782c8e07954a9ca9717450528a0e141198bd9287f8631efe1013273"
+        "sha256": "e93823495bde39a824c4b23791ce5aa31ae34f389f55a72bd4d9e4d7384cf5f0"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -256652,15 +256652,15 @@
       "tier": "q8",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": null,
-      "residentPeakBytes": null,
+      "residentAnchorId": "regime:krea_2_turbo:candle:q8:base:base:resident:krea-2-turbo-q8-cuda-phase-curves-v1:imc-cd652555049761d0a5dd",
+      "residentPeakBytes": 26867662848,
       "optimizedAnchorId": "regime:krea_2_turbo:candle:q8:base:base:optimized:krea-2-turbo-q8-cuda-phase-curves-v1:imc-c5ac016bda956bbf36ba",
       "optimizedPeakBytes": 5357174784,
       "minimumBytes": 5357174784,
       "minimumBasis": "measured",
       "minimumSource": "config/memory-anchors.json#regime:krea_2_turbo:candle:q8:base:base:optimized:krea-2-turbo-q8-cuda-phase-curves-v1:imc-c5ac016bda956bbf36ba",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "residentDerivedOptimizedBytes": 19471007744,
+      "residentDerivedGapBytes": 14113832960
     },
     {
       "modelQuantId": "krea_2_turbo:mlx:bf16",
