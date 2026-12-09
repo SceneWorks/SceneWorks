@@ -2129,6 +2129,10 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         ),
     ),
     (
+        "docs/calibration/sw-f398/sana-1600m-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sana-1600m-q4-mlx-evidence.json"),
+    ),
+    (
         "docs/calibration/sw-f398/sd3-5-large-bf16-candle-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/sd3-5-large-bf16-candle-evidence.json"),
     ),
