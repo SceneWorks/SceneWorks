@@ -181,28 +181,35 @@ fn prune_orphaned_asset_rows(project_path: &Path) -> ProjectStoreResult<usize> {
     let _guard = lock_project_files(project_path);
     let mut connection = connect_project_db(project_path)?;
     apply_project_migrations(&connection)?;
-    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    // (asset id, media path, orphaned sidecar to quarantine) for every row whose media is gone.
-    let orphans: Vec<(String, String, Option<PathBuf>)> = {
-        let mut statement =
-            transaction.prepare("select id, file_path, sidecar_path from assets")?;
-        let rows = statement.query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, Option<String>>(1)?,
-                row.get::<_, Option<String>>(2)?,
-            ))
-        })?;
+    // Read the rows and stat their media OUTSIDE any write transaction: a project
+    // has tens of thousands of rows, and holding SQLite's write lock across one
+    // stat each (every startup, every repair) blocked every other writer on the
+    // project, workers included, for the whole pass.
+    let rows: Vec<(String, Option<String>, Option<String>)> = {
+        let mut statement = connection.prepare("select id, file_path, sidecar_path from assets")?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        rows
+    };
+    // (asset id, indexed media path, normalized media path, orphaned sidecar to
+    // quarantine) for every row whose media is gone.
+    let candidates: Vec<(String, String, String, Option<PathBuf>)> = {
         let mut orphans = Vec::new();
-        for row in rows {
-            let (asset_id, file_rel, sidecar_rel) = row?;
-            let Some(file_rel) = file_rel else {
+        for (asset_id, indexed_file_rel, sidecar_rel) in rows {
+            let Some(indexed_file_rel) = indexed_file_rel else {
                 continue;
             };
             // Normalize separators before joining — matching `normalize_asset_cached`'s
             // URL builder — so a Windows-authored sidecar (backslash paths) isn't
             // misread as missing on a POSIX host and wrongly pruned.
-            let file_rel = file_rel.replace('\\', "/");
+            let file_rel = indexed_file_rel.replace('\\', "/");
             if project_path.join(&file_rel).exists() {
                 continue;
             }
@@ -217,12 +224,26 @@ fn prune_orphaned_asset_rows(project_path: &Path) -> ProjectStoreResult<usize> {
                         .with_extension("sceneworks.json");
                     derived.exists().then_some(derived)
                 });
-            orphans.push((asset_id, file_rel, sidecar));
+            orphans.push((asset_id, indexed_file_rel, file_rel, sidecar));
         }
         orphans
     };
-    for (asset_id, _, _) in &orphans {
-        transaction.execute("delete from assets where id = ?1", params![asset_id])?;
+    // A short write transaction for the (usually few) orphans. Each is re-checked
+    // inside it: another process may have re-pointed or restored the row since the
+    // read above.
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let mut orphans = Vec::with_capacity(candidates.len());
+    for (asset_id, indexed_file_rel, file_rel, sidecar) in candidates {
+        if project_path.join(&file_rel).exists() {
+            continue;
+        }
+        let deleted = transaction.execute(
+            "delete from assets where id = ?1 and file_path = ?2",
+            params![asset_id, indexed_file_rel],
+        )?;
+        if deleted > 0 {
+            orphans.push((asset_id, file_rel, sidecar));
+        }
     }
     transaction.commit()?;
     // The row(s) are gone from the registry; now move each orphaned sidecar OUT of
