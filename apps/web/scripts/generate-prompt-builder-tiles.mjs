@@ -27,17 +27,18 @@
 // own `image` names another file — never because of an option-level image. Options of other
 // categories render once, on the gender-neutral "person" subject.
 //
-// SUBJECT PROMPTS. Each tile's prompt makes the option the visible subject on a fixed setup, so
-// the option is the only thing that changes between tiles of a category (tilePrompt):
-//   - Subject / Pose / Clothing: the option on a person in a plain grey studio, framed by
-//     category (portrait for hair/face/expression/headwear..., waist-up for hand accessories,
-//     full body for build/body pose/outfits/footwear). Every Subject and Pose tile, and every
-//     Clothing tile outside the outfit categories (footwear, headwear, accessories...), says
-//     "fully clothed" and dresses the person in one neutral full outfit; only an outfit
-//     category's tile (OUTFIT_CATEGORY: there the option is the outfit) leaves it out.
+// SUBJECT PROMPTS. Each tile's prompt leads with the option's own phrase, so the trait it shows
+// dominates, then a fixed setup, so the option is the only thing that changes between tiles of a
+// category (tilePrompt):
+//   - Subject / Pose / Clothing: an adult man, woman or person with the phrase, framed by the
+//     category's entry in CATEGORY_FRAMING (head-and-shoulders for face and head traits, full
+//     length for build, body pose and outfits, close-ups of the hands or feet for gloves,
+//     watches and footwear), in a plain grey studio. Every tile says "fully clothed" and wears
+//     neutral clothing that fits its framing, except an outfit tile, where the option is the outfit
+//     (a modest clothing catalogue shot).
 //   - Environment: the setting as an empty scene, or time-of-day / weather on a fixed empty square;
-//   - Camera and light (shot size, angle, camera, film, look, lighting): the option applied to
-//     one fixed reference scene.
+//   - Camera and light (shot size, angle, camera, film, look, lighting): the option, then one fixed
+//     reference scene with a person facing the camera.
 // Every tile uses the same --seed and z_image_turbo's own defaults (steps, guidance) at --size.
 // No negative prompt is sent: z_image_turbo honours one only with classifier-free guidance on, and
 // at its default guidance 0 the worker refuses a non-empty negative (image_jobs/lane_controls.rs),
@@ -116,35 +117,96 @@ export const VARIANT_STEPS = new Set(VARIANT_STEP_IDS);
 /** Subject wording per variant; `person` is the gender-neutral default for variant-free options. */
 export const SUBJECT_NOUNS = Object.freeze({
   person: "an adult person",
-  man: "a man",
-  woman: "a woman",
+  man: "an adult man",
+  woman: "an adult woman",
 });
 export const DEFAULT_VARIANT = "person";
 
-const PORTRAIT = "head-and-shoulders portrait photograph";
-const WAIST_UP = "waist-up photograph";
-const FULL_BODY = "full-body photograph";
+/**
+ * How a person tile is framed, and what neutral clothing it wears (`outfit`, null where the option
+ * is the outfit). The SW-7481 sample cropped the top of the head off most person tiles: a framing
+ * that only said "portrait" or "full-body" and an outfit that named trousers pulled the frame down
+ * to the torso. So every framing that shows the head says where the frame's top edge is, and a
+ * framing that ends above the waist dresses the person in a t-shirt only.
+ */
+export const FRAMINGS = Object.freeze({
+  portrait: {
+    text: "Head-and-shoulders portrait photograph, centred, framed from just above the top of the head down to the upper chest, the whole head and hair in frame with clear space above the head.",
+    outfit: "Fully clothed in a plain grey crew-neck t-shirt.",
+  },
+  jewelry: {
+    text: "Close portrait photograph, centred, framed from just above the top of the head down to the chest, the whole head in frame, one hand resting lightly at the collarbone.",
+    outfit: "Fully clothed in a plain grey crew-neck t-shirt.",
+  },
+  waistUp: {
+    text: "Waist-up photograph, centred, framed from just above the top of the head down to the hips, the whole head and both arms in frame.",
+    outfit: "Fully clothed in a plain grey crew-neck t-shirt and dark full-length trousers.",
+  },
+  hands: {
+    text: "Close-up photograph of the hands and forearms, held in front of the body.",
+    outfit: "Fully clothed in a plain grey crew-neck t-shirt.",
+  },
+  feet: {
+    text: "Close-up photograph of the lower legs and feet, standing on the studio floor.",
+    outfit: "Fully clothed in dark full-length trousers.",
+  },
+  fullBody: {
+    text: "Full-length photograph, centred, the whole figure in frame from head to feet, with clear space above the head and below the feet.",
+    outfit: "Fully clothed in a plain grey crew-neck t-shirt and dark full-length trousers.",
+  },
+  outfit: {
+    text: "Full-length clothing catalogue photograph, centred, a relaxed natural standing pose, the whole figure in frame from head to feet, with clear space above the head and below the feet.",
+    outfit: null,
+  },
+});
 
-// Framing by category id (first match wins), then by step. Category ids follow `<step>-<name>`.
-// Clothing categories whose options ARE the whole outfit (the requirements' "outfits by type":
-// casual, formal, traditional, uniform, partywear, sleepwear, swimwear). Their tiles carry no
-// neutral outfit; every other person tile does.
-export const OUTFIT_CATEGORY = /-(?:outfits?|casual|formal|traditional|uniforms?|partywear|sleepwear|swimwear)\b/;
+/**
+ * The framing of every person category (Subject, Pose and Clothing), by category id: the trait
+ * decides it, so every option of a category shares one framing. Face and head traits are
+ * head-and-shoulders; body traits and outfits are full length; hand-worn items are close-ups of the
+ * hands and footwear of the feet. A category missing here is refused (personFraming), so a new
+ * catalog category has to be given a framing rather than falling back to a guess.
+ */
+export const CATEGORY_FRAMING = Object.freeze({
+  "subject-age": "portrait",
+  "subject-build": "fullBody",
+  "subject-skin": "portrait",
+  "subject-skin-detail": "portrait",
+  "subject-hair": "portrait",
+  "subject-hair-colour": "portrait",
+  "subject-facial-hair": "portrait",
+  "subject-eyes": "portrait",
+  "subject-lips": "portrait",
+  "subject-ethnicity": "portrait",
+  "pose-body": "fullBody",
+  "pose-expression": "portrait",
+  "pose-orientation": "fullBody",
+  "pose-gaze": "portrait",
+  "pose-hands": "waistUp",
+  "pose-legs": "fullBody",
+  "clothing-outfit": "outfit",
+  "clothing-footwear": "feet",
+  "clothing-headwear": "portrait",
+  "clothing-eyewear": "portrait",
+  "clothing-jewelry": "jewelry",
+  "clothing-bags": "fullBody",
+  "clothing-gloves": "hands",
+  "clothing-scarves": "waistUp",
+  "clothing-belts": "waistUp",
+  "clothing-watches": "hands",
+});
 
-const CATEGORY_FRAMING = [
-  [OUTFIT_CATEGORY, FULL_BODY],
-  [/-(?:build|body|legs|footwear)\b/, FULL_BODY],
-  [/-(?:hands|accessories|bags|gloves|belts|watches)\b/, WAIST_UP],
-  [/-(?:age|skin|hair|facial-hair|eyes|lips|ethnicity|expression|gaze|orientation|headwear|eyewear|jewelry|scarves)\b/, PORTRAIT],
-];
-const STEP_FRAMING = { subject: PORTRAIT, pose: FULL_BODY, clothing: FULL_BODY };
+/** The framing name of a person category; throws for a category with none (see CATEGORY_FRAMING). */
+export function personFraming(categoryId) {
+  const name = CATEGORY_FRAMING[categoryId];
+  if (!name) throw new Error(`no tile framing for person category "${categoryId}": add it to CATEGORY_FRAMING`);
+  return name;
+}
 
 const STUDIO = "Plain light-grey studio backdrop, soft even lighting, photorealistic, sharp focus.";
-const NEUTRAL_OUTFIT = "Fully clothed in a plain grey crew-neck t-shirt and dark full-length trousers.";
-const EMPTY_SQUARE =
-  "Wide photograph of an empty village square with a stone fountain and leafy trees, no people";
+const EMPTY_SQUARE = "Wide photograph of an empty village square with a stone fountain and leafy trees, no people";
 const REFERENCE_SCENE =
-  "Photograph of a person in a denim jacket standing beside a red bicycle on a quiet tree-lined street";
+  "Photograph of an adult person in a denim jacket, facing the camera, standing beside a red bicycle on a quiet tree-lined street";
 
 /** Capitalize the first letter and make sure the text ends with sentence punctuation. */
 function sentence(text) {
@@ -154,35 +216,48 @@ function sentence(text) {
   return /[.!?]$/.test(capped) ? capped : `${capped}.`;
 }
 
-function framingFor(stepId, categoryId) {
-  for (const [pattern, framing] of CATEGORY_FRAMING) {
-    if (pattern.test(categoryId)) return framing;
-  }
-  return STEP_FRAMING[stepId] ?? FULL_BODY;
+// A phrase that already names the subject ("a woman in her early twenties").
+const NAMES_SUBJECT = /^(?:a|an)\s+(?:adult|man|woman|person)\b/i;
+// A phrase that follows the noun directly: a participle ("standing upright", "seen in profile",
+// "crouched low"), "of ... heritage", or the clothing step's "wearing ...".
+const FOLLOWS_NOUN = /^(?:\w+ing|seen|caught|turned|crouched|of)\b/i;
+
+/**
+ * The tile's subject with the option's phrase: "an adult woman with a short, solid, stocky build",
+ * "an adult man standing upright", "a woman in her early twenties", "an adult person wearing white
+ * canvas sneakers". Pure.
+ */
+export function subjectWithPhrase(stepId, noun, text) {
+  if (NAMES_SUBJECT.test(text)) return text;
+  if (stepId === "clothing") return /^wearing\b/i.test(text) ? `${noun} ${text}` : `${noun} wearing ${text}`;
+  return FOLLOWS_NOUN.test(text) ? `${noun} ${text}` : `${noun} with ${text}`;
 }
 
 /**
- * The image prompt for one tile: the option's phrase on the fixed setup of its step (see the
- * header). Pure; `variant` picks the subject wording for Subject/Pose/Clothing.
+ * The image prompt for one tile. Every prompt leads with the option's own phrase, so the trait the
+ * tile illustrates dominates; the fixed setup follows it:
+ *   - Subject / Pose / Clothing: the subject with the phrase, then the category's framing
+ *     (CATEGORY_FRAMING), the neutral clothing that framing wears (none where the option is the
+ *     outfit) and the plain grey studio;
+ *   - Environment: a setting as an empty scene, or time of day / weather on a fixed empty square;
+ *   - Camera and light: the option, then one fixed reference scene with a person facing the camera.
+ * Pure; `variant` picks the subject wording.
  */
 export function tilePrompt({ stepId, categoryId, phrase, variant }) {
   const noun = SUBJECT_NOUNS[variant ?? DEFAULT_VARIANT] ?? SUBJECT_NOUNS[DEFAULT_VARIANT];
   const text = String(phrase ?? "").trim().replace(/[.!?]+$/, "");
   if (VARIANT_STEPS.has(stepId)) {
-    const framing = framingFor(stepId, categoryId);
-    const outfit = stepId === "clothing" && OUTFIT_CATEGORY.test(categoryId) ? "" : ` ${NEUTRAL_OUTFIT}`;
-    // Clothing phrases name the item ("white canvas sneakers"); outfit phrases already say "wearing".
-    const shown = stepId === "clothing" && !/^wearing\b/i.test(text) ? `wearing ${text}` : text;
-    return `${sentence(`${framing} of ${noun}, ${shown}`)}${outfit} ${STUDIO}`;
+    const framing = FRAMINGS[personFraming(categoryId)];
+    return [sentence(subjectWithPhrase(stepId, noun, text)), framing.text, framing.outfit, STUDIO].filter(Boolean).join(" ");
   }
   if (stepId === "environment") {
     if (/-(?:time|weather|season)\b/.test(categoryId)) {
-      return `${sentence(`${EMPTY_SQUARE}, ${text}`)} Photorealistic.`;
+      return `${sentence(text)} ${sentence(EMPTY_SQUARE)} Photorealistic.`;
     }
     return `${sentence(`wide photograph of an empty scene ${text}, no people`)} Natural light, photorealistic.`;
   }
   if (stepId === "camera-light") {
-    return `${sentence(REFERENCE_SCENE)} ${sentence(text)}`;
+    return `${sentence(text)} ${sentence(REFERENCE_SCENE)}`;
   }
   return `${sentence(text)} Photorealistic.`;
 }

@@ -642,6 +642,8 @@ jobs:
     needs: moss-selector-preflight
     permissions:
       contents: read
+      # resume_from_run downloads an earlier run's tiles artifact.
+      actions: read
     # SW-7481: Prompt Builder preview tiles + size/time measurement on one Mac; artifact only.
     # moss_options_json carries the tile selection for this profile (see the header). The runner
     # target is fixed: the preflight has already refused any flux3_app_runner_target but secondary.

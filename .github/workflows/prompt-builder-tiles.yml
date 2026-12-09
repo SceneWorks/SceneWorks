@@ -13,7 +13,8 @@
 # options_json keys (all optional; {} renders every catalog tile):
 #   sample (n tiles shared equally between steps), steps ("subject,pose"), ids (option ids or tile
 #   keys), limit, projected_tiles_by_step ({"subject":700,...}: projection weighted by each step's
-#   measured means), projected_tiles (one total at the unweighted overall means), force (re-render).
+#   measured means), projected_tiles (one total at the unweighted overall means), force (re-render),
+#   resume_from_run (a run id of this workflow: its kept tiles seed this run, which renders the rest).
 #
 # Tiles are encoded by the WebAssembly WebP codecs in apps/web's devDependencies (npm ci below), so
 # the host needs no image tool.
@@ -65,6 +66,8 @@ on:
 
 permissions:
   contents: read
+  # Download an earlier run's tiles artifact (options resume_from_run).
+  actions: read
 
 jobs:
   tiles:
@@ -118,6 +121,34 @@ jobs:
           elif [ "$rc" != 0 ]; then
             exit "$rc"
           fi
+      # Resume (options resume_from_run): seed this run's output with the tiles an earlier run of
+      # this workflow kept, so a run that stopped partway continues instead of starting over; the
+      # tile script skips every tile that already exists. Only for the same tile prompts.
+      - name: Find the run to resume from
+        id: resume
+        run: |
+          run_id=$(node -e 'const o = JSON.parse(process.env.PB_TILES_OPTIONS?.trim() || "{}"); process.stdout.write(String(o?.resume_from_run ?? ""))')
+          [[ -z "$run_id" || "$run_id" =~ ^[1-9][0-9]*$ ]] || { echo "::error::resume_from_run must be a run id"; exit 1; }
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+      - name: Download the earlier run's tiles
+        if: steps.resume.outputs.run_id != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: prompt-builder-tiles-*
+          run-id: ${{ steps.resume.outputs.run_id }}
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          path: ${{ env.PB_TILES_OUTPUT }}/resume
+      - name: Seed this run's tiles from them
+        if: steps.resume.outputs.run_id != ''
+        env:
+          RESUME_RUN: ${{ steps.resume.outputs.run_id }}
+        run: |
+          [ -d "$PB_TILES_OUTPUT/resume/tiles" ] || { echo "::error::run $RESUME_RUN kept no tiles"; exit 1; }
+          mkdir -p "$PB_TILES_OUTPUT/tiles"
+          cp -R "$PB_TILES_OUTPUT/resume/tiles/." "$PB_TILES_OUTPUT/tiles/"
+          rm -rf "$PB_TILES_OUTPUT/resume"
+          echo "seeded $(find "$PB_TILES_OUTPUT/tiles" -name '*.webp' | wc -l | tr -d ' ') tiles from run $RESUME_RUN"
       - name: Build, start the app and render the selected tiles
         run: node scripts/ci/prompt-builder-tiles/run.mjs
       # A cancel or job timeout never reaches run.mjs (the Metal lease supervisor runs it in its own

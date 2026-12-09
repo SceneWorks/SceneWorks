@@ -52,8 +52,9 @@ const ID = /^[a-z0-9][a-z0-9/-]*$/;
 /**
  * Translate the dispatch options JSON into tile-script flags. Accepted keys: sample, limit,
  * projected_tiles (positive integers), projected_tiles_by_step (object of step id → positive
- * integer), steps, ids (comma string or string array), force (boolean). `{}` selects every
- * catalog tile. Unknown keys and wrong types are refused.
+ * integer), steps, ids (comma string or string array), force (boolean), resume_from_run (the run
+ * whose tiles artifact seeds this run; handled by the workflow). `{}` selects every catalog tile.
+ * Unknown keys and wrong types are refused.
  */
 export function tileArgs(optionsJson) {
   let options;
@@ -85,6 +86,10 @@ export function tileArgs(optionsJson) {
     } else if (key === "force") {
       if (typeof value !== "boolean") throw new Error("force must be a boolean");
       if (value) args.push("--force");
+    } else if (key === "resume_from_run") {
+      // The workflow seeds the output with that run's tiles before this runs, and the tile script
+      // skips every tile that already exists, so it needs no flag here.
+      if (!Number.isInteger(value) || value < 1) throw new Error("resume_from_run must be a run id (positive integer)");
     } else {
       throw new Error(`unknown tile option "${key}"`);
     }

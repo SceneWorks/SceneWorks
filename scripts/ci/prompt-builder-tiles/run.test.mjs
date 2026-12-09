@@ -55,6 +55,27 @@ test("tile options JSON becomes tile-script flags and refuses anything else", ()
   assert.throws(() => tileArgs('{"sample":"20"}'), /positive integer/);
   assert.throws(() => tileArgs('{"steps":"a b; rm"}'), /comma list/);
   assert.throws(() => tileArgs('{"model":"x"}'), /unknown tile option/);
+  // resume_from_run is the workflow's: no tile-script flag, but a bad value is refused here too.
+  assert.deepEqual(tileArgs('{"resume_from_run":48367985202,"sample":24}'), ["--sample", "24"]);
+  assert.throws(() => tileArgs('{"resume_from_run":"48367985202"}'), /resume_from_run/);
+  assert.throws(() => tileArgs('{"resume_from_run":0}'), /resume_from_run/);
+});
+
+test("resume_from_run seeds the output with that run's kept tiles before the run, which skips them", async () => {
+  const workflow = await read(".github/workflows/prompt-builder-tiles.yml");
+  const at = (name) => workflow.indexOf(`- name: ${name}`);
+  assert.ok(at("Find the run to resume from") < at("Download the earlier run's tiles"));
+  assert.ok(at("Download the earlier run's tiles") < at("Seed this run's tiles from them"));
+  assert.ok(at("Seed this run's tiles from them") < at("Build, start the app and render the selected tiles"));
+  const download = workflow.slice(at("Download the earlier run's tiles"), at("Seed this run's tiles from them"));
+  assert.match(download, /pattern: prompt-builder-tiles-\*\n/);
+  assert.match(download, /run-id: \$\{\{ steps\.resume\.outputs\.run_id \}\}\n/);
+  assert.match(download, /path: \$\{\{ env\.PB_TILES_OUTPUT \}\}\/resume\n/);
+  assert.match(workflow, /cp -R "\$PB_TILES_OUTPUT\/resume\/tiles\/\." "\$PB_TILES_OUTPUT\/tiles\/"/);
+  assert.match(workflow, /\npermissions:\n {2}contents: read\n(?: {2}#.*\n)? {2}actions: read\n/);
+  const dispatcher = await read(".github/workflows/memory-catalog-campaign.yml");
+  const job = dispatcher.slice(dispatcher.indexOf("\n  prompt-builder-tiles:\n"), dispatcher.indexOf("uses: ./.github/workflows/prompt-builder-tiles.yml"));
+  assert.match(job, /permissions:\n {6}contents: read\n(?: {6}#.*\n)? {6}actions: read\n/);
 });
 
 test("only nax-macos-2 can run the job: primary and any are refused, and so is the dev Mac", () => {
