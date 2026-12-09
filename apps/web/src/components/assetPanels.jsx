@@ -130,11 +130,13 @@ export function clampPan(view, stageWidth, stageHeight) {
 // desktop-safe appConfirm (sc-12068) — window.confirm silently no-ops in the Tauri
 // WebView. appConfirm still falls back to window.confirm (or proceeds) when no
 // ConfirmHost is mounted, preserving the "skip the prompt → proceed" behavior in
-// headless/test contexts. Purges sequentially, stopping when the action reports
-// failure/cancellation with false, and reports progress against the original scope.
-export async function emptyTrash(trashedAssets, purgeAsset, onProgress = () => {}) {
+// headless/test contexts. With `purgeAssets` the whole scope goes through batch
+// requests (one OS-trash call per chunk instead of per item); without it, `purgeAsset`
+// runs per item, stopping when it reports failure/cancellation with false. Progress
+// is reported against the original scope either way.
+export async function emptyTrash(trashedAssets, { purgeAsset, purgeAssets } = {}, onProgress = () => {}) {
   const items = (trashedAssets ?? []).filter((asset) => asset?.status?.trashed);
-  if (!items.length || typeof purgeAsset !== "function") {
+  if (!items.length || (typeof purgeAssets !== "function" && typeof purgeAsset !== "function")) {
     return;
   }
   const proceed = await appConfirm({
@@ -148,6 +150,10 @@ export async function emptyTrash(trashedAssets, purgeAsset, onProgress = () => {
     return;
   }
   onProgress(0, items.length);
+  if (typeof purgeAssets === "function") {
+    await purgeAssets(items, { onProgress });
+    return;
+  }
   for (const [index, asset] of items.entries()) {
     // Stop on failure/cancellation so a later success cannot clear its notice.
     if (await purgeAsset(asset) === false) return;
@@ -155,7 +161,7 @@ export async function emptyTrash(trashedAssets, purgeAsset, onProgress = () => {
   }
 }
 
-export function EmptyTrashButton({ assets, purgeAsset }) {
+export function EmptyTrashButton({ assets, purgeAsset, purgeAssets }) {
   const runningRef = React.useRef(false);
   const [pending, setPending] = React.useState(false);
   const [progress, setProgress] = React.useState(null);
@@ -167,7 +173,7 @@ export function EmptyTrashButton({ assets, purgeAsset }) {
     setPending(true);
     setError("");
     try {
-      await emptyTrash(assets, purgeAsset, (completed, total) => setProgress({ completed, total }));
+      await emptyTrash(assets, { purgeAsset, purgeAssets }, (completed, total) => setProgress({ completed, total }));
     } catch (err) {
       setError(err.message);
     } finally {
@@ -181,7 +187,7 @@ export function EmptyTrashButton({ assets, purgeAsset }) {
       <button
         aria-busy={pending}
         className="danger-action empty-trash-button"
-        disabled={pending || !assets?.length || typeof purgeAsset !== "function"}
+        disabled={pending || !assets?.length || (typeof purgeAsset !== "function" && typeof purgeAssets !== "function")}
         onClick={handleClick}
         type="button"
       >

@@ -27,6 +27,10 @@ export const assetsApi = {
     apiFetch(`/api/v1/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}`, token, options),
   purge: (projectId, assetId, token, options = {}) =>
     apiFetch(`/api/v1/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}/purge`, token, options),
+  // Empty Trash: POST `{ assetIds, permanent }`, answered with one `{ id, status, detail? }`
+  // per asset (`purged` / `trash_unavailable` / `not_found` / `failed`).
+  purgeBatch: (projectId, token, options = {}) =>
+    apiFetch(`/api/v1/projects/${encodeURIComponent(projectId)}/assets/purge`, token, options),
   purgePermanently: (projectId, assetId, token, options = {}) =>
     apiFetch(`/api/v1/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}/purge?permanent=true`, token, options),
   list: (projectId, token, options = {}) =>
