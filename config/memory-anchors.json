@@ -5580,7 +5580,7 @@
       }
     },
     {
-      "id": "krea_2_raw:candle:q8:base:base:krea-2-raw-q8-cuda-staged-residency-v1:imc-15d5140d06c21cbc37c6",
+      "id": "krea_2_raw:candle:q8:base:base:krea-2-raw-q8-cuda-staged-residency-v1:imc-2d40710f0f11294c8f8f",
       "modelQuantId": "krea_2_raw:candle:q8",
       "modelId": "krea_2_raw",
       "modelFamily": "krea_2",
@@ -5608,11 +5608,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/krea-2-raw-q8-candle-evidence.json",
-        "sha256": "507ac703db0f3f5638f0ee46839490ebfcead71ea8398d5cce5a11ad26f4e7ce",
-        "recordId": "imc-15d5140d06c21cbc37c6",
+        "path": "docs/calibration/sw-f398/krea-2-raw-q8-candle-evidence.json",
+        "sha256": "ce3f3d3030ca27231371ab6376735f703363f071002d73d22f86913f9ec91ec2",
+        "recordId": "imc-2d40710f0f11294c8f8f",
         "calibrationFingerprint": "krea-2-raw-q8-cuda-staged-residency-v1",
-        "loaderClosureDigest": "edf9dbc5a89f09d769d0ed81c1a5af9bc4fb728948586992a715189eb0a605ce"
+        "loaderClosureDigest": "62a9be7d5305d68d5468c4624f239a84a945cfef7a626242177b9c73e19dfa87"
       },
       "geometry": {
         "width": 768,
@@ -5621,16 +5621,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 5371854848,
-        "denoise": 16849567744,
-        "decode": 22990028800
+        "conditioning": 5357174784,
+        "denoise": 16063135744,
+        "decode": 22170042368
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 5371854848,
-        "denoise": 16849567744,
-        "decode": 22990028800
+        "conditioning": 5357174784,
+        "denoise": 16063135744,
+        "decode": 22170042368
       },
-      "overallAllocatorEnvelopeBytes": 22990028800,
+      "overallAllocatorEnvelopeBytes": 22170042368,
       "componentBytes": {
         "conditioning": 4281212473,
         "transformer": 16105513591,
