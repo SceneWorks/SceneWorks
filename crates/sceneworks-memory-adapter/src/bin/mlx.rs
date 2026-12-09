@@ -192,6 +192,11 @@ const KREA_RAW_SEED: u64 = 22735;
 const SDXL_PROVIDER: &str = "sdxl";
 const SDXL_CALIBRATION_FINGERPRINT: &str = "sdxl-mlx-unet-shared-ladder-v5";
 const SDXL_SEED: u64 = 18379;
+// MLX SDXL tiled VAE decode introduces localized tile-seam differences against the untiled
+// reference (measured up to 24/255 max on RealVisXL q4 while mean stayed <= 0.16/255 and RMS
+// <= 0.50/255). Keep single-pixel max bounded to 32/255 while keeping the strict MEAN_THRESHOLD
+// and SDXL_RMS_THRESHOLD unchanged so broad drift and negative mutations still fail.
+const SDXL_MAX_THRESHOLD: f64 = 32.0 / 255.0;
 // RMS is bounded by the same per-pixel envelope as maximum absolute error. This avoids inventing a
 // tighter SDXL-specific tolerance before the first physical campaign while still making the real
 // harness's runtime-complete quality contract explicit and mutation-sensitive.

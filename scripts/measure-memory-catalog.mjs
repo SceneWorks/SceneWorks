@@ -1785,11 +1785,27 @@ export const PROVIDER_FAMILIES = Object.freeze({
   // what `lanes` expresses; `tiered: false` is why the root carries no `<tier>` component.
   sana_1600m: {
     env: "SANA", repo: "SceneWorks/Sana_1600M_1024px_mlx", arms: ["mlx", "candle"],
-    lanes: { candle: { env: "SANA_DENSE", repo: "Efficient-Large-Model/Sana_1600M_1024px_diffusers", tiered: false } },
+    lanes: {
+      candle: {
+        env: "SANA_DENSE",
+        repo: "Efficient-Large-Model/Sana_1600M_1024px_diffusers",
+        tiered: false,
+        includeDotfiles: true,
+        requiredTierFiles: [".gitattributes"],
+      },
+    },
   },
   sana_sprint_1600m: {
     env: "SANA_SPRINT", repo: "SceneWorks/Sana_Sprint_1.6B_1024px_mlx", arms: ["mlx", "candle"],
-    lanes: { candle: { env: "SANA_SPRINT_DENSE", repo: "Efficient-Large-Model/Sana_Sprint_1.6B_1024px_diffusers", tiered: false } },
+    lanes: {
+      candle: {
+        env: "SANA_SPRINT_DENSE",
+        repo: "Efficient-Large-Model/Sana_Sprint_1.6B_1024px_diffusers",
+        tiered: false,
+        includeDotfiles: true,
+        requiredTierFiles: [".gitattributes"],
+      },
+    },
   },
   // The three Chroma1 routes (sc-22731). Separate receipt/evidence domains (SC-20788) over three
   // separate rehosts, so three env families — never one shared `CHROMA1`, which would let a Flash
@@ -3580,7 +3596,11 @@ export function anchorDownloadTargets(row, models, { families = PROVIDER_FAMILIE
   }
   else {
     const artifact = familyArtifact(family, row.backend, row.tier, { models, modelId: row.modelId });
-    repositories.push({ label: "tier root", repo: artifact.repo });
+    repositories.push({
+      label: "tier root",
+      repo: artifact.repo,
+      includeDotfiles: artifact.includeDotfiles === true,
+    });
     // SW-7285: a twin tier root does not carry the family's sibling (LTX-2.3's `gemma/`); fetch it
     // from the family's own re-host, which is where `classifyAnchor` probes it.
     if ((family.siblingRoots ?? []).length > 0 && artifact.repo !== family.repo) {
@@ -3593,7 +3613,7 @@ export function anchorDownloadTargets(row, models, { families = PROVIDER_FAMILIE
   }
 
   const seen = new Set();
-  for (const { label, repo } of repositories) {
+  for (const { label, repo, includeDotfiles = false } of repositories) {
     const rows = tierDownloadRows(models, row.modelId, repo, row.tier, platform);
     if (rows.length === 0) {
       unfetchable.push(`the manifest declares no ${repo} download for ${row.modelId}:${row.tier}`);
@@ -3629,7 +3649,14 @@ export function anchorDownloadTargets(row, models, { families = PROVIDER_FAMILIE
       seen.add(`${repo}@${revision}`);
       // `whole` means at least one row of this repository ships no `files` predicate, so the
       // download IS the snapshot; passing the other rows' globs would fetch strictly less.
-      targets.push({ label, repo, revision, include: entry.whole ? [] : entry.include, estimatedBytes: entry.estimatedBytes });
+      targets.push({
+        label,
+        repo,
+        revision,
+        include: entry.whole ? [] : entry.include,
+        estimatedBytes: entry.estimatedBytes,
+        ...(includeDotfiles ? { includeDotfiles: true } : {}),
+      });
     }
   }
 
@@ -3683,7 +3710,9 @@ export const HF_DOTFILE_EXCLUDES = Object.freeze(["*/.*", ".*"]);
 export function hfDownloadArgv(target, cacheRoot, glob = null) {
   const argv = ["download", target.repo, "--revision", target.revision];
   if (glob !== null) argv.push("--include", glob);
-  for (const pattern of HF_DOTFILE_EXCLUDES) argv.push("--exclude", pattern);
+  if (!target.includeDotfiles) {
+    for (const pattern of HF_DOTFILE_EXCLUDES) argv.push("--exclude", pattern);
+  }
   argv.push("--cache-dir", cacheRoot);
   return argv;
 }

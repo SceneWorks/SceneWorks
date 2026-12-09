@@ -2032,6 +2032,28 @@ test("the sana family binds a different artifact per lane, and chroma1 binds one
 
   // Candle: the upstream dense snapshot, at its ROOT — no tier component, because that is what
   // `resolve_weights_dir` hands `candle-gen-sana` and what its `validate_immutable_root` requires.
+  // Its pinned inventory includes `.gitattributes`, so a snapshot missing it is classified as
+  // `weights_missing` and `--download-missing` omits dotfile exclusions for this target.
+  const candleMissingGitattributes = await classifyAnchor(
+    "sana_1600m:bf16:candle",
+    { provider: "sana_1600m" },
+    context("candle"),
+  );
+  assert.equal(candleMissingGitattributes.status, "weights_missing");
+  assert.match(candleMissingGitattributes.reason, /\.gitattributes/);
+  const { targets: sanaTargets } = anchorDownloadTargets(
+    { modelId: "sana_1600m", provider: "sana_1600m", backend: "candle", tier: "bf16" },
+    fakeModels(),
+    { platform: "windows" },
+  );
+  assert.equal(sanaTargets.length, 1);
+  assert.equal(sanaTargets[0].includeDotfiles, true);
+  assert.ok(!hfDownloadArgv(sanaTargets[0], "/hub").includes("--exclude"));
+
+  await writeFile(
+    path.join(snapshotPath(hub, "Efficient-Large-Model/Sana_1600M_1024px_diffusers", UPSTREAM), ".gitattributes"),
+    "*.safetensors filter=lfs diff=lfs merge=lfs -text\n",
+  );
   const candle = await classifyAnchor("sana_1600m:bf16:candle", { provider: "sana_1600m" }, context("candle"));
   assert.equal(candle.status, "runnable", candle.reason);
   assert.deepEqual(candle.env, {

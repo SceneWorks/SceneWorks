@@ -10708,6 +10708,34 @@
         }
       }
     },
+    "ltx_2_3:q8:mlx:optimized": {
+      "provider": "ltx_2_3",
+      "mode": "text_to_video",
+      "overlay": "none",
+      "geometry": {
+        "width": 768,
+        "height": 512,
+        "batch": 1,
+        "frames": 121
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "eager_materialization",
+      "calibrationFingerprint": "sc-20772-ltx-2-3-mlx-memory-ladder-v2",
+      "fixture": "ltx-2-3-mlx-q8-768x512-f121-fps30-seed18946-optimized",
+      "strategy": {
+        "rung": "bounded_decode",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 192,
+          "decodeOverlap": 64
+        }
+      }
+    },
     "minimax_h3:bf16:candle:resident": {
       "provider": "minimax_h3",
       "mode": "text_to_video",

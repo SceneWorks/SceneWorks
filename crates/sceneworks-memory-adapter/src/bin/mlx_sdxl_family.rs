@@ -438,7 +438,7 @@ pub(super) fn run_sdxl(request: &Value) -> Result<Value, String> {
             .map_err(|error| format!("generate unselected SDXL reference: {error}"))?,
     )?;
     let (maximum_error, mean_error, rms_error) = image_max_mean_rms_abs(&selected, &baseline)?;
-    if maximum_error > MAX_THRESHOLD
+    if maximum_error > SDXL_MAX_THRESHOLD
         || mean_error > MEAN_THRESHOLD
         || rms_error > SDXL_RMS_THRESHOLD
     {
@@ -448,7 +448,7 @@ pub(super) fn run_sdxl(request: &Value) -> Result<Value, String> {
     }
     let mutated = qwen_negative_mutation(&selected);
     let (mutated_maximum, mutated_mean, mutated_rms) = image_max_mean_rms_abs(&mutated, &baseline)?;
-    if mutated_maximum <= MAX_THRESHOLD
+    if mutated_maximum <= SDXL_MAX_THRESHOLD
         && mutated_mean <= MEAN_THRESHOLD
         && mutated_rms <= SDXL_RMS_THRESHOLD
     {
@@ -501,7 +501,7 @@ pub(super) fn run_sdxl(request: &Value) -> Result<Value, String> {
             "maximumError": maximum_error,
             "meanError": mean_error,
             "rootMeanSquareError": rms_error,
-            "maximumErrorThreshold": MAX_THRESHOLD,
+            "maximumErrorThreshold": SDXL_MAX_THRESHOLD,
             "meanErrorThreshold": MEAN_THRESHOLD,
             "rootMeanSquareErrorThreshold": SDXL_RMS_THRESHOLD,
         },
