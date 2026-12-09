@@ -10,34 +10,208 @@
           "id": "subject-age",
           "title": "Age",
           "selection": "single",
+          "subjectVariants": true,
           "options": [
-            { "id": "subject-age-young-adult", "title": "Young adult", "phrase": "a person in their early twenties", "tag": "young adult" },
-            { "id": "subject-age-thirties", "title": "Thirties", "phrase": "a person in their thirties", "tag": "adult" },
-            { "id": "subject-age-middle-aged", "title": "Middle-aged", "phrase": "a middle-aged person with a few laugh lines", "tag": "middle-aged" },
-            { "id": "subject-age-elderly", "title": "Elderly", "phrase": "an elderly person with a weathered, kind face", "tag": "elderly" }
+            {
+              "id": "subject-age-young-adult",
+              "title": "Young adult",
+              "variants": {
+                "man": { "phrase": "a man in his early twenties", "tag": "young man" },
+                "woman": { "phrase": "a woman in her early twenties", "tag": "young woman" },
+                "person": { "phrase": "a person in their early twenties", "tag": "young adult" }
+              }
+            },
+            {
+              "id": "subject-age-thirties",
+              "title": "Thirties",
+              "variants": {
+                "man": { "phrase": "a man in his thirties", "tag": "adult man" },
+                "woman": { "phrase": "a woman in her thirties", "tag": "adult woman" },
+                "person": { "phrase": "a person in their thirties", "tag": "adult" }
+              }
+            },
+            {
+              "id": "subject-age-middle-aged",
+              "title": "Middle-aged",
+              "variants": {
+                "man": { "phrase": "a middle-aged man with a few laugh lines", "tag": "middle-aged man" },
+                "woman": { "phrase": "a middle-aged woman with a few laugh lines", "tag": "middle-aged woman" },
+                "person": { "phrase": "a middle-aged person with a few laugh lines", "tag": "middle-aged" }
+              }
+            },
+            {
+              "id": "subject-age-elderly",
+              "title": "Elderly",
+              "variants": {
+                "man": { "phrase": "an elderly man with a weathered, kind face", "tag": "old man" },
+                "woman": { "phrase": "an elderly woman with a weathered, kind face", "tag": "old woman" },
+                "person": { "phrase": "an elderly person with a weathered, kind face", "tag": "elderly" }
+              }
+            }
           ]
         },
         {
           "id": "subject-build",
           "title": "Build",
           "selection": "single",
+          "subjectVariants": true,
           "options": [
-            { "id": "subject-build-slender", "title": "Slender", "phrase": "a slender frame", "tag": "slender" },
-            { "id": "subject-build-athletic", "title": "Athletic", "phrase": "an athletic, toned build", "tag": "athletic build" },
-            { "id": "subject-build-broad", "title": "Broad", "phrase": "broad shoulders and a sturdy build", "tag": "broad build" },
-            { "id": "subject-build-soft", "title": "Soft and rounded", "phrase": "a soft, rounded figure", "tag": "curvy" }
+            {
+              "id": "subject-build-slender",
+              "title": "Slender",
+              "variants": {
+                "man": { "phrase": "a lean, wiry frame", "tag": "slender" },
+                "woman": { "phrase": "a slender, willowy frame", "tag": "slender" },
+                "person": { "phrase": "a slender frame", "tag": "slender" }
+              }
+            },
+            {
+              "id": "subject-build-athletic",
+              "title": "Athletic",
+              "variants": {
+                "man": { "phrase": "an athletic, muscular build", "tag": "muscular" },
+                "woman": { "phrase": "an athletic, toned build", "tag": "toned" },
+                "person": { "phrase": "an athletic, toned build", "tag": "athletic build" }
+              }
+            },
+            {
+              "id": "subject-build-broad",
+              "title": "Broad",
+              "variants": {
+                "man": { "phrase": "broad shoulders and a sturdy build", "tag": "broad shoulders" },
+                "woman": { "phrase": "strong shoulders and a sturdy build", "tag": "sturdy build" },
+                "person": { "phrase": "broad shoulders and a sturdy build", "tag": "broad build" }
+              }
+            },
+            {
+              "id": "subject-build-soft",
+              "title": "Soft and rounded",
+              "variants": {
+                "man": { "phrase": "a soft, heavyset build", "tag": "heavyset" },
+                "woman": { "phrase": "a soft, rounded figure", "tag": "curvy" },
+                "person": { "phrase": "a soft, rounded build", "tag": "plump" }
+              }
+            }
           ]
         },
         {
           "id": "subject-hair",
           "title": "Hair",
           "selection": "single",
+          "subjectVariants": true,
           "options": [
-            { "id": "subject-hair-cropped", "title": "Short cropped", "phrase": "short, neatly cropped hair", "tag": "short hair" },
-            { "id": "subject-hair-wavy-shoulder", "title": "Wavy, shoulder length", "phrase": "loose shoulder-length waves", "tag": "wavy hair" },
-            { "id": "subject-hair-long-straight", "title": "Long and straight", "phrase": "long straight hair falling past the shoulders", "tag": "long hair" },
-            { "id": "subject-hair-curly", "title": "Curly", "phrase": "full, springy curls", "tag": "curly hair" },
-            { "id": "subject-hair-shaved", "title": "Shaved head", "phrase": "a cleanly shaved head", "tag": "shaved head" }
+            {
+              "id": "subject-hair-cropped",
+              "title": "Short cropped",
+              "variants": {
+                "man": { "phrase": "short, neatly cropped hair", "tag": "short hair" },
+                "woman": { "phrase": "a short, neatly cropped pixie cut", "tag": "pixie cut" },
+                "person": { "phrase": "short, neatly cropped hair", "tag": "short hair" }
+              }
+            },
+            {
+              "id": "subject-hair-wavy-shoulder",
+              "title": "Wavy, shoulder length",
+              "variants": {
+                "man": { "phrase": "loose shoulder-length waves", "tag": "wavy hair" },
+                "woman": { "phrase": "loose shoulder-length waves", "tag": "wavy hair" },
+                "person": { "phrase": "loose shoulder-length waves", "tag": "wavy hair" }
+              }
+            },
+            {
+              "id": "subject-hair-long-straight",
+              "title": "Long and straight",
+              "variants": {
+                "man": { "phrase": "long straight hair tied back at the nape", "tag": "long hair, ponytail" },
+                "woman": { "phrase": "long straight hair falling past the shoulders", "tag": "long hair" },
+                "person": { "phrase": "long straight hair falling past the shoulders", "tag": "long hair" }
+              }
+            },
+            {
+              "id": "subject-hair-curly",
+              "title": "Curly",
+              "variants": {
+                "man": { "phrase": "full, springy curls", "tag": "curly hair" },
+                "woman": { "phrase": "full, springy curls", "tag": "curly hair" },
+                "person": { "phrase": "full, springy curls", "tag": "curly hair" }
+              }
+            },
+            {
+              "id": "subject-hair-braid",
+              "title": "Single braid",
+              "variants": {
+                "woman": { "phrase": "one long braid resting over the shoulder", "tag": "single braid" },
+                "person": { "phrase": "one long braid resting over the shoulder", "tag": "single braid" }
+              }
+            },
+            {
+              "id": "subject-hair-slicked-back",
+              "title": "Slicked back",
+              "variants": {
+                "man": { "phrase": "hair combed straight back with a glossy finish", "tag": "slicked back hair" },
+                "person": { "phrase": "hair combed straight back with a glossy finish", "tag": "slicked back hair" }
+              }
+            },
+            {
+              "id": "subject-hair-shaved",
+              "title": "Shaved head",
+              "variants": {
+                "man": { "phrase": "a cleanly shaved head", "tag": "bald" },
+                "woman": { "phrase": "a cleanly shaved head", "tag": "bald" },
+                "person": { "phrase": "a cleanly shaved head", "tag": "bald" }
+              }
+            }
+          ]
+        },
+        {
+          "id": "subject-hair-colour",
+          "title": "Hair colour",
+          "selection": "single",
+          "options": [
+            { "id": "subject-hair-colour-black", "title": "Black", "phrase": "glossy jet-black hair", "tag": "black hair" },
+            { "id": "subject-hair-colour-brown", "title": "Chestnut", "phrase": "warm chestnut-brown hair", "tag": "brown hair" },
+            { "id": "subject-hair-colour-blonde", "title": "Blonde", "phrase": "pale golden-blonde hair", "tag": "blonde hair" },
+            { "id": "subject-hair-colour-red", "title": "Copper red", "phrase": "bright copper-red hair", "tag": "red hair" },
+            { "id": "subject-hair-colour-grey", "title": "Silver grey", "phrase": "silver-grey hair", "tag": "grey hair" }
+          ]
+        },
+        {
+          "id": "subject-facial-hair",
+          "title": "Facial hair",
+          "selection": "single",
+          "subjectVariants": true,
+          "options": [
+            {
+              "id": "subject-facial-hair-clean-shaven",
+              "title": "Clean-shaven",
+              "variants": {
+                "man": { "phrase": "a clean-shaven jaw", "tag": "clean-shaven" },
+                "person": { "phrase": "a clean-shaven jaw", "tag": "clean-shaven" }
+              }
+            },
+            {
+              "id": "subject-facial-hair-stubble",
+              "title": "Stubble",
+              "variants": {
+                "man": { "phrase": "a few days of dark stubble along his jaw", "tag": "stubble" },
+                "person": { "phrase": "a few days of stubble along the jaw", "tag": "stubble" }
+              }
+            },
+            {
+              "id": "subject-facial-hair-full-beard",
+              "title": "Full beard",
+              "variants": {
+                "man": { "phrase": "a full, neatly trimmed beard", "tag": "beard" },
+                "person": { "phrase": "a full, neatly trimmed beard", "tag": "beard" }
+              }
+            },
+            {
+              "id": "subject-facial-hair-moustache",
+              "title": "Moustache",
+              "variants": {
+                "man": { "phrase": "a thick, well-groomed moustache", "tag": "mustache" }
+              }
+            }
           ]
         }
       ]
@@ -50,12 +224,53 @@
           "id": "pose-body",
           "title": "Body pose",
           "selection": "single",
+          "subjectVariants": true,
           "options": [
-            { "id": "pose-body-standing", "title": "Standing", "phrase": "standing upright with relaxed shoulders", "tag": "standing" },
-            { "id": "pose-body-seated", "title": "Seated", "phrase": "sitting on a wooden chair, leaning slightly forward", "tag": "sitting" },
-            { "id": "pose-body-walking", "title": "Walking", "phrase": "walking mid-stride", "tag": "walking" },
-            { "id": "pose-body-leaning", "title": "Leaning", "phrase": "leaning one shoulder against a wall", "tag": "leaning on wall" },
-            { "id": "pose-body-kneeling", "title": "Kneeling", "phrase": "kneeling on one knee", "tag": "kneeling" }
+            {
+              "id": "pose-body-standing",
+              "title": "Standing",
+              "variants": {
+                "man": { "phrase": "standing upright, his shoulders relaxed", "tag": "standing" },
+                "woman": { "phrase": "standing upright, her shoulders relaxed", "tag": "standing" },
+                "person": { "phrase": "standing upright with relaxed shoulders", "tag": "standing" }
+              }
+            },
+            {
+              "id": "pose-body-seated",
+              "title": "Seated",
+              "variants": {
+                "man": { "phrase": "sitting on a wooden chair, leaning forward with his elbows on his knees", "tag": "sitting" },
+                "woman": { "phrase": "sitting on a wooden chair, leaning forward with her elbows on her knees", "tag": "sitting" },
+                "person": { "phrase": "sitting on a wooden chair, leaning forward with elbows on knees", "tag": "sitting" }
+              }
+            },
+            {
+              "id": "pose-body-walking",
+              "title": "Walking",
+              "variants": {
+                "man": { "phrase": "walking mid-stride with his hands in his pockets", "tag": "walking" },
+                "woman": { "phrase": "walking mid-stride with her hands in her pockets", "tag": "walking" },
+                "person": { "phrase": "walking mid-stride with hands in pockets", "tag": "walking" }
+              }
+            },
+            {
+              "id": "pose-body-leaning",
+              "title": "Leaning",
+              "variants": {
+                "man": { "phrase": "leaning one shoulder against a wall, his arms folded", "tag": "leaning on wall" },
+                "woman": { "phrase": "leaning one shoulder against a wall, her arms folded", "tag": "leaning on wall" },
+                "person": { "phrase": "leaning one shoulder against a wall with folded arms", "tag": "leaning on wall" }
+              }
+            },
+            {
+              "id": "pose-body-kneeling",
+              "title": "Kneeling",
+              "variants": {
+                "man": { "phrase": "kneeling on one knee", "tag": "kneeling" },
+                "woman": { "phrase": "kneeling on one knee", "tag": "kneeling" },
+                "person": { "phrase": "kneeling on one knee", "tag": "kneeling" }
+              }
+            }
           ]
         },
         {
@@ -90,23 +305,119 @@
           "id": "clothing-outfit",
           "title": "Outfit",
           "selection": "single",
+          "subjectVariants": true,
           "options": [
-            { "id": "clothing-outfit-casual", "title": "Casual", "phrase": "wearing faded jeans and a plain cotton t-shirt", "tag": "casual clothes" },
-            { "id": "clothing-outfit-formal", "title": "Formal", "phrase": "wearing a tailored charcoal suit", "tag": "formal suit" },
-            { "id": "clothing-outfit-knitwear", "title": "Knitwear", "phrase": "wearing a chunky cream knit sweater", "tag": "knit sweater" },
-            { "id": "clothing-outfit-workwear", "title": "Workwear", "phrase": "wearing canvas work overalls with rolled sleeves", "tag": "overalls" },
-            { "id": "clothing-outfit-raincoat", "title": "Raincoat", "phrase": "wearing a bright yellow raincoat", "tag": "raincoat" }
+            {
+              "id": "clothing-outfit-casual",
+              "title": "Casual",
+              "variants": {
+                "man": { "phrase": "wearing faded jeans and a plain cotton t-shirt", "tag": "casual clothes" },
+                "woman": { "phrase": "wearing faded jeans and a loose cotton blouse", "tag": "casual clothes" },
+                "person": { "phrase": "wearing faded jeans and a plain cotton t-shirt", "tag": "casual clothes" }
+              }
+            },
+            {
+              "id": "clothing-outfit-formal",
+              "title": "Formal",
+              "variants": {
+                "man": { "phrase": "wearing a tailored charcoal suit and a silk tie", "tag": "suit and tie" },
+                "woman": { "phrase": "wearing a tailored charcoal trouser suit", "tag": "pantsuit" },
+                "person": { "phrase": "wearing a tailored charcoal suit", "tag": "formal suit" }
+              }
+            },
+            {
+              "id": "clothing-outfit-evening-gown",
+              "title": "Evening gown",
+              "variants": {
+                "woman": { "phrase": "wearing a floor-length midnight-blue evening gown", "tag": "evening gown" }
+              }
+            },
+            {
+              "id": "clothing-outfit-knitwear",
+              "title": "Knitwear",
+              "variants": {
+                "man": { "phrase": "wearing a chunky cream knit sweater", "tag": "knit sweater" },
+                "woman": { "phrase": "wearing a chunky cream knit sweater", "tag": "knit sweater" },
+                "person": { "phrase": "wearing a chunky cream knit sweater", "tag": "knit sweater" }
+              }
+            },
+            {
+              "id": "clothing-outfit-workwear",
+              "title": "Workwear",
+              "variants": {
+                "man": { "phrase": "wearing canvas work overalls with rolled sleeves", "tag": "overalls" },
+                "woman": { "phrase": "wearing canvas work overalls with rolled sleeves", "tag": "overalls" },
+                "person": { "phrase": "wearing canvas work overalls with rolled sleeves", "tag": "overalls" }
+              }
+            },
+            {
+              "id": "clothing-outfit-raincoat",
+              "title": "Raincoat",
+              "variants": {
+                "man": { "phrase": "wearing a bright yellow raincoat", "tag": "raincoat" },
+                "woman": { "phrase": "wearing a bright yellow raincoat", "tag": "raincoat" },
+                "person": { "phrase": "wearing a bright yellow raincoat", "tag": "raincoat" }
+              }
+            }
           ]
         },
         {
           "id": "clothing-footwear",
           "title": "Footwear",
           "selection": "single",
+          "subjectVariants": true,
           "options": [
-            { "id": "clothing-footwear-sneakers", "title": "Sneakers", "phrase": "white canvas sneakers", "tag": "sneakers" },
-            { "id": "clothing-footwear-boots", "title": "Leather boots", "phrase": "scuffed brown leather boots", "tag": "boots" },
-            { "id": "clothing-footwear-sandals", "title": "Sandals", "phrase": "simple strap sandals", "tag": "sandals" },
-            { "id": "clothing-footwear-barefoot", "title": "Barefoot", "phrase": "bare feet", "tag": "barefoot" }
+            {
+              "id": "clothing-footwear-sneakers",
+              "title": "Sneakers",
+              "variants": {
+                "man": { "phrase": "white canvas sneakers", "tag": "sneakers" },
+                "woman": { "phrase": "white canvas sneakers", "tag": "sneakers" },
+                "person": { "phrase": "white canvas sneakers", "tag": "sneakers" }
+              }
+            },
+            {
+              "id": "clothing-footwear-boots",
+              "title": "Leather boots",
+              "variants": {
+                "man": { "phrase": "scuffed brown leather boots", "tag": "boots" },
+                "woman": { "phrase": "scuffed brown leather ankle boots", "tag": "ankle boots" },
+                "person": { "phrase": "scuffed brown leather boots", "tag": "boots" }
+              }
+            },
+            {
+              "id": "clothing-footwear-oxfords",
+              "title": "Oxford shoes",
+              "variants": {
+                "man": { "phrase": "polished leather oxford shoes", "tag": "oxford shoes" },
+                "person": { "phrase": "polished leather oxford shoes", "tag": "oxford shoes" }
+              }
+            },
+            {
+              "id": "clothing-footwear-heels",
+              "title": "Heels",
+              "variants": {
+                "woman": { "phrase": "glossy black high heels", "tag": "high heels" }
+              }
+            },
+            {
+              "id": "clothing-footwear-sandals",
+              "title": "Sandals",
+              "variants": {
+                "man": { "phrase": "simple strap sandals", "tag": "sandals" },
+                "woman": { "phrase": "simple strap sandals", "tag": "sandals" },
+                "person": { "phrase": "simple strap sandals", "tag": "sandals" }
+              }
+            },
+            {
+              "id": "clothing-footwear-barefoot",
+              "title": "Barefoot",
+              "variants": {
+                "man": { "phrase": "bare feet", "tag": "barefoot" },
+                "woman": { "phrase": "bare feet", "tag": "barefoot" },
+                "person": { "phrase": "bare feet", "tag": "barefoot" }
+              }
+            }
           ]
         },
         {
@@ -212,5 +523,12 @@
         { "id": "camera-lighting", "selection": "single", "ref": { "catalog": "appearance", "axis": "lighting" } }
       ]
     }
+  ],
+  "exclusions": [
+    { "option": "subject-hair-shaved", "category": "subject-hair-colour" },
+    { "option": "environment-setting-kitchen", "category": "environment-weather" },
+    { "option": "environment-setting-library", "category": "environment-weather" },
+    { "options": ["clothing-footwear-barefoot", "environment-weather-snow"] },
+    { "option": "camera-shot-extreme-close-up", "category": "clothing-footwear" }
   ]
 }

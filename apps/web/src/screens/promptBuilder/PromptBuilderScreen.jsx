@@ -1,4 +1,4 @@
-import React, { useCallback, useReducer, useRef, useState } from "react";
+import React, { useCallback, useDeferredValue, useMemo, useReducer, useRef, useState } from "react";
 import { appConfirm } from "../../appConfirm.jsx";
 import { writeClipboardText } from "../../clipboard.js";
 import { Icon } from "../../components/Icons.jsx";
@@ -13,15 +13,21 @@ import {
   isStepEdited,
   reducePromptBuild,
   stepText,
+  switchVariant,
 } from "./buildState.js";
-import { PROMPT_BUILDER_CATALOG } from "./catalog.js";
+import { catalogView, PROMPT_BUILDER_CATALOG, SUBJECT_VARIANT_TITLES, SUBJECT_VARIANTS } from "./catalog.js";
+import { activeConflicts, describeConflict } from "./exclusions.js";
 import { PROMPT_BUILDER_APPEND, PROMPT_BUILDER_REPLACE } from "./returnPrompt.js";
+import { SEARCH_RESULT_LIMIT, searchCatalog, searchTerms } from "./search.js";
 import "./PromptBuilder.css";
 
 // Prompt Builder (SW-7472, feature SW-F401). A full-window view over the whole app — sidebar and
 // header included — opened from a studio's prompt box. The user picks picture tiles step by step,
 // can edit each step's text by hand, and sends the assembled prompt back with Replace prompt or
 // Append to prompt. Exit (or Esc) with unreturned picks asks before discarding them.
+//
+// SW-7475 adds the Man / Woman / Person subject variant switcher (E7), warnings for picked
+// combinations the catalog excludes (E13), and a search across every step (E12).
 //
 // `launch` is the App-level launch object: `{ studioLabel, modelLabel, onReturn({ prompt, mode }) }`.
 // The studio that opened the builder stays mounted underneath, so `onReturn` writes straight into
@@ -35,13 +41,16 @@ export const DISCARD_PROMPT_BUILD_CONFIRM = Object.freeze({
   tone: "danger",
 });
 
-function OptionTile({ option, selected, onToggle }) {
+const CONFLICTS_ID = "prompt-builder-conflicts";
+
+function OptionTile({ option, selected, conflicted, onToggle }) {
   const [imageFailed, setImageFailed] = useState(false);
   const showImage = Boolean(option.image) && !imageFailed;
   return (
     <button
+      aria-describedby={conflicted ? CONFLICTS_ID : undefined}
       aria-pressed={selected}
-      className={`prompt-builder-tile${showImage ? "" : " text-only"}${selected ? " selected" : ""}`}
+      className={`prompt-builder-tile${showImage ? "" : " text-only"}${selected ? " selected" : ""}${conflicted ? " conflicted" : ""}`}
       onClick={onToggle}
       title={option.phrase}
       type="button"
@@ -61,7 +70,95 @@ function OptionTile({ option, selected, onToggle }) {
   );
 }
 
-function StepTabs({ steps, activeStepId, filledStepIds, onSelect }) {
+// One category's heading and tiles, in the build's variant. A variant category the variant does not
+// offer at all (facial hair for Woman) says so instead of showing an empty group.
+function CategorySection({ category, idPrefix, build, conflictedIds, variantTitle, onToggle }) {
+  const headingId = `${idPrefix}-${category.id}`;
+  const modeId = `${idPrefix}-mode-${category.id}`;
+  return (
+    <section className="prompt-builder-category">
+      <div className="prompt-builder-category-head">
+        <h3 id={headingId}>{category.title}</h3>
+        <span className="prompt-builder-category-mode" id={modeId}>
+          {category.selection === "multiple" ? "Pick any" : "Pick one"}
+        </span>
+      </div>
+      {category.options.length ? (
+        <div aria-describedby={modeId} aria-labelledby={headingId} className="prompt-builder-tiles" role="group">
+          {category.options.map((option) => (
+            <OptionTile
+              conflicted={conflictedIds.has(option.id)}
+              key={option.id}
+              onToggle={() => onToggle(category.id, option.id)}
+              option={option}
+              selected={isOptionSelected(build, category.id, option.id)}
+            />
+          ))}
+        </div>
+      ) : (
+        <p className="prompt-builder-category-empty">Not offered for {variantTitle}.</p>
+      )}
+    </section>
+  );
+}
+
+// Man / Woman / Person (E7). A group of toggle buttons rather than radios: a switch can drop picks,
+// so it happens only on a deliberate click, Enter or Space, never as a side effect of arrow keys
+// moving focus. `aria-pressed` exposes which variant is on; the visible label names the group.
+function VariantSwitcher({ variant, onChange }) {
+  return (
+    <div aria-labelledby="prompt-builder-variant-label" className="prompt-builder-variants" role="group">
+      <span className="prompt-builder-variants-label" id="prompt-builder-variant-label">Subject variant</span>
+      {SUBJECT_VARIANTS.map((item) => (
+        <button
+          aria-pressed={item === variant}
+          className={item === variant ? "prompt-builder-variant active" : "prompt-builder-variant"}
+          key={item}
+          onClick={() => onChange(item)}
+          type="button"
+        >
+          {SUBJECT_VARIANT_TITLES[item]}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function SearchBox({ query, onChange }) {
+  const inputRef = useRef(null);
+  const clear = () => {
+    onChange("");
+    inputRef.current?.focus();
+  };
+  return (
+    <div className="prompt-builder-search" role="search">
+      <Icon.Search size={14} />
+      <input
+        aria-label="Search options in every step"
+        onChange={(event) => onChange(event.target.value)}
+        onKeyDown={(event) => {
+          // Esc clears a search first; with nothing typed it reaches the builder and exits.
+          if (event.key === "Escape" && query) {
+            event.preventDefault();
+            event.stopPropagation();
+            clear();
+          }
+        }}
+        placeholder="Search all steps"
+        ref={inputRef}
+        type="search"
+        value={query}
+      />
+      {query ? (
+        <button aria-label="Clear search" className="prompt-builder-search-clear" onClick={clear} type="button">
+          <Icon.Close size={13} />
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function StepTabs({ steps, activeStepId, filledStepIds, panelShown, onSelect }) {
   const tabRefs = useRef(new Map());
   const onKeyDown = (event) => {
     const index = steps.findIndex((step) => step.id === activeStepId);
@@ -81,7 +178,7 @@ function StepTabs({ steps, activeStepId, filledStepIds, onSelect }) {
         const active = step.id === activeStepId;
         return (
           <button
-            aria-controls="prompt-builder-step-panel"
+            aria-controls={panelShown ? "prompt-builder-step-panel" : undefined}
             aria-selected={active}
             className={active ? "prompt-builder-step active" : "prompt-builder-step"}
             id={`prompt-builder-tab-${step.id}`}
@@ -113,11 +210,31 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
   );
   const [activeStepId, setActiveStepId] = useState(catalog.steps[0]?.id ?? null);
   const [copyStatus, setCopyStatus] = useState("");
+  const [query, setQuery] = useState("");
+  const [variantNotice, setVariantNotice] = useState(null);
   const assembled = assemblePrompt(build, catalog);
   const dirty = hasUnreturnedWork(build);
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
   const confirmingRef = useRef(false);
+  const copyButtonRef = useRef(null);
+  const toolbarRef = useRef(null);
+
+  // Search (E12) runs on a deferred copy of the query, memoized per catalog, variant and query, so
+  // typing in a step's text box never re-runs it and a fast typist is not blocked by large result
+  // renders. At most SEARCH_RESULT_LIMIT tiles render; the status line says how many matched.
+  const deferredQuery = useDeferredValue(query);
+  const searching = searchTerms(deferredQuery).length > 0;
+  const search = useMemo(
+    () => searchCatalog(catalog, build.variant, deferredQuery, SEARCH_RESULT_LIMIT),
+    [catalog, build.variant, deferredQuery],
+  );
+  const shownCount = Math.min(search.total, SEARCH_RESULT_LIMIT);
+  let searchStatus = "";
+  if (searching && !search.total) searchStatus = `No options match "${deferredQuery.trim()}".`;
+  else if (searching && search.total > shownCount) {
+    searchStatus = `Showing ${shownCount} of ${search.total} matching options. Refine your search to see the rest.`;
+  } else if (searching) searchStatus = `${search.total} ${search.total === 1 ? "option matches" : "options match"}`;
 
   // App navigation while the builder is open (it closes the builder) goes through the same
   // page-exit guard every other page uses.
@@ -145,11 +262,48 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
 
   const copy = async () => {
     const ok = await writeClipboardText(assembled);
+    // The clipboard fallback (WebKitGTK) focuses a temporary textarea outside this dialog and then
+    // removes it, which would strand focus on <body> where Esc no longer reaches the builder.
+    copyButtonRef.current?.focus();
     setCopyStatus(ok ? "Copied" : "Copy failed");
   };
 
-  const activeStep = catalog.stepById.get(activeStepId) ?? catalog.steps[0];
+  // Subject variant (E7): switching keeps the picks the new variant offers and lists the dropped
+  // ones in a dismissible notice. The list accumulates across consecutive switches until the user
+  // dismisses it, so a later switch that drops nothing never hides an earlier loss.
+  const changeVariant = (variant) => {
+    if (variant === build.variant) return;
+    const { dropped } = switchVariant(build, catalog, variant);
+    dispatch({ type: "setVariant", variant });
+    setVariantNotice((current) => {
+      if (!current && !dropped.length) return null;
+      const items = [...(current?.dropped ?? [])];
+      for (const item of dropped) {
+        if (!items.some((kept) => kept.categoryId === item.categoryId && kept.optionId === item.optionId)) {
+          items.push({ ...item, missingIn: variant });
+        }
+      }
+      return { variant, dropped: items };
+    });
+  };
+  // The dismiss button goes away with the notice; keep focus inside the builder so Esc still works.
+  const dismissVariantNotice = () => {
+    setVariantNotice(null);
+    toolbarRef.current?.querySelector('button[aria-pressed="true"]')?.focus();
+  };
+  const toggle = (categoryId, optionId) => dispatch({ type: "toggle", categoryId, optionId });
+  const showStep = (stepId) => {
+    setQuery("");
+    setActiveStepId(stepId);
+  };
+
+  const view = catalogView(catalog, build.variant);
+  const variantTitle = SUBJECT_VARIANT_TITLES[build.variant];
+  const activeStep = view.stepById.get(activeStepId) ?? view.steps[0];
   const filledStepIds = new Set(catalog.steps.filter((step) => stepText(build, catalog, step.id).trim()).map((step) => step.id));
+  const conflicts = activeConflicts(build, catalog);
+  const conflictedIds = new Set(conflicts.flatMap((conflict) => [conflict.option, ...conflict.others].map((pick) => pick.optionId)));
+  const categoryProps = { build, conflictedIds, variantTitle, onToggle: toggle };
   const target = [launch?.studioLabel, launch?.modelLabel].filter(Boolean).join(" · ");
 
   return (
@@ -183,18 +337,76 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
 
       <div className="prompt-builder-body">
         <div className="prompt-builder-main">
+          <div className="prompt-builder-toolbar" ref={toolbarRef}>
+            <VariantSwitcher onChange={changeVariant} variant={build.variant} />
+            <SearchBox onChange={setQuery} query={query} />
+          </div>
           <StepTabs
             activeStepId={activeStep?.id}
             filledStepIds={filledStepIds}
-            onSelect={setActiveStepId}
-            steps={catalog.steps}
+            onSelect={showStep}
+            panelShown={!searching}
+            steps={view.steps}
           />
           {catalog.problems.length ? (
             <p className="prompt-builder-problems" role="alert">
               Some catalog entries could not be loaded: {catalog.problems.join(" ")}
             </p>
           ) : null}
-          {activeStep ? (
+          <div className="prompt-builder-live" role="status">
+            {variantNotice ? (
+              <div className="prompt-builder-notice">
+                <div>
+                  <p>
+                    Switched to {SUBJECT_VARIANT_TITLES[variantNotice.variant]}. Variant switches removed{" "}
+                    {variantNotice.dropped.length === 1 ? "this pick" : `these ${variantNotice.dropped.length} picks`}:
+                  </p>
+                  <ul>
+                    {variantNotice.dropped.map((item) => (
+                      <li key={`${item.categoryId}:${item.optionId}`}>
+                        {item.categoryTitle}: {item.title} (not offered for {SUBJECT_VARIANT_TITLES[item.missingIn]})
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+                <button
+                  aria-label="Dismiss notice"
+                  className="prompt-builder-notice-dismiss"
+                  onClick={dismissVariantNotice}
+                  type="button"
+                >
+                  <Icon.Close size={13} />
+                </button>
+              </div>
+            ) : null}
+          </div>
+          <div className="prompt-builder-live prompt-builder-conflicts" id={CONFLICTS_ID} role="status">
+            {conflicts.map((conflict) => (
+              <p className="prompt-builder-conflict" key={JSON.stringify(conflict.exclusion)}>
+                <Icon.Warning size={14} /> {describeConflict(conflict, catalog, build.variant)}
+              </p>
+            ))}
+          </div>
+          <p className="prompt-builder-live prompt-builder-result-count" role="status">
+            {searchStatus}
+          </p>
+          {searching ? (
+            <div aria-label="Search results" className="prompt-builder-step-panel prompt-builder-results" role="region">
+              {search.groups.map(({ step, categories }) => (
+                <section aria-labelledby={`prompt-builder-result-step-${step.id}`} className="prompt-builder-result-step" key={step.id}>
+                  <h3 className="prompt-builder-result-step-title" id={`prompt-builder-result-step-${step.id}`}>{step.title}</h3>
+                  {categories.map(({ category, options }) => (
+                    <CategorySection
+                      {...categoryProps}
+                      category={{ ...category, options }}
+                      idPrefix="prompt-builder-result-category"
+                      key={category.id}
+                    />
+                  ))}
+                </section>
+              ))}
+            </div>
+          ) : activeStep ? (
             <div
               aria-labelledby={`prompt-builder-tab-${activeStep.id}`}
               className="prompt-builder-step-panel"
@@ -202,28 +414,7 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
               role="tabpanel"
             >
               {activeStep.categories.map((category) => (
-                <section className="prompt-builder-category" key={category.id}>
-                  <div className="prompt-builder-category-head">
-                    <h3 id={`prompt-builder-category-${category.id}`}>{category.title}</h3>
-                    <span className="prompt-builder-category-mode">
-                      {category.selection === "multiple" ? "Pick any" : "Pick one"}
-                    </span>
-                  </div>
-                  <div
-                    aria-labelledby={`prompt-builder-category-${category.id}`}
-                    className="prompt-builder-tiles"
-                    role="group"
-                  >
-                    {category.options.map((option) => (
-                      <OptionTile
-                        key={option.id}
-                        onToggle={() => dispatch({ type: "toggle", categoryId: category.id, optionId: option.id })}
-                        option={option}
-                        selected={isOptionSelected(build, category.id, option.id)}
-                      />
-                    ))}
-                  </div>
-                </section>
+                <CategorySection {...categoryProps} category={category} idPrefix="prompt-builder-category" key={category.id} />
               ))}
             </div>
           ) : null}
@@ -271,7 +462,7 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
             <button className="secondary-action" disabled={!dirty} onClick={() => dispatch({ type: "clearAll" })} type="button">
               Clear all
             </button>
-            <button className="secondary-action" disabled={!assembled} onClick={copy} type="button">
+            <button className="secondary-action" disabled={!assembled} onClick={copy} ref={copyButtonRef} type="button">
               <Icon.Duplicate size={14} /> Copy
             </button>
             <span className="prompt-builder-copy-status" role="status">{copyStatus}</span>
