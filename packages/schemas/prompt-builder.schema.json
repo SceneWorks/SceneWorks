@@ -9,6 +9,10 @@
   "properties": {
     "$schema": { "type": "string" },
     "schemaVersion": { "const": 1 },
+    "description": {
+      "type": "string",
+      "description": "What the catalog is and the content rules it keeps (original text only, adults only, safe for work)."
+    },
     "steps": {
       "type": "array",
       "description": "The six steps, in the fixed order the builder shows them.",
@@ -40,6 +44,10 @@
       "properties": {
         "id": { "$ref": "#/$defs/id" },
         "title": { "$ref": "#/$defs/text" },
+        "rollAs": {
+          "enum": ["each", "one"],
+          "description": "How Roulette fills the step (E14). `each` (the default when absent): every Roll-state category gets its own roll. `one`: Roulette fills exactly one Roll-state category of the step, chosen uniformly, with one pick, and leaves the step's other Roll-state categories empty; a step that already holds a kept pick (pinned or hand-edited) gets nothing added."
+        },
         "categories": {
           "type": "array",
           "minItems": 1,
@@ -53,13 +61,18 @@
     },
     "category": {
       "type": "object",
-      "description": "Either authored (`options`) or a reference (`ref`), never both. `selection` says whether the user may pick one option or several (E8). An authored category with `subjectVariants: true` holds variant options (wording per subject variant); without it, plain options.",
+      "description": "Either authored (`options`) or a reference (`ref`), never both. `selection` says whether the user may pick one option or several (E8). An authored category with `subjectVariants: true` holds variant options (wording per subject variant); without it, plain options. `rollMax` is the most options Roulette picks in one roll (E14); it is allowed on multiple-select categories only, and Roulette uses its own default when it is absent.",
       "required": ["id", "selection"],
       "additionalProperties": false,
       "properties": {
         "id": { "$ref": "#/$defs/id" },
         "title": { "$ref": "#/$defs/text" },
         "selection": { "enum": ["single", "multiple"] },
+        "rollMax": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The most options Roulette picks from this category in one roll; it rolls a random count from zero to this (E14). Multiple-select categories only."
+        },
         "subjectVariants": {
           "const": true,
           "description": "Options carry wording per subject variant (E7). Allowed on Subject, Pose and Clothing categories only."
@@ -71,9 +84,17 @@
         { "required": ["title", "options"], "not": { "required": ["ref"] } },
         { "required": ["ref"], "not": { "anyOf": [{ "required": ["options"] }, { "required": ["subjectVariants"] }] } }
       ],
-      "if": { "required": ["subjectVariants"] },
-      "then": { "properties": { "options": { "items": { "$ref": "#/$defs/variantOption" } } } },
-      "else": { "properties": { "options": { "items": { "$ref": "#/$defs/option" } } } }
+      "allOf": [
+        {
+          "if": { "required": ["subjectVariants"] },
+          "then": { "properties": { "options": { "items": { "$ref": "#/$defs/variantOption" } } } },
+          "else": { "properties": { "options": { "items": { "$ref": "#/$defs/option" } } } }
+        },
+        {
+          "if": { "required": ["rollMax"] },
+          "then": { "properties": { "selection": { "const": "multiple" } } }
+        }
+      ]
     },
     "ref": {
       "oneOf": [

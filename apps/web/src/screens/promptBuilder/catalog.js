@@ -131,6 +131,8 @@ function resolveCategory(category, sources, problems) {
     id: category.id,
     selection: category.selection === "multiple" ? "multiple" : "single",
     subjectVariants: category.subjectVariants === true,
+    // The most options Roulette picks here in one roll (E14); absent when the catalog declares none.
+    ...(Number.isInteger(category.rollMax) ? { rollMax: category.rollMax } : {}),
   };
   if (Array.isArray(category.options)) {
     const resolveOption = base.subjectVariants ? authoredVariantOption : authoredOption;
@@ -252,8 +254,9 @@ function resolveExclusions(declared, categoryIdByOption, categoryById, problems)
 /**
  * Resolve a Prompt Builder manifest into
  * `{ version, steps, problems, stepById, categoryById, categoryIdByOption, exclusions, views }`.
- * Each step is `{ id, title, categories }`, each category
- * `{ id, stepId, title, selection, subjectVariants, options }`. A variant-free option is
+ * Each step is `{ id, title, categories }` plus `rollAs` when the catalog declares one, each category
+ * `{ id, stepId, title, selection, subjectVariants, options }`, plus `rollMax` when the catalog
+ * declares one. A variant-free option is
  * `{ id, title, phrase, tag, negative, image, source }`; a variant option is
  * `{ id, title, variants, source }`. `views[variant]` is
  * `{ variant, steps, stepById, categoryById, searchIndex }` with every option in that variant's
@@ -298,7 +301,8 @@ export function resolvePromptBuilderCatalog(
       categoryById.set(category.id, resolved);
       return resolved;
     });
-    const resolvedStep = { id: step.id, title: step.title, categories };
+    // How Roulette fills the step ("each" or "one", E14); absent when the catalog declares none.
+    const resolvedStep = { id: step.id, title: step.title, ...(step.rollAs ? { rollAs: step.rollAs } : {}), categories };
     stepById.set(step.id, resolvedStep);
     return resolvedStep;
   });

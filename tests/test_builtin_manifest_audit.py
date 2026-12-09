@@ -3678,6 +3678,152 @@ def test_prompt_builder_schema_rejects_a_malformed_exclusion():
         assert _schema_errors(manifest, PROMPT_BUILDER_SCHEMA_PATH), bad
 
 
+# SW-7480 (E6, E7, E13, E21, E22): the full catalog. These assert shape and content rules, never
+# option counts.
+
+# The E6 category list, step by step: every one must exist and offer options.
+PROMPT_BUILDER_E6_CATEGORIES = {
+    "subject": [
+        "subject-age", "subject-build", "subject-skin", "subject-hair", "subject-facial-hair",
+        "subject-eyes", "subject-lips", "subject-ethnicity",
+    ],
+    "pose": ["pose-body", "pose-expression", "pose-orientation", "pose-gaze", "pose-hands", "pose-legs"],
+    "clothing": [
+        "clothing-outfit", "clothing-footwear", "clothing-headwear", "clothing-eyewear", "clothing-jewelry",
+        "clothing-bags", "clothing-gloves", "clothing-scarves", "clothing-belts", "clothing-watches",
+    ],
+    "environment": ["environment-setting", "environment-time", "environment-weather"],
+    "camera-light": [
+        "camera-shot-size", "camera-angle", "camera-body", "camera-film", "camera-look", "camera-lighting",
+    ],
+}
+PROMPT_BUILDER_VARIANTS = {"man", "woman", "person"}
+# E7's own example: facial hair is not offered for Woman. Every other variant category covers all three.
+PROMPT_BUILDER_PARTIAL_VARIANT_CATEGORIES = {"subject-facial-hair": {"man", "person"}}
+# The builder renders people, so the catalog is adults only and safe for work: no word that names or
+# implies a minor, and no nudity, lingerie or fetish wording, in any title, phrase, tag or negative.
+PROMPT_BUILDER_BANNED_WORDS = re.compile(
+    r"\b(child|children|childlike|kid|kids|teen|teens|teenage|teenager|preteen|minor|minors|underage|"
+    r"adolescent|juvenile|youngster|toddler|infant|baby|babies|boy|boys|girl|girls|schoolgirl|schoolboy|"
+    r"school uniform|loli|lolita|shota|nude|nudity|naked|topless|nsfw|lingerie|underwear|erotic|sexy|"
+    r"seductive|sensual|cleavage|fetish|bondage|see-through|bikini|thong)\b",
+    re.IGNORECASE,
+)
+
+
+def _prompt_builder_authored_texts(manifest: dict):
+    """(where, text) for every title, phrase, tag and negative the manifest authors."""
+    for step in manifest["steps"]:
+        for category in step["categories"]:
+            if "title" in category:
+                yield category["id"], category["title"]
+            for option in category.get("options", []):
+                yield option["id"], option["title"]
+                forms = option["variants"].items() if "variants" in option else [("", option)]
+                for variant, form in forms:
+                    for key in ("phrase", "tag", "negative"):
+                        if key in form:
+                            yield f"{option['id']} {variant} {key}".replace("  ", " "), form[key]
+
+
+def test_prompt_builder_catalog_covers_every_e6_category():
+    manifest = _load_prompt_builder_manifest()
+    for step in manifest["steps"]:
+        category_ids = [category["id"] for category in step["categories"]]
+        for category_id in PROMPT_BUILDER_E6_CATEGORIES.get(step["id"], []):
+            assert category_id in category_ids, f"step {step['id']} lacks E6 category {category_id}"
+        for category in step["categories"]:
+            assert category.get("options") or category.get("ref"), f"category {category['id']} offers nothing"
+    # Style references every styles.json group by its existing id; Camera and light every appearance axis.
+    styles = _cached_json(PROMPT_BUILDER_STYLES_PATH)
+    style_step = next(step for step in manifest["steps"] if step["id"] == "style")
+    assert [category["ref"]["group"] for category in style_step["categories"]] == [group["id"] for group in styles["groups"]]
+    appearance = _cached_json(PROMPT_BUILDER_APPEARANCE_PATH)
+    camera_step = next(step for step in manifest["steps"] if step["id"] == "camera-light")
+    referenced_axes = {category["ref"]["axis"] for category in camera_step["categories"] if "ref" in category}
+    assert referenced_axes == {entry["axis"] for entry in appearance["entries"]}
+
+
+def test_prompt_builder_variant_categories_cover_man_woman_and_person():
+    manifest = _load_prompt_builder_manifest()
+    for step in manifest["steps"]:
+        for category in step["categories"]:
+            if not category.get("subjectVariants"):
+                continue
+            covered = set().union(*(option["variants"].keys() for option in category["options"]))
+            expected = PROMPT_BUILDER_PARTIAL_VARIANT_CATEGORIES.get(category["id"], PROMPT_BUILDER_VARIANTS)
+            assert covered == expected, f"{category['id']} covers {sorted(covered)}, expected {sorted(expected)}"
+    # Each variant step offers every variant something to pick.
+    for step in manifest["steps"]:
+        if step["id"] not in PROMPT_BUILDER_VARIANT_STEPS:
+            continue
+        for variant in PROMPT_BUILDER_VARIANTS:
+            assert any(
+                not category.get("subjectVariants")
+                or any(variant in option["variants"] for option in category["options"])
+                for category in step["categories"]
+            ), f"step {step['id']} offers nothing for {variant}"
+
+
+def test_prompt_builder_catalog_is_adults_only_and_safe_for_work():
+    manifest = _load_prompt_builder_manifest()
+    assert "adult" in manifest["description"], "the manifest description states the adults-only rule"
+    texts = list(_prompt_builder_authored_texts(manifest))
+    assert texts
+    offenders = [(where, text) for where, text in texts if PROMPT_BUILDER_BANNED_WORDS.search(text)]
+    assert not offenders, f"catalog text breaks the adults-only, safe-for-work rule: {offenders}"
+    # The check is live: it catches a minor term and a nudity term.
+    assert PROMPT_BUILDER_BANNED_WORDS.search("a teenage boy")
+    assert PROMPT_BUILDER_BANNED_WORDS.search("Nude")
+    assert not PROMPT_BUILDER_BANNED_WORDS.search("a young adult in a boyfriend cardigan")
+
+
+def test_prompt_builder_ages_are_adult_life_stages():
+    manifest = _load_prompt_builder_manifest()
+    age = _prompt_builder_category(manifest, "subject-age")
+    for option in age["options"]:
+        for variant, form in option["variants"].items():
+            # Life stages in words, not formulaic numeric ages such as "a 25-year-old".
+            assert not re.search(r"\d", form["phrase"]), f"{option['id']} {variant} states a numeric age"
+
+
+def test_prompt_builder_roll_max_is_only_on_multiple_select_categories():
+    manifest = _load_prompt_builder_manifest()
+    declared = [
+        category
+        for step in manifest["steps"]
+        for category in step["categories"]
+        if "rollMax" in category
+    ]
+    assert declared, "the catalog declares at least one Roulette maximum"
+    for category in declared:
+        assert category["selection"] == "multiple", f"{category['id']} sets rollMax on a single-select category"
+    # The schema rejects rollMax on a single-select category, below 1, or not an integer.
+    for value, selection in ((2, "single"), (0, "multiple"), (1.5, "multiple")):
+        manifest = _load_prompt_builder_manifest()
+        category = _prompt_builder_category(manifest, "clothing-jewelry")
+        category["selection"] = selection
+        category["rollMax"] = value
+        assert _schema_errors(manifest, PROMPT_BUILDER_SCHEMA_PATH), (value, selection)
+
+
+def test_prompt_builder_style_step_rolls_as_one_and_roll_as_is_an_enum():
+    manifest = _load_prompt_builder_manifest()
+    roll_as = {step["id"]: step.get("rollAs", "each") for step in manifest["steps"]}
+    # One style per roll: the eight style groups are alternatives, never stacked.
+    assert roll_as["style"] == "one"
+    assert set(roll_as.values()) <= {"each", "one"}
+    for value in ("each", "one"):
+        manifest = _load_prompt_builder_manifest()
+        manifest["steps"][4]["rollAs"] = value
+        assert not _schema_errors(manifest, PROMPT_BUILDER_SCHEMA_PATH), value
+    for value in ("two", "", 1, None):
+        manifest = _load_prompt_builder_manifest()
+        manifest["steps"][4]["rollAs"] = value
+        errors = _schema_errors(manifest, PROMPT_BUILDER_SCHEMA_PATH)
+        assert any(list(error.absolute_path) == ["steps", 4, "rollAs"] for error in errors), value
+
+
 # --- Recipe-preset catalog (builtin.recipe-presets.jsonc) -------------------
 
 

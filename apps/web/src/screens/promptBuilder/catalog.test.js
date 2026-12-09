@@ -105,6 +105,46 @@ describe("Prompt Builder catalog (SW-7472)", () => {
     expect(resolved.categoryById.get("style-missing").options).toEqual([]);
   });
 
+  it("passes a declared Roulette maximum through to the resolved category and every view (SW-7480)", () => {
+    const declared = manifest.steps.flatMap((step) => step.categories).filter((category) => "rollMax" in category);
+    expect(declared.length).toBeGreaterThan(0);
+    for (const step of PROMPT_BUILDER_CATALOG.steps) {
+      for (const category of step.categories) {
+        const source = manifest.steps.flatMap((item) => item.categories).find((item) => item.id === category.id);
+        if ("rollMax" in source) {
+          expect(category.selection).toBe("multiple");
+          expect(category.rollMax).toBe(source.rollMax);
+          for (const variant of SUBJECT_VARIANTS) {
+            expect(catalogView(PROMPT_BUILDER_CATALOG, variant).categoryById.get(category.id).rollMax).toBe(source.rollMax);
+          }
+        } else {
+          // Absent, not null: Roulette applies its own default.
+          expect("rollMax" in category).toBe(false);
+        }
+      }
+    }
+    const resolved = resolvePromptBuilderCatalog(fixture([
+      { id: "extras", title: "Extras", selection: "multiple", rollMax: 3, options: [{ id: "hat", title: "Hat", phrase: "a hat", tag: "hat" }] },
+      { id: "looks", selection: "multiple", rollMax: 2, ref: { catalog: "appearance", axis: "look" } },
+    ]), { styleGroups: [] });
+    expect(resolved.categoryById.get("extras").rollMax).toBe(3);
+    expect(resolved.categoryById.get("looks").rollMax).toBe(2);
+  });
+
+  it("passes a declared step rollAs through to the resolved step and every view (SW-7480)", () => {
+    for (const step of PROMPT_BUILDER_CATALOG.steps) {
+      const source = manifest.steps.find((item) => item.id === step.id);
+      if ("rollAs" in source) {
+        expect(step.rollAs).toBe(source.rollAs);
+        for (const variant of SUBJECT_VARIANTS) expect(catalogView(PROMPT_BUILDER_CATALOG, variant).stepById.get(step.id).rollAs).toBe(source.rollAs);
+      } else {
+        // Absent, not null: Roulette treats an absent rollAs as "each".
+        expect("rollAs" in step).toBe(false);
+      }
+    }
+    expect(PROMPT_BUILDER_CATALOG.stepById.get("style").rollAs).toBe("one");
+  });
+
   it("reports an option id used in two categories", () => {
     const option = { id: "dup", title: "Dup", phrase: "dup", tag: "dup" };
     const resolved = resolvePromptBuilderCatalog(fixture([
@@ -135,7 +175,7 @@ describe("Prompt Builder subject variants and exclusions (SW-7475)", () => {
         expect(variantCategories).toEqual([]);
       }
     }
-    // Variant-free categories still live in the variant steps (hair colour, gaze, accessories).
+    // Variant-free categories still live in the variant steps (hair colour, gaze, jewelry).
     expect(PROMPT_BUILDER_CATALOG.categoryById.get("subject-hair-colour").subjectVariants).toBe(false);
   });
 
