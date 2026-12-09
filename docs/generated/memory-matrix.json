@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:7cd2544910f2a4349f65e53d7996ec102d5547e477254caf7b555e1b22c9336c",
+    "sceneWorksRevision": "source-tree:bbdbf26ebca73bf18fe5822bfedf2d3f1fbe8d2fd2ba0cabb0b305f9be84aa1b",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "577618a74dde1c8f052ef15bd12d8e80c3a01379869f1c1f4a4ee835793a84fb"
+        "sha256": "592040712d2108256566cca9f27d1920c267f9ca892d355094c7cb7a137f98ee"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "7c74f3a4f6bdd638fd7983768fcd8087fc6aed468cc2d85b70081ab8f99e231b"
+        "sha256": "fddda24905e7a6a5eaf78a7944674d9264cddccd87a4eebac594dde7c7fb59b4"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -256076,13 +256076,13 @@
       "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": null,
-      "residentPeakBytes": null,
+      "residentAnchorId": "regime:illustrious_xl_v1:candle:bf16:base:base:resident:sdxl-candle-illustrious-xl-rev1-staged-decode-attention-v3:imc-64aa2fe8e79a979f578f",
+      "residentPeakBytes": 7977566208,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
-      "minimumBytes": 6836715520,
+      "minimumBytes": 6903824384,
       "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#illustrious_xl_v1:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev1-staged-decode-attention-v3:imc-ede0846edc84456458ec",
+      "minimumSource": "config/memory-anchors.json#regime:illustrious_xl_v1:candle:bf16:base:base:resident:sdxl-candle-illustrious-xl-rev1-staged-decode-attention-v3:imc-64aa2fe8e79a979f578f",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },

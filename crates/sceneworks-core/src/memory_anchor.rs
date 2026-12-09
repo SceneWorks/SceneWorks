@@ -1669,6 +1669,12 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         ),
     ),
     (
+        "docs/calibration/sw-f398/illustrious-xl-v1-bf16-candle-resident-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/illustrious-xl-v1-bf16-candle-resident-evidence.json"
+        ),
+    ),
+    (
         "docs/calibration/sw-f398/illustrious-xl-v1-bf16-mlx-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/illustrious-xl-v1-bf16-mlx-evidence.json"),
     ),
