@@ -6067,6 +6067,40 @@ fn bf16_tp2_plan_admits_dual_32gb_for_qwen38_and_dual_48gb_for_qwen4_while_prese
         ),
         Bf16Tp2Plan::SingleGpu
     );
+
+    // Asymmetric dual-96 GiB host: GPU 0 has 50 GiB free (+ 30 GiB cached generator), GPU 1 has
+    // only 10 GiB free. Automatic TP=2 probes and evicts the generator (GPU 0 -> 80 GiB, GPU 1
+    // stays 10 GiB < 30 GiB), then must fall through to single-GPU admission (which admits 80 >= 65)
+    // instead of refusing; explicit TP=2 refuses because the requested pair is short.
+    assert_eq!(
+        resolve_bf16_tp2_plan(
+            &QWEN38_27B_DESCRIBER,
+            "bf16",
+            Some(65.0),
+            Some(50.0),
+            Some([50.0, 10.0]),
+            Some([96.0, 96.0]),
+            false,
+        ),
+        Bf16Tp2Plan::TensorParallel2 {
+            per_gpu_needed_gb: 30.0,
+            min_pair_available_gb: 10.0,
+        }
+    );
+    assert_eq!(
+        decide_tp2_post_probe(false, 30.0, 10.0),
+        Tp2PostProbeDecision::FallThroughSingleGpu
+    );
+    assert_eq!(
+        decide_tp2_post_probe(true, 30.0, 10.0),
+        Tp2PostProbeDecision::RefuseExplicitTp2
+    );
+    assert_eq!(
+        decide_tp2_post_probe(false, 30.0, 31.0),
+        Tp2PostProbeDecision::AdmitTp2
+    );
+    // And single-GPU admission after generator eviction admits GPU 0's 80 GiB >= 65 GiB floor.
+    assert!(describer_fit_refusal(&QWEN38_27B_DESCRIBER, "bf16", Some(65.0), Some(80.0)).is_ok());
 }
 
 #[test]

@@ -520,6 +520,45 @@ enum Tp2AdmissionOutcome {
     FallThroughSingleGpu,
 }
 
+/// Pure post-eviction decision for a Candle/CUDA BF16 TP=2 probe (`SW-7363`).
+///
+/// When both cards meet `per_gpu_needed_gb`, TP=2 is admitted. Otherwise:
+/// - if TP=2 was explicitly requested (`gpu_id = "0,1"` or `SCENEWORKS_CANDLE_TP2=1`), refuse
+///   immediately with the TP=2 per-GPU shortfall;
+/// - if TP=2 was automatic (`!explicit_tp2`), always fall through to the existing single-GPU
+///   admission path so a primary card that now fits after generator eviction (e.g. dual 96 GiB
+///   cards where GPU 1 is busy) is admitted on one GPU rather than falsely refused.
+#[cfg(native_lane)]
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Tp2PostProbeDecision {
+    AdmitTp2,
+    RefuseExplicitTp2,
+    FallThroughSingleGpu,
+}
+
+#[cfg(native_lane)]
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+pub(crate) fn decide_tp2_post_probe(
+    explicit_tp2: bool,
+    per_gpu_needed_gb: f64,
+    final_min_free_gb: f64,
+) -> Tp2PostProbeDecision {
+    if final_min_free_gb >= per_gpu_needed_gb {
+        Tp2PostProbeDecision::AdmitTp2
+    } else if explicit_tp2 {
+        Tp2PostProbeDecision::RefuseExplicitTp2
+    } else {
+        Tp2PostProbeDecision::FallThroughSingleGpu
+    }
+}
+
 /// Shared Candle/CUDA BF16 TP=2 resolver used by both [`tiered_describer_memory_admission`] and
 /// [`maybe_enable_candle_bf16_tp2`] so warm TP=1 preservation, warm TP=2 cache reuse, TP-aware
 /// reclaimable refiner credits capped at `total_gb`, `CUDA_VISIBLE_DEVICES` / `SCENEWORKS_CUDA_VRAM_CAP_GB`
@@ -532,7 +571,6 @@ async fn resolve_candle_bf16_tp2_admission(
     single_needed_gb: Option<f64>,
     spec: &mut gen_core::core_llm::LoadSpec,
     requirements: &gen_core::core_llm::ModelRequirements,
-    refuse_if_short: bool,
 ) -> WorkerResult<Tp2AdmissionOutcome> {
     if tier != "bf16" || describer.candle_bf16_tp2_per_gpu_gb().is_none() {
         return Ok(Tp2AdmissionOutcome::FallThroughSingleGpu);
@@ -602,18 +640,22 @@ async fn resolve_candle_bf16_tp2_admission(
         } else {
             min_pair_available_gb
         };
-        if final_min_free < per_gpu_needed_gb {
-            if refuse_if_short || explicit_tp2 {
+        match decide_tp2_post_probe(explicit_tp2, per_gpu_needed_gb, final_min_free) {
+            Tp2PostProbeDecision::AdmitTp2 => {
+                spec.tensor_parallel = Some(2);
+                return Ok(Tp2AdmissionOutcome::AdmittedTp2);
+            }
+            Tp2PostProbeDecision::RefuseExplicitTp2 => {
                 return Err(bf16_tp2_refusal(
                     describer,
                     per_gpu_needed_gb,
                     final_min_free,
                 ));
             }
-            return Ok(Tp2AdmissionOutcome::FallThroughSingleGpu);
+            Tp2PostProbeDecision::FallThroughSingleGpu => {
+                return Ok(Tp2AdmissionOutcome::FallThroughSingleGpu);
+            }
         }
-        spec.tensor_parallel = Some(2);
-        return Ok(Tp2AdmissionOutcome::AdmittedTp2);
     }
     Ok(Tp2AdmissionOutcome::FallThroughSingleGpu)
 }
@@ -724,7 +766,6 @@ pub(crate) async fn tiered_describer_memory_admission(
             needed_gb,
             spec,
             requirements,
-            true,
         )
         .await?
         {
@@ -784,7 +825,6 @@ pub(crate) async fn maybe_enable_candle_bf16_tp2(
             single_needed_gb,
             spec,
             requirements,
-            false,
         )
         .await?;
         Ok(())
