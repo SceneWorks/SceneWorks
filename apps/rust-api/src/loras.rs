@@ -1216,6 +1216,9 @@ pub(crate) async fn queue_lora_import_job(
     let mut adapter_metadata = AdapterFileMetadata::default();
     if let Some(local_source) = payload.source_path.clone() {
         let secondary_source = payload.secondary_source_path.clone();
+        let ideogram_46_expected = payload.family.as_deref().is_some_and(|family| {
+            canonical_lora_family(family) == sceneworks_core::model_family::IDEOGRAM_4_6_DEV
+        });
         let h3_expected = payload
             .family
             .as_deref()
@@ -1227,7 +1230,7 @@ pub(crate) async fn queue_lora_import_job(
             if let Some(secondary_source) = secondary_source.as_deref() {
                 validate_import_source_path(secondary_source, &source_roots)?;
             }
-            inspect_lora_source_for_family(&local_source, h3_expected)
+            inspect_lora_source_for_family(&local_source, h3_expected, ideogram_46_expected)
                 .map(|(detected, declared)| (local_source, detected, declared))
         })
         .await
@@ -1699,6 +1702,24 @@ pub(crate) fn validate_lora_specs_for_model_in_mode(
         let inspected =
             validate_lora_safetensors_header_for_model(lora_id, inspected_lora, model_id)?;
         let header = inspected.as_ref().map(|(header, _)| header.clone());
+        if model_id == sceneworks_core::training::ideogram::BASE_ID {
+            let (header, file) = inspected.as_ref().ok_or_else(|| {
+                ApiError::bad_request(format!(
+                    "LoRA {lora_id} requires an installed safetensors file."
+                ))
+            })?;
+            sceneworks_core::lora_family::validate_ideogram_46_adapter_header(header)
+                .map_err(ApiError::bad_request)?;
+            if lora_base_model(lora).is_some_and(|base| {
+                sceneworks_core::model_family::exact_identity(&base)
+                    != Some(sceneworks_core::model_family::IDEOGRAM_4_6_DEV)
+            }) {
+                return Err(ApiError::bad_request(format!(
+                    "LoRA {lora_id} records a base other than Ideogram 4.6 Dev."
+                )));
+            }
+            normalized_lora["installedPath"] = json!(file);
+        }
         if matches!(model_id, "flux3_klein" | "flux3_klein_base") {
             if let Some((_, file)) = &inspected {
                 // Bind forwarding to the exact entry just inspected, including a legacy scan
@@ -1982,8 +2003,10 @@ fn validate_lora_safetensors_header_for_model(
     };
     // Preserve legacy family-assignment semantics for non-safetensors file formats. FLUX3
     // inspects the selected bytes (including trusted HF extensionless blobs) unconditionally.
-    if !matches!(model, "flux3_klein" | "flux3_klein_base")
-        && path.is_file()
+    if !matches!(
+        model,
+        "flux3_klein" | "flux3_klein_base" | sceneworks_core::training::ideogram::BASE_ID
+    ) && path.is_file()
         && !sceneworks_core::lora_family::is_safetensors_file(&path)
     {
         return Ok(None);
@@ -2111,15 +2134,21 @@ pub(crate) fn detect_family_from_local_path(source_path: &str) -> Result<Option<
 pub(crate) fn inspect_lora_source(
     source_path: &str,
 ) -> Result<(Option<String>, AdapterFileMetadata), ApiError> {
-    inspect_lora_source_for_family(source_path, false)
+    inspect_lora_source_for_family(source_path, false, false)
 }
 
 fn inspect_lora_source_for_family(
     source_path: &str,
     h3_expected: bool,
+    ideogram_46_expected: bool,
 ) -> Result<(Option<String>, AdapterFileMetadata), ApiError> {
     let path = FsPath::new(source_path);
     let Some(safetensors_path) = first_safetensors_path(path) else {
+        if ideogram_46_expected {
+            return Err(ApiError::bad_request(
+                "Ideogram 4.6 Dev requires a transformer LoRA safetensors file.",
+            ));
+        }
         return Ok((None, AdapterFileMetadata::default()));
     };
     let header = read_safetensors_header(&safetensors_path).map_err(|error| match error {
@@ -2142,7 +2171,14 @@ fn inspect_lora_source_for_family(
             "Unsupported MiniMax-H3 adapter namespace or layout: {error}"
         ))
     })?;
-    Ok((detect_lora_family(&header), read_adapter_metadata(&header)))
+    let family = detect_lora_family(&header);
+    if ideogram_46_expected
+        || family.as_deref() == Some(sceneworks_core::model_family::IDEOGRAM_4_6_DEV)
+    {
+        sceneworks_core::lora_family::validate_ideogram_46_adapter_header(&header)
+            .map_err(ApiError::bad_request)?;
+    }
+    Ok((family, read_adapter_metadata(&header)))
 }
 
 /// Applies the import-time family policy: confident detection rejects a

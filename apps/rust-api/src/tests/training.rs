@@ -9173,3 +9173,49 @@ async fn saved_ltx_clip_dry_run_freezes_catalog_inputs_without_an_encoder_instal
     assert_eq!(status, StatusCode::OK, "{jobs}");
     assert_eq!(jobs.as_array().unwrap().len(), 3);
 }
+
+#[test]
+fn ideogram_46_raw_plans_refuse_extra_references_blank_instructions_and_wrong_base() {
+    use sceneworks_core::training::ideogram;
+
+    let payload = |kernel, base, caption, references| {
+        json!({"plan": {
+            "target": {"kernel": kernel, "baseModel": base},
+            "dataset": {"items": [{"imagePath": "images/target.png", "caption": caption,
+                                    "referenceImagePaths": references}]}
+        }})
+        .as_object()
+        .unwrap()
+        .clone()
+    };
+    let one = json!(["images/ref.png"]);
+    let two = json!(["images/ref.png", "images/extra.png"]);
+    for (caption, references, message) in [
+        ("change the color", two, "at most 1 reference"),
+        ("  ", one.clone(), "how to edit"),
+        ("change the color", json!([]), "no referenceImagePaths"),
+    ] {
+        let payload = payload(
+            ideogram::EDIT_KERNEL,
+            ideogram::BASE_ID,
+            caption,
+            references,
+        );
+        let error = crate::training::raw_training_payload_edit_shape_error(&payload).unwrap();
+        assert!(error.detail.contains(message), "{}", error.detail);
+    }
+    let valid = payload(
+        ideogram::EDIT_KERNEL,
+        ideogram::BASE_ID,
+        "change the color",
+        one.clone(),
+    );
+    assert!(crate::training::raw_training_payload_edit_shape_error(&valid).is_none());
+    let invalid = payload(
+        ideogram::EDIT_KERNEL,
+        "ideogram_4_turbo",
+        "change the color",
+        one,
+    );
+    assert!(crate::training::raw_training_payload_base_error(&invalid).is_some());
+}

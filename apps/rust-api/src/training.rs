@@ -3275,6 +3275,17 @@ async fn prepare_training_submission(
         // an edit adapter from a text-to-image one under the same `qwen-image-2-1` family.
         if sceneworks_core::training::training_target_trains_edit_pairs(target) {
             entry.insert("trainingMode".to_owned(), Value::String("edit".to_owned()));
+        } else if target.kernel == sceneworks_core::training::ideogram::CAPTIONED_KERNEL {
+            entry.insert(
+                "trainingMode".to_owned(),
+                Value::String("captioned".to_owned()),
+            );
+        }
+        if target.base_model == sceneworks_core::training::ideogram::BASE_ID {
+            entry.insert(
+                "baseRevision".to_owned(),
+                json!(sceneworks_core::training::ideogram::BASE_REVISION),
+            );
         }
     }
 
@@ -3668,6 +3679,12 @@ pub(crate) async fn write_training_config_snapshot(output_dir: &std::path::Path,
 /// directory. The path need not exist yet — model installation is a separate job; the
 /// dry-run plan only records where the kernel will read from.
 pub(crate) fn resolve_base_model_path(target: &TrainingTarget, data_dir: &FsPath) -> String {
+    if target.base_model == sceneworks_core::training::ideogram::BASE_ID {
+        return sceneworks_core::training::ideogram::base_snapshot(data_dir)
+            .unwrap_or_else(|| data_dir.join("models").join(&target.base_model))
+            .display()
+            .to_string();
+    }
     if target.base_model == sceneworks_core::training::flux3::BASE_ID {
         return flux3_training_snapshot(data_dir).display().to_string();
     }
@@ -4293,6 +4310,16 @@ pub(crate) fn training_base_model_status(
     data_dir: &FsPath,
     target: &TrainingTarget,
 ) -> TrainingBaseStatus {
+    if target.base_model == sceneworks_core::training::ideogram::BASE_ID {
+        use sceneworks_core::training::ideogram;
+        return match ideogram::base_snapshot(data_dir) {
+            Some(snapshot) if ideogram::snapshot_has_training_files(&snapshot) => {
+                TrainingBaseStatus::Ready
+            }
+            Some(_) => TrainingBaseStatus::TrainingTierMissing,
+            None => TrainingBaseStatus::Missing,
+        };
+    }
     if target.base_model == sceneworks_core::training::flux3::BASE_ID {
         use sceneworks_core::training::flux3::{BASE_ID, BASE_REPO, BASE_REVISION};
         return match sceneworks_core::produced_artifacts::flux3_receipted_snapshot(
@@ -4501,6 +4528,18 @@ pub(crate) fn raw_training_payload_base_error(payload: &JsonObject) -> Option<Ap
         .and_then(|plan| plan.get("target"))
         .and_then(|target| target.get("baseModel"))
         .and_then(Value::as_str)?;
+    let kernel = payload
+        .get("plan")
+        .and_then(|plan| plan.pointer("/target/kernel"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or_default();
+    use sceneworks_core::training::ideogram;
+    if ideogram::KERNELS.contains(&kernel) != (base_model == ideogram::BASE_ID) {
+        return Some(ApiError::bad_request(
+            "Ideogram 4.6 LoRA training requires its matching Dev base and training target.",
+        ));
+    }
     sceneworks_core::training::untrainable_base_model_reason(base_model).map(ApiError::bad_request)
 }
 
@@ -4520,15 +4559,28 @@ pub(crate) fn raw_training_payload_edit_shape_error(payload: &JsonObject) -> Opt
         .get("dataset")
         .and_then(|dataset| dataset.get("items"))
         .and_then(Value::as_array)?;
-    sceneworks_core::training::edit_pair_kernel_shape_error(
+    let count_error = sceneworks_core::training::edit_pair_kernel_shape_error(
         kernel,
         items.iter().map(|item| {
             item.get("referenceImagePaths")
                 .and_then(Value::as_array)
                 .map_or(0, Vec::len)
         }),
-    )
-    .map(ApiError::bad_request)
+    );
+    let item_error = || {
+        items.iter().enumerate().find_map(|(index, item)| {
+            sceneworks_core::training::ideogram::item_caption_or_control_error(
+                kernel,
+                item.get("caption")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default(),
+                item.get("controlImagePath")
+                    .is_some_and(|value| !value.is_null()),
+            )
+            .map(|reason| format!("Training plan item {index}: {reason}"))
+        })
+    };
+    count_error.or_else(item_error).map(ApiError::bad_request)
 }
 
 /// The refusal for a real run that no worker on this host can ever claim, or `None`. Off-Mac only

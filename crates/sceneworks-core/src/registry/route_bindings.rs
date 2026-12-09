@@ -193,6 +193,16 @@ pub const TRAINER_TARGET_BINDINGS: &[(&str, &str, &str)] = &[
         "flux3_klein_base",
     ),
     ("flux3_klein_lora", "flux3_klein_base", "flux3_klein_base"),
+    (
+        "ideogram_4_6_dev_lora",
+        "ideogram_4_6_dev",
+        "ideogram_4_6_dev",
+    ),
+    (
+        "ideogram_4_6_dev_edit_lora",
+        "ideogram_4_6_dev",
+        "ideogram_4_6_dev",
+    ),
     ("illustrious_xl_v1_lora", "sdxl", "sdxl"),
     ("illustrious_xl_v2_lora", "sdxl", "sdxl"),
     ("iris_3b_depth", "iris_3b_depth", "iris_3b_depth"),
@@ -275,6 +285,9 @@ pub fn trainer_engine_id(backend: &str, kernel: &str, base_model: &str) -> Optio
         },
         "flux3_klein_lora" | "flux3_klein_edit_lora" => {
             (base_model == "flux3_klein_base").then_some("flux3_klein_base")
+        }
+        "ideogram_4_6_dev_lora" | "ideogram_4_6_dev_edit_lora" => {
+            (base_model == "ideogram_4_6_dev").then_some("ideogram_4_6_dev")
         }
         "qwen_image_2_1_lora" | "qwen_image_2_1_edit_lora" => {
             (base_model == "qwen_image_2_1").then_some("qwen_image_2_1")

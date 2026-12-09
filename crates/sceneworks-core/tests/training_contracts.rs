@@ -4870,3 +4870,74 @@ fn pixel_space_aux_losses_default_to_the_low_noise_window() {
         }
     }
 }
+
+#[test]
+fn ideogram_46_training_plans_validate_captioned_and_paired_datasets() {
+    use sceneworks_core::training::ideogram;
+
+    let mut dataset = dataset_fixture();
+    dataset.items.truncate(1);
+    let build = |edit: bool, dataset: &TrainingDataset| {
+        let target = ideogram::target(edit);
+        build_training_plan(BuildTrainingPlan {
+            job_id: "job_ideogram_46",
+            config: target.defaults.clone(),
+            target: &target,
+            dataset,
+            preset: None,
+            lora_id: "ideogram_training",
+            base_model_path: "/data/models/ideogram_4_6_dev".to_owned(),
+            dataset_root: Path::new("/data/training/ideogram"),
+            output_dir: Path::new("/data/loras/ideogram_training"),
+            file_name: "adapter.safetensors".to_owned(),
+            created_at: "2026-12-09T00:00:00Z".to_owned(),
+        })
+    };
+    dataset.items[0].caption.text = "A black cat beside a blue lamp".to_owned();
+    let captioned = build(false, &dataset).expect("captioned target builds");
+    assert_eq!(captioned.target.kernel, ideogram::CAPTIONED_KERNEL);
+    assert!(captioned.dataset.items[0].reference_image_paths.is_empty());
+    assert!(build(true, &dataset)
+        .unwrap_err()
+        .to_string()
+        .contains("at least one"));
+
+    dataset.items[0].references = vec![serde_json::from_value::<TrainingDatasetReference>(json!({
+        "path": "images/reference.png",
+    }))
+    .expect("reference")];
+    dataset.items[0].caption.text = "Change the lamp to blue".to_owned();
+    let edit = build(true, &dataset).expect("edit target builds");
+    assert_eq!(edit.target.kernel, ideogram::EDIT_KERNEL);
+    assert_eq!(edit.target.base_model, ideogram::BASE_ID);
+    let expected = Path::new("/data/training/ideogram")
+        .join("images")
+        .join("reference.png");
+    assert_eq!(
+        edit.dataset.items[0].reference_image_paths,
+        [expected.display().to_string()]
+    );
+    let mut escaped = dataset.clone();
+    escaped.items[0].references[0].path = "../outside.png".to_owned();
+    assert!(build(true, &escaped)
+        .unwrap_err()
+        .to_string()
+        .contains("relative to the dataset root"));
+    assert!(build(false, &dataset)
+        .unwrap_err()
+        .to_string()
+        .contains("captioned images only"));
+
+    dataset.items[0].caption.text.clear();
+    assert!(build(true, &dataset)
+        .unwrap_err()
+        .to_string()
+        .contains("how to edit"));
+    dataset.items[0].caption.text = "Change the lamp to blue".to_owned();
+    let reference = dataset.items[0].references[0].clone();
+    dataset.items[0].references.push(reference);
+    assert!(build(true, &dataset)
+        .unwrap_err()
+        .to_string()
+        .contains("at most 1"));
+}

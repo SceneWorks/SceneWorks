@@ -425,6 +425,20 @@ pub(crate) async fn run_lora_import_job(
             .await;
         }
     };
+    if resolved_family.as_deref() == Some(sceneworks_core::model_family::IDEOGRAM_4_6_DEV) {
+        use sceneworks_core::lora_family;
+        let validation = first_safetensors_path(&target_dir)
+            .ok_or_else(|| {
+                "Ideogram 4.6 Dev requires a transformer LoRA safetensors file.".to_owned()
+            })
+            .and_then(|file| {
+                lora_family::read_safetensors_header(&file).map_err(|err| err.to_string())
+            })
+            .and_then(|header| lora_family::validate_ideogram_46_adapter_header(&header));
+        if let Err(detail) = validation {
+            return fail_job(api, &job.id, "LoRA import failed.", Some(detail)).await;
+        }
+    }
     if let Some(detail) = ltx_import_base_model_error(resolved_family.as_deref(), &job.payload) {
         return fail_job(api, &job.id, "LoRA import failed.", Some(detail)).await;
     }

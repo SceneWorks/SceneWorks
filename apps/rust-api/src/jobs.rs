@@ -4794,6 +4794,47 @@ pub(crate) async fn register_trained_lora(
         )));
     };
 
+    use sceneworks_core::training::ideogram;
+    let ideogram_mode = match job
+        .payload
+        .get("plan")
+        .and_then(|plan| plan.pointer("/target/kernel"))
+        .and_then(Value::as_str)
+    {
+        Some(ideogram::CAPTIONED_KERNEL) => Some("captioned"),
+        Some(ideogram::EDIT_KERNEL) => Some("edit"),
+        _ => None,
+    };
+    if let Some(mode) = ideogram_mode {
+        use sceneworks_core::{lora_family, model_family};
+        if manifest_entry.get("family").and_then(Value::as_str)
+            != Some(model_family::IDEOGRAM_4_6_DEV)
+            || manifest_entry.get("baseModel").and_then(Value::as_str) != Some(ideogram::BASE_ID)
+            || manifest_entry.get("trainingMode").and_then(Value::as_str) != Some(mode)
+        {
+            return Err(ApiError::internal(
+                "Ideogram 4.6 Dev training manifest has inconsistent base or mode.",
+            ));
+        }
+        for file in &files {
+            let header =
+                crate::loras::read_safetensors_header_for_api(&lora_id, &output_dir.join(file))?;
+            lora_family::validate_ideogram_46_adapter_header(&header)
+                .map_err(ApiError::bad_request)?;
+            if lora_family::detect_lora_family(&header).as_deref()
+                != Some(model_family::IDEOGRAM_4_6_DEV)
+                || lora_family::read_adapter_metadata(&header)
+                    .ideogram_46_training_mode
+                    .as_deref()
+                    != Some(mode)
+            {
+                return Err(ApiError::internal(
+                    "Trained adapter did not record the Ideogram 4.6 Dev family and dataset mode.",
+                ));
+            }
+        }
+    }
+
     // Overwrite the security-sensitive fields with the trusted values, keeping
     // the descriptive metadata (name, family, triggerWords, baseModel,
     // provenance) the submit step captured. `source.path` stays relative so

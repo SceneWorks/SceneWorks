@@ -216,7 +216,16 @@ pub(crate) fn validate_training_plan(settings: &Settings, plan: &TrainingPlan) -
         return Err(WorkerError::InvalidPayload(message));
     }
     let mut missing = Vec::new();
-    for item in &plan.dataset.items {
+    for (index, item) in plan.dataset.items.iter().enumerate() {
+        if let Some(reason) = sceneworks_core::training::ideogram::item_caption_or_control_error(
+            &plan.target.kernel,
+            &item.caption,
+            item.control_image_path.is_some(),
+        ) {
+            return Err(WorkerError::InvalidPayload(format!(
+                "Training plan item {index}: {reason}"
+            )));
+        }
         let image_path = resolve_dataset_item_path(
             settings,
             &plan.dataset.root_path,
@@ -1114,6 +1123,29 @@ fn validate_training_target_config_resolved(
         {
             return Err(WorkerError::InvalidPayload(
                 "FLUX.3 training requires the publisher base identity.".to_owned(),
+            ));
+        }
+        sceneworks_core::training::validate_training_config_for_target(&target, &plan.config)
+            .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?;
+    }
+    use sceneworks_core::training::ideogram;
+    let is_ideogram_training = ideogram::KERNELS.contains(&plan.target.kernel.as_str());
+    if is_ideogram_training != (plan.target.base_model == ideogram::BASE_ID) {
+        return Err(WorkerError::InvalidPayload(
+            "Ideogram 4.6 LoRA training requires the Ideogram 4.6 Dev base and target.".to_owned(),
+        ));
+    }
+    if is_ideogram_training {
+        let target = ideogram::target(plan.target.kernel == ideogram::EDIT_KERNEL);
+        if plan.target.base_model_repo != target.base_model_repo
+            || plan.target.target_id != target.id
+            || plan.target.family != target.family
+            || plan.target.modality != target.modality
+            || plan.target.output_kind != target.output_kind
+        {
+            return Err(WorkerError::InvalidPayload(
+                "Ideogram 4.6 training requires its matching LoRA target and publisher base."
+                    .to_owned(),
             ));
         }
         sceneworks_core::training::validate_training_config_for_target(&target, &plan.config)
@@ -2777,6 +2809,18 @@ impl TrainerLoadInputs {
             &plan.target.base_model_path,
             "Training baseModelPath",
         )?;
+        if engine_id == sceneworks_core::training::ideogram::BASE_ID {
+            use sceneworks_core::training::ideogram;
+            let trusted = ideogram::base_snapshot(&settings.data_dir)
+                .filter(|path| ideogram::snapshot_has_training_files(path))
+                .and_then(|path| path.canonicalize().ok());
+            if trusted.as_deref() != Some(weights_dir.as_path()) {
+                return Err(WorkerError::InvalidPayload(
+                    "Install the publisher's Ideogram 4.6 Dev BF16 snapshot from Models before training."
+                        .to_owned(),
+                ));
+            }
+        }
         if engine_id == "flux3_klein_base" {
             let trusted = flux3_trusted_training_base(settings, &weights_dir)?;
             crate::flux3_runtime_bundle_check(&trusted, sceneworks_core::training::flux3::BASE_ID)

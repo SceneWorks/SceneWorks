@@ -61,6 +61,9 @@ pub fn engine_trainer_id_for(kernel: &str, base_model: &str) -> Option<&'static 
         "flux3_klein_lora" | "flux3_klein_edit_lora" => {
             (base_model == "flux3_klein_base").then_some("flux3_klein_base")
         }
+        kernel if crate::training::ideogram::KERNELS.contains(&kernel) => (base_model
+            == crate::training::ideogram::BASE_ID)
+            .then_some(crate::training::ideogram::BASE_ID),
         "qwen_image_2_1_lora" => (base_model == "qwen_image_2_1").then_some("qwen_image_2_1"),
         "qwen_image_2_1_edit_lora" => (base_model == "qwen_image_2_1").then_some("qwen_image_2_1"),
         "minimax_h3_image_lora" | "minimax_h3_image_edit_lora" => {

@@ -34,6 +34,7 @@ impl crate::contracts::StringEnum for TrainingModality {}
 impl crate::contracts::string_enum_sealed::Sealed for TrainingOutputKind {}
 impl crate::contracts::StringEnum for TrainingOutputKind {}
 pub mod flux3;
+pub mod ideogram;
 pub mod iris;
 pub mod ltx_clip;
 
@@ -445,6 +446,8 @@ pub fn builtin_training_targets() -> TrainingTargetRegistry {
             minimax_h3_image_edit_lora_target(),
             flux3::target(false),
             flux3::target(true),
+            ideogram::target(false),
+            ideogram::target(true),
             ltx_video_lora_target(),
             ltx_2_5_video_lora_target(),
             wan_lora_target(),
@@ -3101,34 +3104,45 @@ pub fn max_training_reference_images() -> u32 {
 /// kernel is the only thing that says which mode a plan may train. A future edit kernel inherits
 /// this by declaring `limits.maxReferenceImages` on its target.
 pub fn training_kernel_trains_edit_pairs(kernel: &str) -> bool {
+    kernel_reference_cap(kernel) > 0
+}
+
+fn kernel_reference_cap(kernel: &str) -> u32 {
     builtin_training_targets()
         .targets
         .iter()
-        .any(|target| target.kernel == kernel && training_target_trains_edit_pairs(target))
+        .filter(|target| target.kernel == kernel)
+        .map(training_target_max_reference_images)
+        .max()
+        .unwrap_or(0)
 }
 
 /// The kernel-level edit-pair shape floor (sc-24161) for an already-resolved plan, given each item's
-/// reference count in order: an edit kernel needs references on EVERY item, any other kernel on
-/// NONE. Returns the human-facing refusal, or `None`. The worker applies it to every plan and the
-/// API's raw job route to every hand-built one, so a plan that bypassed the typed route's
+/// reference count in order: an edit kernel requires 1 through its target's cap per item, and a
+/// non-edit kernel requires zero references. Returns the human-facing refusal, or `None`.
+/// The worker checks every plan, and the API checks raw jobs, so a plan that bypassed the typed route's
 /// target-level check can never train an edit adapter under the T2I target (or T2I under the edit
 /// target) just because both kernels share the `qwen_image_2_1` engine trainer.
 pub fn edit_pair_kernel_shape_error(
     kernel: &str,
     reference_counts: impl IntoIterator<Item = usize>,
 ) -> Option<String> {
-    let edit_kernel = training_kernel_trains_edit_pairs(kernel);
+    let cap = kernel_reference_cap(kernel) as usize;
     reference_counts
         .into_iter()
         .enumerate()
-        .find_map(|(index, count)| match (edit_kernel, count) {
-            (true, 0) => Some(format!(
+        .find_map(|(index, count)| match (cap, count) {
+            (cap, 0) if cap > 0 => Some(format!(
                 "Training kernel '{kernel}' trains instruction-edit pairs, but plan item {index} \
                  has no referenceImagePaths."
             )),
-            (false, count) if count > 0 => Some(format!(
+            (0, count) if count > 0 => Some(format!(
                 "Training kernel '{kernel}' trains captioned images only, but plan item {index} \
                  carries {count} referenceImagePaths (an instruction-edit pair)."
+            )),
+            (cap, count) if count > cap => Some(format!(
+                "Training kernel '{kernel}' accepts at most {cap} references per item, \
+                 but plan item {index} has {count}."
             )),
             _ => None,
         })
@@ -3154,6 +3168,20 @@ fn validate_dataset_shape_for_target(
             item.display_name.clone()
         }
     };
+    if ideogram::KERNELS.contains(&target.kernel.as_str()) {
+        for item in &dataset.items {
+            if let Some(reason) = ideogram::item_caption_or_control_error(
+                &target.kernel,
+                &item.caption.text,
+                item.control_image_path.is_some(),
+            ) {
+                return Err(TrainingPlanError::InvalidDataset(format!(
+                    "Dataset item '{}': {reason}",
+                    label(item)
+                )));
+            }
+        }
+    }
     if cap == 0 {
         if let Some(item) = dataset
             .items

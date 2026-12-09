@@ -2379,6 +2379,10 @@ pub(crate) fn training_job_is_candle_eligible_with_facts(
             job.job_type == JobType::LoraTrain
                 && super::catalog::moss_training_plan_is_supported_with_facts(plan, network)
         }
+        kernel if crate::training::ideogram::KERNELS.contains(&kernel) => {
+            base_model == crate::training::ideogram::BASE_ID
+                && network_type.eq_ignore_ascii_case("lora")
+        }
         "flux3_klein_lora" | "flux3_klein_edit_lora" => {
             base_model == "flux3_klein_base" && network_type == "lora"
         }
