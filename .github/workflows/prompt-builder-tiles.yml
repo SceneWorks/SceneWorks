@@ -21,7 +21,9 @@
 # Output artifact prompt-builder-tiles-<run>-<attempt>: tiles/<step>/[<variant>/]<id>.webp and
 # tiles/appearance/<id>.webp, report.json + report.md (per-tile KB and seconds, per-step means,
 # projection against the 50 MB bundle threshold, model, seed, source SHA, host), host.json and
-# worker-guard.txt (the worker's peak phys_footprint). report.md is also the job summary.
+# worker-guard.txt (the worker's peak phys_footprint), progress.log (timestamped progress: lease,
+# catalog read, download, each tile's job status every 60 s) and logs/ (API and worker logs).
+# report.md is also the job summary.
 #
 # CI_IMPACT: none on ordinary CI. One manual job per dispatch on one Mac: release API build
 # (incremental in ~/sceneworks-prompt-builder-tiles-target), a ~5.9 GB q4 model download only if
@@ -118,6 +120,32 @@ jobs:
           fi
       - name: Build, start the app and render the selected tiles
         run: node scripts/ci/prompt-builder-tiles/run.mjs
+      # A cancel or job timeout never reaches run.mjs (the Metal lease supervisor runs it in its own
+      # session), and the runner's orphan cleanup at job end would SIGKILL the MLX worker mid-render.
+      # So stop it here first: SIGTERM, the worker's graceful stop path, and up to 300 s to finish
+      # an in-flight command buffer. The worker is never SIGKILLed from here; the API (no GPU work)
+      # gets 30 s. A normal finish has already stopped both, and a PID is used only while it still
+      # names the same program.
+      - name: Stop the worker and the API gracefully
+        if: always()
+        run: |
+          f="$PB_TILES_OUTPUT/pids.json"
+          [ -f "$f" ] || exit 0
+          field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])).get(sys.argv[2]); print(v or "")' "$f" "$1"; }
+          runs() { [ -n "$1" ] && ps -p "$1" -o command= 2>/dev/null | grep -q -- "$2"; }
+          guard=$(field workerGuard)
+          api=$(field api)
+          if runs "$guard" tree_guard.py; then
+            echo "worker still running; SIGTERM and wait up to 300 s"
+            for pid in $(pgrep -P "$guard"); do kill -TERM "$pid" 2>/dev/null || true; done
+            for _ in $(seq 1 300); do runs "$guard" tree_guard.py || break; sleep 1; done
+            if runs "$guard" tree_guard.py; then echo "::warning::MLX worker still running after 300 s; left to finish (never SIGKILLed here)"; fi
+          fi
+          if runs "$api" sceneworks-rust-api; then
+            kill -TERM "$api" 2>/dev/null || true
+            for _ in $(seq 1 30); do runs "$api" sceneworks-rust-api || break; sleep 1; done
+            if runs "$api" sceneworks-rust-api; then kill -KILL "$api" 2>/dev/null || true; fi
+          fi
       - name: Publish the measurement as the job summary
         if: always()
         run: |
@@ -125,9 +153,10 @@ jobs:
           if [ -f "$PB_TILES_OUTPUT/worker-guard.txt" ]; then
             { echo; echo "Worker guard: $(tail -n 1 "$PB_TILES_OUTPUT/worker-guard.txt")"; } >> "$GITHUB_STEP_SUMMARY"
           fi
-      - name: Show the app logs on failure
-        if: failure()
+      - name: Show the progress and app logs on failure or cancel
+        if: failure() || cancelled()
         run: |
+          if [ -f "$PB_TILES_OUTPUT/progress.log" ]; then echo "--- progress.log"; cat "$PB_TILES_OUTPUT/progress.log"; fi
           for log in api worker; do
             f="$PB_TILES_OUTPUT/logs/$log.log"
             if [ -f "$f" ]; then echo "--- $log.log (last 80 lines)"; tail -n 80 "$f"; fi
@@ -143,5 +172,7 @@ jobs:
             ${{ env.PB_TILES_OUTPUT }}/report.md
             ${{ env.PB_TILES_OUTPUT }}/host.json
             ${{ env.PB_TILES_OUTPUT }}/worker-guard.txt
+            ${{ env.PB_TILES_OUTPUT }}/progress.log
+            ${{ env.PB_TILES_OUTPUT }}/logs/
           if-no-files-found: warn
           retention-days: 30

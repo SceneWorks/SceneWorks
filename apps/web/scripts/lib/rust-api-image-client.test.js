@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { describeJob, renderImage } from "./rust-api-image-client.mjs";
+import { describeJob, jobProgressLine, jobSignature, pollJob, renderImage } from "./rust-api-image-client.mjs";
 
 let server = null;
 
@@ -60,7 +60,51 @@ describe("rust-api image client failure reports", () => {
         : json(res, 200, { id: "job-2", status: "queued", message: "waiting for an MLX worker" }),
     );
     await expect(renderImage(base, { prompt: "p" }, { timeoutMs: 1 })).rejects.toThrow(
-      /job job-2 timed out after 0s; last snapshot: .*waiting for an MLX worker/,
+      /job job-2 timed out after 0s \(cancel requested\); last snapshot: .*waiting for an MLX worker/,
     );
+  });
+});
+
+describe("pollJob progress and stall detection", () => {
+  it("a job moves when its status, progress, stage, message or worker changes, not its timestamps", () => {
+    const a = { status: "running", progress: 0.2, stage: "load", message: "m", workerId: "w", updatedAt: "1" };
+    expect(jobSignature({ ...a, updatedAt: "2", lastHeartbeatAt: "3" })).toBe(jobSignature(a));
+    for (const change of [{ status: "queued" }, { progress: 0.3 }, { stage: "denoise" }, { message: "n" }, { workerId: "x" }]) {
+      expect(jobSignature({ ...a, ...change })).not.toBe(jobSignature(a));
+    }
+    expect(jobProgressLine(a)).toBe('running 0.2 stage=load "m"');
+  });
+
+  it("reports progress on schedule, and fails a job that stops moving and asks the API to cancel it", async () => {
+    const calls = [];
+    const base = await stubApi((req, res) => {
+      calls.push(`${req.method} ${req.url}`);
+      json(res, 200, { id: "job-3", status: "running", progress: 0.1, message: "verifying model files" });
+    });
+    let clock = 0;
+    const lines = [];
+    await expect(
+      pollJob(base, "job-3", {
+        intervalMs: 0,
+        timeoutMs: 10_000,
+        stallMs: 3_000,
+        progressEveryMs: 2_000,
+        onProgress: (snap, elapsed) => lines.push(`${elapsed} ${jobProgressLine(snap)}`),
+        now: () => (clock += 1_000),
+      }),
+    ).rejects.toThrow(/job job-3 stalled: no change .* for 3s \(cancel requested\); last snapshot: .*verifying model files/);
+    expect(lines[0]).toBe('2000 running 0.1 "verifying model files"');
+    expect(calls).toContain("POST /api/v1/jobs/job-3/cancel");
+  });
+
+  it("does not call a moving job stalled", async () => {
+    let polls = 0;
+    const base = await stubApi((req, res) => {
+      polls += 1;
+      json(res, 200, polls < 6 ? { id: "job-4", status: "running", progress: polls / 10 } : { id: "job-4", status: "completed" });
+    });
+    let clock = 0;
+    const done = await pollJob(base, "job-4", { intervalMs: 0, stallMs: 1_500, now: () => (clock += 1_000) });
+    expect(done.status).toBe("completed");
   });
 });

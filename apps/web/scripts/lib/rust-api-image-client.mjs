@@ -123,8 +123,42 @@ export function describeJob(snap) {
   return text.length > 2000 ? `${text.slice(0, 2000)}… (${text.length} chars)` : text;
 }
 
-export async function pollJob(base, jobId, { intervalMs = 1500, timeoutMs = 10 * 60 * 1000 } = {}) {
-  const deadline = Date.now() + timeoutMs;
+/** What counts as a job moving: its status, progress, stage, message or worker changing. */
+export function jobSignature(snap) {
+  return JSON.stringify([snap?.status, snap?.progress, snap?.stage, snap?.message, snap?.workerId]);
+}
+
+/** One progress line for a job snapshot. */
+export function jobProgressLine(snap) {
+  const pct = typeof snap?.progress === "number" ? ` ${Math.round(snap.progress * 100) / 100}` : "";
+  const stage = snap?.stage ? ` stage=${typeof snap.stage === "string" ? snap.stage : JSON.stringify(snap.stage)}` : "";
+  return `${snap?.status ?? "unknown"}${pct}${stage}${snap?.message ? ` "${snap.message}"` : ""}`;
+}
+
+/** Ask the API to cancel a job through the engine's own cancel path. Never throws. */
+export async function cancelJob(base, jobId) {
+  try {
+    const res = await fetch(`${base}/api/v1/jobs/${jobId}/cancel`, { method: "POST" });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Poll a job to a terminal state. It fails, after asking the API to cancel the job, when it has
+ * run `timeoutMs` in all or its status, progress, stage, message and worker have not changed for
+ * `stallMs`. `onProgress(snap, elapsedMs)` is called every `progressEveryMs`.
+ */
+export async function pollJob(
+  base,
+  jobId,
+  { intervalMs = 1500, timeoutMs = 10 * 60 * 1000, stallMs = null, onProgress = null, progressEveryMs = 60_000, now = Date.now } = {},
+) {
+  const started = now();
+  let signature = null;
+  let changedAt = started;
+  let reportedAt = started;
   for (;;) {
     const res = await fetch(`${base}/api/v1/jobs/${jobId}`, { method: "GET" });
     if (!res.ok) {
@@ -134,8 +168,25 @@ export async function pollJob(base, jobId, { intervalMs = 1500, timeoutMs = 10 *
     if (TERMINAL.has(snap.status)) {
       return snap;
     }
-    if (Date.now() > deadline) {
-      throw new Error(`job ${jobId} timed out after ${Math.round(timeoutMs / 1000)}s; last snapshot: ${describeJob(snap)}`);
+    const at = now();
+    const next = jobSignature(snap);
+    if (next !== signature) {
+      signature = next;
+      changedAt = at;
+    }
+    if (onProgress && at - reportedAt >= progressEveryMs) {
+      reportedAt = at;
+      onProgress(snap, at - started);
+    }
+    let reason = null;
+    if (at - started > timeoutMs) {
+      reason = `timed out after ${Math.round(timeoutMs / 1000)}s`;
+    } else if (stallMs != null && at - changedAt > stallMs) {
+      reason = `stalled: no change in status, progress, stage or message for ${Math.round(stallMs / 1000)}s`;
+    }
+    if (reason) {
+      const canceled = await cancelJob(base, jobId);
+      throw new Error(`job ${jobId} ${reason} (cancel ${canceled ? "requested" : "refused"}); last snapshot: ${describeJob(snap)}`);
     }
     await sleep(intervalMs);
   }
@@ -156,13 +207,18 @@ export async function downloadImage(base, projectId, relativePath) {
 }
 
 /**
- * Submit one image job, wait for it (up to `timeoutMs`) and download its single PNG. Returns
- * `{ png, job }` where `job` is the terminal snapshot (its startedAt/completedAt/backend feed the
- * tile report). A job that ends any other way throws with its whole snapshot in the message.
+ * Submit one image job, wait for it (pollJob's `timeoutMs`, `stallMs` and `onProgress`) and
+ * download its single PNG. Returns `{ png, job }` where `job` is the terminal snapshot (its
+ * startedAt/completedAt/backend feed the tile report). A job that ends any other way throws with
+ * its whole snapshot in the message.
  */
-export async function renderImage(base, payload, { timeoutMs } = {}) {
+export async function renderImage(base, payload, poll = {}) {
   const jobId = await submitJob(base, payload);
-  const job = await pollJob(base, jobId, timeoutMs ? { timeoutMs } : {});
+  const job = await pollJob(
+    base,
+    jobId,
+    Object.fromEntries(Object.entries(poll).filter(([, value]) => value != null)),
+  );
   if (job.status !== "completed") {
     const reason = job.error || job.result?.error || job.status;
     throw new Error(

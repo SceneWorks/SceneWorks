@@ -31,7 +31,7 @@
 // runner exports HF_HOME/HF_HUB_CACHE), PB_TILES_WORKER_CAP_GIB
 // (default 40), CARGO_TARGET_DIR (default ~/sceneworks-prompt-builder-tiles-target).
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -152,6 +152,30 @@ export function apiEnv(env, { state, hfHome = null }) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** A timestamped progress line to stdout and appended to `file` (the artifact's progress.log). */
+export function progressLine(file, message, { now = new Date(), write = (line) => console.log(line), append = appendFileSync } = {}) {
+  const line = `[${now.toISOString().slice(11, 19)}Z] ${message}`;
+  write(line);
+  append(file, `${line}\n`);
+}
+
+/** Run `promise` and log `label` with the elapsed seconds every `everyMs` until it settles. */
+export async function withHeartbeat(promise, label, log, everyMs = 60_000) {
+  const started = Date.now();
+  const timer = setInterval(() => log(`${label}: still waiting, ${Math.round((Date.now() - started) / 1000)}s`), everyMs);
+  try {
+    return await promise;
+  } finally {
+    clearInterval(timer);
+  }
+}
+
+/** The line a download job's snapshot logs every 60 s. */
+export function downloadProgressLine(snap, seconds) {
+  const pct = typeof snap?.progress === "number" ? ` progress=${snap.progress}` : "";
+  return `download job ${snap?.status ?? "unknown"}${pct}${snap?.message ? ` "${snap.message}"` : ""} after ${seconds}s`;
+}
+
 async function waitFor(fn, seconds, label, alive) {
   const end = Date.now() + seconds * 1000;
   let lastError = null;
@@ -243,6 +267,8 @@ async function main(env = process.env) {
   const hfHome = env.PB_TILES_HF_HOME ? path.resolve(env.PB_TILES_HF_HOME) : null;
   const tileScript = path.join(root, "apps/web/scripts/generate-prompt-builder-tiles.mjs");
   mkdirSync(output, { recursive: true });
+  const progressLog = path.join(output, "progress.log");
+  const progress = (message) => progressLine(progressLog, message);
 
   // 1. Host refusals, before the build.
   if (process.platform !== "darwin" || process.arch !== "arm64") throw new Error("Apple-silicon macOS required (MLX worker)");
@@ -284,7 +310,25 @@ async function main(env = process.env) {
 
   // 3. Metal lease (re-executes this script under it and returns true in the outer process), then
   // the API and the guarded worker.
-  if (await enterMacMetalExecution(Number(env.PB_TILES_LEASE_WAIT_SECONDS || 7200))) return process.exitCode ?? 1;
+  // The outer process only waits on the lease supervisor, which re-runs this script once it holds
+  // the lease; until the inner run logs "Metal lease held", the wait is for the lease itself.
+  if (!env.SCENEWORKS_METAL_EXECUTION_LOCK_FD) {
+    progress(`built; waiting for the host Metal lease (limit ${Number(env.PB_TILES_LEASE_WAIT_SECONDS || 7200)}s)`);
+    const leaseStarted = Date.now();
+    const leaseTimer = setInterval(() => {
+      const held = existsSync(progressLog) && readFileSync(progressLog, "utf8").includes("Metal lease held");
+      if (!held) progress(`still waiting for the host Metal lease, ${Math.round((Date.now() - leaseStarted) / 1000)}s`);
+      else clearInterval(leaseTimer);
+    }, 60_000);
+    try {
+      if (await enterMacMetalExecution(Number(env.PB_TILES_LEASE_WAIT_SECONDS || 7200))) return process.exitCode ?? 1;
+    } finally {
+      clearInterval(leaseTimer);
+    }
+  } else if (await enterMacMetalExecution(Number(env.PB_TILES_LEASE_WAIT_SECONDS || 7200))) {
+    return process.exitCode ?? 1;
+  }
+  progress("Metal lease held; starting the API and the MLX worker");
   // Under the lease: other GPU work on this host has drained, so free memory now is what the
   // worker gets. Refuse rather than start below the cap plus headroom.
   host.freeGiBUnderLease = freeGiB(memGiB);
@@ -301,6 +345,10 @@ async function main(env = process.env) {
   const apiFd = openSync(apiLog, "w");
   const api = spawn(binary, [], { cwd: root, env: baseEnv, stdio: ["ignore", apiFd, apiFd] });
   closeSync(apiFd);
+  // For the workflow's always() stop step: on a cancel or job timeout this process gets no signal
+  // (the lease supervisor runs it in its own session), so that step stops the worker gracefully.
+  const pidFile = path.join(output, "pids.json");
+  writeFileSync(pidFile, `${JSON.stringify({ api: api.pid, workerGuard: null })}\n`);
   let worker = null;
   const alive = () => {
     if (api.exitCode !== null || api.signalCode !== null) throw new Error("API exited; see logs/api.log");
@@ -343,6 +391,8 @@ async function main(env = process.env) {
       }),
     );
     closeSync(guardFd);
+    writeFileSync(pidFile, `${JSON.stringify({ api: api.pid, workerGuard: worker.pid })}\n`);
+    progress("API ready; waiting for the MLX worker to register");
     await waitFor(
       async () => (await requestJson(`${url}/api/v1/workers`)).some((w) => w.id === workerId && w.status === "idle"),
       300,
@@ -356,27 +406,38 @@ async function main(env = process.env) {
     const catalogSeconds = Number(env.PB_TILES_CATALOG_TIMEOUT_SECONDS || 1800);
     const model = async () => {
       const started = Date.now();
-      console.log(`reading the model catalog (cold install-state sweep; limit ${catalogSeconds}s)`);
-      const models = await requestJson(`${url}/api/v1/models`, { timeoutSeconds: catalogSeconds });
+      progress(`reading the model catalog (cold install-state sweep; limit ${catalogSeconds}s)`);
+      const models = await withHeartbeat(
+        requestJson(`${url}/api/v1/models`, { timeoutSeconds: catalogSeconds }),
+        "model catalog read",
+        progress,
+      );
       const entry = models.find((m) => m.id === MODEL_ID);
-      console.log(
+      progress(
         `model catalog: ${models.length} models in ${Math.round((Date.now() - started) / 1000)}s; ` +
           `${MODEL_ID} installState=${entry?.installState ?? "absent"}`,
       );
       return entry;
     };
     if ((await model())?.installState !== "installed") {
-      console.log(`${MODEL_ID} not installed in the model library; installing through the ordinary download job`);
+      progress(`${MODEL_ID} not installed in the model library; installing through the ordinary download job`);
       const job = await requestJson(`${url}/api/v1/models/${MODEL_ID}/download`, { method: "POST", body: {} });
+      const downloadStarted = Date.now();
+      let reportedAt = downloadStarted;
       const done = await waitFor(
         async () => {
           const snap = await requestJson(`${url}/api/v1/jobs/${job.id}`);
+          if (Date.now() - reportedAt >= 60_000) {
+            reportedAt = Date.now();
+            progress(downloadProgressLine(snap, Math.round((reportedAt - downloadStarted) / 1000)));
+          }
           return ["completed", "failed", "canceled", "interrupted"].includes(snap.status) && snap;
         },
         3600,
         `${MODEL_ID} download`,
         alive,
       );
+      progress(`download job ${done.status} after ${Math.round((Date.now() - downloadStarted) / 1000)}s`);
       if (done.status !== "completed") {
         throw new Error(`${MODEL_ID} download ${done.status}; job: ${JSON.stringify(done).slice(0, 2000)}`);
       }
@@ -401,13 +462,17 @@ async function main(env = process.env) {
         path.join(output, "report.json"),
         "--source-sha",
         sha,
+        "--progress-log",
+        progressLog,
         ...args,
       ],
       { cwd: path.join(root, "apps/web"), env, stdio: "inherit" },
     );
     status = run.status ?? 1;
   } finally {
-    // 6. Stop the worker first (SIGTERM only: the guard then reports its peak), then the API.
+    // 6. Stop the worker first (SIGTERM only: the worker's graceful stop path, and the guard then
+    // reports its peak; up to 300 s so an in-flight MLX command buffer can finish), then the API.
+    progress(`stopping the worker and the API (tile script exit ${status})`);
     if (worker) {
       const pids = spawnSync("/usr/bin/pgrep", ["-P", String(worker.pid)], { encoding: "utf8" }).stdout.trim().split(/\s+/).filter(Boolean);
       for (const pid of pids) {
@@ -417,7 +482,7 @@ async function main(env = process.env) {
           // already gone
         }
       }
-      await Promise.race([new Promise((resolve) => (worker.exitCode !== null ? resolve() : worker.once("exit", resolve))), sleep(120_000)]);
+      await Promise.race([new Promise((resolve) => (worker.exitCode !== null ? resolve() : worker.once("exit", resolve))), sleep(300_000)]);
     }
     await stop(api, "API", { killAfterMs: 30_000 });
     try {

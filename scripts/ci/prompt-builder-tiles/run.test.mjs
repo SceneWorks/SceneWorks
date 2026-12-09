@@ -6,7 +6,18 @@ import test from "node:test";
 
 import { createServer } from "node:http";
 
-import { apiEnv, assertRunnerTarget, boundApiUrl, hfCacheSource, httpFailure, requestJson, tileArgs } from "./run.mjs";
+import {
+  apiEnv,
+  assertRunnerTarget,
+  boundApiUrl,
+  downloadProgressLine,
+  hfCacheSource,
+  httpFailure,
+  progressLine,
+  requestJson,
+  tileArgs,
+  withHeartbeat,
+} from "./run.mjs";
 
 const read = (rel) => readFile(new URL(`../../../${rel}`, import.meta.url), "utf8");
 
@@ -126,6 +137,43 @@ test("the catalog read has its own long limit, not the 30 s of the ordinary call
   assert.match(source, /PB_TILES_CATALOG_TIMEOUT_SECONDS \|\| 1800/);
   assert.match(source, /requestJson\(`\$\{url\}\/api\/v1\/models`, \{ timeoutSeconds: catalogSeconds \}\)/);
   assert.doesNotMatch(source, /AbortSignal\.timeout|await fetch\(/);
+});
+
+test("progress lines are timestamped and go to stdout and progress.log", async () => {
+  const written = [];
+  const appended = [];
+  progressLine("/o/progress.log", "reading the model catalog", {
+    now: new Date("2026-12-09T17:40:05Z"),
+    write: (line) => written.push(line),
+    append: (file, text) => appended.push([file, text]),
+  });
+  assert.deepEqual(written, ["[17:40:05Z] reading the model catalog"]);
+  assert.deepEqual(appended, [["/o/progress.log", "[17:40:05Z] reading the model catalog\n"]]);
+  assert.equal(
+    downloadProgressLine({ status: "running", progress: 0.42, message: "q4/transformer/model.safetensors" }, 120),
+    'download job running progress=0.42 "q4/transformer/model.safetensors" after 120s',
+  );
+  const beats = [];
+  const value = await withHeartbeat(new Promise((resolve) => setTimeout(() => resolve("done"), 120)), "catalog", (m) => beats.push(m), 50);
+  assert.equal(value, "done");
+  assert.ok(beats.length >= 1 && beats.every((m) => /^catalog: still waiting, \d+s$/.test(m)), beats.join("|"));
+});
+
+test("a cancel or job timeout stops the worker with SIGTERM only, before the artifact is kept", async () => {
+  const workflow = await read(".github/workflows/prompt-builder-tiles.yml");
+  const stopAt = workflow.indexOf("- name: Stop the worker and the API gracefully");
+  assert.ok(stopAt > workflow.indexOf("node scripts/ci/prompt-builder-tiles/run.mjs"));
+  assert.ok(stopAt < workflow.indexOf("- name: Keep the tiles and the report"));
+  const step = workflow.slice(stopAt, workflow.indexOf("- name: Publish the measurement"));
+  assert.match(step, /if: always\(\)/);
+  assert.match(step, /pgrep -P "\$guard"\); do kill -TERM/);
+  assert.match(step, /seq 1 300/);
+  assert.doesNotMatch(step.slice(0, step.indexOf('if runs "$api"')), /kill -(?:KILL|9)\b/);
+  assert.match(workflow, /progress\.log\n/);
+  assert.match(workflow, /if: failure\(\) \|\| cancelled\(\)/);
+  const source = await read("scripts/ci/prompt-builder-tiles/run.mjs");
+  assert.match(source, /pids\.json/);
+  assert.match(source, /sleep\(300_000\)/);
 });
 
 test("the tile workflow is manual-only, pinned to nax-macos-2, per-run and uploads tiles plus the report", async () => {
