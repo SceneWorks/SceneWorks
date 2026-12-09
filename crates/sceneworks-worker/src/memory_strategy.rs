@@ -32,6 +32,9 @@ use sceneworks_core::memory_calibration::StrategyRung;
 
 use crate::ladder_margin_policy::{admission_allowance, AdmissionSubject};
 
+#[cfg_attr(not(native_lane), allow(dead_code))]
+pub(crate) mod ideogram46;
+
 /// Provider-owned reference demand, resolved BEFORE derive/fit and recomputed on warm cache hits.
 /// No-reference callers preserve the legacy zero surcharge without probing a provider or its files.
 #[cfg(any(test, native_lane))]

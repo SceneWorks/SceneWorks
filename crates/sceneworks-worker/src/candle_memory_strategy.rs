@@ -81,6 +81,7 @@ pub(crate) const MANIFEST_ROW_DEFAULT_MEASURED_PIXELS: u64 = 1_048_576;
 
 pub(crate) struct CandleMemoryEvaluation {
     pub memory: Option<GenerationMemory>,
+    pub ideogram46_receipt: Option<String>,
     pub context: MemoryRunContext,
     pub predicted_peak_gb: f64,
     /// A literal endpoint's observed whole-run peak. Admission uncertainty and reserve are

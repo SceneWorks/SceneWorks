@@ -203,6 +203,7 @@ pub fn native_inventory_diagnostics(digest: &str) -> Option<Vec<DiagnosticMeasur
 }
 
 struct RetainedEndpoint {
+    fixture: String,
     geometry: RequestGeometry,
     text_tokens: u32,
     images: u32,
@@ -291,7 +292,7 @@ fn retained_endpoint(
 
     let params = record.pointer("/strategy/parameters")?.as_object()?;
     let number = |name| params.get(name).and_then(Value::as_u64);
-    let measured = anchor.measured_regime;
+    let measured = &anchor.measured_regime;
     let decode_tile = if measured.decode_tiled {
         Some(super::DecodeTile {
             edge: u32::try_from(number("decodeTileEdge")?).ok()?,
@@ -314,6 +315,7 @@ fn retained_endpoint(
         None
     };
     Some(RetainedEndpoint {
+        fixture: string("/fixture")?.to_owned(),
         geometry,
         text_tokens: u32::try_from(measure("ideogram46FramedTextTokens", "count")?).ok()?,
         images: u32::try_from(measure("ideogram46Images", "count")?).ok()?,
@@ -327,59 +329,88 @@ fn retained_endpoint(
     })
 }
 
-/// Resolve both exact endpoints from the verified packaged source corpus. Diagnostic values
-/// stay unusable until a native run has supplied the framed tokens and load measurements.
-pub fn derive_packaged(
+/// Verified current-pin endpoint pair for one backend and installed tier.
+pub struct PackagedEndpoints<'a> {
+    store: &'a MemoryAnchorStore,
+    resident: (&'a MemoryAnchor, RetainedEndpoint),
+    optimized: (&'a MemoryAnchor, RetainedEndpoint),
     backend: AnchorBackend,
-    tier: &str,
-    artifact: &ArtifactIdentity<'_>,
-    weights: WorkingSet,
-    request: Geometry<'_>,
-    regime: RequestRegime,
-) -> Option<DerivedEstimate<'static>> {
-    let store = super::packaged_memory_anchors()?;
-    let matching = |row: &&MemoryAnchor| {
-        row.model_id == PROVIDER
-            && row.provider == PROVIDER
-            && row.route == PROVIDER
-            && row.tier == tier
-            && row.backend == backend
-            && row.overlay.is_none()
-    };
-    let resident = store
-        .anchors
-        .iter()
-        .filter(matching)
-        .find(|row| row.regime.is_none())?;
-    let optimized = store
-        .regime_anchors
-        .iter()
-        .filter(matching)
-        .find(|row| row.regime == Some(AnchorRegime::Optimized))?;
-    let retained = retained_endpoint(resident, artifact)?;
-    let bounded = retained_endpoint(optimized, artifact)?;
-    derive(
-        store,
-        backend,
-        tier,
-        weights,
-        request,
-        regime,
-        &EndpointFacts {
-            record_id: &resident.source.record_id,
-            geometry: retained
-                .geometry
-                .priced(retained.text_tokens, retained.images),
-            regime: retained.regime,
-            load_peak_bytes: retained.load_peak_bytes,
-        },
-        &EndpointFacts {
-            record_id: &optimized.source.record_id,
-            geometry: bounded.geometry.priced(bounded.text_tokens, bounded.images),
-            regime: bounded.regime,
-            load_peak_bytes: bounded.load_peak_bytes,
-        },
-    )
+}
+
+impl PackagedEndpoints<'static> {
+    /// Resolve the two native capture records once, before pricing multiple rungs.
+    pub fn resolve(
+        backend: AnchorBackend,
+        tier: &str,
+        artifact: &ArtifactIdentity<'_>,
+    ) -> Option<Self> {
+        let store = super::packaged_memory_anchors()?;
+        let matching = |row: &&MemoryAnchor| {
+            row.model_id == PROVIDER
+                && row.provider == PROVIDER
+                && row.route == PROVIDER
+                && row.tier == tier
+                && row.backend == backend
+                && row.overlay.is_none()
+        };
+        let mut resident = store
+            .anchors
+            .iter()
+            .filter(matching)
+            .filter(|row| row.regime.is_none());
+        let mut optimized = store
+            .regime_anchors
+            .iter()
+            .filter(matching)
+            .filter(|row| row.regime == Some(AnchorRegime::Optimized));
+        let high = resident.next()?;
+        let low = optimized.next()?;
+        if resident.next().is_some() || optimized.next().is_some() {
+            return None;
+        }
+        let retained = retained_endpoint(high, artifact)?;
+        let bounded = retained_endpoint(low, artifact)?;
+        if retained.fixture != bounded.fixture {
+            return None;
+        }
+        Some(Self {
+            store,
+            resident: (high, retained),
+            optimized: (low, bounded),
+            backend,
+        })
+    }
+}
+
+impl<'a> PackagedEndpoints<'a> {
+    pub fn estimate(
+        &self,
+        weights: WorkingSet,
+        request: Geometry<'_>,
+        regime: RequestRegime,
+    ) -> Option<DerivedEstimate<'a>> {
+        derive(
+            self.store,
+            self.backend,
+            &self.resident.0.tier,
+            weights,
+            request,
+            regime,
+            &self.resident.1.facts(self.resident.0),
+            &self.optimized.1.facts(self.optimized.0),
+        )
+    }
+}
+
+impl RetainedEndpoint {
+    fn facts<'a>(&'a self, row: &'a MemoryAnchor) -> EndpointFacts<'a> {
+        EndpointFacts {
+            record_id: &row.source.record_id,
+            geometry: self.geometry.priced(self.text_tokens, self.images),
+            regime: self.regime,
+            load_peak_bytes: self.load_peak_bytes,
+        }
+    }
 }
 
 fn pixels((width, height): Size) -> u128 {
@@ -399,11 +430,14 @@ fn vae_workspace(canvas: Size, tile: Option<u32>, scores: u128, backend: AnchorB
     // Full assembled BF16 feature plus the live group/conv workspace. Tiling still assembles full
     // activations; it only bounds the operator workspace and keeps global mid attention.
     let assembled = area * 128 * BF16;
-    let conv = (match (backend, tile) {
-        (AnchorBackend::Candle, None) => F32 * 2,
-        _ => BF16,
-    }) * 128
-        * conv_area;
+    let conv = match backend {
+        AnchorBackend::Mlx => BF16 * 128 * conv_area,
+        AnchorBackend::Candle => {
+            let group_workspace = F32 * 2 * 128 * conv_area;
+            let convolution_columns = (conv_area * 128 * 9).min(1 << 30) * BF16;
+            group_workspace + convolution_columns
+        }
+    };
     let attention = query_tile_bytes(1, grid, scores) * 2 + 3 * grid * 512 * BF16;
     assembled + conv.max(attention)
 }

@@ -3859,6 +3859,7 @@ fn reference_workspace_is_charged_before_candle_fit_and_none_matches_the_legacy_
             bytes,
             0,
             None,
+            None,
         )
     };
     for cache_state in [MemoryCacheState::Cold, MemoryCacheState::Warm] {
@@ -6697,6 +6698,7 @@ fn pag_workspace_bytes_is_zero_delta_when_inert_and_charges_active_pag_with_lora
             None,
             0,
             pag_bytes,
+            None,
             None,
         )
     };

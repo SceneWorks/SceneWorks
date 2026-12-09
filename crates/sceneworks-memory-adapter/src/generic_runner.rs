@@ -1782,6 +1782,12 @@ fn execute_loaded_generator(
             let mut identities = contract
                 .resident_components()
                 .iter()
+                .filter(|component| {
+                    component.kind
+                        == gen_core::MemoryComponentKind::TransformerSubStack(
+                            gen_core::TransformerComponent::Dit,
+                        )
+                })
                 .filter_map(|component| component.id.strip_prefix(PHYSICAL_DIGEST_PREFIX));
             if let Some(digest) = identities.next().filter(|_| identities.next().is_none()) {
                 diagnostics.extend(native_inventory_diagnostics(digest).unwrap_or_default());

@@ -645,6 +645,7 @@ pub(super) async fn generate_candle_flux1_control_stream(
             None,
             pag_workspace_bytes,
             None,
+            None,
         )?;
     let generation_memory = memory_evaluation
         .as_ref()

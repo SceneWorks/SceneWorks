@@ -1079,6 +1079,7 @@ pub(super) async fn generate_candle_qwen_edit_stream(
                 None,
                 pag_workspace_bytes,
                 None,
+                None,
             )
         };
         // sc-13960 two-pass: ask the shared selector against raw free, then — only if reclaiming the

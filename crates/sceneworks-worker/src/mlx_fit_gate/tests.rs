@@ -2461,6 +2461,7 @@ fn owned_reference_pricing_precedes_candidate_fit_and_none_preserves_decisions()
             &[],
             None,
             spec.map(|spec| ReferencePricing {
+                ideogram46: None,
                 spec,
                 registry: &registry,
             }),

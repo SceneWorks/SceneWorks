@@ -186,6 +186,7 @@ struct PreparedMlxImageTier {
     spec: LoadSpec,
     plan: crate::mlx_fit_gate::MlxRequestPlan,
     inputs: crate::mlx_fit_gate::MlxRequestInputs,
+    ideogram_memory: Option<crate::memory_strategy::ideogram46::Demand>,
     /// The manifest declaration alone made this spec Sequential while the fit gate admits the
     /// eager Resident load (sc-24806); the tier chooser may re-prepare it Resident.
     has_resident_alternative: bool,
@@ -601,7 +602,8 @@ pub(super) async fn generate_stream_using(
     // Resolve every tier through the exact production composition BEFORE scoring it. No candidate
     // loads tensors, and the winning spec/plan are retained rather than rebuilt after selection.
     let prepare = |weights_dir: PathBuf,
-                   prefer_resident: bool|
+                   prefer_resident: bool,
+                   paired_dev_sequential: bool|
      -> WorkerResult<PreparedMlxImageTier> {
         let (quant, quant_bits) = match flux3_plan.as_ref() {
             Some(plan) => plan.quant_and_bits(),
@@ -675,6 +677,26 @@ pub(super) async fn generate_stream_using(
         let attached_spec =
             attach_manifest_text_encoder(unattached_spec, engine_id, request, settings)?;
         let mut spec = attached_spec.into_load_spec();
+        if engine_id == sceneworks_core::image_request::ideogram46::ID {
+            let paths = runtime_macos::memory_helpers::ideogram::memory_admission_files(&spec)
+                .map_err(|error| {
+                    crate::classify_engine_error("Ideogram 4.6 load inventory", error)
+                })?;
+            let pins = paths
+                .iter()
+                .map(std::path::PathBuf::as_path)
+                .chain(spec.file_source_paths())
+                .map(gen_core::PinnedWeightsFile::pin)
+                .collect::<gen_core::Result<Vec<_>>>()
+                .map_err(|error| {
+                    crate::classify_engine_error("Ideogram 4.6 load inventory", error)
+                })?;
+            crate::paths::prepare_load_spec_with_file_pins(
+                &mut spec,
+                pins,
+                "Ideogram 4.6 load inventory",
+            )?;
+        }
         // SC-18457: provider adoption is an exact three-way intersection. A route-local BTR entry owns
         // the decision: the typed registry enforces mode/overlay/source semantics and the linked
         // provider must return BTR Implemented for this real deferred candidate. A refusal never falls
@@ -722,6 +744,13 @@ pub(super) async fn generate_stream_using(
         let has_resident_alternative = resident_alternative.is_some();
         if let Some(resident) = resident_alternative.filter(|_| prefer_resident) {
             spec = resident;
+        }
+        if paired_dev_sequential
+            && spec.load_shape_declaration_result != gen_core::LoadShapeDeclarationResult::Refused
+        {
+            spec = spec
+                .with_load_shape(gen_core::LoadShape::DeferredMaterialization)
+                .with_offload_policy(gen_core::OffloadPolicy::Sequential);
         }
         let decode_quality_binding =
             crate::mlx_fit_gate::bind_decode_quality_policies_from_manifest(
@@ -922,11 +951,23 @@ pub(super) async fn generate_stream_using(
                 }
             }),
         };
+        let ideogram_memory = if let Some(inputs) = &dev_inputs {
+            crate::memory_strategy::ideogram46::Demand::new(
+                &inputs.geometry,
+                super::ideogram46::tier(request)?,
+                &prompt,
+                enhance.enabled,
+                native_batch_images,
+            )
+        } else {
+            None
+        };
         Ok(PreparedMlxImageTier {
             weights_dir,
             spec,
             plan: mlx_request_plan,
             inputs: mlx_request_inputs,
+            ideogram_memory,
             has_resident_alternative,
             admitted_tier: effective_tier.unwrap_or("default").to_owned(),
             plan_admitted: None,
@@ -955,14 +996,15 @@ pub(super) async fn generate_stream_using(
         if calibration_opt_in || quality_opt_in {
             ensure_mlx_candidate_provenance(request, settings, repo, &dir).await?;
         }
-        let mut prepared = prepare(dir.clone(), false)?;
+        let mut prepared = prepare(dir.clone(), false, false)?;
         // Query/validate the provider before considering a legacy load refusal, so malformed
         // artifacts are never mistaken for a reason to silently select another tier.
-        let mut admission = crate::mlx_fit_gate::preflight_request(
+        let mut admission = crate::mlx_fit_gate::preflight_request_with_ideogram_demand(
             &prepared.spec,
             &prepared.plan,
             &prepared.inputs,
             memory_budget,
+            prepared.ideogram_memory.as_ref(),
         )?;
         // sc-24806: a manifest BTR/staging row binds Sequential even when this request needs no
         // staging or block streaming. Re-prepare the same tier eager + Resident and keep it only if
@@ -976,12 +1018,13 @@ pub(super) async fn generate_stream_using(
             && admission_needs_no_staging(&admission)
         {
             // A failed Resident probe keeps the admitted declared spec, as the shared helper does.
-            let released = prepare(dir, true).ok().and_then(|resident| {
-                let resident_admission = crate::mlx_fit_gate::preflight_request(
+            let released = prepare(dir.clone(), true, false).ok().and_then(|resident| {
+                let resident_admission = crate::mlx_fit_gate::preflight_request_with_ideogram_demand(
                     &resident.spec,
                     &resident.plan,
                     &resident.inputs,
                     memory_budget,
+                    resident.ideogram_memory.as_ref(),
                 )
                 .ok()?;
                 (admission_needs_no_staging(&resident_admission)
@@ -998,6 +1041,38 @@ pub(super) async fn generate_stream_using(
                 );
                 prepared = resident;
                 admission = resident_admission;
+            }
+        }
+        if prepared.ideogram_memory.is_some()
+            && prepared.spec.offload_policy != gen_core::OffloadPolicy::Sequential
+            && (replay_pins_non_resident
+                || matches!(&admission, crate::mlx_fit_gate::MlxRequestAdmission::Rejected(_))
+                || crate::mlx_fit_gate::preflight_load_rejection(engine_id, &prepared.spec).is_some())
+        {
+            // The same installed tier may fit with the paired deferred load even when its eager
+            // route does not. Check the exact staged spec and source receipt before using it.
+            let staged_attempt = (|| -> Option<_> {
+                let staged = prepare(dir, false, true).ok()?;
+                if staged.spec.offload_policy != gen_core::OffloadPolicy::Sequential {
+                    return None;
+                }
+                let contract = crate::inference_runtime::media()
+                    .memory_strategy_contract(engine_id, &staged.spec).ok()??;
+                let demand = staged.ideogram_memory.as_ref()?;
+                demand.bind(sceneworks_core::memory_anchor::AnchorBackend::Mlx, &staged.spec, &contract)?;
+                let evaluation = crate::mlx_fit_gate::preflight_request_with_ideogram_demand(
+                    &staged.spec, &staged.plan, &staged.inputs, memory_budget, Some(demand),
+                ).ok()?;
+                matches!(
+                    &evaluation,
+                    crate::mlx_fit_gate::MlxRequestAdmission::Admitted(result)
+                        if result.memory.stage_residency
+                )
+                .then_some((staged, evaluation))
+            })();
+            if let Some((staged, evaluated)) = staged_attempt {
+                prepared = staged;
+                admission = evaluated;
             }
         }
         let admission = match admission {
@@ -1058,6 +1133,7 @@ pub(super) async fn generate_stream_using(
         spec,
         plan: mlx_request_plan,
         inputs: mlx_request_inputs,
+        ideogram_memory,
         has_resident_alternative: _,
         admitted_tier,
         plan_admitted,
@@ -1163,7 +1239,9 @@ pub(super) async fn generate_stream_using(
 
     // Keep the exact selected spec across the cache callback. Cache warm policy may change
     // residency, not the artifact/precision identity; reference demand is repriced on every fit.
-    let reference_pricing_spec = flux3_references.as_ref().map(|_| spec.clone());
+    let reference_pricing_spec = (mlx_request_inputs.reference_resources.is_some()
+        || ideogram_memory.is_some())
+    .then(|| spec.clone());
     // MLX's legacy schedule uses MLX arithmetic (linspace/exp/div) whose rounding is observable.
     // Compile on the very same serialized owner command that will load and execute this generator.
     // Every FLUX.1 request on this lane — base text-to-image (SW-6933) and the XLabs IP-Adapter
@@ -1367,6 +1445,7 @@ pub(super) async fn generate_stream_using(
                                     warm_policy.take(),
                                     request_external_committed_bytes,
                                     reference_spec,
+                                    ideogram_memory.as_ref(),
                                 )
                             } else {
                                 crate::mlx_fit_gate::evaluate_request(
@@ -1509,6 +1588,7 @@ pub(super) async fn generate_stream_using(
                                 warm_policy.take(),
                                 request_external_committed_bytes,
                                 reference_spec,
+                                ideogram_memory.as_ref(),
                             )
                         } else {
                             crate::mlx_fit_gate::evaluate_request(

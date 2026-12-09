@@ -1822,7 +1822,8 @@ export function validatePlan(plan) {
           { rung: "resident", engagedRungs: ["resident"], parameters: {} }))
         || (regime === "optimized" && !["resident", "staged_residency", "bounded_decode",
           "bounded_attention", "bounded_transformer_residency"].every(
-          rung => anchor.strategy?.engagedRungs?.includes(rung)))) {
+          rung => anchor.strategy?.engagedRungs?.includes(rung)))
+        || (regime === "optimized" && anchor.fixture !== plan.anchors[base]?.fixture)) {
         fail(`${key}: Ideogram 4.6 Dev requires a resident base and one fully optimized anchor for the same installed tier`);
       }
     }

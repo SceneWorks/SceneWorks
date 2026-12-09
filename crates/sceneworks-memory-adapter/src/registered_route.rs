@@ -938,7 +938,8 @@ pub fn resolve_planned_route_with_env_keys<'a>(
     };
 
     let selection = build_memory_selection(&target, &dispatch, precision, quant)?;
-    let load_spec = build_load_spec(
+    #[allow(unused_mut)]
+    let mut load_spec = build_load_spec(
         &target,
         route_record,
         &dispatch,
@@ -947,6 +948,21 @@ pub fn resolve_planned_route_with_env_keys<'a>(
         precision,
         quant,
     );
+    #[cfg(all(target_os = "macos", feature = "mlx"))]
+    if target.model_id == sceneworks_core::image_request::ideogram46::ID
+        && target.provider == target.model_id
+    {
+        let paths = runtime_macos::memory_helpers::ideogram::memory_admission_files(&load_spec)
+            .map_err(|error| format!("resolve Ideogram 4.6 capture inventory: {error}"))?;
+        let pins = paths
+            .iter()
+            .map(|path| gen_core::PinnedWeightsFile::pin(path))
+            .collect::<gen_core::Result<Vec<_>>>()
+            .map_err(|error| format!("pin Ideogram 4.6 capture inventory: {error}"))?;
+        load_spec
+            .prepare_with_file_pins(pins)
+            .map_err(|error| format!("seal Ideogram 4.6 capture inventory: {error}"))?;
+    }
 
     let memory_contract = resolve_memory_contract(catalog, &dispatch, &load_spec)?;
     let resource_anchor =

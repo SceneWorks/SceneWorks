@@ -672,6 +672,19 @@ pub(crate) fn select_request_with_budget_using_bundle(
 ) -> WorkerResult<MlxRequestAdmission> {
     use crate::memory_strategy::{Budget, Candidate, RequestScope, Selection};
 
+    #[cfg(native_lane)]
+    let dev_pricing = reference_pricing.and_then(|pricing| {
+        if inputs.overlay.is_some() || inputs.has_phases || inputs.use_pid {
+            return None;
+        }
+        pricing.ideogram46?.bind(
+            sceneworks_core::memory_anchor::AnchorBackend::Mlx,
+            pricing.spec,
+            declared_contract?,
+        )
+    });
+    #[cfg(not(native_lane))]
+    let dev_pricing: Option<crate::memory_strategy::ideogram46::Pricing<'_>> = None;
     let reference_workspace_bytes = if let Some(resources) = &inputs.reference_resources {
         if !inputs.has_reference
             || usize::try_from(inputs.reference_count).ok()
@@ -682,13 +695,18 @@ pub(crate) fn select_request_with_budget_using_bundle(
                     .to_owned(),
             ));
         }
-        let pricing = reference_pricing.ok_or_else(|| missing_reference_pricing(plan.engine_id))?;
-        crate::memory_strategy::reference_workspace_bytes_using(
-            pricing.registry,
-            plan.engine_id,
-            pricing.spec,
-            Some(resources),
-        )?
+        if dev_pricing.is_some() {
+            0
+        } else {
+            let pricing =
+                reference_pricing.ok_or_else(|| missing_reference_pricing(plan.engine_id))?;
+            crate::memory_strategy::reference_workspace_bytes_using(
+                pricing.registry,
+                plan.engine_id,
+                pricing.spec,
+                Some(resources),
+            )?
+        }
     } else {
         0
     };
@@ -735,10 +753,11 @@ pub(crate) fn select_request_with_budget_using_bundle(
     };
     let refused_contract;
     let contract = if plan.load_shape_declaration_result == LoadShapeDeclarationResult::Refused
-        || !crate::memory_route_registry::has_gate_policy(
-            crate::memory_route_registry::MemoryRouteBackend::Mlx,
-            plan.engine_id,
-        ) {
+        || (dev_pricing.is_none()
+            && !crate::memory_route_registry::has_gate_policy(
+                crate::memory_route_registry::MemoryRouteBackend::Mlx,
+                plan.engine_id,
+            )) {
         // A declaration refusal is terminal authority, not an invitation for the later request
         // selector to rediscover lower optimized rungs directly from the provider. Preserve only
         // the exact provider/load/calibration handshake needed for a safe resident request; the
@@ -1003,8 +1022,21 @@ pub(crate) fn select_request_with_budget_using_bundle(
         .iter()
         .map(|candidate| candidate.evidence.predicted_peak_bytes)
         .max();
-    let modeled_peak_bytes =
-        evidence_peak_bytes.unwrap_or_else(|| base_prediction.predicted_peak_bytes());
+    let (resident_selection, _) = resident_evidence(
+        contract,
+        plan.tier,
+        mode_key,
+        inputs.overlay.as_deref(),
+        geometry,
+        0,
+        calibration_fingerprint,
+    );
+    let dev_resident_peak = dev_pricing
+        .as_ref()
+        .and_then(|pricing| pricing.peak(contract, &resident_selection));
+    let modeled_peak_bytes = evidence_peak_bytes
+        .or(dev_resident_peak)
+        .unwrap_or_else(|| base_prediction.predicted_peak_bytes());
 
     // The modeled peak is a complete-pipeline peak, while the live budget is incremental from the
     // process's current state. Only bytes above the cache-recorded pre-load external baseline, and
@@ -1058,7 +1090,7 @@ pub(crate) fn select_request_with_budget_using_bundle(
     // estimate-backed candidates for every implemented optimized rung, so the full ladder is
     // selectable behind the estimate margin instead of freezing to the resident baseline and
     // refusing. A covered (`Evidence`) route gets none: its measured ladder is authoritative.
-    let synthesized_ladder = if admission.path == AdmissionPath::Legacy {
+    let mut synthesized_ladder = if admission.path == AdmissionPath::Legacy {
         synthesize_estimate_ladder_with_conditioning(
             contract,
             plan,
@@ -1073,6 +1105,22 @@ pub(crate) fn select_request_with_budget_using_bundle(
     } else {
         SynthesizedEstimateLadder::default()
     };
+    let dev_basis = crate::memory_strategy::CandidateBasis::EstimateAnchorDerived {
+        lane: crate::memory_strategy::AnchorDerivationLane::Image,
+    };
+    if let Some(pricing) = &dev_pricing {
+        synthesized_ladder.estimates.retain_mut(|candidate| {
+            let Some(peak) = pricing.peak(contract, &candidate.selection) else {
+                return false;
+            };
+            candidate.evidence.predicted_peak_bytes = peak;
+            candidate.evidence.observed_peak_bytes = None;
+            candidate.basis = dev_basis;
+            candidate.unmodeled_activation_bytes = None;
+            candidate.activation_term = None;
+            true
+        });
+    }
     let synthesized_estimates = &synthesized_ladder.estimates;
     let mut selections = Vec::new();
     let mut evidence = Vec::new();
@@ -1182,24 +1230,30 @@ pub(crate) fn select_request_with_budget_using_bundle(
         candidate_activation_bytes.reserve(capacity);
         candidate_charges_generic_headroom.reserve(capacity);
         candidate_precheck_available_gb.resize(capacity, None);
-        selections.push(resident_selection);
-        evidence.push(&resident);
-        // The resident baseline IS the rung-0 weights+headroom floor estimate (sc-18096): its
-        // peak source is unchanged, but it is now graded behind the estimate margin like every
-        // other unmeasured candidate instead of at its raw guess.
-        candidate_bases.push(CandidateBasis::EstimateFloor);
-        // ...but its PEAK does not decompose here, so it declares no activation term (sc-22508).
-        // This candidate's peak is `predicted_memory_peak_from_base(contract_base_peak_bytes(
-        // request_total_peak_bytes(..)))`. Two of those three
-        // steps can destroy the weights+headroom shape: `request_total_peak_bytes` returns the
-        // `mage_flow` provider's own `generation_peak_gb` scalar on that route, and
-        // `predicted_memory_peak_from_base` is a gen-core trait method the loaded provider owns
-        // and may rewrite arbitrarily. Naming `generic_headroom_bytes` here would have declared a
-        // term the peak need not contain — on the mage route, a term the peak DEMONSTRABLY does
-        // not contain. `None` takes the policy's undeclared-floor arm, whose doc says the fix for
-        // a lane that wants better is to declare a real split, not to widen a number.
-        candidate_activation_bytes.push(None);
-        candidate_charges_generic_headroom.push(true);
+        if dev_pricing.is_none() || dev_resident_peak.is_some() {
+            selections.push(resident_selection);
+            evidence.push(&resident);
+            // The resident baseline IS the rung-0 weights+headroom floor estimate (sc-18096): its
+            // peak source is unchanged, but it is now graded behind the estimate margin like every
+            // other unmeasured candidate instead of at its raw guess.
+            candidate_bases.push(if dev_resident_peak.is_some() {
+                dev_basis
+            } else {
+                CandidateBasis::EstimateFloor
+            });
+            // ...but its PEAK does not decompose here, so it declares no activation term (sc-22508).
+            // This candidate's peak is `predicted_memory_peak_from_base(contract_base_peak_bytes(
+            // request_total_peak_bytes(..)))`. Two of those three
+            // steps can destroy the weights+headroom shape: `request_total_peak_bytes` returns the
+            // `mage_flow` provider's own `generation_peak_gb` scalar on that route, and
+            // `predicted_memory_peak_from_base` is a gen-core trait method the loaded provider owns
+            // and may rewrite arbitrarily. Naming `generic_headroom_bytes` here would have declared a
+            // term the peak need not contain — on the mage route, a term the peak DEMONSTRABLY does
+            // not contain. `None` takes the policy's undeclared-floor arm, whose doc says the fix for
+            // a lane that wants better is to declare a real split, not to widen a number.
+            candidate_activation_bytes.push(None);
+            candidate_charges_generic_headroom.push(dev_resident_peak.is_none());
+        }
         selections.extend(additional_evidence.iter().map(|item| MemorySelection {
             strategy: item.key.strategy,
             parameters: item.key.parameters,
@@ -1874,13 +1928,26 @@ pub(crate) fn preflight_request(
     inputs: &MlxRequestInputs,
     budget: MemoryBudget,
 ) -> WorkerResult<MlxRequestAdmission> {
+    preflight_request_with_ideogram_demand(spec, plan, inputs, budget, None)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn preflight_request_with_ideogram_demand(
+    spec: &LoadSpec,
+    plan: &MlxRequestPlan,
+    inputs: &MlxRequestInputs,
+    budget: MemoryBudget,
+    ideogram46: Option<&crate::memory_strategy::ideogram46::Demand>,
+) -> WorkerResult<MlxRequestAdmission> {
     // Fail closed before deriving a contract for this actual candidate spec. The selector also
     // resolves the same pure provider bound before grading, including every warm-cache request.
-    crate::memory_strategy::reference_workspace_bytes(
-        plan.engine_id,
-        spec,
-        inputs.reference_resources.as_ref(),
-    )?;
+    if ideogram46.is_none() {
+        crate::memory_strategy::reference_workspace_bytes(
+            plan.engine_id,
+            spec,
+            inputs.reference_resources.as_ref(),
+        )?;
+    }
     let contract = crate::inference_runtime::media()
         .memory_strategy_contract(plan.engine_id, spec)
         .map_err(|error| {
@@ -1895,6 +1962,7 @@ pub(crate) fn preflight_request(
         Some(ReferencePricing {
             spec,
             registry: crate::inference_runtime::media(),
+            ideogram46,
         }),
     )
 }
@@ -1991,6 +2059,7 @@ pub(crate) fn evaluate_request_with_reference_spec(
     warm_policy: crate::execution_planner::WarmPolicyProposal,
     external_committed_bytes: u64,
     reference_spec: &LoadSpec,
+    ideogram46: Option<&crate::memory_strategy::ideogram46::Demand>,
 ) -> WorkerResult<MlxRequestEvaluation> {
     let geometry = request_geometry(inputs);
     let budget = crate::admission::budget::probe_mlx_live_request_budget(plan.engine_id)?;
@@ -2009,6 +2078,7 @@ pub(crate) fn evaluate_request_with_reference_spec(
         Some(ReferencePricing {
             spec: reference_spec,
             registry: crate::inference_runtime::media(),
+            ideogram46,
         }),
     )
 }

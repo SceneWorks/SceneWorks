@@ -439,6 +439,7 @@ pub(super) async fn generate_candle_flux2_edit_stream(
             None,
             pag_workspace_bytes,
             None,
+            None,
         )?;
     if request.model == "flux2_klein_9b" && memory_evaluation.is_none() {
         return Err(WorkerError::InvalidPayload(

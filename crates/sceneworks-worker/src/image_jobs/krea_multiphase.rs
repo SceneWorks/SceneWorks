@@ -971,6 +971,7 @@ pub(super) async fn generate_krea_multiphase_stream(
                 None,
                 pag_workspace_bytes,
                 None,
+                None,
             )?;
         (
             evaluation.as_ref().and_then(|evaluation| evaluation.memory),

@@ -246,7 +246,7 @@ pub(super) fn synthesize_estimate_floors(
     // optimized endpoint without changing the provider's cost-order defaults or bespoke support.
     for (strategy, explicit_staging) in MemoryStrategy::ALL.into_iter().flat_map(|strategy| {
         std::iter::once((strategy, false)).chain(
-            (engine_id == "sdxl"
+            ((engine_id == "sdxl"
                 && model_id == "sdxl"
                 && mode.mode == MemoryMode::TextToImage
                 && geometry.reference_count == 0
@@ -256,6 +256,14 @@ pub(super) fn synthesize_estimate_floors(
                     strategy,
                     MemoryStrategy::BoundedDecode | MemoryStrategy::BoundedAttention
                 ))
+                || (engine_id == sceneworks_core::image_request::ideogram46::ID
+                    && model_id == engine_id
+                    && matches!(
+                        strategy,
+                        MemoryStrategy::BoundedDecode
+                            | MemoryStrategy::BoundedAttention
+                            | MemoryStrategy::BoundedTransformerResidency
+                    )))
             .then_some((strategy, true)),
         )
     }) {

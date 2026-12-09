@@ -1693,7 +1693,20 @@ async fn generate_candle_registry_stream_using(
         .as_ref()
         .map(|r| &r.resources)
         .or(dev_reference_resources.as_ref());
-    let shared_memory = if let Some(resources) = reference_resources {
+    let ideogram_demand = if let Some(inputs) = &dev_inputs {
+        crate::memory_strategy::ideogram46::Demand::new(
+            &inputs.geometry,
+            super::ideogram46::tier(request)?,
+            &prompt,
+            enhance.enabled,
+            native_batch
+                .as_ref()
+                .map_or(1, lane_controls::NativePromptBatch::images),
+        )
+    } else {
+        None
+    };
+    let shared_memory = if reference_resources.is_some() || ideogram_demand.is_some() {
         crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag(
             engine_id,
             &request.model,
@@ -1732,8 +1745,9 @@ async fn generate_candle_registry_stream_using(
                 gen_core::MemoryCacheState::Cold
             },
             prefix_kv_cache_surcharge,
-            Some(resources),
+            reference_resources,
             pag_workspace_bytes,
+            ideogram_demand.as_ref(),
             sdxl_endpoints,
         )
     } else {
@@ -1828,6 +1842,7 @@ async fn generate_candle_registry_stream_using(
     // answer "did the receipt price this request?" — and that is exactly the question the executed
     // load policy has to agree with.
     let mut receipt_priced_selection: Option<gen_core::MemoryStrategy> = None;
+    let mut ideogram46_receipt = None;
     // What the admission decided about the prefix KV cache, recorded with each image (epic 25899).
     let mut prefix_kv_cache_plan: Option<crate::execution_planner::PrefixKvCachePlan> = None;
     // Whether the peak carried into the shared admission pipeline already embeds the structural
@@ -1847,7 +1862,8 @@ async fn generate_candle_registry_stream_using(
         crate::admission::image::CandleEquivalentCandidate,
     > = Vec::new();
     if let Some(evaluation) = shared_memory {
-        if receipt_priced_route {
+        ideogram46_receipt.clone_from(&evaluation.ideogram46_receipt);
+        if receipt_priced_route || ideogram46_receipt.is_some() {
             receipt_priced_selection = Some(evaluation.context.selection.strategy);
         } else {
             // sc-22664 (epic 22657 E7): the shared ladder's selection, with the rung the selector
@@ -1908,11 +1924,12 @@ async fn generate_candle_registry_stream_using(
         // Resident is the selector's conservative sentinel, not authority to reconfigure a request.
         // In particular, a later legacy low-VRAM decision may choose sequential residency; carrying a
         // Resident scope would then overwrite that request memory back to resident in configure_request.
-        selected_memory_strategy_context = if sdxl_request_tier_admission {
-            Some(evaluation.context)
-        } else {
-            optimized_shared_memory_context(engine_id, evaluation.context)
-        };
+        selected_memory_strategy_context =
+            if sdxl_request_tier_admission || ideogram46_receipt.is_some() {
+                Some(evaluation.context)
+            } else {
+                optimized_shared_memory_context(engine_id, evaluation.context)
+            };
     }
     if let Some(evaluation) = first_pass_shared_memory {
         has_independent_hires_first_pass = true;
@@ -2805,7 +2822,7 @@ async fn generate_candle_registry_stream_using(
                 // actually priced the request (`receipt_selector_authoritative`); an uncertified
                 // import legitimately produced no receipt and keeps the historical resident path
                 // through the `else` arm below.
-                if is_ideogram {
+                if is_ideogram || ideogram46_receipt.is_some() {
                     let context = memory_strategy_context.as_mut().ok_or_else(|| {
                         WorkerError::InvalidPayload(format!(
                             "{engine_id} cache access is missing its exact pre-load memory context"
@@ -2857,8 +2874,9 @@ async fn generate_candle_registry_stream_using(
                         .as_ref()
                         .map(|context| context.selection.strategy)
                         .unwrap_or(selected_strategy);
-                    let selected_staged = effective_strategy
-                        == gen_core::MemoryStrategy::StagedResidency
+                    let selected_staged = (ideogram46_receipt.is_some()
+                        && generation_memory.is_some_and(|memory| memory.stage_residency))
+                        || effective_strategy == gen_core::MemoryStrategy::StagedResidency
                         || generator
                             .memory_strategy_contract()
                             .is_some_and(|contract| {
@@ -2890,12 +2908,23 @@ async fn generate_candle_registry_stream_using(
                         "{engine_id} loaded provider omitted its sealed memory contract"
                     ))
                 })?;
+                if let Some(expected) = &ideogram46_receipt {
+                    let loaded = crate::candle_memory_strategy::ideogram_physical_receipt_identity(
+                        contract,
+                    )?;
+                    if &loaded != expected {
+                        return Err(WorkerError::InvalidPayload(
+                            "Ideogram 4.6 cached weights differ from the admitted native receipt"
+                                .into(),
+                        ));
+                    }
+                }
                 let facts = contract.asset_facts;
                 // Only these three families expose a singular canonical physical receipt to name in
                 // the disclosure. Chroma and Kolors seal their identity as an ordered overlay
                 // receipt instead, already bound into the selection above; they take the policy
                 // guard without minting a second, weaker receipt here.
-                if is_ideogram || is_sana || is_sd35 {
+                if is_ideogram || is_sana || is_sd35 || ideogram46_receipt.is_some() {
                     let physical_receipt = if is_sana {
                         crate::candle_memory_strategy::sana_physical_receipt_identity(
                             engine_id, contract,
