@@ -25012,6 +25012,74 @@
       }
     },
     {
+      "id": "regime:sd3_5_large:candle:q4:base:base:resident:sd35-large-candle-resident-staged-v1:imc-e1422287f47eb2e4ec7e",
+      "modelQuantId": "sd3_5_large:candle:q4",
+      "modelId": "sd3_5_large",
+      "modelFamily": "sd3",
+      "route": "sd3_5_large",
+      "provider": "sd3_5_large",
+      "backend": "candle",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/sd3-5-large-q4-candle-resident-evidence.json",
+        "sha256": "8610cf0af187f08af9282385433f07c6190d21c8d8066f519a12129cf2e6019e",
+        "recordId": "imc-e1422287f47eb2e4ec7e",
+        "calibrationFingerprint": "sd35-large-candle-resident-staged-v1",
+        "loaderClosureDigest": "2ac904bb726b45fa205791b2bba5eb96f6b3b4ac3c1a66ce861fff1e867fe696"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 23845666816,
+        "denoise": 24317526016,
+        "decode": 31833718784
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 23845666816,
+        "denoise": 24317526016,
+        "decode": 31833718784
+      },
+      "overallAllocatorEnvelopeBytes": 31833718784,
+      "componentBytes": {
+        "conditioning": 15977807857,
+        "transformer": 11570136724,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 38,
+        "headDim": 64,
+        "transformerBlocks": 38,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
       "id": "regime:sdxl:candle:bf16:base:base:resident:sdxl-candle-sdxl-staged-decode-attention-v3:imc-c8ea7f3fc9b0fc761b66",
       "modelQuantId": "sdxl:candle:bf16",
       "modelId": "sdxl",
