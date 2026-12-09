@@ -23,7 +23,7 @@ class RowsTest(unittest.TestCase):
                     self.assertIn(f"{entry} {tier}", labels)
                     self.assertTrue(any(label.startswith(f"{entry} block draft") for label in labels))
                 repos = {row["repo"] for _, _, row in rows}
-                self.assertIn("RadixArk/Qwen4-35B-A3B-Dflash2", repos)
+                self.assertIn("SceneWorks/qwen4-35b-a3b-dflash2-domain", repos)
                 if tier != "bf16":
                     suffix = "mlx" if platform == "macos" else "candle"
                     self.assertIn(f"SceneWorks/qwen4-35b-a3b-heretic-{suffix}", repos)
@@ -48,7 +48,7 @@ class RowsTest(unittest.TestCase):
                 self.assertIn(f"SceneWorks/gemma-4-31b-it-abliterated-v2-{suffix}", repos)
                 self.assertIn(f"SceneWorks/gemma-4-26b-a4b-it-abliterated-{suffix}", repos)
                 self.assertFalse(any(label.startswith("vision_describe_gemma4_26b_a4b block draft") for label in labels))
-                self.assertIn("RadixArk/Qwen4-35B-A3B-Dflash2", repos)
+                self.assertIn("SceneWorks/qwen4-35b-a3b-dflash2-domain", repos)
                 google_rows = [row for entry, _, row in rows if entry == provision.GOOGLE_GEMMA4_31B_ENTRY]
                 if tier == "bf16":
                     self.assertEqual(len(google_rows), 1)
