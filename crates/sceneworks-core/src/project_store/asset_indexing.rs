@@ -103,6 +103,106 @@ fn clear_asset_index_dirty_marker(marker_path: &Path) {
 pub(super) fn asset_index_is_dirty(project_path: &Path) -> bool {
     record_asset_list_filesystem_operation(AssetListFilesystemOperation::IndexMarkerRead);
     project_path.join(ASSET_INDEX_DIRTY_MARKER).exists()
+        || has_stale_asset_purge_intent(project_path)
+}
+
+/// Intents recorded by a recoverable purge before it releases the project lock for
+/// the OS trash call (`purge_asset`). One file per purge operation, so neither a
+/// concurrent mutation that repairs and clears the shared dirty marker nor an
+/// overlapping purge of the same asset can clear another purge's record.
+pub(super) const ASSET_PURGE_INTENTS_DIR: &str = ".asset-purges-pending";
+
+/// Intent files of purges running in this process. An intent on disk that is not
+/// listed here was left by an interrupted purge (crash, panic, error after the
+/// trash call) and marks the index dirty until a repair rebuild clears it.
+static IN_FLIGHT_ASSET_PURGES: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// A purge's durable recovery record. Record it with the project lock held, before
+/// the lock is released; `resolve` once the index reflects the purge's outcome.
+/// Dropped unresolved (an error or panic), its file stays behind as a stale intent.
+pub(super) struct AssetPurgeIntent {
+    path: PathBuf,
+    resolved: bool,
+}
+
+impl AssetPurgeIntent {
+    pub(super) fn record(project_path: &Path, asset_id: &str) -> ProjectStoreResult<Self> {
+        let dir = project_path.join(ASSET_PURGE_INTENTS_DIR);
+        fs::create_dir_all(&dir)?;
+        // One file per purge operation, not per asset: overlapping purges of the same
+        // asset must not resolve (remove) each other's recovery record.
+        let operation = uuid::Uuid::new_v4().simple();
+        let path = dir.join(format!("{asset_id}-{operation}.json"));
+        write_json(&path, &json!({ "schemaVersion": 1, "assetId": asset_id }))?;
+        IN_FLIGHT_ASSET_PURGES.lock().push(path.clone());
+        Ok(Self {
+            path,
+            resolved: false,
+        })
+    }
+
+    pub(super) fn resolve(mut self) {
+        self.resolved = true;
+    }
+}
+
+impl Drop for AssetPurgeIntent {
+    fn drop(&mut self) {
+        // Remove the file before leaving the in-flight list, so a reader never sees
+        // a resolved intent as stale.
+        if self.resolved {
+            remove_asset_purge_intent_file(&self.path);
+        }
+        let mut in_flight = IN_FLIGHT_ASSET_PURGES.lock();
+        if let Some(index) = in_flight.iter().position(|path| path == &self.path) {
+            in_flight.remove(index);
+        }
+    }
+}
+
+fn stale_asset_purge_intents(project_path: &Path) -> Vec<PathBuf> {
+    let dir = project_path.join(ASSET_PURGE_INTENTS_DIR);
+    if !dir.is_dir() {
+        return Vec::new();
+    }
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let in_flight = IN_FLIGHT_ASSET_PURGES.lock();
+    entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| !in_flight.contains(path))
+        .collect()
+}
+
+fn has_stale_asset_purge_intent(project_path: &Path) -> bool {
+    !stale_asset_purge_intents(project_path).is_empty()
+}
+
+/// After a repair rebuild has reconciled the index with disk, the interrupted
+/// purges it covered need no further recovery. Caller holds the project lock.
+pub(super) fn clear_stale_asset_purge_intents(project_path: &Path) {
+    for path in stale_asset_purge_intents(project_path) {
+        remove_asset_purge_intent_file(&path);
+    }
+}
+
+fn remove_asset_purge_intent_file(path: &Path) {
+    if let Err(error) = fs::remove_file(path) {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            tracing::debug!(
+                event = "asset_purge_intent_remove_failed",
+                intent = %path.display(),
+                error = %error,
+                "purge intent remains; the next read will repair the asset index"
+            );
+        }
+    }
+    if let Some(dir) = path.parent() {
+        // Only succeeds once empty, so the clean read path stays a single stat.
+        fs::remove_dir(dir).ok();
+    }
 }
 
 #[cfg(test)]
@@ -403,6 +503,28 @@ pub(super) fn find_asset_sidecar_path(
     ensure_project_db_ready(project_path)?;
     let connection = connect_project_db(project_path)?;
     find_asset_sidecar_path_on_connection(&connection, project_path, asset_id)
+}
+
+/// The sidecar path the index currently records for `asset_id`, without the
+/// whole-project sidecar scan [`find_asset_sidecar_path`] falls back to when the
+/// file is missing (a purge that just trashed it would pay that scan on every
+/// item). `None` when the asset has no indexed row or no recorded sidecar.
+pub(super) fn indexed_asset_sidecar_path(
+    project_path: &Path,
+    asset_id: &str,
+) -> ProjectStoreResult<Option<PathBuf>> {
+    let connection = connect_project_db(project_path)?;
+    let sidecar: Option<Option<String>> = connection
+        .query_row(
+            "select sidecar_path from assets where id = ?1",
+            params![asset_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(sidecar
+        .flatten()
+        .filter(|relative| is_safe_relative_path(relative))
+        .map(|relative| project_path.join(relative)))
 }
 
 pub(super) fn purge_asset_record(project_path: &Path, asset_id: &str) -> ProjectStoreResult<()> {

@@ -5,10 +5,11 @@ use super::{
     fail_next_asset_sidecar_remove, fail_next_upscale_lineage_db_read, find_timeline_file,
     guess_mime_from_filename, index_timeline, install_ensure_ready_before_lock_hook,
     is_safe_relative_path, is_safe_upload_extension, normalize_asset_tags, normalize_image_upload,
-    read_json, read_registry_payload, upload_extension, upscale_lineage_group, write_json,
-    AssetIndexMutation, AssetScope, AssetStatusPatch, CharacterCreateInput, CharacterLookInput,
-    CharacterReferenceInput, FilmReferenceInput, ProjectStore, ProjectStoreError, UploadAsset,
-    WorkflowScan, ASSET_INDEX_DIRTY_MARKER, ASSET_INDEX_VERSION, ASSET_INDEX_VERSION_KEY,
+    read_json, read_registry_payload, set_asset_trash_hook, upload_extension,
+    upscale_lineage_group, write_json, AssetIndexMutation, AssetScope, AssetStatusPatch,
+    CharacterCreateInput, CharacterLookInput, CharacterReferenceInput, FilmReferenceInput,
+    ProjectStore, ProjectStoreError, UploadAsset, WorkflowScan, ASSET_INDEX_DIRTY_MARKER,
+    ASSET_INDEX_VERSION, ASSET_INDEX_VERSION_KEY, ASSET_PURGE_INTENTS_DIR,
     GLOBAL_KEYPOINTS_PROJECT_ID, GLOBAL_POSES_PROJECT_ID, IMPORTED_WORKFLOW_KEY,
     MAX_REGISTRY_BYTES, ORPHANED_SIDECAR_DIR, PROJECT_FOLDERS, PROJECT_SCHEMA_VERSION,
     REFERENCE_PACK_SCHEMA_VERSION, SAFE_UPLOAD_EXTENSIONS, UPSCALE_LINEAGE_QUERY,
@@ -7418,6 +7419,348 @@ fn purge_asset_removes_safe_media_and_sidecar_in_trash_and_permanent_modes() {
             Err(ProjectStoreError::NotFound(_))
         ));
     }
+}
+
+fn persist_image(store: &ProjectStore, project_id: &str, asset_id: &str) {
+    let media_rel = format!("assets/images/{asset_id}.png");
+    let project_path = store.find_project_path(project_id).expect("project path");
+    store
+        .persist_generated_asset(
+            project_id,
+            "job-1",
+            "set",
+            &json!({
+                "assetId": asset_id,
+                "mediaPath": media_rel,
+                "mimeType": "image/png",
+                "displayName": asset_id,
+                "createdAt": "2026-12-08T00:00:00Z",
+                "mode": "text_to_image",
+                "model": "test",
+                "adapter": "test",
+                "prompt": "test"
+            }),
+        )
+        .expect("asset persists");
+    std::fs::write(project_path.join(&media_rel), b"media").expect("media writes");
+}
+
+fn persist_discarded_image(store: &ProjectStore, project_id: &str, asset_id: &str) {
+    persist_image(store, project_id, asset_id);
+    store
+        .delete_asset(project_id, asset_id)
+        .expect("asset discards");
+}
+
+/// The purge intent files recorded for `asset_id` (one per purge operation).
+fn purge_intents(project_path: &Path, asset_id: &str) -> Vec<std::path::PathBuf> {
+    let Ok(entries) = std::fs::read_dir(project_path.join(ASSET_PURGE_INTENTS_DIR)) else {
+        return Vec::new();
+    };
+    let prefix = format!("{asset_id}-");
+    entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(&prefix))
+        })
+        .collect()
+}
+
+/// Remove targets the way the OS trash would, for hooks that let the purge succeed.
+fn remove_trash_targets(targets: &[std::path::PathBuf]) -> Result<(), String> {
+    for target in targets {
+        let removed = if target.is_dir() {
+            std::fs::remove_dir_all(target)
+        } else {
+            std::fs::remove_file(target)
+        };
+        removed.map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+#[test]
+fn purge_asset_releases_the_project_lock_while_the_os_trash_runs() {
+    // The OS trash call is unbounded (a Windows shell prompt held one for 270 s in the
+    // field). Discards, listings and poster reads of the same project must not queue
+    // behind it.
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let store = ProjectStore::new(temp_dir.path().join("data"), "test-version");
+    let project = store.create_project("Slow trash").expect("project creates");
+    persist_discarded_image(&store, &project.id, "purging");
+    let other_media = "assets/images/other.png";
+    persist_image(&store, &project.id, "other");
+
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel::<()>();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let release_rx = std::sync::Mutex::new(release_rx);
+    let entered_tx = std::sync::Mutex::new(entered_tx);
+    let _hook = set_asset_trash_hook(Path::new(&project.path), move |targets| {
+        entered_tx.lock().unwrap().send(()).unwrap();
+        release_rx
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(30))
+            .map_err(|error| error.to_string())?;
+        remove_trash_targets(targets)
+    });
+
+    std::thread::scope(|scope| {
+        let purge = scope.spawn(|| store.purge_asset(&project.id, "purging", false));
+        entered_rx
+            .recv_timeout(Duration::from_secs(30))
+            .expect("purge reaches the OS trash");
+
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let (store, project_id) = (&store, &project.id);
+        scope.spawn(move || {
+            let discarded = store.delete_asset(project_id, "other");
+            let listed = store.list_assets(project_id, true, true, AssetScope::All);
+            done_tx.send((discarded, listed)).ok();
+        });
+        let concurrent = done_rx.recv_timeout(Duration::from_secs(10));
+        let intent_survived = !purge_intents(Path::new(&project.path), "purging").is_empty();
+        release_tx.send(()).expect("hook releases");
+        let (discarded, listed) =
+            concurrent.expect("discard and listing finish while the OS trash is pending");
+        discarded.expect("concurrent discard succeeds");
+        let listed = listed.expect("concurrent listing succeeds");
+        assert_eq!(
+            listed.len(),
+            2,
+            "the purging asset stays listed until its trash returns"
+        );
+
+        assert!(
+            intent_survived,
+            "a concurrent mutation's index repair must not clear an in-flight purge intent"
+        );
+        let result = purge.join().expect("purge thread").expect("purge succeeds");
+        assert_eq!(result.status, "purged");
+    });
+    assert!(!std::path::PathBuf::from(&project.path)
+        .join(ASSET_PURGE_INTENTS_DIR)
+        .exists());
+
+    assert!(matches!(
+        store.get_asset(&project.id, "purging"),
+        Err(ProjectStoreError::NotFound(_))
+    ));
+    let project_path = std::path::PathBuf::from(&project.path);
+    assert!(!project_path.join("trash/purging").exists());
+    assert!(!project_path.join(other_media).exists());
+    assert_eq!(
+        store.get_asset(&project.id, "other").unwrap()["status"]["trashed"],
+        true
+    );
+    let listed = store
+        .list_assets(&project.id, true, true, AssetScope::All)
+        .unwrap();
+    assert_eq!(listed.len(), 1);
+}
+
+#[test]
+fn purge_asset_reports_trash_unavailable_and_keeps_the_asset_when_the_os_trash_fails() {
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let store = ProjectStore::new(temp_dir.path().join("data"), "test-version");
+    let project = store
+        .create_project("Trash fails")
+        .expect("project creates");
+    persist_discarded_image(&store, &project.id, "kept");
+    let _hook = set_asset_trash_hook(Path::new(&project.path), |_| {
+        Err("injected OS-trash failure".to_owned())
+    });
+
+    let result = store
+        .purge_asset(&project.id, "kept", false)
+        .expect("purge reports instead of failing");
+    assert_eq!(result.status, "trash_unavailable");
+    let asset = store.get_asset(&project.id, "kept").expect("asset is kept");
+    assert_eq!(asset["status"]["trashed"], true);
+    let media = asset["file"]["path"].as_str().unwrap();
+    assert!(std::path::PathBuf::from(&project.path).join(media).exists());
+
+    let result = store
+        .purge_asset(&project.id, "kept", true)
+        .expect("permanent purge follows the confirmation");
+    assert_eq!(result.status, "purged");
+    assert!(matches!(
+        store.get_asset(&project.id, "kept"),
+        Err(ProjectStoreError::NotFound(_))
+    ));
+}
+
+#[test]
+fn purge_interrupted_after_the_os_trash_is_repaired_on_the_next_read() {
+    // The lock is released for the trash call, so the dirty marker cannot cover that
+    // window: a concurrent mutation would repair and clear it. The per-asset intent
+    // must survive a process death between the trash call and the record removal.
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let store = ProjectStore::new(temp_dir.path().join("data"), "test-version");
+    let project = store
+        .create_project("Interrupted purge")
+        .expect("project creates");
+    let project_path = std::path::PathBuf::from(&project.path);
+    persist_discarded_image(&store, &project.id, "ghost");
+    persist_image(&store, &project.id, "kept");
+    let _hook = set_asset_trash_hook(&project_path, |targets| {
+        remove_trash_targets(targets)?;
+        panic!("process dies after the OS trash moved the files");
+    });
+
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        store.purge_asset(&project.id, "ghost", false)
+    }));
+    assert!(interrupted.is_err(), "the purge was interrupted");
+    assert_eq!(
+        purge_intents(&project_path, "ghost").len(),
+        1,
+        "the interrupted purge leaves its intent"
+    );
+    assert!(
+        !project_path.join("trash/ghost").exists(),
+        "the files are gone"
+    );
+
+    let listed = store
+        .list_assets(&project.id, true, true, AssetScope::All)
+        .expect("listing repairs the index");
+    let ids: Vec<&str> = listed
+        .iter()
+        .filter_map(|asset| asset["id"].as_str())
+        .collect();
+    assert_eq!(ids, ["kept"], "no ghost row survives the repair");
+    assert!(!project_path.join(ASSET_PURGE_INTENTS_DIR).exists());
+    assert!(!project_path.join(ASSET_INDEX_DIRTY_MARKER).exists());
+    assert!(matches!(
+        store.get_asset(&project.id, "ghost"),
+        Err(ProjectStoreError::NotFound(_))
+    ));
+}
+
+#[test]
+fn overlapping_purges_keep_independent_recovery_intents() {
+    // Purge A reaches the OS trash and stalls. Purge B of the same asset fails its
+    // trash call without moving anything and returns trash_unavailable. A then moves
+    // the files and the process dies before index cleanup. B finishing must not
+    // have removed A's recovery record.
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let store = ProjectStore::new(temp_dir.path().join("data"), "test-version");
+    let project = store
+        .create_project("Overlapping purges")
+        .expect("project creates");
+    let project_path = std::path::PathBuf::from(&project.path);
+    persist_discarded_image(&store, &project.id, "ghost");
+
+    let calls = std::sync::atomic::AtomicUsize::new(0);
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel::<()>();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let entered_tx = std::sync::Mutex::new(entered_tx);
+    let release_rx = std::sync::Mutex::new(release_rx);
+    let _hook = set_asset_trash_hook(&project_path, move |targets| {
+        if calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0 {
+            return Err("injected OS-trash failure".to_owned());
+        }
+        entered_tx.lock().unwrap().send(()).unwrap();
+        release_rx
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(30))
+            .map_err(|error| error.to_string())?;
+        remove_trash_targets(targets)?;
+        panic!("process dies after the OS trash moved the files");
+    });
+
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| store.purge_asset(&project.id, "ghost", false));
+        entered_rx
+            .recv_timeout(Duration::from_secs(30))
+            .expect("first purge reaches the OS trash");
+        let second = store
+            .purge_asset(&project.id, "ghost", false)
+            .expect("second purge reports");
+        assert_eq!(second.status, "trash_unavailable");
+        assert_eq!(
+            purge_intents(&project_path, "ghost").len(),
+            1,
+            "the failed purge removed only its own intent"
+        );
+        release_tx.send(()).expect("hook releases");
+        assert!(first.join().is_err(), "the first purge was interrupted");
+    });
+
+    assert_eq!(purge_intents(&project_path, "ghost").len(), 1);
+    let listed = store
+        .list_assets(&project.id, true, true, AssetScope::All)
+        .expect("listing repairs the index");
+    assert!(listed.is_empty(), "no ghost row survives the repair");
+    assert!(!project_path.join(ASSET_PURGE_INTENTS_DIR).exists());
+}
+
+#[test]
+fn trash_failure_inside_a_trashed_directory_keeps_recovery_state() {
+    // A discarded asset's footprint is the single `trash/<id>` directory. The shell
+    // can delete part of its contents and then fail, so the directory still exists.
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let store = ProjectStore::new(temp_dir.path().join("data"), "test-version");
+    let project = store
+        .create_project("Partial dir trash")
+        .expect("project creates");
+    let project_path = std::path::PathBuf::from(&project.path);
+    persist_discarded_image(&store, &project.id, "partial");
+    let media = project_path.join(
+        store.get_asset(&project.id, "partial").unwrap()["file"]["path"]
+            .as_str()
+            .unwrap(),
+    );
+    assert!(media.starts_with(project_path.join("trash").join("partial")));
+    let removed = media.clone();
+    let _hook = set_asset_trash_hook(&project_path, move |targets| {
+        assert_eq!(targets.len(), 1, "the trash directory is the single target");
+        std::fs::remove_file(&removed).map_err(|error| error.to_string())?;
+        Err("the operation was cancelled".to_owned())
+    });
+
+    let result = store
+        .purge_asset(&project.id, "partial", false)
+        .expect("purge reports");
+    assert_eq!(result.status, "trash_unavailable");
+    assert!(
+        project_path.join("trash/partial").is_dir(),
+        "directory remains"
+    );
+    assert!(!media.exists(), "media went");
+    assert!(
+        project_path.join(ASSET_INDEX_DIRTY_MARKER).exists(),
+        "the partial deletion leaves the dirty marker for the next read"
+    );
+}
+
+#[test]
+fn purge_asset_finishes_when_a_racing_purge_already_trashed_the_files() {
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let store = ProjectStore::new(temp_dir.path().join("data"), "test-version");
+    let project = store
+        .create_project("Racing purge")
+        .expect("project creates");
+    persist_discarded_image(&store, &project.id, "raced");
+    // The files vanish under the call and the trash then reports them missing.
+    let _hook = set_asset_trash_hook(Path::new(&project.path), |targets| {
+        remove_trash_targets(targets)?;
+        Err("the source does not exist or is unavailable".to_owned())
+    });
+
+    let result = store
+        .purge_asset(&project.id, "raced", false)
+        .expect("purge completes");
+    assert_eq!(result.status, "purged");
+    assert!(matches!(
+        store.get_asset(&project.id, "raced"),
+        Err(ProjectStoreError::NotFound(_))
+    ));
 }
 
 #[test]
