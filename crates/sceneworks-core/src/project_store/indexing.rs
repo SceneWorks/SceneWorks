@@ -4,7 +4,7 @@ use super::*;
 
 #[derive(Default)]
 pub(super) struct ReindexCounts {
-    assets: u32,
+    pub(super) assets: u32,
     generation_sets: u32,
     timelines: u32,
 }
@@ -15,6 +15,9 @@ pub(super) fn reindex_project_path(
     prune_orphans: bool,
 ) -> ProjectStoreResult<ReindexCounts> {
     let index_mutation = AssetIndexMutation::begin_reindex(project_path)?;
+    // The records this rebuild recovers, taken before it reads the disk. Purge
+    // intents are only settled by a pruning rebuild.
+    let recovered = snapshot_abandoned_recovery_records(project_path, prune_orphans);
     // sc-10117: rewrite inline-upscaled sidecars missing their fold link BEFORE indexing, so the
     // rebuilt index — and the Library, which reads the sidecars directly — sees the healed lineage.
     // Additive + idempotent, so it is safe to run on every reindex.
@@ -159,6 +162,7 @@ pub(super) fn reindex_project_path(
         let pruned = prune_orphaned_asset_rows(project_path)?;
         counts.assets = counts.assets.saturating_sub(pruned as u32);
     }
+    clear_recovered_records(project_path, &recovered);
     index_mutation.commit();
     Ok(counts)
 }
