@@ -1216,13 +1216,7 @@ pub(crate) async fn queue_lora_import_job(
     let mut adapter_metadata = AdapterFileMetadata::default();
     if let Some(local_source) = payload.source_path.clone() {
         let secondary_source = payload.secondary_source_path.clone();
-        let ideogram_46_expected = payload.family.as_deref().is_some_and(|family| {
-            canonical_lora_family(family) == sceneworks_core::model_family::IDEOGRAM_4_6_DEV
-        });
-        let h3_expected = payload
-            .family
-            .as_deref()
-            .is_some_and(|family| canonical_lora_family(family) == "minimax-h3");
+        let expected_family = payload.family.as_deref().map(canonical_lora_family);
         let (local_source, detected, declared) = tokio::task::spawn_blocking(move || {
             validate_import_source_path(&local_source, &source_roots)?;
             // A paired Wan A14B MoE upload (sc-1991) carries a second low-noise
@@ -1230,7 +1224,7 @@ pub(crate) async fn queue_lora_import_job(
             if let Some(secondary_source) = secondary_source.as_deref() {
                 validate_import_source_path(secondary_source, &source_roots)?;
             }
-            inspect_lora_source_for_family(&local_source, h3_expected, ideogram_46_expected)
+            inspect_lora_source_for_family(&local_source, expected_family.as_deref())
                 .map(|(detected, declared)| (local_source, detected, declared))
         })
         .await
@@ -2134,14 +2128,15 @@ pub(crate) fn detect_family_from_local_path(source_path: &str) -> Result<Option<
 pub(crate) fn inspect_lora_source(
     source_path: &str,
 ) -> Result<(Option<String>, AdapterFileMetadata), ApiError> {
-    inspect_lora_source_for_family(source_path, false, false)
+    inspect_lora_source_for_family(source_path, None)
 }
 
 fn inspect_lora_source_for_family(
     source_path: &str,
-    h3_expected: bool,
-    ideogram_46_expected: bool,
+    expected_family: Option<&str>,
 ) -> Result<(Option<String>, AdapterFileMetadata), ApiError> {
+    let ideogram_46_expected =
+        expected_family == Some(sceneworks_core::model_family::IDEOGRAM_4_6_DEV);
     let path = FsPath::new(source_path);
     let Some(safetensors_path) = first_safetensors_path(path) else {
         if ideogram_46_expected {
@@ -2166,11 +2161,13 @@ fn inspect_lora_source_for_family(
         ))
         }
     })?;
-    validate_minimax_h3_trainer_header(&header, h3_expected).map_err(|error| {
-        ApiError::bad_request(format!(
-            "Unsupported MiniMax-H3 adapter namespace or layout: {error}"
-        ))
-    })?;
+    validate_minimax_h3_trainer_header(&header, expected_family == Some("minimax-h3")).map_err(
+        |error| {
+            ApiError::bad_request(format!(
+                "Unsupported MiniMax-H3 adapter namespace or layout: {error}"
+            ))
+        },
+    )?;
     let family = detect_lora_family(&header);
     if ideogram_46_expected
         || family.as_deref() == Some(sceneworks_core::model_family::IDEOGRAM_4_6_DEV)
@@ -4055,7 +4052,7 @@ mod base_model_gating_tests {
             header.insert("__metadata__".to_owned(), json!({ "comment": "filler" }));
         });
         let path = tmp.path().join("cel.safetensors");
-        inspect_lora_source_for_family(path.to_str().unwrap(), true)
+        inspect_lora_source_for_family(path.to_str().unwrap(), Some("minimax-h3"))
             .expect("an unstamped partial H3 kohya LoRA imports when declared H3");
         inspect_lora_source(path.to_str().unwrap())
             .expect("an unstamped partial H3 kohya LoRA imports without a declared family");
@@ -4104,8 +4101,9 @@ mod base_model_gating_tests {
             .unwrap()
             .write_all(&bytes)
             .unwrap();
-        let local_error = inspect_lora_source_for_family(path.to_str().unwrap(), true)
-            .expect_err("a local import declared as H3 must reject an unknown namespace");
+        let local_error =
+            inspect_lora_source_for_family(path.to_str().unwrap(), Some("minimax-h3"))
+                .expect_err("a local import declared as H3 must reject an unknown namespace");
         assert!(
             format!("{local_error:?}").contains("unsupported MiniMax-H3 adapter namespace"),
             "{local_error:?}"
