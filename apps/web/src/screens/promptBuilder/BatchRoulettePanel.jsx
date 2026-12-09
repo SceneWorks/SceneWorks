@@ -123,7 +123,10 @@ export const REPLACE_UNSAVED_BATCH_CONFIRM = Object.freeze({
 const BACKGROUND_BATCH = { video: "backgroundVideoBatch", character: "backgroundCharacterBatch" };
 const backgroundBatch = (app, { studio, shell } = {}) => app?.[BACKGROUND_BATCH[studio]
   ?? (shell === "simple" ? "backgroundSimpleImageBatch" : "backgroundImageBatch")];
-function generateBlocker({ entries, batch, studio, running, noProject }) {
+function generateBlocker({ entries, batch, batchReason, studio, running, noProject }) {
+  // SW-7479: a studio that says why it cannot run a batch now (`batchReason`) is quoted; the
+  // default describes Advanced Image Studio's Edit mode.
+  if (batch === false && batchReason) return `${studio} cannot run a prompt batch now: ${batchReason}`;
   if (batch === false) {
     return `${studio} cannot run a prompt batch in its current mode. Image Studio runs them in Text to image and Character mode; its Edit batch runs one prompt over a dataset.`;
   }
@@ -155,7 +158,7 @@ export function BatchRoulettePanel({ id, state, launch, onGenerate }) {
   const { entries } = state;
   const duplicates = duplicateCount(entries);
   const studio = launch?.studioLabel || "This studio";
-  const blocker = generateBlocker({ entries, batch: launch?.batch, studio, running, noProject });
+  const blocker = generateBlocker({ entries, batch: launch?.batch, batchReason: launch?.batchReason, studio, running, noProject });
   // Only a studio with a prompt-batch list (Image Studio) has one for Generate to replace.
   const hasList = launch?.batch === true && launch.batchList !== false;
   const replaces = hasList

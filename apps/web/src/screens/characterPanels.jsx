@@ -31,7 +31,7 @@ import { ValidationSummary } from "../validation/Validation.jsx";
 import { PromptBuilderButton } from "./promptBuilder/PromptBuilderButton.jsx";
 import { applyBuiltPrompt, mergeNegativePhrases } from "./promptBuilder/returnPrompt.js";
 import { promptBuilderSupportsModel } from "./promptBuilder/usePromptBuilderLaunch.js";
-import { isPromptBatchResult, usePromptBatchRun } from "../hooks/usePromptBatchRun.js";
+import { isPromptBatchResult, portableBatchRefusal, promptBatchLaunch, usePromptBatchRun } from "../hooks/usePromptBatchRun.js";
 import { PromptBatchStatus } from "../components/PromptBatchStatus.jsx";
 import { issue } from "../validation/issues.js";
 import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
@@ -80,14 +80,15 @@ const CHARACTER_PANEL_BASE_DIMENSION = 1024;
 // negative phrases are added to what the box holds (its seeded default or the user's text) in Replace
 // and Append alike; the Test panel has none, so they are not used there.
 // SW-7479: every panel here also runs a Batch Roulette list (`promptBatch`, usePromptBatchRun) with
-// its own settings. Character Studio has no prompt-batch list, so Generate saves none.
-function CharacterPromptBuilderAction({ launchPromptBuilder, model, setPrompt, setNegativePrompt = null, promptBatch }) {
+// its own settings. Character Studio has no prompt-batch list, so Generate saves none; settings the
+// panel option check refuses turn Generate off with that reason (`batchReason`).
+function CharacterPromptBuilderAction({ launchPromptBuilder, model, setPrompt, setNegativePrompt = null, promptBatch, batchReason = "" }) {
   if (typeof launchPromptBuilder !== "function" || !promptBuilderSupportsModel(model)) return null;
   const open = () => launchPromptBuilder({
     studio: "character",
     studioLabel: "Character Studio",
     model,
-    ...(promptBatch ? { batch: true, batchList: false } : {}),
+    ...(promptBatch ? promptBatchLaunch(batchReason) : {}),
     onReturn: (result) => {
       if (isPromptBatchResult(result)) return promptBatch?.queue(result);
       const { prompt: built, negative, format, mode } = result;
@@ -532,7 +533,7 @@ export function CharacterTest({
           ctx={testOptionContext}
           spec={CHARACTER_OPTION_REGISTRY.require("characterTest.prompt")}
         />
-        <CharacterPromptBuilderAction launchPromptBuilder={launchPromptBuilder} model={selectedTestModel} promptBatch={promptBatch} setPrompt={setTestPrompt} />
+        <CharacterPromptBuilderAction batchReason={portableBatchRefusal(testFeedback)} launchPromptBuilder={launchPromptBuilder} model={selectedTestModel} promptBatch={promptBatch} setPrompt={setTestPrompt} />
         <GeneratedOptionPanel
           className="control-grid"
           context={testOptionContext}
@@ -693,6 +694,8 @@ export function CharacterGenerationPanel({
     controller: batchController,
     activeProject,
     settledKey: activeModel?.id,
+    portable: imageFeedback,
+    origin: mode.batchOrigin,
     prepare: ({ prompts }) => {
       if (!imageRequest) return { error: "choose a character and a backbone first." };
       if (!referenceAssetId) return { error: `choose the ${mode.referenceNoun} first.` };
@@ -863,6 +866,7 @@ export function CharacterGenerationPanel({
       <CharacterPromptBuilderAction
         launchPromptBuilder={launchPromptBuilder}
         model={activeModel}
+        batchReason={portableBatchRefusal(imageFeedback)}
         promptBatch={batchController ? promptBatch : undefined}
         setNegativePrompt={advanced.supportsNegativePrompt ? advanced.setNegativePrompt : null}
         setPrompt={setPrompt}
@@ -967,6 +971,8 @@ function useAngleController({ activeModel, loraSelection, createLoraDownloadJob 
 // InstantID-style model (one that declares ui.viewAngles) is available.
 const ANGLE_MODE = {
   eyebrow: "Angle set",
+  // SW-7479: names this panel on a Batch Roulette run the Character Studio panels share.
+  batchOrigin: "Angles",
   title: (activeModel) => `${activeModel.name} turnaround`,
   // The set runs a softer landmark lock by default than single-image (sc-8354). Seed the
   // Identity-structure slider from the backbone's `identityStructure.angleSetDefault` so the
@@ -1535,6 +1541,7 @@ function usePoseController({ activeModel, loraSelection, createLoraDownloadJob }
 // Only rendered for a model that supports the pose library (ui.poseLibrary).
 const POSE_MODE = {
   eyebrow: "Pose library",
+  batchOrigin: "Poses",
   title: (activeModel, character) => `Generate ${character.name} in a pose`,
   defaultNegativePrompt: POSE_LIBRARY_NEGATIVE_PROMPT,
   referenceRole: "pose-set-reference",

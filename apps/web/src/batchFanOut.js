@@ -65,8 +65,9 @@ export function createBatchFanOut(setBatchRun) {
   const stopped = (owner) => owner.stopped || batchProjectRef.current !== owner.projectId || batchOwnerRef.current !== owner;
 
   // Start a run of `total` items: the run this owner reports into, or null when a run is still
-  // queueing or no project is open.
-  function begin(total) {
+  // queueing or no project is open. `origin` names the panel that started it, when several panels
+  // share one run (Character Studio), and stays on the run state.
+  function begin(total, origin) {
     if (batchRunRef.current?.submitting || !batchProjectRef.current) return null;
     const owner = { stopped: false, enqueueStopped: false, projectId: batchProjectRef.current,
       jobs: new Map(), submissions: new Set(), submissionGroup: createJobSubmissionGroup(), controller: new AbortController() };
@@ -81,6 +82,7 @@ export function createBatchFanOut(setBatchRun) {
       completed: 0,
       failed: 0,
       activeJobIds: [],
+      ...(origin ? { origin } : {}),
     });
     return owner;
   }
@@ -274,8 +276,8 @@ export function createBatchFanOut(setBatchRun) {
 // `fallbackError` names a failed post that gave no reason.
 export function createBatchRuntime(setBatchRun) {
   const fanOut = createBatchFanOut(setBatchRun);
-  async function runBatch({ BATCH_ACTIVE_JOB_LIMIT, requests, createJob, fallbackError = "Could not enqueue the job." }) {
-    const owner = fanOut.begin(requests.length);
+  async function runBatch({ BATCH_ACTIVE_JOB_LIMIT, requests, createJob, fallbackError = "Could not enqueue the job.", origin }) {
+    const owner = fanOut.begin(requests.length, origin);
     if (!owner) return;
     let next = 0;
     await fanOut.drive(owner, {

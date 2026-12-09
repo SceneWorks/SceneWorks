@@ -1,5 +1,4 @@
 import { useBatchController } from "../../hooks/useBatchController.js";
-export { useBatchController as useImageBatchController };
 const loadRuntime = () => import("./imageBatchRuntime.js");
 // UI admission stays with the page; a running submission retains none of its
 // setters, validation drafts, media, or component state.

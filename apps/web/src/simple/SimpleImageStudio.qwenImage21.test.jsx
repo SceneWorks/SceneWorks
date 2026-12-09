@@ -340,4 +340,20 @@ describe("SimpleImageStudio with Qwen Image 2.1 (sc-24113)", () => {
     await configure(terminalBrowserDom(document.body),expected,'simple',[]);await click(container.querySelector('.su-generate'));const body=context.createImageJob.mock.calls.at(-1)[0];expect(body.referenceAssetIds).toEqual(expected.referenceAssetIds);expect(body).toMatchObject({prompt:expected.prompt,width:512,height:512,seed:173});expect(body.advanced).toMatchObject(expected.advanced);
   });
 
+  // SW-7479: MOSS edit runs its own ordered prompt list, so the Prompt Builder it opens has Batch
+  // Roulette's Generate off with that reason; the same model's Text to image runs a batch.
+  it("Simple Image Studio's Prompt Builder launch turns Batch Roulette off in MOSS edit, with its reason", async () => {
+    const model = { ...manifestModels.find((entry) => entry.id === "moss_image_sft"), capabilities: ["text_to_image", "edit_image"], installState: "installed", conditionalPurposes: { moss_image_edit: { installState: "installed" } } };
+    const openPromptBuilder = vi.fn();
+    await openImage(baseContext({ imageModels: [model], models: [model], openPromptBuilder, releasePromptBuilder: vi.fn() }));
+    await click(container.querySelector('button[data-tool="promptBuilder"]'));
+    expect(openPromptBuilder.mock.calls.at(-1)[0]).toMatchObject({ studio: "image", batch: true, batchList: false });
+    expect(openPromptBuilder.mock.calls.at(-1)[0]).not.toHaveProperty("batchReason");
+    await click([...container.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent === "Edit"));
+    await click(container.querySelector('button[data-tool="promptBuilder"]'));
+    expect(openPromptBuilder.mock.calls.at(-1)[0]).toMatchObject({
+      studio: "image", batch: false, batchList: false, batchReason: "MOSS edit runs its own prompt list.",
+    });
+  });
+
 });

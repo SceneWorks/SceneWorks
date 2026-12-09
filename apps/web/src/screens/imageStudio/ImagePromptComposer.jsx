@@ -15,6 +15,7 @@ import { H3ExpanderModelPicker } from "../../components/H3ExpanderModelPicker.js
 
 import { SUBMIT_SHORTCUT_ARIA, SUBMIT_SHORTCUT_LABEL } from "../../components/submitShortcut.js";
 import { PromptBuilderButton } from "../promptBuilder/PromptBuilderButton.jsx";
+import { BatchConfirm } from "../../components/BatchConfirm.jsx";
 
 // Image Studio compose panel (studio layout simplification): a top row (mode switch left; Batch,
 // Prompt guide, Saved presets right), then ONE prompt box — the textarea (or the structured
@@ -236,18 +237,15 @@ export function ImagePromptComposer({
 
   const generateButton = batchMode ? (
     batchConfirmPending ? (
-      <div className="batch-confirm" role="alertdialog">
-        <span>
-          Queue {batchTotal} images? That’s a large batch.
-          {h3BatchExpandOn ? H3_IMAGE_EXPAND_COPY.batch.confirm(batchJobCount) : ""}
-        </span>
-        <button className="prompt-cta studio-generate" onClick={() => runBatch(true)} type="button">
-          <Icon.Play size={14} /> Queue {batchTotal}
-        </button>
-        <button className="batch-btn ghost" onClick={() => setBatchConfirmPending(false)} type="button">
-          Cancel
-        </button>
-      </div>
+      <BatchConfirm
+        confirmClassName="prompt-cta studio-generate"
+        confirmLabel={<><Icon.Play size={14} /> Queue {batchTotal}</>}
+        onCancel={() => setBatchConfirmPending(false)}
+        onConfirm={() => runBatch(true)}
+      >
+        Queue {batchTotal} images? That’s a large batch.
+        {h3BatchExpandOn ? H3_IMAGE_EXPAND_COPY.batch.confirm(batchJobCount) : ""}
+      </BatchConfirm>
     ) : (
       <button
         className="studio-generate"

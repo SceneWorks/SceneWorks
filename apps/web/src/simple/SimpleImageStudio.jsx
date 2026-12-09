@@ -19,7 +19,7 @@ import {
   usePromptBuilderStudioLaunch,
 } from "../screens/promptBuilder/usePromptBuilderLaunch.js";
 import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
-import { isPromptBatchResult, usePromptBatchRun } from "../hooks/usePromptBatchRun.js";
+import { isPromptBatchResult, portableBatchRefusal, promptBatchLaunch, usePromptBatchRun } from "../hooks/usePromptBatchRun.js";
 import { PromptBatchStatus } from "../components/PromptBatchStatus.jsx";
 import { portableFeedbackBlocks, portableFeedbackStatus } from "../portableFeedbackState.js";
 import { imageModelServesMode, servedBackend } from "../modelEligibility.js";
@@ -116,6 +116,9 @@ const DEFAULT_VARIATION_OPTIONS = [1, 2, 4, 6];
 const asChipOptions = (values) => values.map((n) => ({ value: n, label: String(n) }));
 const DEFAULT_RESOLUTIONS = ["1024x1024", "1344x768", "768x1344", "896x1152", "1152x896", "1216x832"];
 const TIER_SCREEN = "image";
+
+// SW-7479: why a Batch Roulette list does not run in MOSS edit, which runs its own ordered prompt list.
+const MOSS_EDIT_BATCH = "MOSS edit runs its own prompt list.";
 
 export function SimpleImageStudio() {
   const {
@@ -245,8 +248,8 @@ export function SimpleImageStudio() {
       studioLabel: "Image Studio",
       model: selectedModel,
       onReturn: applyPromptBuilderResult,
-      batch: true,
-      batchList: false,
+      // MOSS edit runs its own ordered prompt list, so Generate is off there with that reason.
+      ...promptBatchLaunch(mossEdit ? MOSS_EDIT_BATCH : portableBatchRefusal(portableFeedback)),
     })
     : null;
   // The main-navigation entry's return, with the model picked alongside this studio.
@@ -615,9 +618,10 @@ export function SimpleImageStudio() {
     controller: backgroundSimpleImageBatch,
     activeProject,
     settledKey: model,
+    portable: portableFeedback,
     prepare: ({ prompts }) => {
       if (!model || !resolution) return { error: "choose a model and a size first." };
-      if (mossEdit) return { error: "MOSS edit runs its own prompt list. Use the edit controls' prompt batch." };
+      if (mossEdit) return { error: MOSS_EDIT_BATCH };
       if (needsSource) return { error: "pick the image you want to edit first." };
       if (dimensionEval.invalid) return { error: "the size isn’t valid for this model." };
       if (editLoraMissing) return { error: `${selectedModel?.name ?? "this model"} needs its image-edit LoRA. Download it first.` };

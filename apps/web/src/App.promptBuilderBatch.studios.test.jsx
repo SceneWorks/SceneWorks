@@ -475,6 +475,9 @@ describe("Batch Roulette render-cap confirmation (SW-7479)", () => {
     await generate();
     await vi.waitFor(() => expect(confirmation(studio())).not.toBeNull());
     expect(confirmation(studio()).textContent).toContain("Queue 4 videos? That’s a large batch.");
+    // Focus moves to the confirmation when it opens (the shared BatchConfirm).
+    expect(confirmation(studio()).getAttribute("aria-label")).toBe("Confirm a large batch");
+    expect(document.activeElement).toBe(confirmation(studio()));
     expect(posted("/video/jobs")).toEqual([]);
     await click(buttonByText(confirmation(studio()), "Cancel"));
     expect(confirmation(studio())).toBeNull();
@@ -503,5 +506,128 @@ describe("Batch Roulette render-cap confirmation (SW-7479)", () => {
     expect(posted("/image/jobs")).toEqual([]);
     await click(buttonByText(confirmation(panel()), "Queue 12"));
     await vi.waitFor(() => expect(posted("/image/jobs")).toHaveLength(4));
+  });
+});
+
+// SW-7479 review: the option check Generate obeys, Character Studio's shared run, two studios'
+// runs at once, and Simple Video's main-navigation model switch.
+describe("Batch Roulette alongside the studios' other rules (SW-7479)", () => {
+  const optionsServer = globalThis.__sceneworksOptionsTestServer;
+  afterEach(() => { globalThis.__sceneworksOptionsTestServer = optionsServer; });
+  // The option check refuses one kind of request with `detail`; every other request passes.
+  const refuse = (refusedKind, detail) => {
+    globalThis.__sceneworksOptionsTestServer = async ({ kind, requests }) => (kind === refusedKind
+      ? requests.map(() => ({ state: "invalid", refusal: { code: "invalid_generation_option", field: "model", detail, context: {} } }))
+      : optionsServer({ kind, requests }));
+  };
+  const status = (scope) => scope.querySelector(".prompt-batch-status");
+
+  it("Video Studio: settings the option check refuses turn the builder's Generate off with the reason", async () => {
+    refuse("video", "Wan cannot render this clip here.");
+    await renderApp();
+    await navigate("Video");
+    const studio = () => container.querySelector(".video-studio");
+    await vi.waitFor(() => expect(studio().textContent).toContain("Wan cannot render this clip here."));
+    await openBuilder(studio().querySelector('button[data-tool="promptBuilder"]'));
+    await click(buttonByText(builder(), "Batch Roulette"));
+    await click(buttonByText(builder(), "Roll batch"));
+    expect(generateButton().disabled).toBe(true);
+    expect(builder().querySelector("#prompt-builder-batch-generate-note").textContent)
+      .toBe("Video Studio cannot run a prompt batch now: Wan cannot render this clip here.");
+  });
+
+  it("from the main navigation, settings the option check refuses stop the batch with the reason (Video, Character Test)", async () => {
+    refuse("video", "Wan cannot render this clip here.");
+    await renderApp();
+    await openFromNavigation("Video Studio", "Wan T2V");
+    await rollFour();
+    await generate();
+    await vi.waitFor(() => expect(status(container.querySelector(".video-studio")).textContent)
+      .toBe("Batch Roulette did not start: Wan cannot render this clip here."));
+
+    refuse("characterTest", "This look cannot be tested here.");
+    await openFromNavigation("Character Studio", "Z-Image");
+    await rollFour();
+    await generate();
+    await vi.waitFor(() => expect(status(container.querySelector("#character-panel-test")).textContent)
+      .toBe("Batch Roulette did not start: This look cannot be tested here."));
+    expect(posted("/video/jobs")).toEqual([]);
+    expect(posted("/test-jobs")).toEqual([]);
+  });
+
+  it("Character Studio: the panel that started the run shows its controls; the others show a labelled notice", async () => {
+    await renderApp();
+    await navigate("Characters");
+    await click(container.querySelector("#character-tab-angles"));
+    const angles = () => container.querySelector("#character-panel-angles");
+    await openBuilder(angles().querySelector('button[data-tool="promptBuilder"]'));
+    await rollFour();
+    await generate();
+    await vi.waitFor(() => expect(status(angles()).textContent).toContain("Batch Roulette: 0/4 done"));
+    expect(buttonByText(status(angles()), "Cancel remaining")).toBeTruthy();
+
+    for (const tab of ["test", "poses"]) {
+      await click(container.querySelector(`#character-tab-${tab}`));
+      const panel = container.querySelector(`#character-panel-${tab}`);
+      expect(status(panel).textContent).toBe("Angles batch running: 0 of 4");
+      expect(status(panel).querySelector("button")).toBeNull();
+    }
+    await click(container.querySelector("#character-tab-angles"));
+    await click(buttonByText(status(angles()), "Cancel remaining"));
+    await settle();
+    await click(container.querySelector("#character-tab-test"));
+    expect(status(container.querySelector("#character-panel-test"))).toBeNull();
+  });
+
+  it("Video and Character Studio batches run at once with separate progress and cancel", async () => {
+    await renderApp();
+    await navigate("Video");
+    await openBuilder(container.querySelector('.video-studio button[data-tool="promptBuilder"]'));
+    await rollFour();
+    await generate();
+    await vi.waitFor(() => expect(posted("/video/jobs")).toHaveLength(4));
+
+    await navigate("Characters");
+    await click(container.querySelector("#character-tab-test"));
+    const test = () => container.querySelector("#character-panel-test");
+    await openBuilder(test().querySelector('button[data-tool="promptBuilder"]'));
+    await rollFour();
+    await generate();
+    await vi.waitFor(() => expect(posted("/test-jobs")).toHaveLength(4));
+    await vi.waitFor(() => expect(status(test()).textContent).toContain("Batch Roulette: 0/4 done"));
+
+    // A video job completing moves only Video Studio's count; cancelling Character Studio's run
+    // cancels only its own jobs.
+    await completeJob(createdJobs("video")[0]);
+    await vi.waitFor(() => expect(status(test()).textContent).toContain("Batch Roulette: 0/4 done"));
+    await click(buttonByText(status(test()), "Cancel remaining"));
+    await settle();
+    expect(posted("/jobs/cancel")).toEqual([{ jobIds: createdJobs("test").map((job) => job.id) }]);
+
+    await navigate("Video");
+    const video = () => container.querySelector(".video-studio");
+    await vi.waitFor(() => expect(status(video()).textContent).toContain("Batch Roulette: 1/4 done"));
+    await click(buttonByText(status(video()), "Cancel remaining"));
+    await settle();
+    expect(posted("/jobs/cancel").at(-1)).toEqual({ jobIds: createdJobs("video").slice(1).map((job) => job.id) });
+  });
+
+  it("Simple Video from the main navigation with another model: the batch runs with that model's defaults", async () => {
+    await renderApp();
+    await switchToSimple();
+    await navigate("Video");
+    await navigate("Prompt Builder");
+    await click([...picker().querySelectorAll('input[type="radio"]')].find((input) => input.parentElement.textContent.trim() === "Video Studio"));
+    await changeField(picker().querySelector("select"), "ltx_2_3");
+    await click(buttonByText(picker(), "Open Prompt Builder"));
+    await settle({ lazy: true });
+    const prompts = await rollFour();
+    await generate();
+
+    await vi.waitFor(() => expect(posted("/video/jobs")).toHaveLength(4));
+    const jobs = posted("/video/jobs");
+    expect(jobs.map((job) => job.prompt)).toEqual(prompts);
+    // Wan's 1280x720 for 6 s is not on offer for LTX, so LTX's own size and length apply.
+    for (const job of jobs) expect(job).toMatchObject({ model: "ltx_2_3", width: 960, height: 544, duration: 10 });
   });
 });

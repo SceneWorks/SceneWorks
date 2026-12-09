@@ -41,7 +41,7 @@ async function renderBuilder({ seed = 1, studioLabel = "Image Studio", promptBat
   await act(async () => {
     root.render(
       <AppStaticContext.Provider value={value}>
-        <PromptBuilderScreen launch={{ studio, shell: options.shell ?? "advanced", studioLabel, model, onReturn, batch, batchText, batchList: options.batchList }} onClose={onClose} rng={createRng(seed)} />
+        <PromptBuilderScreen launch={{ studio, shell: options.shell ?? "advanced", studioLabel, model, onReturn, batch, batchText, batchList: options.batchList, batchReason: options.batchReason }} onClose={onClose} rng={createRng(seed)} />
       </AppStaticContext.Provider>,
     );
   });
@@ -372,5 +372,15 @@ describe("Batch Roulette in the Prompt Builder (SW-7478)", () => {
       expect(generateButton().disabled).toBe(true);
       expect(builder().querySelector("#prompt-builder-batch-generate-note").textContent).toMatch(new RegExp(`^${studioLabel} is still running a batch\\.`));
     }
+  });
+
+  it("SW-7479: a studio that cannot run a batch now says why, without describing Advanced Image Studio", async () => {
+    await renderBuilder({ studio: "image", shell: "simple", batch: false, batchList: false, batchReason: "MOSS edit runs its own prompt list." });
+    await click(buttonByText("Batch Roulette"));
+    await click(buttonByText("Roll batch"));
+    expect(generateButton().disabled).toBe(true);
+    const note = builder().querySelector("#prompt-builder-batch-generate-note").textContent;
+    expect(note).toBe("Image Studio cannot run a prompt batch now: MOSS edit runs its own prompt list.");
+    expect(note).not.toMatch(/Edit batch|dataset/);
   });
 });

@@ -50,7 +50,7 @@ import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
 import { portableFeedbackBlocks, portableFeedbackStatus } from "../portableFeedbackState.js";
 import { ValidationSummary } from "../validation/Validation.jsx";
 import { isBlocking, issue, summarize } from "../validation/issues.js";
-import { isPromptBatchResult, usePromptBatchRun } from "../hooks/usePromptBatchRun.js";
+import { isPromptBatchResult, portableBatchRefusal, promptBatchLaunch, usePromptBatchRun } from "../hooks/usePromptBatchRun.js";
 import { PromptBatchStatus } from "../components/PromptBatchStatus.jsx";
 
 import { PROMPT_REFINE_MODEL_ID } from "../constants.js";
@@ -337,15 +337,15 @@ export function VideoStudio() {
     if (negative) setNegativePrompt((current) => mergeNegativePhrases(current, negative));
   };
   // The builder opens only for models that take a prompt, so a promptless model (SVD) never offers
-  // Generate. Video Studio has no prompt-batch list, so Generate saves none (`batchList: false`).
+  // Generate. Video Studio has no prompt-batch list, so Generate saves none (`batchList: false`);
+  // settings the option check refuses turn Generate off with its reason (promptBatchLaunch).
   const onOpenPromptBuilder = launchPromptBuilder && promptBuilderSupportsModel(selectedModel)
     ? () => launchPromptBuilder({
       studio: "video",
       studioLabel: "Video Studio",
       model: selectedModel,
       onReturn: applyPromptBuilderResult,
-      batch: true,
-      batchList: false,
+      ...promptBatchLaunch(portableBatchRefusal(portableFeedback)),
     })
     : null;
   usePromptBuilderStudioLaunch(studioLaunch, "Video", ({ model: launchModel, result }) => {
@@ -1433,10 +1433,15 @@ export function VideoStudio() {
         : null,
     };
   };
+  // The request has already been built; form readiness must not hide an option refusal.
+  const portableFeedback = usePortableFeedback("video", portableDraft, selectedModel);
+  const portableRefusal = portableFeedback?.state === "invalid" ? portableFeedback.refusal : null;
+  // The option check Generate obeys gates a Batch Roulette run too.
   const promptBatch = usePromptBatchRun({
     controller: backgroundVideoBatch,
     activeProject,
     settledKey: model,
+    portable: portableFeedback,
     prepare: ({ prompts }) => {
       // The studio's settings first (inputs, tier, presets), then each entry's own text.
       const settingsRefusal = videoGenerateValidation({ ...videoDraft, prompt: "-", styleActive: false }).find(isBlocking);
@@ -1472,9 +1477,6 @@ export function VideoStudio() {
     setRefModPreviewError(refModCompositionPreview.status === "error" ? refModCompositionPreview.error : "");
   }, [refModCompositionPreview.status, refModCompositionPreview.error]);
 
-  // The request has already been built; form readiness must not hide an option refusal.
-  const portableFeedback = usePortableFeedback("video", portableDraft, selectedModel);
-  const portableRefusal = portableFeedback?.state === "invalid" ? portableFeedback.refusal : null;
   const generateDisabled = submitting || !videoValidity.ready || portableFeedbackBlocks(portableFeedback);
   const renderLabel = mode === "replace_person" ? "Replace person" : "Render clip";
 

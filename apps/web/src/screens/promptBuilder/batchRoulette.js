@@ -39,7 +39,9 @@ import { rollBuild } from "./roulette.js";
 //   background batch for the launch's `studio`, the open project) from the app context. Image,
 //   Video and Character Studio set it, in both shells where they exist (SW-7479 added all but
 //   Advanced Image Studio);
-// - `false`: the studio has a batch mode, but not in its current mode;
+// - `false`: the studio has a batch mode, but cannot run one now. `batchReason` says why (SW-7479:
+//   the studio's option check refuses its settings, or Simple Image Studio is in MOSS edit); with no
+//   reason the builder describes Advanced Image Studio's Edit mode;
 // - absent: the studio has no batch mode.
 //
 // A launch that runs batches also carries `batchText`, the studio's current batch list, so the

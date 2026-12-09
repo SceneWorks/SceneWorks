@@ -10,7 +10,7 @@ import {
   usePromptBuilderStudioLaunch,
 } from "../screens/promptBuilder/usePromptBuilderLaunch.js";
 import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
-import { isPromptBatchResult, usePromptBatchRun } from "../hooks/usePromptBatchRun.js";
+import { isPromptBatchResult, portableBatchRefusal, promptBatchLaunch, usePromptBatchRun } from "../hooks/usePromptBatchRun.js";
 import { PromptBatchStatus } from "../components/PromptBatchStatus.jsx";
 import { portableFeedbackBlocks, portableFeedbackStatus } from "../portableFeedbackState.js";
 import { videoModelServesMode, wanPairedLoraAvailable } from "../modelEligibility.js";
@@ -122,8 +122,7 @@ export function SimpleVideoStudio() {
       studioLabel: "Video Studio",
       model: selectedModel,
       onReturn: applyPromptBuilderResult,
-      batch: true,
-      batchList: false,
+      ...promptBatchLaunch(portableBatchRefusal(portableFeedback)),
     })
     : null;
   usePromptBuilderStudioLaunch(studioLaunch, "video", ({ model: launchModel, result }) => {
@@ -229,6 +228,7 @@ export function SimpleVideoStudio() {
     controller: backgroundVideoBatch,
     activeProject,
     settledKey: model,
+    portable: portableFeedback,
     prepare: ({ prompts }) => {
       if (!model || !resolution) return { error: "choose a model and a size first." };
       if (needsSource) return { error: "attach a start frame to render Image → Video clips." };

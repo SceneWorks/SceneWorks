@@ -360,6 +360,8 @@ export function CharacterStudio() {
     controller: backgroundCharacterBatch,
     activeProject,
     settledKey: testModel,
+    portable: testFeedback,
+    origin: "Test",
     prepare: ({ prompts }) => {
       if (!selectedCharacter) return { error: "select a character first." };
       const characterId = selectedCharacter.id;
