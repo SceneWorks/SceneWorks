@@ -228,13 +228,21 @@ const MAX_PROMPT_BUILDER_SESSION_KEY_LEN: usize = 48;
 /// Per key: `null` removes the entry, a JSON object within `MAX_PROMPT_BUILDER_SESSION_BYTES`
 /// replaces it, and anything else (a non-object, an oversized object) removes it too, so a stale
 /// session is never restored in place of the one that failed to store. Keys that are not safe ids
-/// are ignored. Past `MAX_PROMPT_BUILDER_SESSIONS` the first N by key order are kept — arbitrary
-/// but stable, like `normalize_studio_settings`.
+/// are ignored. Once `MAX_PROMPT_BUILDER_SESSIONS` keys are stored, a NEW key is ignored, so it
+/// never evicts a stored session; an update or removal of a stored key still applies.
+///
+/// An object older than the stored one (by the web's `updatedAt` stamp) is ignored: a client may
+/// send the same session twice — the page-unload write goes out beside a queued one — and the
+/// older request can land last.
 fn merge_prompt_builder_sessions(
     stored: Option<BTreeMap<String, serde_json::Value>>,
     patch: BTreeMap<String, serde_json::Value>,
 ) -> BTreeMap<String, serde_json::Value> {
     let mut sessions = stored.unwrap_or_default();
+    // A stored map from before the bound (hand-edited file) keeps its first N by key order.
+    while sessions.len() > MAX_PROMPT_BUILDER_SESSIONS {
+        sessions.pop_last();
+    }
     for (key, session) in patch {
         let key = key.trim().to_owned();
         if !sceneworks_core::ids::is_safe_id_with_max(&key, MAX_PROMPT_BUILDER_SESSION_KEY_LEN) {
@@ -244,16 +252,30 @@ fn merge_prompt_builder_sessions(
             && serde_json::to_string(&session)
                 .map(|body| body.len() <= MAX_PROMPT_BUILDER_SESSION_BYTES)
                 .unwrap_or(false);
-        if fits {
-            sessions.insert(key, session);
-        } else {
+        if !fits {
             sessions.remove(&key);
+            continue;
+        }
+        match sessions.get(&key) {
+            Some(current) if session_stamp(current) > session_stamp(&session) => {}
+            Some(_) => {
+                sessions.insert(key, session);
+            }
+            None if sessions.len() < MAX_PROMPT_BUILDER_SESSIONS => {
+                sessions.insert(key, session);
+            }
+            None => {}
         }
     }
     sessions
-        .into_iter()
-        .take(MAX_PROMPT_BUILDER_SESSIONS)
-        .collect()
+}
+
+/// A session's `updatedAt` (ms since the epoch, written by the web); 0 when absent.
+fn session_stamp(session: &serde_json::Value) -> f64 {
+    session
+        .get("updatedAt")
+        .and_then(serde_json::Value::as_f64)
+        .unwrap_or(0.0)
 }
 
 /// User-selectable accent palettes. Keep in sync with web/src/accents.js.
@@ -571,6 +593,49 @@ mod tests {
             merge_prompt_builder_sessions(Some(first.clone()), patch),
             first
         );
+    }
+
+    /// SW-7477: once the bound is reached, a new key is ignored instead of evicting a stored
+    /// session; updates and removals of stored keys still apply.
+    #[test]
+    fn prompt_builder_sessions_full_map_ignores_new_keys_and_keeps_updates() {
+        let build =
+            |age: &str| serde_json::json!({ "version": 1, "selections": { "subject-age": [age] } });
+        // "zz-" sorts after every stored key, "aa-" before: neither may push a stored one out.
+        let full = (0..MAX_PROMPT_BUILDER_SESSIONS)
+            .map(|index| (format!("studio-{index:02}"), build("teen")))
+            .collect::<BTreeMap<_, _>>();
+        let mut patch = BTreeMap::new();
+        patch.insert("aa-new".to_owned(), build("adult"));
+        patch.insert("zz-new".to_owned(), build("adult"));
+        patch.insert("studio-03".to_owned(), build("elder"));
+        let merged = merge_prompt_builder_sessions(Some(full.clone()), patch);
+        assert_eq!(merged.len(), MAX_PROMPT_BUILDER_SESSIONS);
+        assert!(!merged.contains_key("aa-new") && !merged.contains_key("zz-new"));
+        assert!(full.keys().all(|key| merged.contains_key(key)));
+        assert_eq!(merged["studio-03"], build("elder"));
+
+        // A removal frees a slot that a new key may then take.
+        let mut patch = BTreeMap::new();
+        patch.insert("studio-00".to_owned(), serde_json::Value::Null);
+        patch.insert("zz-new".to_owned(), build("adult"));
+        let merged = merge_prompt_builder_sessions(Some(merged), patch);
+        assert_eq!(merged.len(), MAX_PROMPT_BUILDER_SESSIONS);
+        assert!(!merged.contains_key("studio-00"));
+        assert_eq!(merged["zz-new"], build("adult"));
+    }
+
+    /// SW-7477: a session older than the stored one (by `updatedAt`) does not replace it.
+    #[test]
+    fn prompt_builder_sessions_keep_the_newer_stamp() {
+        let stamped = |age: &str, at: u64| serde_json::json!({ "version": 1, "selections": { "subject-age": [age] }, "updatedAt": at });
+        let stored = BTreeMap::from([("advanced-image".to_owned(), stamped("adult", 200))]);
+        let older = BTreeMap::from([("advanced-image".to_owned(), stamped("teen", 100))]);
+        let merged = merge_prompt_builder_sessions(Some(stored.clone()), older);
+        assert_eq!(merged, stored);
+        let newer = BTreeMap::from([("advanced-image".to_owned(), stamped("elder", 300))]);
+        let merged = merge_prompt_builder_sessions(Some(stored), newer.clone());
+        assert_eq!(merged, newer);
     }
 
     /// SW-7208: only the two expander models are stored; anything else leaves the choice alone.

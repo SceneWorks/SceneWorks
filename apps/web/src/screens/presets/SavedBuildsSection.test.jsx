@@ -20,6 +20,8 @@ const build = (variant, picks) => ({
   roulette: { variantPinned: false, categoryStates: {}, pinnedOptions: {} },
 });
 
+const NAME_TAKEN = "Another saved build already has this name (letter case is ignored); choose a different name";
+
 let root;
 let container;
 let builds;
@@ -40,6 +42,9 @@ function stubServer() {
     const id = decodeURIComponent(pathname.split("/").at(-1));
     if (pathname === "/api/v1/prompt-builds") return json(200, builds);
     const entry = builds.find((item) => item.id === id);
+    if (method === "PATCH" && builds.some((item) => item.id !== id && item.name.toLowerCase() === body.name.trim().toLowerCase())) {
+      return json(400, { detail: NAME_TAKEN });
+    }
     if (method === "PATCH") {
       Object.assign(entry, body);
       return json(200, entry);
@@ -105,6 +110,14 @@ describe("Preset Manager saved builds (SW-7477)", () => {
     expect(presetNames()).toEqual([]);
     expect(container.textContent).not.toContain("No presets match these filters.");
     expect(savedNames()).toEqual(["Hero", "Villain"]);
+    // The presets header ("N presets · N global") gives way to the saved builds' own count, which
+    // then carries the sort menu.
+    expect(container.textContent).not.toMatch(/\d+ presets? ·/);
+    expect(container.querySelector("select[aria-label='Sort presets']")).toBeNull();
+    expect(savedSection().querySelector(".preset-results-count").textContent).toBe("2 saved builds");
+    await changeField(savedSection().querySelector("select[aria-label='Sort saved builds']"), "updated");
+    expect(savedNames()).toEqual(["Villain", "Hero"]);
+    await changeField(savedSection().querySelector("select[aria-label='Sort saved builds']"), "name");
 
     await changeField(container.querySelector("input[type=search]"), "vill");
     expect(savedNames()).toEqual(["Villain"]);
@@ -129,6 +142,31 @@ describe("Preset Manager saved builds (SW-7477)", () => {
     expect(calls.at(-1)).toEqual({ method: "PATCH", pathname: "/api/v1/prompt-builds/hero", body: { name: "Hero in denim" } });
     expect(savedNames()).toContain("Hero in denim");
     expect(savedSection().textContent).toContain('Renamed to "Hero in denim".');
+    // The form closed: focus is back on the build's Rename button.
+    expect(document.activeElement).toBe(byLabel("Rename Hero in denim"));
+  });
+
+  it("shows a refused rename in the form as an alert, and Esc returns focus to Rename", async () => {
+    await click(byLabel("Rename Hero"));
+    const input = container.querySelector('input[aria-label="New name for Hero"]');
+    expect(document.activeElement).toBe(input);
+    await changeField(input, "villain");
+    await act(async () => {
+      input.form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await settle();
+    const alert = input.form.querySelector('[role="alert"]');
+    expect(alert.textContent).toBe(NAME_TAKEN);
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(input.getAttribute("aria-describedby")).toBe(alert.id);
+    expect(savedNames()).toEqual(["Villain"]);
+
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(container.querySelector('input[aria-label="New name for Hero"]')).toBeNull();
+    expect(savedNames()).toEqual(["Villain", "Hero"]);
+    expect(document.activeElement).toBe(byLabel("Rename Hero"));
   });
 
   it("deletes a saved build after confirming, and keeps it when the user says no", async () => {

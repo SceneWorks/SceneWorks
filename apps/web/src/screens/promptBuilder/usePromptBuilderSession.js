@@ -18,7 +18,10 @@ import {
 //
 // Every change is stored as the session as it happens, so a crash or a close that asks nothing
 // keeps it. Confirming the discard question puts the session back to the reference point, because
-// "discard" must mean this visit's picks are gone: `discard()` does that.
+// "discard" must mean this visit's picks are gone. It does so when the builder actually closes, not
+// when the question is answered: a page guard that runs after the builder's may still refuse the
+// navigation, and the builder then stays open with its build. `confirmDiscard(true)` marks the
+// discard and `close()` (on unmount) carries it out; any later change, or a return, cancels it.
 function openSession(launch, catalog) {
   const key = promptBuilderSessionKey(launch);
   const restored = readPromptBuilderSession(key, catalog);
@@ -33,6 +36,7 @@ function openSession(launch, catalog) {
     : null;
   let baseline = initialBuild;
   let stored = initialBuild;
+  let discardOnClose = false;
   return {
     key,
     initialBuild,
@@ -44,15 +48,18 @@ function openSession(launch, catalog) {
     store: (build) => {
       if (!key || build === stored) return;
       stored = build;
+      discardOnClose = false;
       writePromptBuilderSession(key, build);
     },
-    // The builder closes right after (no change can be stored in between). If something else
-    // refuses the navigation and it stays open, its next change is stored as usual.
-    discard: () => {
-      if (key && stored !== baseline) {
+    confirmDiscard: (confirmed) => {
+      discardOnClose = Boolean(confirmed);
+    },
+    close: () => {
+      if (discardOnClose && key && stored !== baseline) {
         stored = baseline;
         writePromptBuilderSession(key, baseline);
       }
+      discardOnClose = false;
       flushPromptBuilderSessions();
     },
   };
@@ -60,10 +67,11 @@ function openSession(launch, catalog) {
 
 export function usePromptBuilderSession(launch, catalog) {
   const [session] = useState(() => openSession(launch, catalog));
-  // The pending durable write goes out when the builder closes, whichever way it closes.
+  // The builder closes when it unmounts, whichever way it closes: a confirmed discard is carried
+  // out and the pending durable write goes out.
   useEffect(() => () => {
-    flushPromptBuilderSessions();
-  }, []);
+    session.close();
+  }, [session]);
   return session;
 }
 

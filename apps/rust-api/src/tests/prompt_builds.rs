@@ -18,6 +18,128 @@ fn pinned_build() -> Value {
     })
 }
 
+const NAME_TAKEN: &str =
+    "Another saved build already has this name (letter case is ignored); choose a different name";
+
+/// Saves `name` and returns the new build's id.
+async fn create_build(app: &axum::Router, name: &str) -> String {
+    let (status, created) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/prompt-builds",
+        json!({ "name": name, "build": pinned_build() }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{name}: {created}");
+    assert_eq!(created["name"], name.trim());
+    created["id"].as_str().unwrap().to_owned()
+}
+
+async fn rename_build(app: &axum::Router, id: &str, name: &str) -> (StatusCode, Value) {
+    request(
+        app.clone(),
+        "PATCH",
+        &format!("/api/v1/prompt-builds/{id}"),
+        json!({ "name": name }),
+    )
+    .await
+}
+
+async fn live_build_names(app: &axum::Router) -> Vec<String> {
+    let (status, list) = request(app.clone(), "GET", "/api/v1/prompt-builds", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    list.as_array()
+        .unwrap()
+        .iter()
+        .map(|build| build["name"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn saved_build_ids_do_not_depend_on_the_name() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = create_app(test_settings(&temp)).unwrap();
+
+    // Rename, then save a new build under the old name: both live, with distinct ids.
+    let hero = create_build(&app, "Hero").await;
+    let (status, renamed) = rename_build(&app, &hero, "Hero in denim").await;
+    assert_eq!(status, StatusCode::OK, "{renamed}");
+    let new_hero = create_build(&app, "Hero").await;
+    assert_ne!(hero, new_hero);
+
+    // Names that slug alike both save.
+    let bang = create_build(&app, "Villain!").await;
+    let plain = create_build(&app, "villain?").await;
+    assert_ne!(bang, plain);
+
+    // Names with no Latin letters save, several times over.
+    let mut ids = vec![hero, new_hero, bang, plain];
+    for name in ["主人公", "Герой", "🦸‍♀️", "🦸‍♀️🔥", "ヒーロー"] {
+        ids.push(create_build(&app, name).await);
+    }
+    let unique: std::collections::BTreeSet<_> = ids.iter().collect();
+    assert_eq!(unique.len(), ids.len(), "{ids:?}");
+    let names = live_build_names(&app).await;
+    assert_eq!(names.len(), 9, "{names:?}");
+    for name in ["Hero", "Hero in denim", "主人公", "Герой", "🦸‍♀️", "🦸‍♀️🔥"]
+    {
+        assert!(
+            names.iter().any(|stored| stored == name),
+            "{name}: {names:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn saved_build_names_are_unique_ignoring_case_among_live_builds() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = create_app(test_settings(&temp)).unwrap();
+    let hero = create_build(&app, "Hero").await;
+    let villain = create_build(&app, "Villain").await;
+
+    // Create refuses a name another live build has, compared trimmed and ignoring case.
+    for name in ["hero", "  HERO  ", "Hero"] {
+        let (status, body) = request(
+            app.clone(),
+            "POST",
+            "/api/v1/prompt-builds",
+            json!({ "name": name, "build": pinned_build() }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{name}: {body}");
+        assert_eq!(body["detail"], NAME_TAKEN);
+    }
+
+    // Rename refuses it too, but a build may change only its own letter case.
+    let (status, body) = rename_build(&app, &villain, " hERO ").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["detail"], NAME_TAKEN);
+    let (status, body) = rename_build(&app, &hero, "HERO").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["name"], "HERO");
+
+    // A deleted build holds no name.
+    let (status, _) = request(
+        app.clone(),
+        "DELETE",
+        &format!("/api/v1/prompt-builds/{hero}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = rename_build(&app, &villain, "hero").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/prompt-builds",
+        json!({ "name": "HERO ", "build": pinned_build() }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["detail"], NAME_TAKEN);
+}
+
 #[tokio::test]
 async fn saved_builds_create_list_rename_and_delete() {
     let temp = tempfile::tempdir().unwrap();
@@ -31,7 +153,9 @@ async fn saved_builds_create_list_rename_and_delete() {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{created}");
-    assert_eq!(created["id"], "pinned_hero");
+    let id = created["id"].as_str().unwrap().to_owned();
+    assert!(id.starts_with("build_"), "{id}");
+    let build_uri = format!("/api/v1/prompt-builds/{id}");
     assert_eq!(created["name"], "Pinned Hero");
     assert_eq!(created["scope"], "global");
     // The build round-trips exactly: selections, step text, variant, pins and states.
@@ -52,7 +176,7 @@ async fn saved_builds_create_list_rename_and_delete() {
         .as_array()
         .unwrap()
         .iter()
-        .all(|preset| preset["id"] != "pinned_hero"));
+        .all(|preset| preset["id"] != id.as_str()));
 
     let (status, list) = request(app.clone(), "GET", "/api/v1/prompt-builds", Value::Null).await;
     assert_eq!(status, StatusCode::OK);
@@ -68,41 +192,26 @@ async fn saved_builds_create_list_rename_and_delete() {
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(
-        duplicate["detail"],
-        "A saved build with this name already exists"
-    );
+    assert_eq!(duplicate["detail"], NAME_TAKEN);
 
     // Rename keeps the id and the build.
     let (status, renamed) = request(
         app.clone(),
         "PATCH",
-        "/api/v1/prompt-builds/pinned_hero",
+        &build_uri,
         json!({ "name": "Hero in denim" }),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{renamed}");
-    assert_eq!(renamed["id"], "pinned_hero");
+    assert_eq!(renamed["id"], id.as_str());
     assert_eq!(renamed["name"], "Hero in denim");
     assert_eq!(renamed["build"], pinned_build());
-    let (status, fetched) = request(
-        app.clone(),
-        "GET",
-        "/api/v1/prompt-builds/pinned_hero",
-        Value::Null,
-    )
-    .await;
+    let (status, fetched) = request(app.clone(), "GET", &build_uri, Value::Null).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(fetched["name"], "Hero in denim");
 
     // Delete takes it out of the list; the name is free again.
-    let (status, _) = request(
-        app.clone(),
-        "DELETE",
-        "/api/v1/prompt-builds/pinned_hero",
-        Value::Null,
-    )
-    .await;
+    let (status, _) = request(app.clone(), "DELETE", &build_uri, Value::Null).await;
     assert_eq!(status, StatusCode::OK);
     let (status, list) = request(app.clone(), "GET", "/api/v1/prompt-builds", Value::Null).await;
     assert_eq!(status, StatusCode::OK);
@@ -194,30 +303,28 @@ async fn saved_builds_refuse_malformed_payloads() {
     );
 
     // A rename cannot smuggle a malformed build in either.
-    let (status, _) = request(
-        app.clone(),
-        "POST",
-        "/api/v1/prompt-builds",
-        json!({ "name": "Good", "build": pinned_build() }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED);
-    let (status, _) = request(
-        app.clone(),
-        "PATCH",
-        "/api/v1/prompt-builds/good",
-        json!({ "name": "  " }),
-    )
-    .await;
+    let good = create_build(&app, "Good").await;
+    let good_uri = format!("/api/v1/prompt-builds/{good}");
+    let (status, _) = request(app.clone(), "PATCH", &good_uri, json!({ "name": "  " })).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let (status, _) = request(
         app.clone(),
         "PATCH",
-        "/api/v1/prompt-builds/good",
+        &good_uri,
         json!({ "build": { "version": 1, "variant": 7 } }),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+    // A client cannot choose or change a build's id.
+    let (status, body) = request(
+        app.clone(),
+        "PATCH",
+        &good_uri,
+        json!({ "id": "other", "name": "Good again" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["id"], good.as_str());
 
     // Saved builds are global only.
     let (status, _) = request(

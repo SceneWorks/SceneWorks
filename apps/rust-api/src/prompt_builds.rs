@@ -10,15 +10,17 @@
 // none of those. Storage reuses the shared manifest-entity CRUD (`manifest_entity.rs`) in one
 // GLOBAL manifest, `user.prompt-builds.jsonc`: a build holds catalog ids and text, nothing that
 // belongs to a project, and E20's point is reuse across sessions. DELETE archives, like the other
-// manifest entities; a new build saved under the same name replaces the archived one.
+// manifest entities. The server gives each build a random id, so ids never collide. Names are
+// unique among live builds, compared trimmed and ignoring letter case; a deleted build's name is
+// free again.
 //
 // The server checks the build's SHAPE (the types the web's `normalizeBuild` reads) and bounds its
 // size. It does not check ids against the catalog: catalogs change between versions, and the web
 // reports the picks a newer catalog no longer has when it loads the build.
 
 use super::manifest_entity::{
-    create_manifest_entry, delete_manifest_entry, filter_manifest_catalog, find_manifest_entry,
-    manifest_location_if_present, update_manifest_entry, ManifestWriteLocation,
+    delete_manifest_entry, filter_manifest_catalog, find_manifest_entry, manifest_entry_archived,
+    manifest_location_if_present, ManifestWriteLocation,
 };
 use super::recipe_presets::validate_required_string_field;
 use super::*;
@@ -84,16 +86,29 @@ pub(crate) async fn create_prompt_build(
     validate_prompt_build_query(&query)?;
     let mut entry = prompt_build_from_payload(payload)?;
     strip_prompt_build_write_context(&mut entry);
-    let entry = create_manifest_entry(
+    let object = entry
+        .as_object_mut()
+        .ok_or_else(|| ApiError::bad_request("Saved build must be an object"))?;
+    // The server names every build. An id derived from the name collides after a rename ("Hero"
+    // renamed, then a new "Hero"), between names that slug alike ("Hero!" and "hero"), and for
+    // every name without Latin letters.
+    object.insert(
+        "id".to_owned(),
+        Value::String(format!("build_{}", uuid::Uuid::new_v4().simple())),
+    );
+    let timestamp = now_rfc3339();
+    object.insert("createdAt".to_owned(), Value::String(timestamp.clone()));
+    object.insert("updatedAt".to_owned(), Value::String(timestamp));
+    let entry = mutate_manifest_entries(
         &state,
         &prompt_build_manifest_path(&state),
         MANIFEST_FIELD,
-        entry,
-        SCOPE,
-        "Saved build must be an object",
-        "Saved build name is required",
-        "A saved build with this name already exists",
-        normalize_prompt_build_for_write,
+        move |mut entries| {
+            let entry = normalize_prompt_build_for_write(entry, SCOPE, true)?;
+            refuse_live_name_conflict(&entries, &entry, None)?;
+            entries.push(entry.clone());
+            Ok((entries, entry))
+        },
     )
     .await?;
     Ok((StatusCode::CREATED, Json(entry)))
@@ -109,19 +124,70 @@ pub(crate) async fn update_prompt_build(
     validate_prompt_build_query(&query)?;
     let mut patch = prompt_build_from_payload(payload)?;
     strip_prompt_build_write_context(&mut patch);
+    if let Some(object) = patch.as_object_mut() {
+        object.remove("id");
+        object.remove("createdAt");
+    }
     let location = prompt_build_write_location(&state, &build_id).await?;
-    let entry = update_manifest_entry(
+    let scope = location.scope;
+    let entry = mutate_manifest_entries(
         &state,
         &location.manifest_path,
         MANIFEST_FIELD,
-        &build_id,
-        &location.scope,
-        patch,
-        prompt_build_not_found,
-        normalize_prompt_build_for_write,
+        move |mut entries| {
+            let Some(index) = entries
+                .iter()
+                .position(|entry| entry.get("id").and_then(Value::as_str) == Some(&build_id))
+            else {
+                return Err(prompt_build_not_found());
+            };
+            let mut entry = entries[index].clone();
+            merge_object(&mut entry, patch);
+            if let Some(object) = entry.as_object_mut() {
+                object.insert("updatedAt".to_owned(), Value::String(now_rfc3339()));
+            }
+            let entry = normalize_prompt_build_for_write(entry, &scope, false)?;
+            refuse_live_name_conflict(&entries, &entry, Some(index))?;
+            entries[index] = entry.clone();
+            Ok((entries, entry))
+        },
     )
     .await?;
     Ok(Json(entry))
+}
+
+/// The name a build is compared by: trimmed and case-folded.
+fn prompt_build_name_key(entry: &Value) -> Option<String> {
+    entry
+        .get("name")
+        .and_then(Value::as_str)
+        .map(|name| name.trim().to_lowercase())
+}
+
+/// Refuses `entry` when another live (not archived) build already has its name. `own_index` is
+/// the stored position of the build being renamed, which never conflicts with itself.
+fn refuse_live_name_conflict(
+    entries: &[Value],
+    entry: &Value,
+    own_index: Option<usize>,
+) -> Result<(), ApiError> {
+    if manifest_entry_archived(entry) {
+        return Ok(());
+    }
+    let Some(name) = prompt_build_name_key(entry) else {
+        return Ok(());
+    };
+    let taken = entries.iter().enumerate().any(|(index, existing)| {
+        Some(index) != own_index
+            && !manifest_entry_archived(existing)
+            && prompt_build_name_key(existing).as_deref() == Some(name.as_str())
+    });
+    if taken {
+        return Err(ApiError::bad_request(
+            "Another saved build already has this name (letter case is ignored); choose a different name",
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) async fn delete_prompt_build(

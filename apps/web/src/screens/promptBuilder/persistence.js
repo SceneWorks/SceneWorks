@@ -15,8 +15,8 @@
 // E20, saved builds, go through `api/promptBuildsResources.js`; this module only reads them back.
 // Every stored build, session or saved, is read through buildState.js `normalizeBuild`, and what it
 // left out is described with `describeDroppedPick` so the user is told rather than surprised.
-import { PROMPT_BUILDER_SESSIONS_STORAGE_KEY } from "../../promptBuilderSessionStore.js";
-import { persistNavigationPreferences } from "../../uiPreferences.js";
+import { PROMPT_BUILDER_SESSIONS_STORAGE_KEY, readPromptBuilderSessionCache } from "../../promptBuilderSessionStore.js";
+import { persistNavigationPreferences, putUiPreferences } from "../../uiPreferences.js";
 import {
   DROP_NOT_IN_VARIANT,
   DROP_PIN_INVALID,
@@ -41,70 +41,111 @@ export function promptBuilderSessionKey(launch) {
   return `${launch?.shell === "simple" ? "simple" : "advanced"}-${studio}`;
 }
 
-function readSessions() {
-  try {
-    const parsed = JSON.parse(window.localStorage.getItem(PROMPT_BUILDER_SESSIONS_STORAGE_KEY) ?? "null");
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
 /**
  * The stored session for `key`, read through `normalizeBuild`: `{ build, dropped, unreadable }`, or
  * null when nothing is stored for it.
  */
 export function readPromptBuilderSession(key, catalog) {
   if (!key) return null;
-  const sessions = readSessions();
+  const sessions = readPromptBuilderSessionCache();
   if (!Object.prototype.hasOwnProperty.call(sessions, key)) return null;
   return normalizeBuild(sessions[key], catalog);
 }
 
 // The durable write is coalesced: typing in a step box changes the build on every key, and each
 // PUT rewrites the preferences file. The cache write is immediate.
+//
+// What reaches the server, and when: a change goes out SESSION_WRITE_DELAY_MS after the last one,
+// and at once when the builder closes. A session stays unconfirmed until a PUT carrying it succeeds;
+// a failed PUT leaves it unconfirmed, and the next flush (the next change, the builder closing, the
+// page being hidden or unloaded) sends it again. When the page is hidden or unloaded the unconfirmed
+// sessions are sent with `keepalive`, which lets the request outlive the page, but the browser may
+// still drop it (a keepalive body is capped at 64 KiB, and a killed process sends nothing). A change
+// that never reached the server is still in this browser's cache, and the next launch sends it
+// (promptBuilderSessionStore.js). The desktop shell gives the page no quit event to flush on, and
+// its cache does not outlive a launch, so a change made within SESSION_WRITE_DELAY_MS of quitting
+// the desktop app can be lost.
 export const SESSION_WRITE_DELAY_MS = 750;
-let pendingSessions = null;
-let unsentSessions = {};
+let unconfirmedSessions = {};
 let writeTimer = null;
+let pageExitFlushInstalled = false;
 
 /** Store `build` as the session for `key`: now in the cache, shortly after on the server. */
 export function writePromptBuilderSession(key, build) {
   if (!key) return;
-  const sessions = readSessions();
-  sessions[key] = build;
+  // The stamp lets the launch seed keep the newer of the cached and the server copy.
+  const session = { ...build, updatedAt: Date.now() };
+  const sessions = readPromptBuilderSessionCache();
+  sessions[key] = session;
   try {
     window.localStorage.setItem(PROMPT_BUILDER_SESSIONS_STORAGE_KEY, JSON.stringify(sessions));
   } catch {
     // Quota or private mode: the server copy still carries it.
   }
-  pendingSessions = { ...(pendingSessions ?? {}), [key]: build };
+  unconfirmedSessions = { ...unconfirmedSessions, [key]: session };
+  installPageExitFlush();
   clearTimeout(writeTimer);
   writeTimer = setTimeout(flushPromptBuilderSessions, SESSION_WRITE_DELAY_MS);
 }
 
+// A PUT carrying `sessions` succeeded: those entries are on the server, unless a newer write for
+// the same key arrived meanwhile.
+function confirmSessions(sessions) {
+  const remaining = { ...unconfirmedSessions };
+  for (const [key, session] of Object.entries(sessions)) {
+    if (remaining[key] === session) delete remaining[key];
+  }
+  unconfirmedSessions = remaining;
+}
+
 /**
- * Send the pending session writes now (the builder calls this when it closes). The server merges
- * per studio, so the patch repeats any studio whose earlier write has not finished yet rather than
- * risk the shared preference queue coalescing it away.
+ * Send every unconfirmed session now (the builder calls this when it closes). Resolves true when
+ * they were stored. The patch repeats every unconfirmed studio, because the shared preference
+ * queue replaces a waiting patch's `promptBuilderSessions` with the newer one.
  */
 export function flushPromptBuilderSessions() {
   clearTimeout(writeTimer);
   writeTimer = null;
-  if (!pendingSessions) return Promise.resolve();
-  const sessions = { ...unsentSessions, ...pendingSessions };
-  pendingSessions = null;
-  unsentSessions = sessions;
-  return persistNavigationPreferences({ promptBuilderSessions: sessions }).then(() => {
-    if (unsentSessions === sessions) unsentSessions = {};
+  const sessions = unconfirmedSessions;
+  if (!Object.keys(sessions).length) return Promise.resolve(true);
+  return persistNavigationPreferences({ promptBuilderSessions: sessions }).then((stored) => {
+    if (stored) confirmSessions(sessions);
+    return stored;
   });
+}
+
+// The page is going away (or may be discarded while hidden): the preference queue would wait for
+// any PUT already in flight, so this request goes straight out with `keepalive`.
+function flushOnPageExit() {
+  clearTimeout(writeTimer);
+  writeTimer = null;
+  const sessions = unconfirmedSessions;
+  if (!Object.keys(sessions).length) return;
+  try {
+    putUiPreferences({ promptBuilderSessions: sessions }, { keepalive: true }).then(
+      () => confirmSessions(sessions),
+      () => {},
+    );
+  } catch {
+    // The browser refused the request outright; the sessions stay unconfirmed.
+  }
+}
+
+function onVisibilityChange() {
+  if (document.visibilityState === "hidden") flushOnPageExit();
+}
+
+function installPageExitFlush() {
+  if (pageExitFlushInstalled || typeof window === "undefined") return;
+  pageExitFlushInstalled = true;
+  window.addEventListener("pagehide", flushOnPageExit);
+  document.addEventListener("visibilitychange", onVisibilityChange);
 }
 
 export function resetPromptBuilderSessionWritesForTests() {
   clearTimeout(writeTimer);
   writeTimer = null;
-  pendingSessions = null;
-  unsentSessions = {};
+  unconfirmedSessions = {};
 }
 
 function dropReason(reason, variant) {

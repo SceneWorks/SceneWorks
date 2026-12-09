@@ -318,9 +318,11 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
 
   // App navigation while the builder is open (it closes the builder) goes through the same
   // page-exit guard every other page uses.
-  // A confirmed discard also puts the stored session back (SW-7477), so the picks really are gone.
+  // A confirmed discard also puts the stored session back (SW-7477) once the builder closes, so the
+  // picks really are gone; a later guard that refuses the navigation leaves the builder and its
+  // session as they were.
   usePageLeaveGuard(() => returningRef.current || !dirtyRef.current || appConfirm(DISCARD_PROMPT_BUILD_CONFIRM).then((discard) => {
-    if (discard) session.discard();
+    session.confirmDiscard(discard);
     return discard;
   }));
 
@@ -336,7 +338,7 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
     const discard = await appConfirm(DISCARD_PROMPT_BUILD_CONFIRM);
     confirmingRef.current = false;
     if (!discard) return;
-    session.discard();
+    session.confirmDiscard(true);
     onClose();
   }, [onClose, session]);
 
@@ -346,6 +348,9 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
   const finish = async (mode) => {
     if (!assembled || returningRef.current) return;
     returningRef.current = true;
+    // A returned build is kept as the session, even after an earlier discard whose navigation
+    // another page refused.
+    session.confirmDiscard(false);
     try {
       const delivered = await launch?.onReturn?.({ prompt: assembled, mode });
       if (delivered !== false) onClose();

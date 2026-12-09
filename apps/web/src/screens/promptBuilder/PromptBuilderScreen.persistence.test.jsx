@@ -31,6 +31,8 @@ const offStep = woman.steps[1];
 const offCategory = offStep.categories[0];
 const editedStep = woman.steps[woman.steps.length - 1];
 
+const NAME_TAKEN = "Another saved build already has this name (letter case is ignored); choose a different name";
+
 let root;
 let container;
 let server;
@@ -38,27 +40,29 @@ let server;
 function fakeServer() {
   const builds = [];
   const preferencePuts = [];
+  const state = { failPreferences: false };
   const json = (status, payload) => new Response(JSON.stringify(payload), { status, headers: { "Content-Type": "application/json" } });
   const fetch = vi.fn(async (url, init = {}) => {
     const { pathname } = new URL(String(url), "http://localhost");
     const method = init.method ?? "GET";
     const body = init.body ? JSON.parse(init.body) : null;
     if (pathname === "/api/v1/ui-preferences" && method === "PUT") {
+      if (state.failPreferences) return json(503, { detail: "unavailable" });
       preferencePuts.push(body);
       return json(200, body);
     }
     if (pathname === "/api/v1/prompt-builds" && method === "GET") return json(200, builds);
     if (pathname === "/api/v1/prompt-builds" && method === "POST") {
-      const id = body.name.toLowerCase().replace(/[^a-z0-9]+/g, "_");
-      if (builds.some((entry) => entry.id === id)) return json(400, { detail: "A saved build with this name already exists" });
-      const entry = { id, name: body.name, scope: "global", build: body.build };
+      // Like the server: a random id, and names unique ignoring case.
+      if (builds.some((entry) => entry.name.toLowerCase() === body.name.trim().toLowerCase())) return json(400, { detail: NAME_TAKEN });
+      const entry = { id: `build_${builds.length + 1}`, name: body.name.trim(), scope: "global", build: body.build };
       builds.push(entry);
       return json(201, entry);
     }
     return json(404, { detail: "not stubbed" });
   });
   vi.stubGlobal("fetch", fetch);
-  return { builds, preferencePuts, fetch };
+  return { builds, preferencePuts, fetch, state };
 }
 
 beforeEach(() => {
@@ -80,13 +84,19 @@ afterEach(async () => {
 });
 
 let onClose;
-async function open(launch) {
+// `guards` collects the page-exit guards the builder registers, so a test can run them as App's
+// navigation does.
+async function open(launch, { guards = [] } = {}) {
   if (root) await unmountRoot(root, container);
   ({ root, container } = mountRoot());
   onClose = vi.fn();
+  const registerLeaveGuard = (guard) => {
+    guards.push(guard);
+    return () => {};
+  };
   await act(async () => {
     root.render(
-      <AppStaticContext.Provider value={{ registerLeaveGuard: () => () => {} }}>
+      <AppStaticContext.Provider value={{ registerLeaveGuard }}>
         <PromptBuilderScreen launch={{ ...launch, onReturn: vi.fn() }} onClose={onClose} />
       </AppStaticContext.Provider>,
     );
@@ -108,6 +118,8 @@ const variantPressed = () => builder().querySelector('.prompt-builder-variant[ar
 const pressed = (label) => byLabel(label).getAttribute("aria-pressed");
 const notice = () => [...builder().querySelectorAll(".prompt-builder-notice")].map((node) => node.textContent).join(" ");
 const storedSessions = () => JSON.parse(localStorage.getItem(PROMPT_BUILDER_SESSIONS_STORAGE_KEY) ?? "{}");
+// A stored session is the build plus the `updatedAt` stamp of its write.
+const unstamped = ({ updatedAt: _updatedAt, ...build }) => build;
 const position = () => builder().querySelector(".prompt-builder-roll-position").textContent;
 
 async function typeInto(element, value) {
@@ -225,11 +237,50 @@ describe("Prompt Builder session restore (SW-7477, E19)", () => {
     expect(onClose).not.toHaveBeenCalled();
     expect(storedSessions()["advanced-image"]).not.toEqual(restored);
 
-    // Discarding puts the session back to what this visit restored.
+    // Discarding puts the session back to what this visit restored, once the builder closes.
     appConfirm.mockImplementation(() => Promise.resolve(true));
     await click(buttonByText(builder(), "Exit"));
     expect(onClose).toHaveBeenCalledTimes(1);
-    expect(storedSessions()["advanced-image"]).toEqual(restored);
+    await close();
+    expect(unstamped(storedSessions()["advanced-image"])).toEqual(unstamped(restored));
+  });
+
+  it("a discard confirmed for app navigation waits for the navigation: a later guard's refusal keeps the build", async () => {
+    const guards = [];
+    const personSubject = catalogView(PROMPT_BUILDER_CATALOG, "person").steps[0].categories[0].options;
+    await open(IMAGE, { guards });
+    await click(tile(personSubject[0].title));
+    const changed = storedSessions()["advanced-image"];
+    expect(changed.selections).not.toEqual({});
+
+    // The builder's guard asks and the user discards; a page guard after it refuses the move.
+    appConfirm.mockImplementation(() => Promise.resolve(true));
+    let decision;
+    await act(async () => {
+      decision = await guards[0]();
+    });
+    expect(appConfirm).toHaveBeenCalledWith(DISCARD_PROMPT_BUILD_CONFIRM);
+    expect(decision).toBe(true);
+    // Nothing unmounted the builder: it is still open, and its build is still the session.
+    expect(builder()).not.toBeNull();
+    expect(storedSessions()["advanced-image"]).toEqual(changed);
+    expect(tile(personSubject[0].title).getAttribute("aria-pressed")).toBe("true");
+
+    // Working on cancels the earlier discard: closing now keeps the build.
+    await click(tile(personSubject[1].title));
+    const kept = storedSessions()["advanced-image"];
+    await close();
+    expect(storedSessions()["advanced-image"]).toEqual(kept);
+    expect(unstamped(kept)).not.toEqual(unstamped(changed));
+
+    // A discard whose navigation goes through (the builder unmounts) puts the session back.
+    await open(IMAGE, { guards });
+    await click(tile(personSubject[2].title));
+    await act(async () => {
+      await guards.at(-1)();
+    });
+    await close();
+    expect(unstamped(storedSessions()["advanced-image"])).toEqual(unstamped(kept));
   });
 
   it("reports picks, pins and states the catalog no longer has, and an unreadable session", async () => {
@@ -255,6 +306,87 @@ describe("Prompt Builder session restore (SW-7477, E19)", () => {
     await open(VIDEO);
     expect(notice()).toContain("Your last build for Video Studio could not be restored. The saved build uses format version 9");
     expect(variantPressed()).toBe("Person");
+  });
+
+  it("the launch seed keeps the newer of the cached and server session per studio, keeps cache-only studios, and sends the newer cached ones", async () => {
+    const session = (variant, updatedAt) => ({ version: 1, variant, selections: {}, edits: {}, updatedAt });
+    localStorage.setItem(PROMPT_BUILDER_SESSIONS_STORAGE_KEY, JSON.stringify({
+      "advanced-image": session("woman", 200),
+      "advanced-video": session("woman", 100),
+      "simple-image": session("man", 50),
+    }));
+    seedPromptBuilderSessionsFromServer({
+      "advanced-image": session("man", 100),
+      "advanced-video": session("man", 300),
+      "advanced-character": session("man", 10),
+    });
+    expect(storedSessions()).toEqual({
+      "advanced-image": session("woman", 200),
+      "advanced-video": session("man", 300),
+      "simple-image": session("man", 50),
+      "advanced-character": session("man", 10),
+    });
+    await resetNavigationPreferenceQueueForTests();
+    expect(server.preferencePuts).toEqual([{
+      promptBuilderSessions: { "advanced-image": session("woman", 200), "simple-image": session("man", 50) },
+    }]);
+
+    await open(IMAGE);
+    expect(variantPressed()).toBe("Woman");
+  });
+
+  it("sends the unconfirmed sessions with keepalive when the page is hidden or unloaded", async () => {
+    await open(IMAGE);
+    await click(buttonByText(builder(), "Woman"));
+    const keepalivePuts = () => server.fetch.mock.calls.filter(([, init]) => init?.keepalive === true);
+    expect(server.preferencePuts).toEqual([]);
+
+    await act(async () => {
+      window.dispatchEvent(new Event("pagehide"));
+    });
+    await settle();
+    expect(keepalivePuts()).toHaveLength(1);
+    expect(JSON.parse(keepalivePuts()[0][1].body).promptBuilderSessions["advanced-image"]).toEqual(storedSessions()["advanced-image"]);
+    // Confirmed: neither the debounce timer nor the close sends it again.
+    await close();
+    expect(server.preferencePuts).toHaveLength(1);
+
+    await open(VIDEO);
+    await click(buttonByText(builder(), "Man"));
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+    try {
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+    } finally {
+      delete document.visibilityState;
+    }
+    await settle();
+    expect(keepalivePuts()).toHaveLength(2);
+    expect(Object.keys(JSON.parse(keepalivePuts()[1][1].body).promptBuilderSessions)).toEqual(["advanced-video"]);
+  });
+
+  it("keeps a session whose PUT failed and sends it again on the next flush", async () => {
+    server.state.failPreferences = true;
+    await open(IMAGE);
+    await click(buttonByText(builder(), "Woman"));
+    await close();
+    await resetNavigationPreferenceQueueForTests();
+    expect(server.preferencePuts).toEqual([]);
+
+    // The next flush (here, the next builder closing) carries the failed session.
+    server.state.failPreferences = false;
+    await open(VIDEO);
+    await close();
+    await resetNavigationPreferenceQueueForTests();
+    expect(server.preferencePuts).toHaveLength(1);
+    expect(server.preferencePuts[0].promptBuilderSessions["advanced-image"]).toEqual(storedSessions()["advanced-image"]);
+
+    // Stored now: a further flush has nothing to send.
+    await open(VIDEO);
+    await close();
+    await resetNavigationPreferenceQueueForTests();
+    expect(server.preferencePuts).toHaveLength(1);
   });
 });
 
@@ -282,7 +414,7 @@ describe("Prompt Builder saved builds (SW-7477, E20)", () => {
     expect(document.querySelector(".prompt-builder-builds-dialog")).toBeNull();
     expect(notice()).toContain('Saved "Pinned hero".');
     expect(server.builds).toHaveLength(1);
-    expect(server.builds[0].build).toEqual(before);
+    expect(server.builds[0].build).toEqual(unstamped(before));
 
     // Restart: no session, fresh builder state; the saved build exists only on the server, as JSON.
     await close();
@@ -300,7 +432,7 @@ describe("Prompt Builder saved builds (SW-7477, E20)", () => {
     // Identical: the build now held (stored as this studio's session) equals the saved one, and the
     // screen shows every part of it. A saved build loads into any target studio.
     await expectPinnedBuildShown();
-    expect(storedSessions()["advanced-video"]).toEqual(before);
+    expect(unstamped(storedSessions()["advanced-video"])).toEqual(unstamped(before));
     expect(notice()).toContain('Loaded "Pinned hero".');
     // Freshly loaded, the build is not unsaved work.
     await click(buttonByText(builder(), "Exit"));
@@ -324,7 +456,7 @@ describe("Prompt Builder saved builds (SW-7477, E20)", () => {
 
     await saveAs("Pinned hero");
     const dialog = document.querySelector(".prompt-builder-builds-dialog");
-    expect(dialog.querySelector('[role="alert"]').textContent).toBe("A saved build with this name already exists");
+    expect(dialog.querySelector('[role="alert"]').textContent).toBe(NAME_TAKEN);
   });
 
   it("Esc closes the save dialog only; Esc on the header buttons still exits the builder", async () => {

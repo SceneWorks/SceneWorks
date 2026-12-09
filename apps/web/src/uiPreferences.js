@@ -53,9 +53,11 @@ import { readAccessToken } from "./accessToken.js";
 // password-free — which is also why the fix is invisible on the desktop.
 //
 // Returns the `apiFetch` promise so a caller that reports failure (SettingsScreen) can await
-// it; the fire-and-forget callers attach their own `.catch`.
-export function putUiPreferences(patch) {
+// it; the fire-and-forget callers attach their own `.catch`. `fetchOptions` passes through to
+// `fetch` (the Prompt Builder's page-unload write sends `{ keepalive: true }`).
+export function putUiPreferences(patch, fetchOptions = {}) {
   return systemApi.uiPreferences(readAccessToken(), {
+    ...fetchOptions,
     method: "PUT",
     body: JSON.stringify(patch),
   });
@@ -98,31 +100,38 @@ async function putNavigationPreferencesWithRetry(patch) {
   for (let attempt = 1; attempt <= NAVIGATION_WRITE_MAX_ATTEMPTS; attempt += 1) {
     try {
       await putUiPreferences(patch);
-      return;
+      return true;
     } catch (error) {
       if (attempt === NAVIGATION_WRITE_MAX_ATTEMPTS || !shouldRetryNavigationWrite(error)) {
-        return;
+        return false;
       }
       await waitForNavigationWriteRetry(attempt);
     }
   }
+  return false;
 }
 
 async function drainNavigationPreferences() {
   navigationDrainScheduled = false;
+  let stored = true;
   while (pendingNavigationPatch) {
     const patch = pendingNavigationPatch;
     pendingNavigationPatch = null;
     // Read the access token when this request starts, not when the patch was
     // enqueued. A token can be promoted or rotated while an earlier PUT is in flight.
-    await putNavigationPreferencesWithRetry(patch);
+    if (!(await putNavigationPreferencesWithRetry(patch))) stored = false;
   }
   navigationDrainPromise = null;
+  return stored;
 }
 
 // Serialize durable navigation writes and coalesce intent that arrives before
 // the next request starts. With at most one PUT in flight, an older delayed
 // response cannot persist after a newer selection or destination.
+//
+// The promise never rejects: it resolves true when every PUT of the drain that carried `patch`
+// was stored, and false when one failed after its retries (a caller that must not lose its patch,
+// the Prompt Builder session, keeps it and sends it again).
 export function persistNavigationPreferences(patch) {
   pendingNavigationPatch = { ...(pendingNavigationPatch ?? {}), ...patch };
   if (!navigationDrainPromise) {

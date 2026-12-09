@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { readAccessToken } from "../../accessToken.js";
 import { promptBuildsApi } from "../../api/promptBuildsResources.js";
 import { appConfirm } from "../../appConfirm.jsx";
@@ -35,9 +35,29 @@ function sortBuilds(builds, sort) {
 function SavedBuildCard({ entry, busy, onRename, onDelete }) {
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState(entry.name ?? "");
+  const [renameError, setRenameError] = useState("");
+  const renameButtonRef = useRef(null);
+  const wasRenamingRef = useRef(false);
+  // Closing the rename form (saved, cancelled or Esc) puts focus back on the card's Rename button,
+  // where the user opened it, instead of losing it with the removed form.
+  useEffect(() => {
+    if (wasRenamingRef.current && !renaming) renameButtonRef.current?.focus();
+    wasRenamingRef.current = renaming;
+  }, [renaming]);
+  const closeRename = () => {
+    setName(entry.name ?? "");
+    setRenameError("");
+    setRenaming(false);
+  };
   const submit = async (event) => {
     event.preventDefault();
-    if (await onRename(entry, name)) setRenaming(false);
+    setRenameError("");
+    const result = await onRename(entry, name);
+    if (result === true) {
+      setRenaming(false);
+    } else if (result) {
+      setRenameError(result);
+    }
   };
   return (
     <article className="preset-card saved-build-card">
@@ -45,6 +65,8 @@ function SavedBuildCard({ entry, busy, onRename, onDelete }) {
         {renaming ? (
           <form className="saved-build-rename" onSubmit={submit}>
             <input
+              aria-describedby={renameError ? `saved-build-rename-error-${entry.id}` : undefined}
+              aria-invalid={renameError ? true : undefined}
               aria-label={`New name for ${entry.name}`}
               autoFocus
               maxLength={MAX_SAVED_BUILD_NAME_LENGTH}
@@ -52,23 +74,21 @@ function SavedBuildCard({ entry, busy, onRename, onDelete }) {
               onKeyDown={(event) => {
                 if (event.key === "Escape") {
                   event.preventDefault();
-                  setName(entry.name ?? "");
-                  setRenaming(false);
+                  closeRename();
                 }
               }}
               type="text"
               value={name}
             />
             <button className="primary-action" disabled={busy || !name.trim()} type="submit">Save name</button>
-            <button
-              onClick={() => {
-                setName(entry.name ?? "");
-                setRenaming(false);
-              }}
-              type="button"
-            >
+            <button onClick={closeRename} type="button">
               Cancel
             </button>
+            {renameError ? (
+              <p className="inline-warning saved-build-rename-error" id={`saved-build-rename-error-${entry.id}`} role="alert">
+                {renameError}
+              </p>
+            ) : null}
           </form>
         ) : (
           <div className="preset-card-title">
@@ -91,6 +111,7 @@ function SavedBuildCard({ entry, busy, onRename, onDelete }) {
           className="preset-icon-button"
           disabled={busy || renaming}
           onClick={() => setRenaming(true)}
+          ref={renameButtonRef}
           title="Rename"
           type="button"
         >
@@ -111,7 +132,9 @@ function SavedBuildCard({ entry, busy, onRename, onDelete }) {
   );
 }
 
-export function SavedBuildsSection({ search = "", scopeFilter = "all", typeFilter = "all", sort = "updated" }) {
+// `sortControl` is the Preset Manager's sort menu, shown here when the "Saved builds" type hides
+// the presets section that normally holds it.
+export function SavedBuildsSection({ search = "", scopeFilter = "all", typeFilter = "all", sort = "updated", sortControl = null }) {
   const [list, setList] = useState({ status: "loading", builds: [], error: "" });
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState({ tone: "neutral", text: "" });
@@ -141,7 +164,8 @@ export function SavedBuildsSection({ search = "", scopeFilter = "all", typeFilte
     builds: current.builds.map((entry) => (entry.id === updated.id ? updated : entry)),
   }));
 
-  // Resolves true when the rename stuck, so the card can leave its rename field.
+  // Resolves true when the rename stuck, so the card can leave its rename field, or the reason it
+  // was refused, which the card shows in its form.
   const rename = async (entry, name) => {
     const trimmed = name.trim();
     if (!trimmed) return false;
@@ -154,8 +178,7 @@ export function SavedBuildsSection({ search = "", scopeFilter = "all", typeFilte
       setMessage({ tone: "success", text: `Renamed to "${trimmed}".` });
       return true;
     } catch (err) {
-      setMessage({ tone: "error", text: errorMessage(err, "Could not rename this saved build.") });
-      return false;
+      return errorMessage(err, "Could not rename this saved build.");
     } finally {
       setBusy(false);
     }
@@ -191,6 +214,7 @@ export function SavedBuildsSection({ search = "", scopeFilter = "all", typeFilte
         <span className="preset-results-count">
           {visible.length} saved build{visible.length === 1 ? "" : "s"}
         </span>
+        {sortControl}
       </div>
       {message.text ? (
         <p className={message.tone === "success" ? "inline-success" : "inline-warning"} role="status">{message.text}</p>
