@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:047395d552f20ed55ca2a1b5d01137f81d21655a438e8da4e7b85686c3deb553",
+    "sceneWorksRevision": "source-tree:b1cc9f002deb6530e50d45aef736039cc7011e4882bae7d751201553f4d1e9cf",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "3b1e6a0f75c4fab06204e51bf5ae50c07c6df4fd56d9256a5bc8f74bc9eb2647"
+        "sha256": "5046642922bf54f064bc50492c94997ae9642aee8a64a6986b59f99f484e8011"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "b07a6878b184e4abd06d5bfbd25d4af879522e94f2e9b59a9ce2e14c75daa323"
+        "sha256": "df3d9284ee8a89f9910a934d75ddfcfbbab8b903816cc321f3c56cbf65db8f0e"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -256544,15 +256544,15 @@
       "tier": "q8",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": null,
-      "residentPeakBytes": null,
+      "residentAnchorId": "regime:krea_2_raw:candle:q8:base:base:resident:krea-2-raw-q8-cuda-staged-residency-v1:imc-742dd1c560ceb942e103",
+      "residentPeakBytes": 26666336256,
       "optimizedAnchorId": "krea_2_raw:candle:q8:base:base:krea-2-raw-q8-cuda-staged-residency-v1:imc-2d40710f0f11294c8f8f",
       "optimizedPeakBytes": 22170042368,
       "minimumBytes": 22170042368,
       "minimumBasis": "measured",
       "minimumSource": "config/memory-anchors.json#krea_2_raw:candle:q8:base:base:krea-2-raw-q8-cuda-staged-residency-v1:imc-2d40710f0f11294c8f8f",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "residentDerivedOptimizedBytes": 19471007744,
+      "residentDerivedGapBytes": -2699034624
     },
     {
       "modelQuantId": "krea_2_raw:mlx:bf16",
