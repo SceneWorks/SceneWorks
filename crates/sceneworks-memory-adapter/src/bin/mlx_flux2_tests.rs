@@ -795,8 +795,12 @@ fn the_pinned_flux2_t2i_contract_supports_staging_and_preserves_the_resident_pla
             );
         } else {
             assert!(
-                matches!(capability.support, MemoryStrategySupport::Withheld { .. }),
-                "{:?} must be Withheld under eager Resident load, got {:?}",
+                matches!(
+                    capability.support,
+                    MemoryStrategySupport::Missing
+                        | MemoryStrategySupport::StructurallyNotApplicable { .. }
+                ),
+                "{:?} must not be Implemented under eager Resident load, got {:?}",
                 capability.strategy,
                 capability.support
             );
