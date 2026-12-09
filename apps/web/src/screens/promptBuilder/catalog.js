@@ -22,7 +22,10 @@
 // catalog's test asserts there are none).
 import manifest from "../../../../../config/manifests/builtin.prompt-builder.json" with { type: "json" };
 import appearanceCatalog from "../../../../../config/manifests/builtin.appearance.json" with { type: "json" };
-import styleCatalog from "../../data/styles.json" with { type: "json" };
+// The style groups come through styleCatalog.js, the module Image Studio already loads: importing
+// styles.json directly made the bundler split it into its own chunk, which cost the Image Studio
+// route ~1.1 KB brotli (SW-7479).
+import { STYLE_GROUPS } from "../../data/styleCatalog.js";
 
 const STYLE_THUMB_BASE = "/style-thumbs";
 
@@ -280,7 +283,7 @@ function resolveExclusions(declared, categoryIdByOption, categoryById, problems)
 export function resolvePromptBuilderCatalog(
   catalogManifest,
   {
-    styleGroups = styleCatalog.groups,
+    styleGroups = STYLE_GROUPS,
     appearanceEntries = appearanceCatalog.entries,
     appearanceProfile = DEFAULT_APPEARANCE_PROFILE,
   } = {},
