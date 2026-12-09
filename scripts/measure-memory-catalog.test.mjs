@@ -174,6 +174,52 @@ import {
   coTenantAdmission, admitCard, coTenantCensusRecord, recordCoTenantCensus, coTenantIsActive, mibReading,
   walkAnchors,
 } from "./measure-memory-catalog.mjs";
+
+test("Ideogram 4.6 named CUDA tiers bind both exact snapshots and exclude the dense transformer", async t => {
+  const hub = await mkdtemp(path.join(tmpdir(), "ideogram46-anchor-"));
+  t.after(() => rm(hub, { recursive: true, force: true }));
+  const modelId = "ideogram_4_6_dev";
+  const original = {
+    variant: "bf16", repo: "test/ideogram46-dev", revision: "1".repeat(40),
+    files: ["tokenizer.json", "transformer.safetensors"], platforms: ["macos", "windows", "linux"],
+  };
+  const companion = {
+    ...original, variant: "nf4", coRequisite: true, files: ["tokenizer.json"],
+  };
+  const publisher = {
+    variant: "nf4", repo: "test/ideogram46-nf4", revision: "2".repeat(40),
+    files: ["nf4.safetensors"], platforms: ["windows", "linux"],
+  };
+  const models = [{ id: modelId, downloads: [original, companion, publisher] }];
+  const makeFile = async (entry, filename, data) => {
+    const root = snapshotPath(hub, entry.repo, entry.revision);
+    await mkdir(root, { recursive: true });
+    await writeFile(path.join(root, filename), data);
+  };
+  await makeFile(companion, "tokenizer.json", "synthetic shared source");
+  assert.throws(() => anchorParts("ideogram_4:nf4:candle"));
+  assert.throws(() => anchorParts(`${modelId}:nf4:mlx`));
+  const key = `${modelId}:nf4:candle`;
+  const context = {
+    models, backend: "candle", hubs: [hub], current: new Map(),
+    captured: new Map(), declaredLanes: new Set([`${modelId}:candle`]),
+    declaredProviders: new Set([`candle:${modelId}`]),
+  };
+  const planned = { provider: modelId, overlay: "none" };
+  assert.equal((await classifyAnchor(key, planned, context)).status, "weights_missing");
+  await makeFile(publisher, "nf4.safetensors", "synthetic named component");
+  const row = await classifyAnchor(key, planned, context);
+  assert.equal(row.status, "runnable", row.reason);
+  assert.equal(row.env.SCENEWORKS_ADAPTER_COMPONENT_IDEOGRAM_4_6_NF4_SNAPSHOT, row.tierRoot);
+  const before = await hashAnchorInventory(row);
+  assert.equal(before.files, 2);
+  await makeFile(original, "transformer.safetensors", "synthetic unused dense weight");
+  assert.equal((await hashAnchorInventory(row)).sha256, before.sha256);
+  await makeFile(companion, "tokenizer.json", "changed shared source");
+  assert.notEqual((await hashAnchorInventory(row)).sha256, before.sha256);
+  assert.deepEqual(anchorDownloadTargets(row, models).targets.map(target => target.include),
+    [companion.files, publisher.files]);
+});
 import {
   ANCHOR_LANE_DEFAULT_STRATEGY_PATH,
   ANCHOR_STRATEGY,
@@ -182,6 +228,7 @@ import {
   parseWatchdogHardStop,
   planAnchor,
   parseAnchorKey,
+  plannedAnchorStrategy,
   validatePlan,
 } from "./memory-calibration-harness.mjs";
 
@@ -3903,6 +3950,14 @@ test("an anchor row plans the lane's default rung unless the manifest exempts it
     // `validatePlan` (memory-calibration-harness.mjs) and to the contract by the worker's
     // inference_runtime.rs walk, so this inherit-or-be-forced rule is not asked of it.
     if (regime) continue;
+    if (modelId === "ideogram_4_6_dev") {
+      // Dev's base row is the resident half of its mandatory endpoint pair.
+      assert.deepEqual(plannedAnchorStrategy(anchor, backend), {
+        rung: "resident", engagedRungs: ["resident"], parameters: {},
+      });
+      assert.ok(plan.anchors[`${key}:optimized`]);
+      continue;
+    }
     const model = models.get(modelId);
     // A plan row for a model the manifest does not ship cannot be judged against manifest evidence;
     // `validatePlan` already refuses an invented model id, so this only skips fixture rows.

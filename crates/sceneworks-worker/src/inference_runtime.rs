@@ -973,10 +973,30 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
             "fp8r" => Some(gen_core::Quant::Fp8Rowwise),
             "nvfp4" => Some(gen_core::Quant::Nvfp4),
             "bf16" => None,
+            "fp8" | "nf4" | "int8-convrot"
+                if provider == "ideogram_4_6_dev" && lane == "candle" =>
+            {
+                None
+            }
             other => panic!("planned {lane} lane {provider}/{mode} names unknown tier {other}"),
         };
         if let Some(quant) = quant {
             base_spec = base_spec.with_quant(quant);
+        }
+        if provider == "ideogram_4_6_dev" {
+            let components: &[&str] = match tier {
+                "q4" | "q8" => &["text_encoder", "transformer"],
+                "fp8" => &["ideogram_4_6_fp8_snapshot"],
+                "nf4" => &["ideogram_4_6_nf4_snapshot"],
+                "int8-convrot" => &["ideogram_4_6_convrot_snapshot"],
+                _ => &[],
+            };
+            for component in components {
+                base_spec = base_spec.with_component(
+                    *component,
+                    WeightsSource::Dir(std::path::PathBuf::from("fixture").join(component)),
+                );
+            }
         }
         match overlay {
             "none" => {}

@@ -830,7 +830,21 @@ pub fn resolve_planned_route_with_env_keys<'a>(
     let memory_evidence = builtin_memory_evidence(&target.model_id);
 
     let (route_record, dispatch) = resolve_dispatch(catalog, &target.provider, &target.model_id)?;
-    let (precision, quant) = parse_tier_precision_quant(&target.tier)?;
+    let ideogram_source = match target.tier.as_str() {
+        "fp8" => Some("ideogram_4_6_fp8_snapshot"),
+        "nf4" => Some("ideogram_4_6_nf4_snapshot"),
+        "int8-convrot" => Some("ideogram_4_6_convrot_snapshot"),
+        _ => None,
+    }
+    .filter(|_| target.model_id == "ideogram_4_6_dev" && target.provider == target.model_id);
+    let (precision, quant) = if ideogram_source.is_some() {
+        if catalog.backend != "candle" {
+            return Err("Ideogram 4.6 publisher weight dialects require Candle/CUDA.".into());
+        }
+        (Precision::Bf16, None)
+    } else {
+        parse_tier_precision_quant(&target.tier)?
+    };
 
     // Reject platform-disallowed quants before constructing specs or touching weights.
     if let Some(quant) = quant {
@@ -872,6 +886,15 @@ pub fn resolve_planned_route_with_env_keys<'a>(
         env,
         env_keys,
     )?;
+    if let Some(component) = ideogram_source {
+        if !matches!(artifact.components.as_slice(), [(name, WeightsSource::Dir(_))] if name == component)
+        {
+            return Err(format!(
+                "Ideogram 4.6 tier {:?} requires exactly the {component} snapshot component.",
+                target.tier
+            ));
+        }
+    }
 
     let resource_case = if let Some(case_value) = request.get("resourceCase") {
         let descriptor = dispatch.model_descriptor().ok_or_else(|| {
@@ -2136,8 +2159,11 @@ fn attach_mode_conditioning(
     match target.mode.as_str() {
         "image_to_image" | "edit_image" | "edit" | "upscale" | "character_image" => {
             let image = synthetic_image(w, h);
-            let strength =
-                default_strength.or_else(|| (target.mode == "character_image").then_some(1.0));
+            let strength = if target.provider == "ideogram_4_6_dev" {
+                None
+            } else {
+                default_strength.or_else(|| (target.mode == "character_image").then_some(1.0))
+            };
             if accepts(ConditioningKind::Reference) {
                 req.conditioning
                     .push(Conditioning::Reference { image, strength });

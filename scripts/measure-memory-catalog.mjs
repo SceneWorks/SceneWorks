@@ -91,7 +91,7 @@ import { createHash } from "node:crypto";
 // ONE spelling of the refusal signature, shared with the arm that records it (sc-22738). The runner
 // classifies a failure by it and the harness re-checks the same stderr before writing a bound, so a
 // second transcription here would be a way for the two to disagree about what a refusal even is.
-import { metalSubmissionsIgnored, plannedAnchorStrategy } from "./memory-calibration-harness.mjs";
+import { metalSubmissionsIgnored, parseAnchorKey, plannedAnchorStrategy } from "./memory-calibration-harness.mjs";
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const PLAN_PATH = "config/memory-calibration-plan.json";
@@ -1927,7 +1927,11 @@ export const PROVIDER_FAMILIES = Object.freeze({
   // The engine id equals the catalog model id for all five, so the family key, the plan row's
   // `provider` and the anchor key's modelId are the same token.
   kolors: { env: "KOLORS", repo: "SceneWorks/kolors-mlx", arms: ["mlx", "candle"] },
-  // Ideogram is the only shipped family whose tiers do NOT all come from one repository, which is
+  ideogram_4_6_dev: {
+    env: "IDEOGRAM46", repo: "ideogram-ai/Ideogram-4.6-dev", arms: ["mlx", "candle"],
+    ideogram46: true,
+  },
+  // The original Ideogram family whose tiers do NOT all come from one repository, which is
   // what `tiers` exists for: `q4`/`q8` are the packed `SceneWorks/ideogram-4-mlx` turnkey, and
   // `bf16` is the separate `SceneWorks/ideogram-4` repo at a separate revision (worker
   // `image_jobs/base.rs` `IDEOGRAM_BF16_REPO`, and the manifest's own third `downloads[]` entry).
@@ -2210,11 +2214,11 @@ export function providerFamily(provider, modelId, families = PROVIDER_FAMILIES) 
 }
 
 export function anchorParts(key) {
-  // SW-F363: the optional fourth segment names one of the cell's regime anchors (`resident`,
-  // `optimized`, `lora`); see `parseAnchorKey` in memory-calibration-harness.mjs.
-  const match = /^([a-z][a-z0-9_]*):(q4|q8|bf16|fp8r|nvfp4):(mlx|candle)(?::(resident|optimized|lora))?$/.exec(key);
-  if (!match) fail(`not an anchor key: ${key}`);
-  return { modelId: match[1], tier: match[2], backend: match[3], regime: match[4] ?? null };
+  try {
+    return parseAnchorKey(key);
+  } catch {
+    fail(`not an anchor key: ${key}`);
+  }
 }
 
 /**
@@ -3030,9 +3034,111 @@ async function classifyFlux3Anchor(row, parts, models, hubs) {
   return row;
 }
 
+const IDEOGRAM46_NAMED_COMPONENTS = {
+  fp8: "IDEOGRAM_4_6_FP8_SNAPSHOT",
+  nf4: "IDEOGRAM_4_6_NF4_SNAPSHOT",
+  "int8-convrot": "IDEOGRAM_4_6_CONVROT_SNAPSHOT",
+};
+
+// Resolve only actual shipped primary rows, with the original BF16 root supplying the stock
+// tokenizer and shared components. A colocated component is not a second calibration cell.
+function ideogram46Source(modelEntries, row) {
+  const matchesPlatform = entry => !entry.platforms
+    || entry.platforms.includes(row.backend === "mlx" ? "macos" : "windows")
+    || (row.backend === "candle" && entry.platforms.includes("linux"));
+  const entries = modelEntries.find(model => model.id === "ideogram_4_6_dev")?.downloads
+    ?.filter(matchesPlatform) ?? [];
+  const primary = entries.filter(entry => !entry.coRequisite);
+  const exact = tier => {
+    const candidates = primary.filter(entry => entry.variant === tier
+      && typeof entry.repo === "string" && /^[0-9a-f]{40}$/.test(entry.revision ?? ""));
+    return candidates.length === 1 ? candidates[0] : null;
+  };
+  const original = exact("bf16");
+  const companion = entries.filter(entry => entry.coRequisite && entry.variant === row.tier
+    && entry.repo === original?.repo && entry.revision === original?.revision);
+  return {
+    original: Object.hasOwn(IDEOGRAM46_NAMED_COMPONENTS, row.tier)
+      ? (companion.length === 1 ? companion[0] : null)
+      : original,
+    selected: exact(row.tier),
+  };
+}
+
+async function classifyIdeogram46Anchor(row, models, hubs) {
+  const { original, selected } = ideogram46Source(models, row);
+  if (!original || !selected || row.provider !== row.modelId) {
+    return { ...row, status: "harness_unsupported", reason: "no exact primary Ideogram 4.6 tier for this backend" };
+  }
+  const snapshot = async (entry, label) => {
+    const expected = snapshotPath(hubs[0], entry.repo, entry.revision);
+    const root = await firstExistingDirectory(hubs.map(hub => snapshotPath(hub, entry.repo, entry.revision)));
+    row.roots.push({ label, path: root ?? expected });
+    if (!root || !Array.isArray(entry.files) || entry.files.length === 0) return null;
+    for (const name of entry.files) {
+      if (!(await isFile(path.join(root, name)))) return null;
+    }
+    return { label, root, files: entry.files, trustedRoot: path.dirname(path.dirname(root)) };
+  };
+
+  const base = await snapshot(original, "bf16-source");
+  if (!base) return { ...row, status: "weights_missing", reason: "the pinned Ideogram 4.6 BF16 source files are incomplete" };
+  row.env.SCENEWORKS_ADAPTER_WEIGHTS_ROOT = base.root;
+  const component = Object.hasOwn(IDEOGRAM46_NAMED_COMPONENTS, row.tier)
+    ? IDEOGRAM46_NAMED_COMPONENTS[row.tier] : null;
+  const sources = [base];
+  if (component) {
+    if (row.backend !== "candle") {
+      return { ...row, status: "harness_unsupported", reason: "Ideogram publisher weight dialects require Candle/CUDA" };
+    }
+    const native = await snapshot(selected, component);
+    if (!native) return { ...row, status: "weights_missing", reason: `the pinned ${row.tier} publisher snapshot is incomplete` };
+    row.env[`SCENEWORKS_ADAPTER_COMPONENT_${component}`] = native.root;
+    sources.push(native);
+  } else if (row.tier === "q4" || row.tier === "q8") {
+    // The application and native loader verify the affine package receipt and exact source
+    // base. This probe accepts only the reviewed candidate from that installed package.
+    const setting = `SCENEWORKS_IDEOGRAM46_${row.backend.toUpperCase()}_${row.tier.toUpperCase()}_ROOT`;
+    const configured = process.env[setting];
+    const root = configured ? await firstExistingDirectory([configured]) : null;
+    row.roots.push({ label: "native affine package", path: root ?? `(${setting} unset)` });
+    if (!root || !selected.localDerivation) {
+      return { ...row, status: "weights_missing", reason: `provision the verified native affine package at ${setting}` };
+    }
+    for (const name of ["text_encoder", "transformer"]) {
+      const componentRoot = path.join(root, row.tier, name);
+      if (!await firstExistingDirectory([componentRoot])) {
+        return { ...row, status: "weights_missing", reason: `native affine package is missing ${row.tier}/${name}` };
+      }
+      row.env[`SCENEWORKS_ADAPTER_COMPONENT_${name.toUpperCase()}`] = componentRoot;
+    }
+    sources.push({ label: "native-affine", root });
+  }
+  row.env.SCENEWORKS_ADAPTER_REPOSITORY = selected.repo;
+  row.env.SCENEWORKS_ADAPTER_REVISION = selected.revision;
+  row.tierRoot = sources.at(-1).root;
+  row.ideogram46Inventory = sources;
+  row.artifact = { repository: selected.repo, resolvedRevision: selected.revision, variant: row.tier };
+  return row;
+}
+
 // Existing families keep their byte-for-byte inventory semantics. FLUX3's split
 // packages additionally bind the external components actually opened by the loader.
 export async function hashAnchorInventory(row) {
+  if (row.modelId === "ideogram_4_6_dev" && row.ideogram46Inventory) {
+    const hash = createHash("sha256").update("sceneworks-ideogram46-inventory-v1\0");
+    let bytes = 0;
+    let files = 0;
+    for (const source of row.ideogram46Inventory) {
+      const inventory = await hashArtifactInventory(source.root, {
+        includeFiles: source.files, trustedRoot: source.trustedRoot,
+      });
+      hash.update(`${source.label}\0${inventory.bytes}\0${inventory.files}\0${inventory.sha256}\n`);
+      bytes += inventory.bytes;
+      files += inventory.files;
+    }
+    return { root: row.tierRoot, files, bytes, sha256: hash.digest("hex") };
+  }
   const packageOptions = row.inventoryFiles
     ? { includeFiles: row.inventoryFiles, trustedRoot: path.dirname(path.dirname(row.tierRoot)) }
     : {};
@@ -3171,6 +3277,7 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
   }
   if (current.get(key) === true) row.current = true;
 
+  if (family.ideogram46) return classifyIdeogram46Anchor(row, models, hubs);
   if (family.flux3) return classifyFlux3Anchor(row, parts, models, hubs);
 
   if (family.ltx25) {
@@ -3615,6 +3722,20 @@ export function anchorDownloadTargets(row, models, { families = PROVIDER_FAMILIE
   if (!family) return { targets, unfetchable: [`no artifact family declares ${row.modelId} on provider ${row.provider}`] };
 
   const repositories = [];
+  if (family.ideogram46) {
+    const { original, selected } = ideogram46Source(models, row);
+    if (!original || !selected) {
+      return { targets, unfetchable: ["no exact primary Ideogram 4.6 tier for this backend"] };
+    }
+    // The native affine package is derived separately from its pinned HF origin.
+    const entries = selected.repo === original.repo && selected.revision === original.revision
+      ? [original] : [original, selected];
+    for (const entry of entries) {
+      targets.push({ label: entry.variant, repo: entry.repo, revision: entry.revision,
+        include: entry.files, estimatedBytes: entry.estimatedSizeBytes });
+    }
+    return { targets, unfetchable };
+  }
   if (family.ltx25) {
     repositories.push({ label: "ltx25 snapshot", repo: family.repo });
     // SW-7285: a Candle q4/q8 cell's tier tree lives in the twin (see `classifyAnchor`).

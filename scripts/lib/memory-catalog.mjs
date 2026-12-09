@@ -150,6 +150,14 @@ function deriveBackends(model, spec, routeEntry, capabilities) {
 }
 
 function deriveTiers(model, backend, route, policyTiersByLane) {
+  if (model.id === "ideogram_4_6_dev") {
+    const named = backend === "candle" ? ["fp8", "nf4", "int8-convrot"] : [];
+    const platforms = backend === "mlx" ? ["macos"] : ["windows", "linux"];
+    const primary = (model.downloads ?? []).filter((download) => !download.coRequisite
+      && (!download.platforms || platforms.some(platform => download.platforms.includes(platform))));
+    return sortedUnique(primary.map(download => download.variant)
+      .filter(tier => ["bf16", "q4", "q8", ...named].includes(tier)));
+  }
   const override = BACKEND_TIER_OVERRIDES.get(`${model.id}:${backend}`);
   if (override) return [...override];
   const backendTiers = Object.keys(model[backend]?.vramGbByTier ?? {});

@@ -62,6 +62,8 @@ use std::sync::OnceLock;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+pub mod ideogram46;
+
 use crate::memory_calibration::{AnchorRegime, Ltx25Decoder, Ltx25TransformerVariant};
 
 #[path = "sdxl_cuda_memory_endpoints.rs"]

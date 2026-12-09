@@ -496,6 +496,17 @@ export function phaseAllocatorEnvelopes(record) {
  */
 export function isDerivable(candidate, stagedExemptLanes = EMPTY_LANE_SET) {
   const regime = candidate.measuredRegime;
+  if (candidate.backend === "candle"
+      && candidate.modelId === "ideogram_4_6_dev"
+      && candidate.provider === candidate.modelId
+      && candidate.route === candidate.provider
+      && candidate.geometry?.frames === 1
+      && candidate.overlay == null
+      && regime?.staged === false && regime.decodeTiled === false
+      && regime.attentionChunked === false && regime.transformerWindowed === false) {
+    // Dev derives from its exact widest still-image row plus the optimized regime row.
+    return true;
+  }
   if (candidate.backend === "mlx") {
     return true;
   }

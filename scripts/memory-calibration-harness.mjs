@@ -1616,11 +1616,14 @@ export const ENGINES_THAT_ALWAYS_STAGE = loadEnginesThatAlwaysStage();
  * so a regime grid is as unwritable as a rung grid.
  */
 export const ANCHOR_REGIMES = Object.freeze(["resident", "optimized", "lora"]);
-const ANCHOR_KEY = /^([a-z][a-z0-9_]*):(q4|q8|bf16|fp8r|nvfp4):(mlx|candle)(?::(resident|optimized|lora))?$/;
+const ANCHOR_KEY = /^([a-z][a-z0-9_]*):(q4|q8|bf16|fp8r|nvfp4|fp8|nf4|int8-convrot):(mlx|candle)(?::(resident|optimized|lora))?$/;
 
 export function parseAnchorKey(key) {
   const match = ANCHOR_KEY.exec(typeof key === "string" ? key : "");
-  if (!match) fail(`anchor key ${JSON.stringify(key)} must be <modelId>:<tier>:<backend>[:<regime>]`);
+  if (!match || (["fp8", "nf4", "int8-convrot"].includes(match[2])
+      && (match[1] !== "ideogram_4_6_dev" || match[3] !== "candle"))) {
+    fail(`anchor key ${JSON.stringify(key)} must be <modelId>:<tier>:<backend>[:<regime>]`);
+  }
   return { modelId: match[1], tier: match[2], backend: match[3], regime: match[4] ?? null };
 }
 
@@ -1792,7 +1795,7 @@ export function validatePlan(plan) {
   if (errors.length) fail(`anchor plan is invalid: ${errors.slice(0, 8).join("; ")}`);
   const knownModelIds = catalogModelIds();
   for (const [key, anchor] of Object.entries(plan.anchors)) {
-    const { modelId } = parseAnchorKey(key);
+    const { modelId, tier, backend, regime } = parseAnchorKey(key);
     // Synthetic plans used by the test suites are exempt, and can only be exempt while they are
     // BOTH named `fixture_*` and scoped `fixture` — a scope that derives no closure digest and can
     // never become current evidence. An `authoritative` or `candidate` anchor has no such door.
@@ -1810,7 +1813,19 @@ export function validatePlan(plan) {
     if (modelId !== "ltx_2_5" && (anchor.transformerVariant || anchor.decoder)) {
       fail(`${key}: transformerVariant/decoder are LTX-2.5 axes only`);
     }
-    const { backend, regime } = parseAnchorKey(key);
+    if (modelId === "ideogram_4_6_dev") {
+      const base = baseAnchorKey(key);
+      if (!["bf16", "q4", "q8", "fp8", "nf4", "int8-convrot"].includes(tier)
+        || anchor.provider !== modelId || anchor.overlay !== "none"
+        || ![null, "optimized"].includes(regime) || !plan.anchors[`${base}:optimized`]
+        || (regime === null && !equal(plannedAnchorStrategy(anchor, backend),
+          { rung: "resident", engagedRungs: ["resident"], parameters: {} }))
+        || (regime === "optimized" && !["resident", "staged_residency", "bounded_decode",
+          "bounded_attention", "bounded_transformer_residency"].every(
+          rung => anchor.strategy?.engagedRungs?.includes(rung)))) {
+        fail(`${key}: Ideogram 4.6 Dev requires a resident base and one fully optimized anchor for the same installed tier`);
+      }
+    }
     validateStrategyParameters(key, plannedAnchorStrategy(anchor, backend));
     // SW-F363: a row of an always-staging engine records the staging it renders under.
     if (

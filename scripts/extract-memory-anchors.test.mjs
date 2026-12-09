@@ -55,6 +55,21 @@ import {
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
+test("only the exact Ideogram 4.6 Dev Candle still cell keeps its resident anchor", () => {
+  const candidate = {
+    backend: "candle", modelId: "ideogram_4_6_dev", provider: "ideogram_4_6_dev",
+    route: "ideogram_4_6_dev", geometry: { frames: 1 }, overlay: null,
+    measuredRegime: {
+      staged: false, decodeTiled: false, transformerWindowed: false, attentionChunked: false,
+    },
+  };
+  assert.equal(isDerivable(candidate), true);
+  assert.equal(isDerivable({ ...candidate, modelId: "ideogram_4" }), false);
+  assert.equal(isDerivable({ ...candidate, route: "ideogram_4" }), false);
+  assert.equal(isDerivable({ ...candidate, measuredRegime: undefined }), false);
+  assert.equal(isDerivable({ ...candidate, overlay: "lora" }), false);
+});
+
 async function effectiveManifest() {
   return projectBuiltinMemoryEvidence(
     JSON.parse(stripJsoncComments(await readFile(path.join(ROOT, MANIFEST_PATH), "utf8"))),
