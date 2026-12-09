@@ -11089,7 +11089,7 @@
       }
     },
     {
-      "id": "sd3_5_large_turbo:candle:bf16:base:base:sd35-large-turbo-candle-resident-staged-v1:imc-9cb058dbd00a4ea8e801",
+      "id": "sd3_5_large_turbo:candle:bf16:base:base:sd35-large-turbo-candle-resident-staged-v1:imc-85c11bf50b6a5d48ad55",
       "modelQuantId": "sd3_5_large_turbo:candle:bf16",
       "modelId": "sd3_5_large_turbo",
       "modelFamily": "sd3",
@@ -11117,11 +11117,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/sd3-5-large-turbo-bf16-candle-evidence.json",
-        "sha256": "9df1e7c22407d79145b7ac917493a0aa23160f6147493a71c0cf3527d9676588",
-        "recordId": "imc-9cb058dbd00a4ea8e801",
+        "path": "docs/calibration/sw-f398/sd3-5-large-turbo-bf16-candle-evidence.json",
+        "sha256": "ebbfeb2c49c7bda898155463fe77d0a5db7c41891a4f8c4d442be1799a27b0b2",
+        "recordId": "imc-85c11bf50b6a5d48ad55",
         "calibrationFingerprint": "sd35-large-turbo-candle-resident-staged-v1",
-        "loaderClosureDigest": "024e342a35816f2b042775d23d92d0a10918e252471fc27641e1b2b3c718c402"
+        "loaderClosureDigest": "8db5f0efcc2fb5e45aba68915882b97bcc2df67d0a87cbdd3c98dbec0dd45a27"
       },
       "geometry": {
         "width": 1024,
@@ -11130,16 +11130,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 18215862272,
-        "denoise": 25801261056,
-        "decode": 22949134336
+        "conditioning": 18275631104,
+        "denoise": 18512609280,
+        "decode": 18277728256
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 18215862272,
-        "denoise": 25801261056,
-        "decode": 22949134336
+        "conditioning": 18275631104,
+        "denoise": 18512609280,
+        "decode": 18277728256
       },
-      "overallAllocatorEnvelopeBytes": 25801261056,
+      "overallAllocatorEnvelopeBytes": 18512609280,
       "componentBytes": {
         "conditioning": 22400745226,
         "transformer": 16221229302,
