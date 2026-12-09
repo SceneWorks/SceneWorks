@@ -12,6 +12,7 @@ import {
   duplicateCount,
   emptyCount,
   hasUnsavedBatchList,
+  overLimit,
   removeBatchEntry,
   rerollBatchEntry,
   rollBatch,
@@ -29,9 +30,9 @@ const REPLACES_NOTE_ID = "prompt-builder-batch-replaces-note";
 
 /**
  * The list state. `randomSource()` returns the builder's random source (the one Roulette uses), and
- * `promptOf(build)` is the builder's build-to-prompt function.
+ * `formatOf(build)` is the builder's build-to-prompt function (`formatPrompt` for the target model).
  */
-export function useBatchRoulette({ build, catalog, randomSource, promptOf }) {
+export function useBatchRoulette({ build, catalog, randomSource, formatOf }) {
   const [entries, setEntries] = useState([]);
   const [status, setStatus] = useState("");
   const [saving, setSaving] = useState(false);
@@ -82,12 +83,12 @@ export function useBatchRoulette({ build, catalog, randomSource, promptOf }) {
       await deliver({ ...result, batch: saved });
     },
     roll(count) {
-      const rolled = rollBatch(build, catalog, count, randomSource(), promptOf);
+      const rolled = rollBatch(build, catalog, count, randomSource(), formatOf);
       setEntries(rolled);
       setStatus(`Rolled ${rolled.length} ${rolled.length === 1 ? "prompt" : "prompts"}.`);
     },
     reroll(id, number) {
-      setEntries(rerollBatchEntry(entries, id, build, catalog, randomSource(), promptOf));
+      setEntries(rerollBatchEntry(entries, id, build, catalog, randomSource(), formatOf));
       setStatus(`Rerolled prompt ${number}.`);
     },
     remove(id, number) {
@@ -240,7 +241,16 @@ export function BatchRoulettePanel({ id, state, launch, onGenerate }) {
           {entries.map((entry, index) => (
             <li key={entry.id}>
               <span aria-hidden="true" className="prompt-builder-batch-number">{index + 1}</span>
-              <p className="prompt-builder-batch-prompt">{entry.prompt || <em>Empty prompt</em>}</p>
+              <div className="prompt-builder-batch-text">
+                <p className="prompt-builder-batch-prompt">{entry.prompt || <em>Empty prompt</em>}</p>
+                {overLimit(entry) ? (
+                  <p className="prompt-builder-batch-over">
+                    <Icon.Warning size={14} /> {entry.length.toLocaleString("en-US")} characters, over the model&apos;s
+                    limit of {entry.limit.toLocaleString("en-US")}: {studio} cuts the end off. Unpin or turn off something
+                    and reroll.
+                  </p>
+                ) : null}
+              </div>
               <button
                 aria-label={`Reroll prompt ${index + 1}`}
                 className="secondary-action"

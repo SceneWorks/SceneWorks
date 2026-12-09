@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   appendPhrase,
-  assemblePrompt,
   clearStep,
   DROP_NOT_IN_VARIANT,
   DROP_SINGLE_SELECT,
@@ -21,7 +20,10 @@ import {
   toggleOption,
 } from "./buildState.js";
 import { resolvePromptBuilderCatalog } from "./catalog.js";
-import { applyBuiltPrompt } from "./returnPrompt.js";
+import { applyBuiltPrompt, mergeNegativePhrases, PROMPT_FORMAT_DIRECTIVES, PROMPT_FORMAT_PHRASES } from "./returnPrompt.js";
+
+// The non-empty step texts in step order (the prompt itself is promptFormat.js `formatPrompt`).
+const stepsText = (build, catalog) => catalog.steps.map((step) => stepText(build, catalog, step.id)).filter((text) => text.trim());
 
 const option = (id, phrase) => ({ id, title: id, phrase, tag: id });
 const catalog = resolvePromptBuilderCatalog({
@@ -68,7 +70,7 @@ describe("Prompt Builder build state (SW-7472)", () => {
   it("assembles the steps' text in step order, whatever order the picks came in", () => {
     const build = pick(emptyBuild(), ["setting", "beach"], ["accessories", "watch"], ["hair", "curly"], ["age", "young"]);
     expect(stepText(build, catalog, "subject")).toBe("a young adult, curly hair");
-    expect(assemblePrompt(build, catalog)).toBe("a young adult, curly hair, a wristwatch, on a beach");
+    expect(stepsText(build, catalog)).toEqual(["a young adult, curly hair", "a wristwatch", "on a beach"]);
     expect(filledStepCount(build, catalog)).toBe(3);
   });
 
@@ -78,7 +80,7 @@ describe("Prompt Builder build state (SW-7472)", () => {
     build = pick(build, ["setting", "forest"], ["accessories", "hat"], ["setting", "beach"]);
     expect(stepText(build, catalog, "subject")).toBe("my own subject");
     expect(isStepEdited(build, "subject")).toBe(true);
-    expect(assemblePrompt(build, catalog)).toBe("my own subject, a felt hat, on a beach");
+    expect(stepsText(build, catalog)).toEqual(["my own subject", "a felt hat", "on a beach"]);
   });
 
   it("adds and removes phrases inside an edited step's own text", () => {
@@ -283,7 +285,7 @@ describe("Prompt Builder subject variants (SW-7475)", () => {
   it("assembles each variant's own wording and ignores picks the variant does not offer", () => {
     const build = pickIn(emptyBuild("man"), ["age", "young"], ["beard", "full-beard"], ["outfit", "gown"]);
     expect(build.selections).toEqual({ age: ["young"], beard: ["full-beard"] });
-    expect(assemblePrompt(build, variantCatalog)).toBe("a young man, a full beard");
+    expect(stepsText(build, variantCatalog)).toEqual(["a young man, a full beard"]);
   });
 
   it("keeps every selection the new variant offers, drops the rest and lists them; variant-free steps are untouched", () => {
@@ -350,5 +352,25 @@ describe("applyBuiltPrompt (SW-7472)", () => {
     expect(applyBuiltPrompt("old idea", "new prompt", "append")).toBe("old idea, new prompt");
     expect(applyBuiltPrompt("old idea.", "new prompt", "append")).toBe("old idea. new prompt");
     expect(applyBuiltPrompt("   ", "new prompt", "append")).toBe("new prompt");
+  });
+
+  it("appends directive lines on a new line (SW-7474)", () => {
+    expect(applyBuiltPrompt("Subject: a man\n", "Style: noir", "append", PROMPT_FORMAT_DIRECTIVES)).toBe("Subject: a man\nStyle: noir");
+    expect(applyBuiltPrompt("Subject: a man.", "Style: noir", "append", PROMPT_FORMAT_DIRECTIVES)).toBe("Subject: a man.\nStyle: noir");
+    expect(applyBuiltPrompt("", "Style: noir", "append", PROMPT_FORMAT_DIRECTIVES)).toBe("Style: noir");
+    expect(applyBuiltPrompt("Subject: a man", "Style: noir", "replace", PROMPT_FORMAT_DIRECTIVES)).toBe("Style: noir");
+    expect(applyBuiltPrompt("a man", "noir", "append", PROMPT_FORMAT_PHRASES)).toBe("a man, noir");
+  });
+});
+
+describe("mergeNegativePhrases (SW-7474)", () => {
+  it("adds only the phrases the negative prompt lacks, compared by comma part in any case", () => {
+    expect(mergeNegativePhrases("lowres, bad anatomy", "beard, Bad Anatomy, stubble, beard")).toBe("lowres, bad anatomy, beard, stubble");
+    expect(mergeNegativePhrases("lowres, bad anatomy.", "beard")).toBe("lowres, bad anatomy. beard");
+    expect(mergeNegativePhrases("", "beard, stubble")).toBe("beard, stubble");
+    expect(mergeNegativePhrases(null, "beard")).toBe("beard");
+    expect(mergeNegativePhrases("lowres, beard", "BEARD")).toBe("lowres, beard");
+    // "bad" is not a comma part of "bad anatomy", so it is added.
+    expect(mergeNegativePhrases("bad anatomy", "bad")).toBe("bad anatomy, bad");
   });
 });

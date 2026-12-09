@@ -3,24 +3,34 @@
 //
 // Every roll starts from the same build, so pins, Roll / Pinned / Off states and hand-edited steps
 // hold in every entry exactly as they do for a single Roulette roll (roulette.js `rollBuild`). An
-// entry keeps its rolled build and the prompt `promptOf(build)` assembled from it; `promptOf` is the
-// builder's one build-to-prompt function, the same one Replace and Append return. A batch prompt is
-// that text made safe for a prompt batch (`batchPromptText`): one line, with no `{{…}}` that the
-// batch would read as a variable.
+// entry keeps its rolled build and what `formatOf(build)` made of it; `formatOf` is the builder's
+// one build-to-prompt function (promptFormat.js `formatPrompt` for the target model), the same one
+// Replace and Append return. An entry is `{ id, build, prompt, negativePrompt, length, limit }`:
 //
-// Entries avoid repeating each other's prompt: a roll whose prompt (compared without case or
-// spacing differences) is already in the list is rolled again, up to DISTINCT_ATTEMPTS times. When
-// the pinned and Off choices leave too few combinations, the last roll is kept even though it
-// repeats, and `duplicateCount` says how many entries repeat an earlier one.
+// - `prompt`: the formatted prompt made safe for a prompt batch (`batchPromptText`);
+// - `negativePrompt`: the roll's negative phrases;
+// - `length` and `limit`: the prompt's length and the model's limit in characters (limit null when
+//   no model is known). The studio cuts a longer prompt to the limit (imagePromptLimit.js).
+//
+// Entries avoid repeating each other's prompt as the studio will send it: a roll whose prompt, cut
+// to the limit and compared without case or spacing differences, is already in the list is rolled
+// again, up to DISTINCT_ATTEMPTS times. When the pinned and Off choices leave too few combinations,
+// the last roll is kept even though it repeats, and `duplicateCount` says how many entries repeat
+// an earlier one.
+import { clipPromptChars, promptCharCount } from "../../imagePromptLimit.js";
+import { mergeNegativePhrases, PROMPT_FORMAT_DIRECTIVES } from "./returnPrompt.js";
 import { rollBuild } from "./roulette.js";
 
 // The batch result contract (E18). Generate returns `{ mode: PROMPT_BUILDER_BATCH, prompts, batch }`
 // through the launch's `onReturn` (or, for the main-navigation entry, a studio launch's
 // `promptBuilder.result`), the same path a single prompt takes:
 //
-// - `prompts`: `{ prompt }` entries in list order, one generation each;
-// - `batch`: the prompt batch the builder saved from them (the server's record: id, name, scope,
-//   prompts, tags, variables), which a studio with saved prompt batches loads as is.
+// - `prompts`: `{ prompt, negativePrompt }` entries in list order, one generation each;
+// - `negative`: the entries' negative phrases, de-duplicated (one set when every entry has the
+//   same). A studio with one negative prompt for the whole batch adds these to it, as it does for a
+//   single prompt's `negative`;
+// - `batch`: the prompt batch the builder saved from the prompts (the server's record: id, name,
+//   scope, prompts, tags, variables), which a studio with saved prompt batches loads as is.
 //
 // A studio tells a batch result from a single prompt by `batch` (or `mode`). The launch's `batch`
 // says whether Generate is on:
@@ -68,17 +78,34 @@ export function batchCount(value) {
 }
 
 /**
- * A prompt as a prompt-batch entry. A batch reads each line as one prompt (a multi-line prompt
- * would become a `---` block) and `{{…}}` as a variable or alternation (promptBatch.js), and it has
- * no escape. So line breaks become spaces, and each `{{` / `}}` gets a space inside it, which the
- * batch keeps as literal text.
+ * A prompt in `format` as a prompt-batch entry. A batch reads `{{…}}` as a variable or alternation
+ * (promptBatch.js) and has no escape, so each `{{` / `}}` gets a space inside it, which the batch
+ * keeps as literal text. It reads each line as one prompt, so line breaks become spaces, except in
+ * directive lines (`Key: text` per line), which stay one multi-line prompt: the batch keeps that as
+ * a `---` block.
  */
-export function batchPromptText(prompt) {
-  return String(prompt ?? "")
-    .replace(/\s*\n\s*/g, " ")
+export function batchPromptText(prompt, format) {
+  const text = String(prompt ?? "")
     .replace(/\{(?=\{)/g, "{ ")
-    .replace(/\}(?=\})/g, "} ")
-    .trim();
+    .replace(/\}(?=\})/g, "} ");
+  if (format !== PROMPT_FORMAT_DIRECTIVES) return text.replace(/\s*\n\s*/g, " ").trim();
+  return text.split("\n").map((line) => line.trim()).filter(Boolean).join("\n");
+}
+
+/** Whether an entry is longer than its model's limit, so the studio cuts it. */
+export function overLimit(entry) {
+  return entry.limit !== null && entry.length > entry.limit;
+}
+
+// The form an entry is compared in: its prompt as the studio will send it (cut to the limit).
+function sentKey(entry) {
+  return promptKey(overLimit(entry) ? clipPromptChars(entry.prompt, entry.limit) : entry.prompt);
+}
+
+// An entry's text from `formatOf(build)` (`{ prompt, negative, format, limit }`).
+function entryText(output) {
+  const prompt = batchPromptText(output.prompt, output.format);
+  return { prompt, negativePrompt: output.negative ?? "", length: promptCharCount(prompt), limit: output.limit ?? null };
 }
 
 /**
@@ -91,27 +118,26 @@ export function hasUnsavedBatchList(batchText, savedBatches, joinLines) {
 }
 
 // One roll whose prompt is not in `taken`, or the last of DISTINCT_ATTEMPTS rolls when every one was.
-function rollDistinct(build, catalog, rng, promptOf, taken) {
-  let rolled;
-  let prompt;
+function rollDistinct(build, catalog, rng, formatOf, taken) {
+  let entry;
   for (let attempt = 0; attempt < DISTINCT_ATTEMPTS; attempt += 1) {
-    rolled = rollBuild(build, catalog, rng);
-    prompt = batchPromptText(promptOf(rolled));
-    if (!taken.has(promptKey(prompt))) break;
+    const rolled = rollBuild(build, catalog, rng);
+    entry = { build: rolled, ...entryText(formatOf(rolled)) };
+    if (!taken.has(sentKey(entry))) break;
   }
-  return { build: rolled, prompt };
+  return entry;
 }
 
 /**
- * Roll `count` entries from `build` with one random source. Returns `[{ id, build, prompt }]` in
- * roll order; `id` is unique for the page's life and stays with an entry through rerolls.
+ * Roll `count` entries from `build` with one random source. Returns entries in roll order; `id` is
+ * unique for the page's life and stays with an entry through rerolls.
  */
-export function rollBatch(build, catalog, count, rng, promptOf) {
+export function rollBatch(build, catalog, count, rng, formatOf) {
   const taken = new Set();
   const entries = [];
   for (let index = 0; index < count; index += 1) {
-    const entry = rollDistinct(build, catalog, rng, promptOf, taken);
-    taken.add(promptKey(entry.prompt));
+    const entry = rollDistinct(build, catalog, rng, formatOf, taken);
+    taken.add(sentKey(entry));
     nextEntryId += 1;
     entries.push({ id: nextEntryId, ...entry });
   }
@@ -122,18 +148,18 @@ export function rollBatch(build, catalog, count, rng, promptOf) {
  * Roll entry `id` again from `build`, leaving every other entry as it is. The new prompt avoids the
  * other entries' prompts and the entry's own previous prompt while the build allows it.
  */
-export function rerollBatchEntry(entries, id, build, catalog, rng, promptOf) {
-  const taken = new Set(entries.map((entry) => promptKey(entry.prompt)));
-  return entries.map((entry) => (entry.id === id ? { id, ...rollDistinct(build, catalog, rng, promptOf, taken) } : entry));
+export function rerollBatchEntry(entries, id, build, catalog, rng, formatOf) {
+  const taken = new Set(entries.map(sentKey));
+  return entries.map((entry) => (entry.id === id ? { id, ...rollDistinct(build, catalog, rng, formatOf, taken) } : entry));
 }
 
 export function removeBatchEntry(entries, id) {
   return entries.filter((entry) => entry.id !== id);
 }
 
-/** How many entries repeat the prompt of an earlier entry. */
+/** How many entries repeat the prompt (as the studio will send it) of an earlier entry. */
 export function duplicateCount(entries) {
-  return entries.length - new Set(entries.map((entry) => promptKey(entry.prompt))).size;
+  return entries.length - new Set(entries.map(sentKey)).size;
 }
 
 /** How many entries assembled no prompt text at all (every category Off or empty). */
@@ -143,5 +169,9 @@ export function emptyCount(entries) {
 
 /** The payload Generate returns to the studio, before the saved `batch` is added. */
 export function batchResult(entries) {
-  return { mode: PROMPT_BUILDER_BATCH, prompts: entries.map((entry) => ({ prompt: entry.prompt })) };
+  return {
+    mode: PROMPT_BUILDER_BATCH,
+    prompts: entries.map(({ prompt, negativePrompt }) => ({ prompt, negativePrompt })),
+    negative: entries.reduce((union, entry) => mergeNegativePhrases(union, entry.negativePrompt), ""),
+  };
 }

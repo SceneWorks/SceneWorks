@@ -7,8 +7,9 @@ import { createStudioStateStore } from "../../simple/useStudioState.js";
 import { advancedLastSelection, promptBuilderTargets, simpleLastSelection } from "./promptBuilderTargets.js";
 import { promptBuilderSupportsModel, useLaunchOutsidePromptBuilder } from "./usePromptBuilderLaunch.js";
 
-// SW-7473: which studios and models the main-navigation entry offers, the one structured-model
-// rule every launch point shares, and the Character Studio Angles/Poses prompt box.
+// SW-7473: which studios and models the main-navigation entry offers, the one model rule every
+// launch point shares, and the Character Studio Angles/Poses prompt box. SW-7474 lets
+// structured-prompt models in (the builder writes their directive lines) and routes negatives.
 
 const IMAGE_MODELS = [
   { id: "z_image_turbo", name: "Z-Image", type: "image" },
@@ -25,8 +26,8 @@ const catalogs = { imageModels: IMAGE_MODELS, videoModels: VIDEO_MODELS, caps: u
 const ids = (models) => models.map((model) => model.id);
 
 describe("promptBuilderSupportsModel (SW-7473)", () => {
-  it("leaves out structured-prompt and promptless models only", () => {
-    expect(promptBuilderSupportsModel({ id: "ideogram_4", structuredPrompt: true })).toBe(false);
+  it("leaves out promptless models only (SW-7474: structured-prompt models are offered)", () => {
+    expect(promptBuilderSupportsModel({ id: "ideogram_4", structuredPrompt: true })).toBe(true);
     expect(promptBuilderSupportsModel({ id: "svd_xt", promptless: true })).toBe(false);
     expect(promptBuilderSupportsModel({ id: "z_image_turbo" })).toBe(true);
     expect(promptBuilderSupportsModel({ id: "tagger", captionStyle: "tags" })).toBe(true);
@@ -45,11 +46,11 @@ describe("promptBuilderTargets (SW-7473)", () => {
     ]);
   });
 
-  it("offers each studio's models for the mode it was left in, never a structured-prompt or promptless model", () => {
+  it("offers each studio's models for the mode it was left in, never a promptless model", () => {
     const [image, video, character] = promptBuilderTargets("advanced", catalogs);
-    expect(ids(image.models)).toEqual(["z_image_turbo"]);
+    expect(ids(image.models)).toEqual(["z_image_turbo", "ideogram_4"]);
     expect(ids(video.models)).toEqual(["wan_t2v"]);
-    expect(ids(character.models)).toEqual(["z_image_turbo", "qwen_edit"]);
+    expect(ids(character.models)).toEqual(["z_image_turbo", "qwen_edit", "ideogram_4"]);
 
     const lastSelection = (view) => (view === "Image" ? { mode: "edit_image" } : { mode: "image_to_video" });
     const [editImage, i2v] = promptBuilderTargets("advanced", { ...catalogs, lastSelection });
@@ -74,8 +75,9 @@ describe("promptBuilderTargets (SW-7473)", () => {
     const pick = (lastSelection) => promptBuilderTargets("simple", { ...catalogs, lastSelection }).map((target) => target.defaultModelId);
     expect(pick(() => ({}))).toEqual(["z_image_turbo", "wan_t2v"]);
     expect(pick((view) => (view === "video" ? { mode: "image_to_video", model: "svd" } : { model: "z_image_turbo" }))).toEqual(["z_image_turbo", "svd"]);
-    // A last-selected structured model is not offered, so the first offered model stands in.
-    expect(pick(() => ({ model: "ideogram_4" }))).toEqual(["z_image_turbo", "wan_t2v"]);
+    // A last-selected structured model is offered (SW-7474); one the video studio lacks is not.
+    expect(pick(() => ({ model: "ideogram_4" }))).toEqual(["ideogram_4", "wan_t2v"]);
+    expect(pick(() => ({ model: "svd_xt" }))).toEqual(["z_image_turbo", "wan_t2v"]);
   });
 
   it("reads the last selection from the Advanced settings snapshot and the Simple studio store", () => {
@@ -149,7 +151,7 @@ describe("Character Studio Angles/Poses prompt box (SW-7473)", () => {
   });
   afterEach(() => unmountRoot(root, container));
 
-  async function renderPanel(model, launchPromptBuilder) {
+  async function renderPanel(model, launchPromptBuilder, mode = PANEL_MODE) {
     await act(async () => root.render(
       <CharacterGenerationPanel
         addCharacterReference={vi.fn()}
@@ -158,7 +160,7 @@ describe("Character Studio Angles/Poses prompt box (SW-7473)", () => {
         createImageJob={vi.fn()}
         importAsset={vi.fn()}
         launchPromptBuilder={launchPromptBuilder}
-        mode={PANEL_MODE}
+        mode={mode}
         model={model}
         models={[model]}
         selectedCharacter={{ id: "char_1", name: "Ada" }}
@@ -175,7 +177,7 @@ describe("Character Studio Angles/Poses prompt box (SW-7473)", () => {
     await act(async () => container.querySelector('button[data-tool="promptBuilder"]').click());
     expect(launchPromptBuilder).toHaveBeenCalledTimes(1);
     const launch = launchPromptBuilder.mock.calls[0][0];
-    expect([launch.studioLabel, launch.modelLabel]).toEqual(["Character Studio", "InstantID RealVisXL"]);
+    expect([launch.studioLabel, launch.model?.name]).toEqual(["Character Studio", "InstantID RealVisXL"]);
 
     await act(async () => launch.onReturn({ prompt: "a red coat", mode: "append" }));
     expect(promptBox().value).toBe("a seeded prompt, a red coat");
@@ -183,9 +185,34 @@ describe("Character Studio Angles/Poses prompt box (SW-7473)", () => {
     expect(promptBox().value).toBe("a blue coat");
   });
 
-  it("shows no button for a structured-prompt backbone or without a builder", async () => {
+  // SW-7474 AC2: the result's negative phrases are added to the panel's negative prompt box, kept
+  // with its seeded default, in Replace and Append alike (Replace replaces the prompt only); a phrase
+  // already there is not repeated, and a result without negatives leaves the box alone.
+  it("adds the result's negative phrases to the panel's seeded negative prompt", async () => {
+    const launchPromptBuilder = vi.fn();
+    await renderPanel(
+      { id: "instantid_realvisxl", name: "InstantID RealVisXL", ui: { viewAngles: ["front"] } },
+      launchPromptBuilder,
+      { ...PANEL_MODE, defaultNegativePrompt: "lowres, bad anatomy" },
+    );
+    await act(async () => container.querySelector('button[data-tool="promptBuilder"]').click());
+    const launch = launchPromptBuilder.mock.calls[0][0];
+    await act(async () => container.querySelector(".character-advanced button").click());
+    const negativeBox = () => container.querySelector(".character-advanced textarea");
+    expect(negativeBox().value).toBe("lowres, bad anatomy");
+
+    await act(async () => launch.onReturn({ prompt: "a red coat", negative: "beard, stubble", mode: "replace" }));
+    expect(promptBox().value).toBe("a red coat");
+    expect(negativeBox().value).toBe("lowres, bad anatomy, beard, stubble");
+    await act(async () => launch.onReturn({ prompt: "a red coat", negative: "Beard, extra fingers", mode: "append" }));
+    expect(negativeBox().value).toBe("lowres, bad anatomy, beard, stubble, extra fingers");
+    await act(async () => launch.onReturn({ prompt: "a red coat", negative: "", mode: "replace" }));
+    expect(negativeBox().value).toBe("lowres, bad anatomy, beard, stubble, extra fingers");
+  });
+
+  it("shows the button for a structured-prompt backbone (SW-7474), and none without a builder", async () => {
     await renderPanel({ id: "ideogram_4", name: "Ideogram 4", structuredPrompt: true }, vi.fn());
-    expect(container.querySelector('button[data-tool="promptBuilder"]')).toBeNull();
+    expect(container.querySelector('button[data-tool="promptBuilder"]')).not.toBeNull();
     await renderPanel({ id: "instantid_realvisxl", name: "InstantID RealVisXL" }, null);
     expect(container.querySelector('button[data-tool="promptBuilder"]')).toBeNull();
   });

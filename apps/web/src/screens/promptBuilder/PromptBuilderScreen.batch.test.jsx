@@ -35,13 +35,13 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-async function renderBuilder({ seed = 1, studioLabel = "Image Studio", promptBatches = [], batchText, app = {}, ...options } = {}) {
+async function renderBuilder({ seed = 1, studioLabel = "Image Studio", promptBatches = [], batchText, app = {}, model = null, ...options } = {}) {
   const batch = "batch" in options ? options.batch : true;
   const value = { registerLeaveGuard: () => () => {}, createPromptBatch, promptBatches, activeProject: { id: "project-1" }, ...app };
   await act(async () => {
     root.render(
       <AppStaticContext.Provider value={value}>
-        <PromptBuilderScreen launch={{ studioLabel, onReturn, batch, batchText }} onClose={onClose} rng={createRng(seed)} />
+        <PromptBuilderScreen launch={{ studioLabel, model, onReturn, batch, batchText }} onClose={onClose} rng={createRng(seed)} />
       </AppStaticContext.Provider>,
     );
   });
@@ -151,7 +151,8 @@ describe("Batch Roulette in the Prompt Builder (SW-7478)", () => {
     expect(payload.name).toMatch(/^Batch Roulette /);
     expect(onReturn).toHaveBeenCalledWith({
       mode: PROMPT_BUILDER_BATCH,
-      prompts: prompts.map((prompt) => ({ prompt })),
+      prompts: prompts.map((prompt) => ({ prompt, negativePrompt: "" })),
+      negative: "",
       batch: { id: "batch-1", ...payload },
     });
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -178,7 +179,7 @@ describe("Batch Roulette in the Prompt Builder (SW-7478)", () => {
     await click(generateButton());
     expect(createPromptBatch).toHaveBeenCalledTimes(2);
     expect(createPromptBatch.mock.calls[1][0].prompts).toEqual(listed());
-    expect(onReturn.mock.calls[2][0].prompts).toEqual(listed().map((prompt) => ({ prompt })));
+    expect(onReturn.mock.calls[2][0].prompts).toEqual(listed().map((prompt) => ({ prompt, negativePrompt: "" })));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -279,6 +280,27 @@ describe("Batch Roulette in the Prompt Builder (SW-7478)", () => {
     await click(generateButton());
     expect(appConfirm).not.toHaveBeenCalled();
     expect(onReturn).toHaveBeenCalledTimes(1);
+  });
+
+  it("warns on each entry longer than the target model's limit, and only on those", async () => {
+    await renderBuilder({ seed: 21, model: { id: "short", name: "Short", type: "image", image: {} } });
+    await pinnedCharacter();
+    await click(buttonByText("Roll batch"));
+    const warnings = () => [...builder().querySelectorAll(".prompt-builder-batch-list li")]
+      .map((item) => item.querySelector(".prompt-builder-batch-over")?.textContent ?? null);
+    // Rolled prompts from the shipped catalog stay under 4,000 characters.
+    expect(warnings()).toEqual([null, null, null, null]);
+    // A hand-written Pose past the limit puts every entry over it.
+    const pose = builder().querySelector("#prompt-builder-text-pose");
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value").set;
+    await act(async () => {
+      setter.call(pose, `standing ${"very ".repeat(900)}still`);
+      pose.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click(buttonByText("Roll batch"));
+    for (const warning of warnings()) {
+      expect(warning).toMatch(/^ ?[\d,]+ characters, over the model's limit of 4,000: Image Studio cuts the end off\./);
+    }
   });
 
   it("turns Generate off with the studio's reason while a batch runs or no project is open", async () => {
