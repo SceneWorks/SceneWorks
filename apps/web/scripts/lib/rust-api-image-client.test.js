@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { describeJob, jobProgressLine, jobSignature, pollJob, renderImage } from "./rust-api-image-client.mjs";
+import { awaitResultAsset, describeJob, jobProgressLine, jobSignature, pollJob, renderImage } from "./rust-api-image-client.mjs";
 
 let server = null;
 
@@ -116,5 +116,43 @@ describe("pollJob progress and stall detection", () => {
     let clock = 0;
     const done = await pollJob(base, "job-4", { intervalMs: 0, stallMs: 1_500, now: () => (clock += 1_000) });
     expect(done.status).toBe("completed");
+  });
+});
+
+describe("a completed job whose result does not name its asset yet", () => {
+  const completed = (assets) => ({ id: "job-5", status: "completed", result: assets ? { assets } : {} });
+  const asset = [{ file: { path: "assets/images/gs/img_0.png" } }];
+
+  it("is read again until its asset appears, and the asset is then downloaded", async () => {
+    let jobReads = 0;
+    const calls = [];
+    const base = await stubApi((req, res) => {
+      calls.push(`${req.method} ${req.url}`);
+      if (req.method === "POST") return json(res, 201, { id: "job-5" });
+      if (req.url.startsWith("/api/v1/jobs/")) {
+        jobReads += 1;
+        return json(res, 200, completed(jobReads >= 3 ? asset : null));
+      }
+      res.writeHead(200, { "content-type": "image/png" });
+      return res.end(Buffer.from([1, 2, 3]));
+    });
+    const { png, job } = await renderImage(base, { prompt: "p", projectId: "proj" });
+    expect(job.result.assets).toEqual(asset);
+    expect([...png]).toEqual([1, 2, 3]);
+    expect(jobReads).toBe(3);
+    expect(calls.at(-1)).toBe("GET /api/v1/projects/proj/files/assets/images/gs/img_0.png");
+  });
+
+  it("fails with its snapshot once the wait is over", async () => {
+    let clock = 0;
+    let reads = 0;
+    const base = await stubApi((req, res) => {
+      reads += 1;
+      json(res, 200, completed(null));
+    });
+    await expect(
+      awaitResultAsset(base, "job-5", completed(null), { waitMs: 3_000, intervalMs: 0, now: () => (clock += 1_000) }),
+    ).rejects.toThrow(/completed job had no result asset file path after 3s; snapshot: .*"status":"completed"/);
+    expect(reads).toBe(2);
   });
 });

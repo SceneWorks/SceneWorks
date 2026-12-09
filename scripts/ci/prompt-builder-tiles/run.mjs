@@ -33,7 +33,7 @@
 // 1024 px on nax-macos-2 and the old 40 GiB cap stopped it after the first tile; the run still
 // refuses to start with less than cap + 10 GiB free), CARGO_TARGET_DIR (default ~/sceneworks-prompt-builder-tiles-target).
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -240,20 +240,152 @@ function freeGiB(memGiB) {
   return pct == null ? null : Math.floor((memGiB * Number(pct)) / 100);
 }
 
-function stop(child, label, { killAfterMs = null } = {}) {
-  if (!child || child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
-  const exited = new Promise((resolve) => child.once("exit", resolve));
+/** How long the worker gets to exit after SIGTERM, here and in the workflow's stop step. */
+export const WORKER_STOP_SECONDS = 600;
+
+/** The catalog read's own limit (see step 4 above). */
+export function catalogTimeoutSeconds(env) {
+  return Number(env.PB_TILES_CATALOG_TIMEOUT_SECONDS || 1800);
+}
+
+/**
+ * Resolve true when `child` exits, or false after `ms`. The timer is cleared when the exit wins, so
+ * a finished run never lingers on it (run 48367985202 held the Metal lease 129 s past the last
+ * exit waiting on an uncleared 300 s timer).
+ */
+export function waitForExit(child, ms) {
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const onExit = () => {
+      clearTimeout(timer);
+      resolve(true);
+    };
+    const timer = setTimeout(() => {
+      child.off("exit", onExit);
+      resolve(false);
+    }, ms);
+    child.once("exit", onExit);
+  });
+}
+
+/** SIGTERM `child`; after `killAfterMs` without an exit, SIGKILL it. Only for the API (no GPU work). */
+export async function stopChild(child, label, { killAfterMs, log = console.warn } = {}) {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
   try {
     child.kill("SIGTERM");
   } catch {
     // already gone
   }
-  if (killAfterMs == null) return exited;
-  return Promise.race([exited, sleep(killAfterMs)]).then(() => {
-    if (child.exitCode === null && child.signalCode === null) {
-      console.warn(`${label} did not exit after SIGTERM; SIGKILL`);
-      child.kill("SIGKILL");
+  if (!(await waitForExit(child, killAfterMs)) && child.exitCode === null && child.signalCode === null) {
+    log(`${label} did not exit after SIGTERM; SIGKILL`);
+    child.kill("SIGKILL");
+  }
+}
+
+const childPids = (pid) =>
+  (spawnSync("/usr/bin/pgrep", ["-P", String(pid)], { encoding: "utf8" }).stdout ?? "")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map(Number);
+
+/** A 5 s stack sample of `pid` into `file` (macOS `sample`: reads stacks, sends no signal). */
+const sampleStacks = (pid, file) => {
+  const run = spawn("/usr/bin/sample", [String(pid), "5", "-file", file], { stdio: "ignore" });
+  run.on("error", () => {});
+  run.unref();
+};
+
+/**
+ * Stop the guarded worker: SIGTERM, never SIGKILL, to each child of the guard (the worker binary;
+ * the guard then records its peak and exits with it). Waits up to `waitMs` and logs how long the
+ * exit took. A worker still running after `sampleAfterMs` has its stacks sampled into `sampleFile`
+ * once, so a slow shutdown (run 48367985202: 171 s after SIGTERM, idle, nothing logged) shows what
+ * it was doing.
+ */
+export async function stopWorker(
+  guard,
+  {
+    waitMs = WORKER_STOP_SECONDS * 1000,
+    sampleAfterMs = 30_000,
+    sampleFile = null,
+    log = console.log,
+    listChildren = childPids,
+    signal = (pid, name) => process.kill(pid, name),
+    sample = sampleStacks,
+  } = {},
+) {
+  if (guard.exitCode !== null || guard.signalCode !== null) return { exited: true, seconds: 0 };
+  const started = Date.now();
+  const pids = listChildren(guard.pid);
+  for (const pid of pids) {
+    try {
+      signal(pid, "SIGTERM");
+    } catch {
+      // already gone
     }
+  }
+  const firstWait = Math.min(sampleAfterMs, waitMs);
+  let exited = await waitForExit(guard, firstWait);
+  if (!exited) {
+    if (sampleFile) for (const pid of pids) sample(pid, sampleFile);
+    exited = await waitForExit(guard, waitMs - firstWait);
+  }
+  const seconds = Math.round((Date.now() - started) / 1000);
+  log(exited ? `worker exited ${seconds}s after SIGTERM` : `worker still running ${seconds}s after SIGTERM; not SIGKILLed`);
+  return { exited, seconds };
+}
+
+/** Write `pids` to `file` whole: a temporary file renamed over it, so a reader never sees half. */
+export function writePids(file, pids) {
+  const temp = `${file}.${process.pid}.tmp`;
+  writeFileSync(temp, `${JSON.stringify(pids)}\n`);
+  renameSync(temp, file);
+}
+
+/** A check that throws once the API or the worker (once started) has exited, naming which. */
+export function appAlive(api, getWorker, guardFile) {
+  return () => {
+    if (api.exitCode !== null || api.signalCode !== null) throw new Error("API exited; see logs/api.log");
+    const worker = getWorker();
+    if (worker && (worker.exitCode !== null || worker.signalCode !== null)) {
+      let guard = "";
+      try {
+        guard = readFileSync(guardFile, "utf8").trim().split("\n").slice(-2).join(" | ");
+      } catch {
+        // no guard record
+      }
+      throw new Error(`worker exited (${guard || "no guard record"}); see logs/worker.log`);
+    }
+  };
+}
+
+/**
+ * Wait for the tile script while checking `alive` every `everyMs`. If the API or the worker exits,
+ * the tile script (plain node, no GPU) gets SIGTERM and the result carries the reason, instead of
+ * every later job waiting queued with no worker to claim it (run 48348776406).
+ */
+export function watchTileRun(tileRun, alive, { everyMs = 1000, onGone = () => {} } = {}) {
+  return new Promise((resolve, reject) => {
+    let gone = null;
+    const watch = setInterval(() => {
+      try {
+        alive();
+      } catch (err) {
+        clearInterval(watch);
+        gone = err;
+        onGone(err);
+        tileRun.kill("SIGTERM");
+      }
+    }, everyMs);
+    tileRun.once("error", (err) => {
+      clearInterval(watch);
+      reject(err);
+    });
+    tileRun.once("exit", (code) => {
+      clearInterval(watch);
+      resolve({ code: code ?? 1, gone });
+    });
   });
 }
 
@@ -348,22 +480,13 @@ async function main(env = process.env) {
   const api = spawn(binary, [], { cwd: root, env: baseEnv, stdio: ["ignore", apiFd, apiFd] });
   closeSync(apiFd);
   // For the workflow's always() stop step: on a cancel or job timeout this process gets no signal
-  // (the lease supervisor runs it in its own session), so that step stops the worker gracefully.
+  // (the lease supervisor runs it in its own session), so that step stops the worker gracefully and
+  // then waits for the supervisor, which exits only once everything it owns has exited.
   const pidFile = path.join(output, "pids.json");
-  writeFileSync(pidFile, `${JSON.stringify({ api: api.pid, workerGuard: null })}\n`);
+  const supervisor = env.SCENEWORKS_METAL_EXECUTION_LOCK_FD ? process.ppid : null;
+  writePids(pidFile, { api: api.pid, workerGuard: null, supervisor });
   let worker = null;
-  const alive = () => {
-    if (api.exitCode !== null || api.signalCode !== null) throw new Error("API exited; see logs/api.log");
-    if (worker && (worker.exitCode !== null || worker.signalCode !== null)) {
-      let guard = "";
-      try {
-        guard = readFileSync(path.join(output, "worker-guard.txt"), "utf8").trim().split("\n").slice(-2).join(" | ");
-      } catch {
-        // no guard record
-      }
-      throw new Error(`worker exited (${guard || "no guard record"}); see logs/worker.log`);
-    }
-  };
+  const alive = appAlive(api, () => worker, path.join(output, "worker-guard.txt"));
   let status = 1;
   try {
     const url = await waitFor(async () => boundApiUrl(readFileSync(apiLog, "utf8")), 180, "API port announcement", alive);
@@ -399,7 +522,7 @@ async function main(env = process.env) {
       }),
     );
     closeSync(guardFd);
-    writeFileSync(pidFile, `${JSON.stringify({ api: api.pid, workerGuard: worker.pid })}\n`);
+    writePids(pidFile, { api: api.pid, workerGuard: worker.pid, supervisor });
     progress("API ready; waiting for the MLX worker to register");
     await waitFor(
       async () => (await requestJson(`${url}/api/v1/workers`)).some((w) => w.id === workerId && w.status === "idle"),
@@ -411,7 +534,7 @@ async function main(env = process.env) {
     // 4. Model. The catalog read is the API's install-state sweep of the whole model library: cold
     // on the first read after start and after the download job invalidates it, so it gets its own
     // limit, and the run says how long it took.
-    const catalogSeconds = Number(env.PB_TILES_CATALOG_TIMEOUT_SECONDS || 1800);
+    const catalogSeconds = catalogTimeoutSeconds(env);
     const model = async () => {
       const started = Date.now();
       progress(`reading the model catalog (cold install-state sweep; limit ${catalogSeconds}s)`);
@@ -455,9 +578,7 @@ async function main(env = process.env) {
       }
     }
 
-    // 5. Tiles. Run asynchronously so the worker and the API stay watched: if either exits, the tile
-    // script (plain node, no GPU) is stopped and the run fails with the reason, instead of every
-    // later job waiting queued with no worker to claim it (run 48348776406).
+    // 5. Tiles, with the worker and the API watched (see watchTileRun).
     const tileRun = spawn(
       process.execPath,
       [
@@ -478,44 +599,17 @@ async function main(env = process.env) {
       ],
       { cwd: path.join(root, "apps/web"), env, stdio: "inherit" },
     );
-    let appGone = null;
-    status = await new Promise((resolve, reject) => {
-      const watch = setInterval(() => {
-        try {
-          alive();
-        } catch (err) {
-          clearInterval(watch);
-          appGone = err;
-          progress(`stopping the tile script: ${err.message}`);
-          tileRun.kill("SIGTERM");
-        }
-      }, 1000);
-      tileRun.once("error", (err) => {
-        clearInterval(watch);
-        reject(err);
-      });
-      tileRun.once("exit", (code) => {
-        clearInterval(watch);
-        resolve(code ?? 1);
-      });
+    const watched = await watchTileRun(tileRun, alive, {
+      onGone: (err) => progress(`stopping the tile script: ${err.message}`),
     });
-    if (appGone) throw appGone;
+    status = watched.code;
+    if (watched.gone) throw watched.gone;
   } finally {
-    // 6. Stop the worker first (SIGTERM only: the worker's graceful stop path, and the guard then
-    // reports its peak; up to 300 s so an in-flight MLX command buffer can finish), then the API.
+    // 6. Stop the worker first (SIGTERM only, the worker's graceful stop path, up to
+    // WORKER_STOP_SECONDS so an in-flight MLX command buffer can finish), then the API.
     progress(`stopping the worker and the API (tile script exit ${status})`);
-    if (worker) {
-      const pids = spawnSync("/usr/bin/pgrep", ["-P", String(worker.pid)], { encoding: "utf8" }).stdout.trim().split(/\s+/).filter(Boolean);
-      for (const pid of pids) {
-        try {
-          process.kill(Number(pid), "SIGTERM");
-        } catch {
-          // already gone
-        }
-      }
-      await Promise.race([new Promise((resolve) => (worker.exitCode !== null ? resolve() : worker.once("exit", resolve))), sleep(300_000)]);
-    }
-    await stop(api, "API", { killAfterMs: 30_000 });
+    if (worker) await stopWorker(worker, { sampleFile: path.join(logs, "worker-stop-sample.txt"), log: progress });
+    await stopChild(api, "API", { killAfterMs: 30_000 });
     try {
       console.log(`worker guard: ${readFileSync(path.join(output, "worker-guard.txt"), "utf8").trim()}`);
     } catch {

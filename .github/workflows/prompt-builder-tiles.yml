@@ -121,31 +121,16 @@ jobs:
       - name: Build, start the app and render the selected tiles
         run: node scripts/ci/prompt-builder-tiles/run.mjs
       # A cancel or job timeout never reaches run.mjs (the Metal lease supervisor runs it in its own
-      # session), and the runner's orphan cleanup at job end would SIGKILL the MLX worker mid-render.
-      # So stop it here first: SIGTERM, the worker's graceful stop path, and up to 300 s to finish
-      # an in-flight command buffer. The worker is never SIGKILLed from here; the API (no GPU work)
-      # gets 30 s. A normal finish has already stopped both, and a PID is used only while it still
-      # names the same program.
+      # session), and the runner's orphan cleanup at job end SIGKILLs every survivor, the MLX worker
+      # mid-render included. So stop the app here first: the worker by SIGTERM only (up to 600 s),
+      # then the API, then wait for the lease supervisor, which exits once all of it has. See
+      # scripts/ci/prompt-builder-tiles/stop.sh; a normal finish has already stopped everything.
       - name: Stop the worker and the API gracefully
         if: always()
+        timeout-minutes: 15
         run: |
-          f="$PB_TILES_OUTPUT/pids.json"
-          [ -f "$f" ] || exit 0
-          field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])).get(sys.argv[2]); print(v or "")' "$f" "$1"; }
-          runs() { [ -n "$1" ] && ps -p "$1" -o command= 2>/dev/null | grep -q -- "$2"; }
-          guard=$(field workerGuard)
-          api=$(field api)
-          if runs "$guard" tree_guard.py; then
-            echo "worker still running; SIGTERM and wait up to 300 s"
-            for pid in $(pgrep -P "$guard"); do kill -TERM "$pid" 2>/dev/null || true; done
-            for _ in $(seq 1 300); do runs "$guard" tree_guard.py || break; sleep 1; done
-            if runs "$guard" tree_guard.py; then echo "::warning::MLX worker still running after 300 s; left to finish (never SIGKILLed here)"; fi
-          fi
-          if runs "$api" sceneworks-rust-api; then
-            kill -TERM "$api" 2>/dev/null || true
-            for _ in $(seq 1 30); do runs "$api" sceneworks-rust-api || break; sleep 1; done
-            if runs "$api" sceneworks-rust-api; then kill -KILL "$api" 2>/dev/null || true; fi
-          fi
+          [ -f "$PB_TILES_OUTPUT/pids.json" ] || exit 0
+          bash scripts/ci/prompt-builder-tiles/stop.sh "$PB_TILES_OUTPUT"
       - name: Publish the measurement as the job summary
         if: always()
         run: |

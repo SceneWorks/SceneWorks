@@ -228,12 +228,41 @@ export async function downloadImage(base, projectId, relativePath) {
  * startedAt/completedAt/backend feed the tile report). A job that ends any other way throws with
  * its whole snapshot in the message.
  */
+const resultAssetPath = (job) => job.result?.assets?.[0]?.file?.path;
+
+/**
+ * Re-read a completed job until its result names its asset file, for up to `waitMs`. The API now
+ * reports a job completed only with its assets, but an API from before that change could answer
+ * `completed` while it was still saving them (SW-7481: run 48367985202's first attempt at one tile
+ * failed this way and its retry rendered the tile again), so a short wait here keeps the client
+ * working against either.
+ */
+export async function awaitResultAsset(base, jobId, job, { waitMs = 30_000, intervalMs = 500, now = Date.now } = {}) {
+  const until = now() + waitMs;
+  let snap = job;
+  while (!resultAssetPath(snap) && now() < until) {
+    await sleep(intervalMs);
+    const res = await fetch(`${base}/api/v1/jobs/${jobId}`, { method: "GET" });
+    if (!res.ok) {
+      throw new Error(`poll → HTTP ${res.status}: ${(await res.text()).slice(0, 2000)}`);
+    }
+    snap = await res.json();
+  }
+  if (!resultAssetPath(snap)) {
+    throw new Error(
+      `completed job had no result asset file path after ${Math.round(waitMs / 1000)}s; snapshot: ${describeJob(snap)}`,
+    );
+  }
+  return snap;
+}
+
 export async function renderImage(base, payload, poll = {}) {
+  const { assetWaitMs, ...pollOptions } = poll;
   const jobId = await submitJob(base, payload);
-  const job = await pollJob(
+  let job = await pollJob(
     base,
     jobId,
-    Object.fromEntries(Object.entries(poll).filter(([, value]) => value != null)),
+    Object.fromEntries(Object.entries(pollOptions).filter(([, value]) => value != null)),
   );
   if (job.status !== "completed") {
     const reason = job.error || job.result?.error || job.status;
@@ -241,11 +270,8 @@ export async function renderImage(base, payload, poll = {}) {
       `job ${job.status}: ${typeof reason === "string" ? reason : JSON.stringify(reason)}; snapshot: ${describeJob(job)}`,
     );
   }
-  const rel = job.result?.assets?.[0]?.file?.path;
-  if (!rel) {
-    throw new Error("completed job had no result asset file path");
-  }
-  const png = await downloadImage(base, payload.projectId, rel);
+  job = await awaitResultAsset(base, jobId, job, assetWaitMs == null ? {} : { waitMs: assetWaitMs });
+  const png = await downloadImage(base, payload.projectId, resultAssetPath(job));
   return { png, job };
 }
 
