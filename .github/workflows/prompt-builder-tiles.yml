@@ -1,0 +1,133 @@
+# SW-7481 (feature SW-F401, E23/E24): render Prompt Builder preview tiles with z_image_turbo
+# through the real API and an MLX worker on a GPU Mac, and measure them.
+#
+# Asset generation, NOT CI: there is deliberately no push, pull_request, schedule or merge_group
+# trigger, so it can never become a required check (FEATURE_DEVELOPMENT.md "Gate teardown").
+# A workflow_dispatch file is dispatchable only once it is on the default branch, so before that
+# the registered dispatcher memory-catalog-campaign.yml calls this file at the dispatched commit
+# (profile prompt-builder-tiles, tile options in moss_options_json, Mac in flux3_app_runner_target).
+#
+# options_json keys (all optional; {} renders every catalog tile):
+#   sample (n tiles shared equally between steps), steps ("subject,pose"), ids (option ids or tile
+#   keys), limit, projected_tiles (extra size/time projection, e.g. 2500), force (re-render).
+#
+# Output artifact prompt-builder-tiles-<run>-<attempt>: tiles/<step>/[<variant>/]<id>.webp and
+# tiles/appearance/<id>.webp, report.json + report.md (per-tile KB and seconds, per-step means,
+# projection against the 50 MB bundle threshold, model, seed, source SHA, host), host.json and
+# worker-guard.txt (the worker's peak phys_footprint). report.md is also the job summary.
+#
+# CI_IMPACT: none on ordinary CI. One manual job per dispatch on one Mac: release API build
+# (incremental in ~/sceneworks-prompt-builder-tiles-target), a ~5.9 GB q4 model download only if
+# the model library lacks it, then the selected renders under the host Metal lease and a 40 GiB
+# worker footprint cap.
+name: Prompt Builder preview tiles
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact SceneWorks commit to build and render from (40 hex; must equal the dispatched ref's SHA)
+        required: true
+        type: string
+      runner_target:
+        description: "secondary = nax-macos-2, primary = nax-macos (Michael's dev Mac), any = either rw-mage Mac"
+        required: false
+        type: choice
+        options: [secondary, primary, any]
+        default: secondary
+      options_json:
+        description: 'Tile selection, e.g. {"sample":20,"projected_tiles":2500}; {} renders every tile'
+        required: false
+        type: string
+        default: "{}"
+  workflow_call:
+    inputs:
+      source_sha:
+        required: true
+        type: string
+      runner_target:
+        required: false
+        type: string
+        default: secondary
+      options_json:
+        required: false
+        type: string
+        default: "{}"
+
+permissions:
+  contents: read
+
+jobs:
+  tiles:
+    runs-on: ${{ inputs.runner_target == 'primary' && fromJSON('["self-hosted","macOS","ARM64","rw-mage","signing"]') || inputs.runner_target == 'any' && fromJSON('["self-hosted","macOS","ARM64","rw-mage"]') || fromJSON('["self-hosted","macOS","ARM64","rw-mage","cv-validation"]') }}
+    timeout-minutes: 600
+    concurrency:
+      group: prompt-builder-tiles-${{ inputs.runner_target }}
+      cancel-in-progress: false
+    defaults:
+      run:
+        shell: bash
+    env:
+      PB_TILES_OPTIONS: ${{ inputs.options_json }}
+      PB_TILES_RUNNER_TARGET: ${{ inputs.runner_target }}
+      # Preserve unstripped Mach-O proc-macro dylibs on the pinned toolchain (as the app-lifecycle lanes).
+      CARGO_PROFILE_RELEASE_STRIP: "none"
+    steps:
+      - name: Require the exact source commit
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::source_sha must be 40 lowercase hex"; exit 1; }
+          echo "PB_TILES_OUTPUT=$RUNNER_TEMP/prompt-builder-tiles-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.source_sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable branch
+        with:
+          toolchain: "1.98.0"
+      - name: Fetch Release libmlx or use its source build
+        run: |
+          set +e
+          scripts/fetch-prebuilt-mlx.sh --build-type Release --github-env
+          rc=$?
+          set -e
+          if [ "$rc" = 1 ]; then
+            echo "PMETAL_MLX_PREBUILT_DIR=" >> "$GITHUB_ENV"
+            echo "PMETAL_METALLIB_PATH=" >> "$GITHUB_ENV"
+          elif [ "$rc" != 0 ]; then
+            exit "$rc"
+          fi
+      - name: Build, start the app and render the selected tiles
+        run: node scripts/ci/prompt-builder-tiles/run.mjs
+      - name: Publish the measurement as the job summary
+        if: always()
+        run: |
+          if [ -f "$PB_TILES_OUTPUT/report.md" ]; then cat "$PB_TILES_OUTPUT/report.md" >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -f "$PB_TILES_OUTPUT/worker-guard.txt" ]; then
+            { echo; echo "Worker guard: $(tail -n 1 "$PB_TILES_OUTPUT/worker-guard.txt")"; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Show the app logs on failure
+        if: failure()
+        run: |
+          for log in api worker; do
+            f="$PB_TILES_OUTPUT/logs/$log.log"
+            if [ -f "$f" ]; then echo "--- $log.log (last 80 lines)"; tail -n 80 "$f"; fi
+          done
+      - name: Keep the tiles and the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: prompt-builder-tiles-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ env.PB_TILES_OUTPUT }}/tiles/
+            ${{ env.PB_TILES_OUTPUT }}/report.json
+            ${{ env.PB_TILES_OUTPUT }}/report.md
+            ${{ env.PB_TILES_OUTPUT }}/host.json
+            ${{ env.PB_TILES_OUTPUT }}/worker-guard.txt
+          if-no-files-found: warn
+          retention-days: 30
