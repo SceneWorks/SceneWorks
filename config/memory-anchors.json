@@ -25242,6 +25242,78 @@
       }
     },
     {
+      "id": "regime:sana_1600m:mlx:q4:base:base:optimized:sana-mlx-full-ladder-2026-08-06-v1-resident:imc-15aaf2cc2eaf26731199",
+      "modelQuantId": "sana_1600m:mlx:q4",
+      "modelId": "sana_1600m",
+      "modelFamily": "sana",
+      "route": "sana_1600m",
+      "provider": "sana_1600m",
+      "backend": "mlx",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/sana-1600m-q4-mlx-optimized-evidence.json",
+        "sha256": "f516a7548e24ba9621d512ed942681399b9e30e3be0a130432548df57ab79d2a",
+        "recordId": "imc-15aaf2cc2eaf26731199",
+        "calibrationFingerprint": "sana-mlx-full-ladder-2026-08-06-v1-resident",
+        "loaderClosureDigest": "ff8f778db31f5083fd77a044096a7c31b4aa7874f75f9c5d11380ba5bd9665cb"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 5675320426,
+        "denoise": 7021305360,
+        "decode": 19828561172
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 5783524436,
+        "denoise": 9064374222,
+        "decode": 52367750866
+      },
+      "overallAllocatorEnvelopeBytes": 52367750866,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 2586658548,
+        "transformer": 2387684814,
+        "decoder": 600000000
+      },
+      "modeComponentBytes": {
+        "image_to_image": 300000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 70,
+        "headDim": 32,
+        "transformerBlocks": 20,
+        "patchSize": 1,
+        "latentChannels": 32,
+        "vaeSpatialScale": 32,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
       "id": "regime:sd3_5_large:candle:bf16:base:base:resident:sd35-large-candle-resident-staged-v1:imc-2b9b54ca063cf509c939",
       "modelQuantId": "sd3_5_large:candle:bf16",
       "modelId": "sd3_5_large",
