@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://sceneworks.local/schemas/prompt-builder.schema.json",
   "title": "SceneWorks Prompt Builder Catalog",
-  "description": "The Prompt Builder catalog (feature SW-F401, requirement E21): six steps in a fixed order, each holding categories of picture options. A category either authors its own options or references an existing catalog by its existing id: a style group in apps/web/src/data/styles.json, or an appearance axis in config/manifests/builtin.appearance.json. Referenced entries are never copied here. Every phrase is original SceneWorks text (E22). The web resolver (apps/web/src/screens/promptBuilder/catalog.js) checks what this schema cannot: id uniqueness across the whole catalog and that every reference resolves.",
+  "description": "The Prompt Builder catalog (feature SW-F401, requirement E21): six steps in a fixed order, each holding categories of picture options. A category either authors its own options or references an existing catalog by its existing id: a style group in apps/web/src/data/styles.json, or an appearance axis in config/manifests/builtin.appearance.json. Referenced entries are never copied here. A Subject, Pose or Clothing category may set `subjectVariants` (E7): each of its options then carries its wording per subject variant (man, woman, person) and exists only in the variants it lists. Style, Environment and Camera and light never depend on the variant. `exclusions` (E13) declares, once per pair, two options or an option and a category that exclude each other. Every phrase is original SceneWorks text (E22). The web resolver (apps/web/src/screens/promptBuilder/catalog.js) and tests/test_builtin_manifest_audit.py check what this schema cannot: id uniqueness across the whole catalog and that every reference and exclusion id resolves.",
   "type": "object",
   "required": ["$schema", "schemaVersion", "steps"],
   "additionalProperties": false,
@@ -16,17 +16,23 @@
         { "$ref": "#/$defs/step", "properties": { "id": { "const": "subject" } } },
         { "$ref": "#/$defs/step", "properties": { "id": { "const": "pose" } } },
         { "$ref": "#/$defs/step", "properties": { "id": { "const": "clothing" } } },
-        { "$ref": "#/$defs/step", "properties": { "id": { "const": "style" } } },
-        { "$ref": "#/$defs/step", "properties": { "id": { "const": "environment" } } },
-        { "$ref": "#/$defs/step", "properties": { "id": { "const": "camera-light" } } }
+        { "$ref": "#/$defs/step", "properties": { "id": { "const": "style" }, "categories": { "$ref": "#/$defs/variantFreeCategories" } } },
+        { "$ref": "#/$defs/step", "properties": { "id": { "const": "environment" }, "categories": { "$ref": "#/$defs/variantFreeCategories" } } },
+        { "$ref": "#/$defs/step", "properties": { "id": { "const": "camera-light" }, "categories": { "$ref": "#/$defs/variantFreeCategories" } } }
       ],
       "items": false,
       "minItems": 6
+    },
+    "exclusions": {
+      "type": "array",
+      "description": "Pairs the builder warns about when both are picked (E13). Each pair is written once and applies in both directions.",
+      "items": { "$ref": "#/$defs/exclusion" }
     }
   },
   "$defs": {
     "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
     "text": { "type": "string", "minLength": 1, "pattern": "\\S" },
+    "imagePath": { "type": "string", "pattern": "^/prompt-builder/[a-z0-9][a-z0-9/_-]*\\.(webp|png)$" },
     "step": {
       "type": "object",
       "required": ["id", "title", "categories"],
@@ -41,26 +47,33 @@
         }
       }
     },
+    "variantFreeCategories": {
+      "description": "Style, Environment and Camera and light do not depend on the subject variant (E7).",
+      "items": { "not": { "required": ["subjectVariants"] } }
+    },
     "category": {
       "type": "object",
-      "description": "Either authored (`options`) or a reference (`ref`), never both. `selection` says whether the user may pick one option or several (E8).",
+      "description": "Either authored (`options`) or a reference (`ref`), never both. `selection` says whether the user may pick one option or several (E8). An authored category with `subjectVariants: true` holds variant options (wording per subject variant); without it, plain options.",
       "required": ["id", "selection"],
       "additionalProperties": false,
       "properties": {
         "id": { "$ref": "#/$defs/id" },
         "title": { "$ref": "#/$defs/text" },
         "selection": { "enum": ["single", "multiple"] },
-        "options": {
-          "type": "array",
-          "minItems": 1,
-          "items": { "$ref": "#/$defs/option" }
+        "subjectVariants": {
+          "const": true,
+          "description": "Options carry wording per subject variant (E7). Allowed on Subject, Pose and Clothing categories only."
         },
+        "options": { "type": "array", "minItems": 1 },
         "ref": { "$ref": "#/$defs/ref" }
       },
       "oneOf": [
         { "required": ["title", "options"], "not": { "required": ["ref"] } },
-        { "required": ["ref"], "not": { "required": ["options"] } }
-      ]
+        { "required": ["ref"], "not": { "anyOf": [{ "required": ["options"] }, { "required": ["subjectVariants"] }] } }
+      ],
+      "if": { "required": ["subjectVariants"] },
+      "then": { "properties": { "options": { "items": { "$ref": "#/$defs/variantOption" } } } },
+      "else": { "properties": { "options": { "items": { "$ref": "#/$defs/option" } } } }
     },
     "ref": {
       "oneOf": [
@@ -97,8 +110,62 @@
         "phrase": { "$ref": "#/$defs/text" },
         "tag": { "$ref": "#/$defs/text" },
         "negative": { "$ref": "#/$defs/text" },
-        "image": { "type": "string", "pattern": "^/prompt-builder/[a-z0-9][a-z0-9/_-]*\\.(webp|png)$" }
+        "image": { "$ref": "#/$defs/imagePath" }
       }
+    },
+    "variantOption": {
+      "type": "object",
+      "description": "An option whose wording depends on the subject variant (E7). `variants` lists every variant the option exists in, each with its own phrase, tag form, optional negative and optional preview image. A variant it does not list does not offer the option (for example facial hair).",
+      "required": ["id", "title", "variants"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "title": { "$ref": "#/$defs/text" },
+        "variants": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": false,
+          "properties": {
+            "man": { "$ref": "#/$defs/variantForm" },
+            "woman": { "$ref": "#/$defs/variantForm" },
+            "person": { "$ref": "#/$defs/variantForm" }
+          }
+        }
+      }
+    },
+    "variantForm": {
+      "type": "object",
+      "description": "One subject variant's wording for a variant option. Person uses gender-neutral wording.",
+      "required": ["phrase", "tag"],
+      "additionalProperties": false,
+      "properties": {
+        "phrase": { "$ref": "#/$defs/text" },
+        "tag": { "$ref": "#/$defs/text" },
+        "negative": { "$ref": "#/$defs/text" },
+        "image": { "$ref": "#/$defs/imagePath" }
+      }
+    },
+    "exclusion": {
+      "description": "Two things that exclude each other (E13): two option ids, or an option id and a category id. Picking both by hand is allowed and shows a warning; Roulette never rolls them together. Option ids may be authored or referenced (style and appearance ids).",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["options"],
+          "additionalProperties": false,
+          "properties": {
+            "options": { "type": "array", "items": { "$ref": "#/$defs/id" }, "minItems": 2, "maxItems": 2, "uniqueItems": true }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["option", "category"],
+          "additionalProperties": false,
+          "properties": {
+            "option": { "$ref": "#/$defs/id" },
+            "category": { "$ref": "#/$defs/id" }
+          }
+        }
+      ]
     }
   }
 }

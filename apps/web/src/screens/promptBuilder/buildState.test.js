@@ -8,9 +8,12 @@ import {
   filledStepCount,
   hasUnreturnedWork,
   isStepEdited,
+  normalizeBuild,
   reducePromptBuild,
   removePhrase,
+  replacePhrase,
   stepText,
+  switchVariant,
   toggleOption,
 } from "./buildState.js";
 import { resolvePromptBuilderCatalog } from "./catalog.js";
@@ -139,6 +142,138 @@ describe("Prompt Builder build state (SW-7472)", () => {
     build = editStep(build, "environment", "within a forest glade, in a forest");
     build = pick(build, ["setting", "forest"]);
     expect(stepText(build, catalog, "environment")).toBe("within a forest glade");
+  });
+});
+
+const variantOption = (id, variants) => ({ id, title: id, variants });
+const wording = (phrase) => ({ phrase, tag: phrase });
+const variantCatalog = resolvePromptBuilderCatalog({
+  schemaVersion: 1,
+  steps: [
+    {
+      id: "subject",
+      title: "Subject",
+      categories: [
+        {
+          id: "age",
+          title: "Age",
+          selection: "single",
+          subjectVariants: true,
+          options: [variantOption("young", {
+            man: wording("a young man"),
+            woman: wording("a young woman"),
+            person: wording("a young person"),
+          })],
+        },
+        {
+          id: "beard",
+          title: "Facial hair",
+          selection: "single",
+          subjectVariants: true,
+          options: [variantOption("full-beard", { man: wording("a full beard"), person: wording("a full beard") })],
+        },
+        { id: "colour", title: "Hair colour", selection: "single", options: [option("red", "red hair")] },
+      ],
+    },
+    {
+      id: "clothing",
+      title: "Clothing",
+      categories: [
+        {
+          id: "outfit",
+          title: "Outfit",
+          selection: "multiple",
+          subjectVariants: true,
+          options: [
+            variantOption("gown", { woman: wording("an evening gown") }),
+            variantOption("suit", { man: wording("a suit and tie"), woman: wording("a trouser suit"), person: wording("a suit") }),
+          ],
+        },
+      ],
+    },
+    {
+      id: "environment",
+      title: "Environment",
+      categories: [{ id: "setting", title: "Setting", selection: "single", options: [option("beach", "on a beach")] }],
+    },
+  ],
+}, { styleGroups: [], appearanceEntries: [] });
+
+function pickIn(build, ...picks) {
+  return picks.reduce((state, [categoryId, optionId]) => toggleOption(state, variantCatalog, categoryId, optionId), build);
+}
+
+describe("Prompt Builder subject variants (SW-7475)", () => {
+  it("starts a fresh build as Person and keeps the variant through Clear all", () => {
+    expect(emptyBuild()).toEqual({ version: 1, variant: "person", selections: {}, edits: {} });
+    expect(emptyBuild("man").variant).toBe("man");
+    expect(emptyBuild("robot").variant).toBe("person");
+    const build = pickIn(emptyBuild("woman"), ["age", "young"]);
+    expect(reducePromptBuild(build, { type: "clearAll" }, variantCatalog)).toEqual(emptyBuild("woman"));
+  });
+
+  it("loads an older build without a variant, or malformed data, as a safe Person build", () => {
+    expect(normalizeBuild({ version: 1, selections: { age: ["young"] }, edits: { subject: "typed" } })).toEqual({
+      version: 1, variant: "person", selections: { age: ["young"] }, edits: { subject: "typed" },
+    });
+    expect(normalizeBuild({ variant: "man", selections: { age: "young", beard: [], outfit: ["suit", 3, "suit"] }, edits: { subject: 7 } })).toEqual({
+      version: 1, variant: "man", selections: { outfit: ["suit"] }, edits: {},
+    });
+    expect(normalizeBuild(null)).toEqual(emptyBuild());
+    expect(normalizeBuild([])).toEqual(emptyBuild());
+  });
+
+  it("assembles each variant's own wording and ignores picks the variant does not offer", () => {
+    const build = pickIn(emptyBuild("man"), ["age", "young"], ["beard", "full-beard"], ["outfit", "gown"]);
+    expect(build.selections).toEqual({ age: ["young"], beard: ["full-beard"] });
+    expect(assemblePrompt(build, variantCatalog)).toBe("a young man, a full beard");
+  });
+
+  it("keeps every selection the new variant offers, drops the rest and lists them; variant-free steps are untouched", () => {
+    let build = pickIn(emptyBuild("person"), ["age", "young"], ["beard", "full-beard"], ["colour", "red"], ["outfit", "suit"], ["setting", "beach"]);
+    const { build: next, dropped } = switchVariant(build, variantCatalog, "woman");
+    expect(next.variant).toBe("woman");
+    expect(next.selections).toEqual({ age: ["young"], colour: ["red"], outfit: ["suit"], setting: ["beach"] });
+    expect(dropped).toEqual([
+      { stepId: "subject", categoryId: "beard", categoryTitle: "Facial hair", optionId: "full-beard", title: "full-beard" },
+    ]);
+    // Steps nobody edited re-derive in the new wording.
+    expect(stepText(next, variantCatalog, "subject")).toBe("a young woman, red hair");
+    expect(stepText(next, variantCatalog, "clothing")).toBe("a trouser suit");
+    expect(stepText(next, variantCatalog, "environment")).toBe(stepText(build, variantCatalog, "environment"));
+    // The reducer action produces the same build.
+    expect(reducePromptBuild(build, { type: "setVariant", variant: "woman" }, variantCatalog)).toEqual(next);
+    build = pickIn(next, ["outfit", "gown"]);
+    const back = switchVariant(build, variantCatalog, "man");
+    expect(back.dropped.map((item) => item.optionId)).toEqual(["gown"]);
+    expect(back.build.selections.outfit).toEqual(["suit"]);
+  });
+
+  it("returns the build unchanged for the same or an unknown variant", () => {
+    const build = pickIn(emptyBuild("man"), ["beard", "full-beard"]);
+    expect(switchVariant(build, variantCatalog, "man")).toEqual({ build, dropped: [] });
+    expect(switchVariant(build, variantCatalog, "robot")).toEqual({ build, dropped: [] });
+  });
+
+  it("in a hand-edited step removes a dropped phrase and swaps a kept one only where it stands as a whole part", () => {
+    let build = pickIn(emptyBuild("man"), ["age", "young"], ["beard", "full-beard"]);
+    build = editStep(build, "subject", "a young man, a full beard, smiling");
+    let next = switchVariant(build, variantCatalog, "woman").build;
+    expect(stepText(next, variantCatalog, "subject")).toBe("a young woman, smiling");
+    expect(isStepEdited(next, "subject")).toBe(true);
+
+    // A reworded phrase is the user's text: nothing to swap or remove.
+    build = editStep(build, "subject", "a young man's portrait, full beard");
+    next = switchVariant(build, variantCatalog, "woman").build;
+    expect(stepText(next, variantCatalog, "subject")).toBe("a young man's portrait, full beard");
+    expect(next.selections).toEqual({ age: ["young"] });
+  });
+
+  it("replaces only a whole comma-separated part", () => {
+    expect(replacePhrase("a young man, smiling", "a young man", "a young woman")).toBe("a young woman, smiling");
+    expect(replacePhrase("smiling, a young man.", "a young man", "a young woman")).toBe("smiling, a young woman.");
+    expect(replacePhrase("a young manly look", "a young man", "a young woman")).toBe("a young manly look");
+    expect(replacePhrase("text", "", "x")).toBe("text");
   });
 });
 
