@@ -25458,6 +25458,78 @@
       }
     },
     {
+      "id": "regime:sana_sprint_1600m:mlx:q4:base:base:optimized:sana-sprint-q4-mlx-full-ladder-v1-resident:imc-58657cb1d690ce4e0ff4",
+      "modelQuantId": "sana_sprint_1600m:mlx:q4",
+      "modelId": "sana_sprint_1600m",
+      "modelFamily": "sana",
+      "route": "sana_sprint_1600m",
+      "provider": "sana_sprint_1600m",
+      "backend": "mlx",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/sana-sprint-1600m-q4-mlx-optimized-evidence.json",
+        "sha256": "6da90b1be77d6bd084172e8b246a25ba9ebc6cdbc00a8790dd54632abd896f47",
+        "recordId": "imc-58657cb1d690ce4e0ff4",
+        "calibrationFingerprint": "sana-sprint-q4-mlx-full-ladder-v1-resident",
+        "loaderClosureDigest": "395c0ce0175549e0f587fa31fbde6dcc6d1a6743e8e5d8c3cf26849ce253639f"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 5676552090,
+        "denoise": 7225898240,
+        "decode": 19832139796
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 5784756076,
+        "denoise": 9013033298,
+        "decode": 52115387494
+      },
+      "overallAllocatorEnvelopeBytes": 52115387494,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 2588490577,
+        "transformer": 2389375918,
+        "decoder": 600000000
+      },
+      "modeComponentBytes": {
+        "image_to_image": 300000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 70,
+        "headDim": 32,
+        "transformerBlocks": 20,
+        "patchSize": 1,
+        "latentChannels": 32,
+        "vaeSpatialScale": 32,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
       "id": "regime:sd3_5_large:candle:bf16:base:base:resident:sd35-large-candle-resident-staged-v1:imc-2b9b54ca063cf509c939",
       "modelQuantId": "sd3_5_large:candle:bf16",
       "modelId": "sd3_5_large",

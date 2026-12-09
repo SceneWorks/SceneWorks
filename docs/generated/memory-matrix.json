@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:08e333c9ada93d62a0608df57d45ee5e4d84db71405bf8051ab1d65929dd9cab",
+    "sceneWorksRevision": "source-tree:6b1dea01d54385ca4555710f9563cfb54e875dae59b9e9f4859b1d93b41b24df",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "1541a71dded2a34a6b30b99704bb8d98634e0a79cb49dc089013fc3450962bfc"
+        "sha256": "71886b72311ec69237b35898bb6d7126aa381eae3df482b1b928d97a858a7676"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "4292957142b7c27aa2dbac450daa745314f127db9ac226f60a0ed76643627843"
+        "sha256": "8dd1014872385ac363041ab784895801d832d86507321671036343060d13295f"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -258256,13 +258256,13 @@
       "decoder": null,
       "residentAnchorId": "sana_sprint_1600m:mlx:q4:base:base:sana-sprint-q4-mlx-full-ladder-v1-resident:imc-d6d0156ca9f802caa2f7",
       "residentPeakBytes": 19832139796,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 3645240239,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#sana_sprint_1600m:mlx:q4:base:base:sana-sprint-q4-mlx-full-ladder-v1-resident:imc-d6d0156ca9f802caa2f7",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "optimizedAnchorId": "regime:sana_sprint_1600m:mlx:q4:base:base:optimized:sana-sprint-q4-mlx-full-ladder-v1-resident:imc-58657cb1d690ce4e0ff4",
+      "optimizedPeakBytes": 19832139796,
+      "minimumBytes": 19832139796,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:sana_sprint_1600m:mlx:q4:base:base:optimized:sana-sprint-q4-mlx-full-ladder-v1-resident:imc-58657cb1d690ce4e0ff4",
+      "residentDerivedOptimizedBytes": 3645240239,
+      "residentDerivedGapBytes": -16186899557
     },
     {
       "modelQuantId": "sana_sprint_1600m:mlx:q8",
