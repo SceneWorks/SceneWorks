@@ -447,6 +447,83 @@ fn unfinished_jobs_sql() -> &'static str {
     SQL.get_or_init(|| format!("status not in ({})", terminal_statuses_sql()))
 }
 
+/// `list_jobs`'s query, with its optional project and status filters bound in that order
+/// before the limit. Served by `idx_jobs_uncleared_project_created` with a project and
+/// `idx_jobs_uncleared_created` without one: each holds only uncleared rows, already in
+/// `created_at` order, so the limit stops the walk. A cleared job (sc-12231, issue #1556) is
+/// soft-hidden from every queue list surface (the operator asked for it gone, so it never comes
+/// back via a status filter either); the row still exists for Generation Stats.
+fn list_jobs_sql(by_project: bool, by_status: bool) -> String {
+    let mut sql = format!("select * from jobs where {UNCLEARED_JOBS_SQL}");
+    if by_project {
+        sql.push_str(" and project_id = ?");
+    }
+    if by_status {
+        sql.push_str(" and status = ?");
+    }
+    sql.push_str(" order by created_at desc limit ?");
+    sql
+}
+
+/// The SSE reconnect snapshot; walks `idx_jobs_uncleared_updated` newest first.
+const RECENTLY_UPDATED_JOBS_SQL: &str = "select * from jobs
+  where cleared_at is null
+  order by updated_at desc, id desc
+  limit ?1";
+
+/// A project's saved LoRA runs (`?1`), a page at a time; searched through
+/// `idx_jobs_project_type_created` by the `type` term of [`SAVED_LORA_RUN_SQL`].
+fn saved_lora_runs_sql() -> String {
+    format!(
+        "select * from jobs where project_id = ?1 and ({SAVED_LORA_RUN_SQL})          order by completed_at desc, rowid desc limit ?2 offset ?3"
+    )
+}
+
+/// A dataset's batch describe jobs, newest first; searched through
+/// `idx_jobs_project_type_created`. `unfinished` keeps only non-terminal jobs.
+fn dataset_batch_describe_jobs_sql(unfinished: bool) -> String {
+    let status_filter = if unfinished {
+        format!("and status not in ({})", terminal_statuses_sql())
+    } else {
+        String::new()
+    };
+    format!(
+        "select * from jobs
+          where type = ?1
+            and project_id = ?2
+            and json_extract(payload_json, '$.datasetId') = ?3
+            {status_filter}
+          order by created_at desc, rowid desc
+          limit ?4 offset ?5"
+    )
+}
+
+/// The rows "Cancel pending" ends, optionally for one project (bound as the last `?`).
+///
+/// `+project_id` keeps the planner off the project indexes here and in
+/// [`uncleared_terminal_jobs_filter_sql`]: nearly every row of a typical queue belongs to the one
+/// open project, so searching by it reads the whole queue and its JSON overflow pages, while the
+/// status filter narrows straight to the few rows these touch.
+fn pending_jobs_filter_sql(by_project: bool) -> String {
+    let mut sql = format!("status in ({})", pending_statuses_sql());
+    if by_project {
+        sql.push_str(" and +project_id = ?");
+    }
+    sql
+}
+
+/// The rows "Clear completed" hides, optionally for one project (bound as the last `?`).
+fn uncleared_terminal_jobs_filter_sql(by_project: bool) -> String {
+    let mut sql = format!(
+        "status in ({}) and {UNCLEARED_JOBS_SQL}",
+        terminal_statuses_sql()
+    );
+    if by_project {
+        sql.push_str(" and +project_id = ?");
+    }
+    sql
+}
+
 /// `queue_summary`'s per-status count query; served by `idx_jobs_uncleared_status`.
 fn queue_summary_counts_sql() -> &'static str {
     static SQL: OnceLock<String> = OnceLock::new();
@@ -719,6 +796,12 @@ pub struct JobsStore {
     /// `list_jobs`); the separate worker PROCESS keeps its own connection, so
     /// cross-process access and WAL semantics are unchanged.
     lock: Mutex<Option<Connection>>,
+    /// A long-lived READ connection for [`Self::mark_stale_workers_interrupted`]'s probe, which
+    /// runs on nearly every queue, worker and claim request and almost always finds nothing.
+    /// Probing here, off [`Self::lock`], keeps those requests from queueing behind every slow
+    /// writer just to learn no worker is stale; a fresh connection per probe would cost more
+    /// than the query (~2 ms to open and configure). Opened lazily like the write connection.
+    stale_worker_probe: Mutex<Option<Connection>>,
     /// Deterministic, per-store evidence for the last claim's selection work.
     /// This is deliberately a count, rather than a duration: a large queue must
     /// not be able to turn a claim's JSON/snapshot work into an untestable timing
@@ -1007,6 +1090,7 @@ impl JobsStore {
         Self {
             db_path: db_path.into(),
             lock: Mutex::new(None),
+            stale_worker_probe: Mutex::new(None),
             last_claim_hydration: Mutex::new(ClaimHydrationStats::default()),
             last_platform_reachability_sweep: Mutex::new(PlatformReachabilitySweepStats::default()),
             portable_claim_cache: Mutex::new(HashMap::new()),
@@ -1435,6 +1519,32 @@ impl JobsStore {
             ",
             unfinished = unfinished_jobs_sql(),
         ))?;
+        // `cleared_at`, `completed_at` and `type` sit after the ~19 KB payload/result JSON, so a
+        // query that only ORDERS by an index and filters on them row by row walks every row's
+        // overflow pages (~10 us a row). With most of a long-lived queue cleared, that made the
+        // queue list (`list_jobs`, 90-130 ms), the SSE reconnect snapshot
+        // (`list_jobs_recently_updated`, 74 ms), the Training Studio / batch-describe pages
+        // (80-150 ms) and the startup retention purge (300+ ms per statement, deleting nothing)
+        // scan the table. These indexes hold or lead with exactly the rows those queries want.
+        transaction.execute_batch(&format!(
+            "
+            create index if not exists idx_jobs_uncleared_created
+              on jobs(created_at)
+             where {UNCLEARED_JOBS_SQL};
+            create index if not exists idx_jobs_uncleared_project_created
+              on jobs(project_id, created_at)
+             where {UNCLEARED_JOBS_SQL};
+            create index if not exists idx_jobs_uncleared_updated
+              on jobs(updated_at, id)
+             where {UNCLEARED_JOBS_SQL};
+            create index if not exists idx_jobs_project_type_created
+              on jobs(project_id, type, created_at);
+            create index if not exists idx_jobs_terminal_completed
+              on jobs(completed_at)
+             where status in ({terminal});
+            ",
+            terminal = terminal_statuses_sql(),
+        ))?;
         // Non-null == the user removed this run from Training Studio's saved runs
         // (`remove_saved_lora_run`). It is never listed or retained as saved work again.
         ensure_column(&transaction, "jobs", "history_removed_at", "text")?;
@@ -1657,18 +1767,26 @@ impl JobsStore {
         let connection = self.write_connection(&mut guard)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let terminal = terminal_statuses_sql();
+        // Every `completed_at` is written by `utc_now` as `YYYY-MM-DDTHH:MM:SSZ`, which sorts as
+        // text in time order, so the cutoff compares raw. Wrapping the column in `datetime()`
+        // hid it from every index: each statement below walked all terminal rows (300+ ms each
+        // at startup, purging nothing). `indexed by` pins the range search of the terminal
+        // `completed_at` index, which the planner otherwise passes over for the status index.
         let predicate = format!(
             "status in ({terminal}) and completed_at is not null \
-             and datetime(completed_at) < datetime(?1) \
+             and completed_at < ?1 \
              and coalesce(({SAVED_LORA_RUN_SQL}), 0) = 0 \
              and not (case when ?2 is null then {MOTION_FRAME_OWNER_SQL} \
                  else id in (select value from json_each(?2)) end)"
         );
+        let purged_ids =
+            format!("select id from jobs indexed by idx_jobs_terminal_completed where {predicate}");
         transaction.execute(
             &format!(
-                "update jobs set cleared_at = coalesce(cleared_at, ?2) \
-                 where ({SAVED_LORA_RUN_SQL}) and cleared_at is null and completed_at is not null \
-                 and datetime(completed_at) < datetime(?1)"
+                "update jobs indexed by idx_jobs_terminal_completed \
+                 set cleared_at = coalesce(cleared_at, ?2) \
+                 where status in ({terminal}) and ({SAVED_LORA_RUN_SQL}) and cleared_at is null \
+                 and completed_at is not null and completed_at < ?1"
             ),
             params![cutoff, utc_now()],
         )?;
@@ -1698,14 +1816,14 @@ impl JobsStore {
                         m.peak_memory_bytes, m.peak_memory_pct, m.peak_gpu_load_pct, m.backend,
                         m.updated_at, j.type, j.status, j.project_id, j.created_at
                    from generation_metrics m join jobs j on j.id = m.job_id
-                  where m.job_id in (select id from jobs where {predicate})"
+                  where m.job_id in ({purged_ids})"
             ),
             purge_params,
         )?;
         transaction.execute(
             &format!(
                 "delete from generation_metrics where job_id in \
-                 (select id from jobs where {predicate})"
+                 ({purged_ids})"
             ),
             purge_params,
         )?;
@@ -1718,12 +1836,14 @@ impl JobsStore {
         transaction.execute(
             &format!(
                 "delete from job_result_items where job_id in \
-                 (select id from jobs where {predicate})"
+                 ({purged_ids})"
             ),
             purge_params,
         )?;
-        let deleted =
-            transaction.execute(&format!("delete from jobs where {predicate}"), purge_params)?;
+        let deleted = transaction.execute(
+            &format!("delete from jobs indexed by idx_jobs_terminal_completed where {predicate}"),
+            purge_params,
+        )?;
         transaction.commit()?;
         Ok(deleted)
     }
@@ -2514,27 +2634,16 @@ impl JobsStore {
         // progress update. All mutating methods still hold the mutex.
         let connection = self.open_connection()?;
         let limit = limit.clamp(1, MAX_LISTED_JOBS);
-        // A cleared job (sc-12231, issue #1556) is soft-hidden from every queue
-        // list surface — the operator asked for it gone, so it never comes back
-        // via a status filter either. The row still exists for Generation Stats.
-        let mut conditions: Vec<&str> = vec!["cleared_at is null"];
         let mut bindings: Vec<Box<dyn ToSql>> = Vec::new();
         if let Some(project_id) = project_id {
-            conditions.push("project_id = ?");
             bindings.push(Box::new(project_id.to_owned()));
         }
         if let Some(status) = status {
-            conditions.push("status = ?");
             bindings.push(Box::new(status.to_owned()));
         }
-        let mut sql = String::from("select * from jobs");
-        if !conditions.is_empty() {
-            sql.push_str(" where ");
-            sql.push_str(&conditions.join(" and "));
-        }
-        sql.push_str(" order by created_at desc limit ?");
         bindings.push(Box::new(limit));
-        let mut statement = connection.prepare(&sql)?;
+        let mut statement =
+            connection.prepare(&list_jobs_sql(project_id.is_some(), status.is_some()))?;
         let jobs =
             collect_jobs(statement.query_map(params_from_iter(bindings.iter()), row_to_job)?)?;
         Ok(jobs)
@@ -2625,12 +2734,7 @@ impl JobsStore {
     pub fn list_jobs_recently_updated(&self, limit: u32) -> JobsStoreResult<Vec<JobSnapshot>> {
         let connection = self.open_connection()?;
         let limit = limit.clamp(1, MAX_LISTED_JOBS);
-        let mut statement = connection.prepare(
-            "select * from jobs
-              where cleared_at is null
-              order by updated_at desc, id desc
-              limit ?1",
-        )?;
+        let mut statement = connection.prepare(RECENTLY_UPDATED_JOBS_SQL)?;
         let jobs = collect_jobs(statement.query_map(params![limit], row_to_job)?)?;
         Ok(jobs)
     }
@@ -2670,10 +2774,7 @@ impl JobsStore {
         limit: u32,
     ) -> JobsStoreResult<Vec<JobSnapshot>> {
         let connection = self.open_connection()?;
-        let mut statement = connection.prepare(&format!(
-            "select * from jobs where project_id = ?1 and ({SAVED_LORA_RUN_SQL}) \
-             order by completed_at desc, rowid desc limit ?2 offset ?3"
-        ))?;
+        let mut statement = connection.prepare(&saved_lora_runs_sql())?;
         let jobs = collect_jobs(statement.query_map(
             params![project_id, limit.clamp(1, MAX_LISTED_JOBS), offset],
             row_to_job,
@@ -2696,20 +2797,7 @@ impl JobsStore {
     ) -> JobsStoreResult<Vec<JobSnapshot>> {
         let connection = self.open_connection()?;
         let limit = limit.clamp(1, MAX_LISTED_JOBS);
-        let status_filter = if unfinished {
-            format!("and status not in ({})", terminal_statuses_sql())
-        } else {
-            String::new()
-        };
-        let mut statement = connection.prepare(&format!(
-            "select * from jobs
-              where type = ?1
-                and project_id = ?2
-                and json_extract(payload_json, '$.datasetId') = ?3
-                {status_filter}
-              order by created_at desc, rowid desc
-              limit ?4 offset ?5"
-        ))?;
+        let mut statement = connection.prepare(&dataset_batch_describe_jobs_sql(unfinished))?;
         let jobs = collect_jobs(statement.query_map(
             params![
                 JobType::DatasetBatchDescribe.as_str(),
@@ -3110,16 +3198,12 @@ impl JobsStore {
 
         // Collect the ids first (scoped so the borrowed statement drops before the
         // UPDATE runs on the same transaction), mirroring `clear_terminal_jobs`.
-        let mut select_sql = format!(
-            "select id from jobs where status in ({pending})",
-            pending = pending_statuses_sql()
-        );
+        let filter = pending_jobs_filter_sql(project_id.is_some());
+        let select_sql = format!("select id from jobs where {filter} order by created_at desc");
         let mut bindings: Vec<Box<dyn ToSql>> = Vec::new();
         if let Some(project_id) = project_id {
-            select_sql.push_str(" and project_id = ?");
             bindings.push(Box::new(project_id.to_owned()));
         }
-        select_sql.push_str(" order by created_at desc");
         let pending_ids: Vec<String> = {
             let mut statement = transaction.prepare(&select_sql)?;
             let rows = statement.query_map(params_from_iter(bindings.iter()), |row| {
@@ -3138,7 +3222,7 @@ impl JobsStore {
             // applied set-wide. The `status in (...)` guard is re-checked inside the
             // UPDATE so a row that just left the pending stage under a concurrent
             // writer is skipped rather than clobbered.
-            let mut update_sql = format!(
+            let update_sql = format!(
                 "
                 update jobs
                    set status = 'canceled',
@@ -3149,14 +3233,12 @@ impl JobsStore {
                        canceled_at = ?,
                        completed_at = ?,
                        updated_at = ?
-                 where status in ({pending})
-                ",
-                pending = pending_statuses_sql()
+                 where {filter}
+                "
             );
             let mut update_bindings: Vec<Box<dyn ToSql>> =
                 vec![Box::new(now.clone()), Box::new(now.clone()), Box::new(now)];
             if let Some(project_id) = project_id {
-                update_sql.push_str(" and project_id = ?");
                 update_bindings.push(Box::new(project_id.to_owned()));
             }
             transaction.execute(&update_sql, params_from_iter(update_bindings.iter()))?;
@@ -3535,16 +3617,12 @@ impl JobsStore {
         // Collect the ids first so the caller can prune exactly what was cleared
         // (the set can exceed the client's visible cap). Scoped so the borrowed
         // statement is dropped before the UPDATE runs on the same transaction.
-        let mut select_sql = format!(
-            "select id from jobs where status in ({terminal}) and cleared_at is null",
-            terminal = terminal_statuses_sql()
-        );
+        let filter = uncleared_terminal_jobs_filter_sql(project_id.is_some());
+        let select_sql = format!("select id from jobs where {filter} order by created_at desc");
         let mut bindings: Vec<Box<dyn ToSql>> = Vec::new();
         if let Some(project_id) = project_id {
-            select_sql.push_str(" and project_id = ?");
             bindings.push(Box::new(project_id.to_owned()));
         }
-        select_sql.push_str(" order by created_at desc");
         let cleared_ids: Vec<String> = {
             let mut statement = transaction.prepare(&select_sql)?;
             let rows = statement.query_map(params_from_iter(bindings.iter()), |row| {
@@ -3559,13 +3637,9 @@ impl JobsStore {
 
         if !cleared_ids.is_empty() {
             let now = utc_now();
-            let mut update_sql = format!(
-                "update jobs set cleared_at = ? where status in ({terminal}) and cleared_at is null",
-                terminal = terminal_statuses_sql()
-            );
+            let update_sql = format!("update jobs set cleared_at = ? where {filter}");
             let mut update_bindings: Vec<Box<dyn ToSql>> = vec![Box::new(now)];
             if let Some(project_id) = project_id {
-                update_sql.push_str(" and project_id = ?");
                 update_bindings.push(Box::new(project_id.to_owned()));
             }
             transaction.execute(&update_sql, params_from_iter(update_bindings.iter()))?;
@@ -4043,13 +4117,21 @@ impl JobsStore {
         &self,
         timeout_seconds: u64,
     ) -> JobsStoreResult<StaleSweep> {
-        let mut guard = self.lock.lock();
-        let connection = self.write_connection(&mut guard)?;
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let now = now_unix_seconds();
         let timeout = i64::try_from(timeout_seconds.max(1)).unwrap_or(i64::MAX);
         let cutoff = format_unix_seconds(now.saturating_sub(timeout));
         let now_text = format_unix_seconds(now);
+        // Look before locking. A worker found fresh here that goes stale before the next sweep
+        // is caught by that sweep; one found stale is re-read under the write lock below.
+        if !self.any_worker_stale(&cutoff)? {
+            return Ok(StaleSweep {
+                workers: Vec::new(),
+                jobs: Vec::new(),
+            });
+        }
+        let mut guard = self.lock.lock();
+        let connection = self.write_connection(&mut guard)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut statement = transaction.prepare(&format!(
             "
             select {WORKER_SNAPSHOT_COLUMNS} from workers
@@ -6177,13 +6259,26 @@ impl JobsStore {
         limit: usize,
     ) -> JobsStoreResult<Vec<String>> {
         let connection = self.open_connection()?;
+        // This runs every second. Written as one `pending = 1 or completion_pending = 1` filter,
+        // neither partial index applies and SQLite walks every terminal row (80-100 ms on a
+        // 30k-job queue, to find none). Each arm here is a range search of its own partial index;
+        // `indexed by` is required, as the planner otherwise still prefers the status index. A
+        // row pending on both arms appears once: `union` drops the duplicate.
         let mut statement = connection.prepare(&format!(
-            "select id
-               from jobs
-              where (progress_side_effects_pending = 1 or completion_event_pending = 1)
-                and status in ({terminal})
-                and progress_side_effects_retry_at <= ?1
-              order by progress_side_effects_retry_at asc, updated_at asc, id asc
+            "select id from (
+                 select id, progress_side_effects_retry_at as retry_at, updated_at
+                   from jobs indexed by idx_jobs_pending_side_effect_retry
+                  where progress_side_effects_pending = 1
+                    and status in ({terminal})
+                    and progress_side_effects_retry_at <= ?1
+                 union
+                 select id, progress_side_effects_retry_at as retry_at, updated_at
+                   from jobs indexed by idx_jobs_pending_completion_event_retry
+                  where completion_event_pending = 1
+                    and status in ({terminal})
+                    and progress_side_effects_retry_at <= ?1
+             )
+              order by retry_at asc, updated_at asc, id asc
               limit ?2",
             terminal = terminal_statuses_sql(),
         ))?;
@@ -6403,6 +6498,21 @@ impl JobsStore {
         Ok(guard
             .as_mut()
             .expect("write connection was just initialized"))
+    }
+
+    /// Whether any live worker was last seen before `cutoff`, read without the write lock.
+    fn any_worker_stale(&self, cutoff: &str) -> JobsStoreResult<bool> {
+        let mut probe = self.stale_worker_probe.lock();
+        if probe.is_none() {
+            *probe = Some(self.open_connection()?);
+        }
+        let connection = probe.as_ref().expect("stale-worker probe was just opened");
+        let stale = connection
+            .prepare_cached(
+                "select exists (select 1 from workers where status != 'offline' and last_seen_at < ?1)",
+            )?
+            .query_row(params![cutoff], |row| row.get(0))?;
+        Ok(stale)
     }
 
     fn open_connection(&self) -> JobsStoreResult<Connection> {
@@ -7268,8 +7378,11 @@ fn put_worker_source_claims(
     claims_json: &str,
 ) -> JobsStoreResult<()> {
     connection.execute(
+        // An unchanged set (every heartbeat that carries claims; the sets run to megabytes) is
+        // not rewritten: comparing costs a fraction of writing the row and its WAL frames.
         "insert into worker_source_claims (worker_id, claims_json) values (?1, ?2)
-         on conflict(worker_id) do update set claims_json = excluded.claims_json",
+         on conflict(worker_id) do update set claims_json = excluded.claims_json
+          where claims_json is not excluded.claims_json",
         params![worker_id, claims_json],
     )?;
     Ok(())
