@@ -2,6 +2,8 @@
 
 mod asset_indexing;
 mod asset_mutations;
+#[cfg(test)]
+use asset_mutations::set_asset_trash_hook;
 mod asset_queries;
 mod asset_sidecars;
 mod audio;
@@ -37,6 +39,7 @@ use asset_indexing::fail_next_asset_sidecar_remove;
 use asset_indexing::fail_next_upscale_lineage_db_read;
 use asset_indexing::find_asset_sidecar_path;
 use asset_indexing::index_asset;
+use asset_indexing::indexed_asset_sidecar_path;
 use asset_indexing::maybe_fail_asset_index_db_mutation;
 pub(crate) use asset_indexing::maybe_fail_asset_poster_db_read;
 use asset_indexing::purge_asset_record;

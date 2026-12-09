@@ -618,7 +618,7 @@ impl ProjectStore {
             // Move the asset's footprint to the OS trash rather than unlinking it. When
             // the asset already lives in `trash/<id>/`, trash that directory in one shot;
             // otherwise trash the media file and sidecar directly.
-            let mut targets: Vec<PathBuf> = if let Some(dir) = asset_trash_dir.clone() {
+            let mut targets: Vec<PathBuf> = if let Some(dir) = asset_trash_dir {
                 vec![dir]
             } else {
                 let mut targets = Vec::new();
@@ -642,17 +642,56 @@ impl ProjectStore {
             if let Some(path) = original.as_ref().filter(|path| path.is_file()) {
                 targets.push(path.clone());
             }
-            let index_mutation = AssetIndexMutation::begin(&project_path)?;
-            remove_sibling_poster_no_symlinks(&project_path, media_rel)?;
-            if !targets.is_empty() && trash::delete_all(&targets).is_err() {
-                // The trash API does not guarantee an atomic multi-target operation.
-                // Keep the marker so the next read repairs any partial deletion before
-                // serving indexed rows.
-                return Ok(AssetMutationResult {
-                    id: asset_id.to_owned(),
-                    status: "trash_unavailable".to_owned(),
-                });
+            let media_rel = media_rel.to_owned();
+            // The OS trash call is unbounded: the Windows shell can take seconds per
+            // item, and it can wait on a modal "permanently delete?" prompt the trash
+            // crate requests (FOF_WANTNUKEWARNING) when an item cannot be recycled.
+            // Holding the project lock across it froze every discard, listing and
+            // poster read on the project (striped lock: sometimes others too) for as
+            // long as the shell took. Only this asset's own files move, so release
+            // the lock for the call and retake it to drop the record afterwards.
+            drop(_project_guard);
+            if !targets.is_empty() {
+                if let Err(error) = move_asset_footprint_to_os_trash(&targets) {
+                    if targets.iter().any(|path| path.exists()) {
+                        tracing::warn!(
+                            event = "asset_purge_trash_failed",
+                            project_id,
+                            asset_id,
+                            error = %error,
+                            "Failed to move the purged asset to the OS trash; awaiting permanent-delete confirmation"
+                        );
+                        if targets.iter().any(|path| !path.exists()) {
+                            // The trash API does not guarantee an atomic multi-target
+                            // operation. Leave the dirty marker (begin without commit)
+                            // so the next read repairs the partial deletion before
+                            // serving indexed rows.
+                            let _project_guard = lock_project_files(&project_path);
+                            drop(AssetIndexMutation::begin(&project_path)?);
+                        }
+                        return Ok(AssetMutationResult {
+                            id: asset_id.to_owned(),
+                            status: "trash_unavailable".to_owned(),
+                        });
+                    }
+                    // Every target is already gone (a concurrent purge of the same
+                    // asset won the race): finish removing the record.
+                }
             }
+            let _project_guard = lock_project_files(&project_path);
+            // Another request may have moved the asset while the lock was released
+            // (restored it out of the Trashcan). The sidecar we resolved was among the
+            // trashed targets, so a sidecar the index still names that exists is one
+            // we did not trash: keep that record rather than orphan its media.
+            if indexed_asset_sidecar_path(&project_path, asset_id)?
+                .is_some_and(|current| current.exists())
+            {
+                return Err(ProjectStoreError::Conflict(
+                    "Asset changed while it was being purged".to_owned(),
+                ));
+            }
+            let index_mutation = AssetIndexMutation::begin(&project_path)?;
+            remove_sibling_poster_no_symlinks(&project_path, &media_rel)?;
             CharacterStore::new(&self.data_dir, project_path.clone())
                 .remove_asset_references(asset_id)?;
             purge_asset_record(&project_path, asset_id)?;
@@ -686,4 +725,59 @@ impl ProjectStore {
             status: "purged".to_owned(),
         })
     }
+}
+
+/// Move a purged asset's footprint to the operating-system trash. Called with the
+/// project lock released (see `purge_asset`).
+fn move_asset_footprint_to_os_trash(targets: &[PathBuf]) -> Result<(), String> {
+    #[cfg(test)]
+    if let Some(hook) = asset_trash_hook_for(targets) {
+        return hook(targets);
+    }
+    trash::delete_all(targets).map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+type AssetTrashHook = std::sync::Arc<dyn Fn(&[PathBuf]) -> Result<(), String> + Send + Sync>;
+
+#[cfg(test)]
+static ASSET_TRASH_HOOKS: std::sync::Mutex<Vec<(PathBuf, AssetTrashHook)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Replace the OS trash for targets under `root` until the returned guard drops.
+/// Keyed by root so tests running in parallel keep the real trash.
+#[cfg(test)]
+pub(super) fn set_asset_trash_hook(
+    root: &Path,
+    hook: impl Fn(&[PathBuf]) -> Result<(), String> + Send + Sync + 'static,
+) -> impl Drop {
+    struct Guard(PathBuf);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            ASSET_TRASH_HOOKS
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .retain(|(root, _)| root != &self.0);
+        }
+    }
+    let root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    ASSET_TRASH_HOOKS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push((root.clone(), std::sync::Arc::new(hook)));
+    Guard(root)
+}
+
+#[cfg(test)]
+fn asset_trash_hook_for(targets: &[PathBuf]) -> Option<AssetTrashHook> {
+    let hooks = ASSET_TRASH_HOOKS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    targets.iter().find_map(|target| {
+        let target = fs::canonicalize(target).unwrap_or_else(|_| target.clone());
+        hooks
+            .iter()
+            .find(|(root, _)| target.starts_with(root))
+            .map(|(_, hook)| hook.clone())
+    })
 }
