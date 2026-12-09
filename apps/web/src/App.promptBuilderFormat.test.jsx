@@ -47,6 +47,7 @@ vi.mock("./screens/promptBuilder/catalog.js", async (importOriginal) => {
               selection: "single",
               options: [
                 { id: "setting-pier", title: "Pier", phrase: "on a wooden pier", tag: "pier", negative: "crowds" },
+                { id: "setting-dock", title: "Dock", phrase: "on a dock", tag: "dock" },
                 { id: "setting-long", title: "Long", phrase: "x".repeat(4100), tag: "long" },
               ],
             },
@@ -166,25 +167,59 @@ describe("Prompt Builder output per model (SW-7474 AC1)", () => {
     expect(container.querySelector('textarea[aria-label="Plain prompt"]').value).toBe(
       "Subject: a person in their thirties\nEnvironment: on a wooden pier",
     );
+    // An empty structured caption is nothing to lose: the switch is silent.
+    expect(container.textContent).not.toContain("Generate will use the Prompt Builder prompt");
+
+    // Append adds directive lines on their own line.
+    await openBuilder();
+    await pickTile("Dock", "Environment");
+    await returnWith("Append to prompt");
+    expect(container.querySelector('textarea[aria-label="Plain prompt"]').value).toBe(
+      "Subject: a person in their thirties\nEnvironment: on a wooden pier\nEnvironment: on a dock",
+    );
+  });
+
+  it("still switches to the plain-text tab over a written structured caption, and says Generate will use the builder's prompt", async () => {
+    await openStudio([MODELS.structured], "Image");
+    await changeField(container.querySelector('input[placeholder="One sentence summarizing the whole image"]'), "a lighthouse at dusk");
+    await openBuilder();
+    await pickTile("Pier", "Environment");
+    await returnWith("Replace prompt");
+    expect(container.querySelector('textarea[aria-label="Plain prompt"]').value).toBe("Environment: on a wooden pier");
+    const notice = [...container.querySelectorAll('[role="status"]')].find((node) => node.textContent.includes("Prompt Builder prompt"));
+    expect(notice?.textContent).toBe(
+      "Generate will use the Prompt Builder prompt in Plain text, not the structured caption in the Builder tab.",
+    );
   });
 });
 
 describe("Prompt Builder negative phrases (SW-7474 AC2)", () => {
-  it("Advanced Image Studio: Replace and Append write the negative prompt box too", async () => {
-    await openStudio([MODELS.prose], "Image");
+  // Replace replaces the positive prompt only: in Replace and Append alike the builder's negative
+  // phrases are added to the effective negative prompt (the model's default while untouched, else
+  // the user's text), a phrase already there is not repeated, and the default is never dropped.
+  it("Advanced Image Studio: adds the negative phrases to the model's default negative prompt or the user's text", async () => {
+    await openStudio([{ ...MODELS.prose, ui: { defaultNegativePrompt: "lowres, bad anatomy" } }], "Image");
+    await openSettingsTab("Sampling");
+    expect(textareaByValue("lowres, bad anatomy")).toBeTruthy();
     await openBuilder();
     await pickTile("Thirties");
     await pickTile("Pier", "Environment");
     expect(output().querySelector(".prompt-builder-output-negative").textContent).toBe("Negative prompt: person blur, crowds");
     await returnWith("Replace prompt");
-    await openSettingsTab("Sampling");
-    expect(textareaByValue("person blur, crowds")).toBeTruthy();
+    expect(container.querySelector('textarea[aria-label="Prompt"]').value).toBe("a person in their thirties, on a wooden pier");
+    expect(textareaByValue("lowres, bad anatomy, person blur, crowds")).toBeTruthy();
 
     await openBuilder();
     await pickTile("Thirties");
     await returnWith("Append to prompt");
-    expect(textareaByValue("person blur, crowds, person blur")).toBeTruthy();
+    expect(textareaByValue("lowres, bad anatomy, person blur, crowds")).toBeTruthy();
     expect(container.querySelector('textarea[aria-label="Prompt"]').value).toBe("a person in their thirties, on a wooden pier, a person in their thirties");
+
+    await changeField(textareaByValue("lowres, bad anatomy, person blur, crowds"), "grain");
+    await openBuilder();
+    await pickTile("Pier", "Environment");
+    await returnWith("Replace prompt");
+    expect(textareaByValue("grain, crowds")).toBeTruthy();
   });
 
   it("Advanced Video Studio: the negative phrases land in its negative prompt box", async () => {
@@ -261,5 +296,43 @@ describe("Prompt Builder from the main navigation (SW-7474)", () => {
     expect(container.querySelector('textarea[aria-label="Plain prompt"]').value).toBe(
       "Subject: a person in their thirties\nEnvironment: on a wooden pier",
     );
+  });
+
+  // The return switches Image Studio to the picked model before it writes, so the negative phrases
+  // join the PICKED model's default, not the default of the model Image Studio had before.
+  const PROSE_DEFAULT = { ...MODELS.prose, ui: { defaultNegativePrompt: "lowres, bad anatomy" } };
+  const TAGS_DEFAULT = { ...MODELS.tags, ui: { defaultNegativePrompt: "worst quality, watermark" } };
+  async function returnFromNavigation(modelId, tiles) {
+    mockFetch([PROSE_DEFAULT, TAGS_DEFAULT]);
+    await act(async () => root.render(<App />));
+    await settle();
+    await click([...container.querySelectorAll(".nav-item")].find((button) => button.textContent === "Prompt Builder"));
+    await settle({ lazy: true });
+    const picker = document.querySelector(".prompt-builder-target[role='dialog']");
+    await click([...picker.querySelectorAll('input[type="radio"]')].find((input) => input.parentElement.textContent.trim() === "Image Studio"));
+    await changeField(picker.querySelector("select"), modelId);
+    await click(buttonByText(picker, "Open Prompt Builder"));
+    await settle({ lazy: true });
+    for (const [title, step] of tiles) await pickTile(title, step);
+    await returnWith("Replace prompt");
+    await openSettingsTab("Sampling");
+  }
+
+  it("adds the negative phrases to the picked model's default negative prompt", async () => {
+    await returnFromNavigation("anima", [["Pier", "Environment"]]);
+    expect(container.querySelector('textarea[aria-label="Prompt"]').value).toBe("pier");
+    expect(textareaByValue("worst quality, watermark, crowds")).toBeTruthy();
+    expect(textareaByValue("lowres, bad anatomy, crowds")).toBeFalsy();
+  });
+
+  it("leaves an untouched negative prompt following the model's default when the result has no negatives", async () => {
+    await returnFromNavigation("anima", [["Dock", "Environment"]]);
+    expect(container.querySelector('textarea[aria-label="Prompt"]').value).toBe("dock");
+    expect(textareaByValue("worst quality, watermark")).toBeTruthy();
+    // Nothing froze the default into typed text: another model shows its own default.
+    await openSettingsTab("Model");
+    await changeField([...container.querySelectorAll("select")].find((select) => [...select.options].some((option) => option.value === "z_image_turbo")), "z_image_turbo");
+    await openSettingsTab("Sampling");
+    expect(textareaByValue("lowres, bad anatomy")).toBeTruthy();
   });
 });

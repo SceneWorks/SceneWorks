@@ -156,6 +156,23 @@ describe("formatPrompt subject noun (SW-7474)", () => {
     const scene = apply(emptyBuild("man"), pick("environment-setting", shipped("environment-setting").id));
     expect(formatPrompt(scene, catalog, PROSE).prompt).toBe(shipped("environment-setting").phrase);
   });
+
+  it("adds no noun when hand-edited Subject, Pose or Clothing text already says it", () => {
+    const hair = shipped("subject-hair", 0, "man");
+    const withEdit = (variant, stepId, text) =>
+      apply(emptyBuild(variant), pick("subject-hair", shipped("subject-hair", 0, variant).id), { type: "edit", stepId, text });
+    expect(formatPrompt(withEdit("man", "pose", "A man leaning on a rail"), catalog, PROSE).prompt).toBe(
+      `${hair.phrase}, A man leaning on a rail`,
+    );
+    expect(formatPrompt(withEdit("woman", "clothing", "a woman in a red coat"), catalog, STRUCTURED).prompt).toBe(
+      `Subject: ${shipped("subject-hair", 0, "woman").phrase}, a woman in a red coat`,
+    );
+    expect(formatPrompt(withEdit("man", "pose", "man, leaning"), catalog, TAGS).prompt).toBe(`${hair.tag}, man, leaning`);
+    // Another noun ("a woman" holds "man") or none at all still gets the variant's noun.
+    expect(formatPrompt(withEdit("man", "pose", "talking to a woman"), catalog, PROSE).prompt).toBe(
+      `a man, ${hair.phrase}, talking to a woman`,
+    );
+  });
 });
 
 describe("formatPrompt on the shipped catalog's variants (SW-7474)", () => {
@@ -266,9 +283,20 @@ describe("formatPrompt negatives (SW-7474 AC2)", () => {
     expect(formatPrompt(build("man"), negativeCatalog, PROSE).negative).toBe("");
   });
 
-  it("keeps a hand-edited step's picks' negatives", () => {
-    const edited = build("man", pick("subject-hair", "hair-shaved"), { type: "edit", stepId: "subject", text: "a monk" });
-    expect(formatPrompt(edited, negativeCatalog, STRUCTURED)).toMatchObject({ prompt: "Subject: a monk", negative: "hair on the scalp" });
+  it("keeps a hand-edited step's pick's negative only while the edited text still holds its phrase or tag", () => {
+    const picked = build("man", pick("subject-hair", "hair-shaved"), pick("camera-shot", "shot-wide"));
+    const edit = (text) => reducePromptBuild(picked, { type: "edit", stepId: "subject", text }, negativeCatalog);
+    // The user kept the pick's phrase (any case) or its tag: the pick still asks for its negative.
+    expect(formatPrompt(edit("a monk with A Shaved Head"), negativeCatalog, STRUCTURED)).toMatchObject({
+      prompt: "Subject: a monk with A Shaved Head\nCamera: a wide shot",
+      negative: "hair on the scalp, cropped",
+    });
+    expect(formatPrompt(edit("monk, bald"), negativeCatalog, TAGS).negative).toBe("hair on the scalp, cropped");
+    // The user wrote the pick out of the text: its negative goes too; an unedited step's stays.
+    expect(formatPrompt(edit("a monk"), negativeCatalog, STRUCTURED)).toMatchObject({
+      prompt: "Subject: a monk\nCamera: a wide shot",
+      negative: "cropped",
+    });
   });
 
   it("keeps an appearance option's negative only for a profile that takes negatives", () => {

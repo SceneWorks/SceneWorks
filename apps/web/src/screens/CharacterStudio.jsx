@@ -356,7 +356,7 @@ export function CharacterStudio() {
   usePromptBuilderStudioLaunch(studioLaunch, "Characters", ({ model: launchModel, result }) => {
     setActiveTab("test");
     if (launchModel) setTestModel(launchModel);
-    setTestPrompt((current) => applyBuiltPrompt(current, result.prompt, result.mode));
+    setTestPrompt((current) => applyBuiltPrompt(current, result.prompt, result.mode, result.format));
   });
   const tabRefs = useRef({});
   const activeTabIndex = CHARACTER_TABS.findIndex(([id]) => id === activeTab);

@@ -1,9 +1,10 @@
 // Prompt Builder output in the target model's format (SW-7474, feature SW-F401 E9/E11).
 //
 // Pure and React-free. `formatPrompt(build, catalog, model)` turns a build into the text the
-// builder returns to the studio, for the model the studio has selected. It is the one place a
-// build becomes a prompt: the builder's preview, Copy, Replace/Append and Batch Roulette all call
-// it. Every wording comes from the build's subject variant (`catalogView`).
+// builder returns to the studio, for the model the studio has selected: the builder's preview,
+// Copy and Replace/Append all call it. Batch Roulette does not call it yet; SW-7478 switches its
+// `promptOf` from `assemblePrompt` to `formatPrompt` at integration (and removes `assemblePrompt`).
+// Every wording comes from the build's subject variant (`catalogView`).
 //
 // - natural-language models get the steps' phrases, comma-joined in step order;
 // - tag-style models (`captionStyle: "tags"`) get each picked option's tag form;
@@ -143,6 +144,8 @@ export function formatPrompt(build, catalog, model) {
     return found;
   };
   const negatives = [];
+  const noun = SUBJECT_NOUNS[build.variant] ?? SUBJECT_NOUNS.person;
+  const nounPattern = new RegExp(`\\b${useTags ? noun.tag : noun.phrase}\\b`, "i");
   let subjectPartsIndex = -1;
   let subjectContent = false;
   let subjectNamed = false;
@@ -150,23 +153,32 @@ export function formatPrompt(build, catalog, model) {
     const edited = isStepEdited(build, step.id);
     const stepKey = format === PROMPT_FORMAT_DIRECTIVES ? directiveKeyFor(step.id) : step.id;
     if (step.id === SUBJECT_STEP_ID) {
-      subjectNamed = edited || Boolean(selectedOptionIds(build, SUBJECT_NOUN_CATEGORY_ID).length);
+      subjectNamed ||= edited || Boolean(selectedOptionIds(build, SUBJECT_NOUN_CATEGORY_ID).length);
       subjectPartsIndex = section(stepKey).parts.length;
     }
     let stepHasText = false;
+    const editedText = edited ? String(build.edits[step.id]).trim() : "";
     if (edited) {
-      const text = format === PROMPT_FORMAT_DIRECTIVES ? oneLine(build.edits[step.id]) : String(build.edits[step.id]).trim();
+      const text = format === PROMPT_FORMAT_DIRECTIVES ? oneLine(editedText) : editedText;
       if (joinablePhrase(text)) {
         section(stepKey).parts.push(text);
         stepHasText = true;
       }
+      // Hand-edited Subject, Pose or Clothing text that already names the subject ("a man") needs
+      // no subject noun in front of it.
+      if (VARIANT_STEP_IDS.includes(step.id) && nounPattern.test(editedText)) subjectNamed = true;
     }
     for (const category of step.categories) {
       for (const optionId of selectedOptionIds(build, category.id)) {
         const option = category.options.find((item) => item.id === optionId);
         if (!option) continue;
         const text = optionText(option, profile);
-        if (text.negative) negatives.push(text.negative);
+        // A hand-edited step keeps a pick's negative only while the edited text still holds that
+        // pick's phrase or tag; a pick the user wrote out of the text no longer asks for it.
+        if (text.negative && (!edited || [text.phrase, text.tag].some((words) => {
+          const wording = joinablePhrase(words).toLowerCase();
+          return wording && editedText.toLowerCase().includes(wording);
+        }))) negatives.push(text.negative);
         if (edited) continue;
         const words = useTags ? text.tag || text.phrase : text.phrase;
         if (!joinablePhrase(words)) continue;
@@ -178,7 +190,6 @@ export function formatPrompt(build, catalog, model) {
     if (stepHasText && VARIANT_STEP_IDS.includes(step.id)) subjectContent = true;
   }
   if (subjectContent && !subjectNamed && subjectPartsIndex >= 0) {
-    const noun = SUBJECT_NOUNS[build.variant] ?? SUBJECT_NOUNS.person;
     const key = format === PROMPT_FORMAT_DIRECTIVES ? STEP_DIRECTIVES[SUBJECT_STEP_ID] : SUBJECT_STEP_ID;
     section(key).parts.splice(subjectPartsIndex, 0, useTags ? noun.tag : noun.phrase);
   }

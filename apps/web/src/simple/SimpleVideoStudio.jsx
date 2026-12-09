@@ -107,8 +107,8 @@ export function SimpleVideoStudio() {
   // SimpleImageStudio. Simple Video has no negative prompt box, so a result's negative phrases are
   // not used here.
   const launchPromptBuilder = usePromptBuilderLaunch({ openPromptBuilder, releasePromptBuilder });
-  const applyPromptBuilderResult = ({ prompt: built, mode: returnMode }) => {
-    setPrompt((current) => applyBuiltPrompt(current, built, returnMode));
+  const applyPromptBuilderResult = ({ prompt: built, format, mode: returnMode }) => {
+    setPrompt((current) => applyBuiltPrompt(current, built, returnMode, format));
   };
   const onOpenPromptBuilder = launchPromptBuilder && promptBuilderSupportsModel(selectedModel)
     ? () => launchPromptBuilder({

@@ -59,7 +59,7 @@ import {
 } from "../modelEligibility.js";
 
 import { loadStudioSettings } from "../hooks/useStudioSettings.js";
-import { applyBuiltPrompt } from "./promptBuilder/returnPrompt.js";
+import { applyBuiltPrompt, mergeNegativePhrases } from "./promptBuilder/returnPrompt.js";
 import { promptBuilderSupportsModel, useLaunchOutsidePromptBuilder, usePromptBuilderLaunch, usePromptBuilderStudioLaunch } from "./promptBuilder/usePromptBuilderLaunch.js";
 
 import { stepsMenuFromModel } from "../samplerOptions.js";
@@ -323,10 +323,11 @@ export function VideoStudio() {
   // SW-7473: the full-window Prompt Builder writes into this prompt box (Replace or Append); the
   // studio stays mounted underneath, so every other setting is untouched.
   const launchPromptBuilder = usePromptBuilderLaunch({ openPromptBuilder, releasePromptBuilder });
-  // SW-7474: negative phrases go to the negative box (sent only where the model takes one).
-  const applyPromptBuilderResult = ({ prompt: built, negative, mode: returnMode }) => {
-    setPrompt((current) => applyBuiltPrompt(current, built, returnMode));
-    if (negative) setNegativePrompt((current) => applyBuiltPrompt(current, negative, returnMode));
+  // SW-7474: negative phrases are added to the negative box (sent only where the model takes one) in
+  // Replace and Append alike; Replace replaces the positive prompt only.
+  const applyPromptBuilderResult = ({ prompt: built, negative, format, mode: returnMode }) => {
+    setPrompt((current) => applyBuiltPrompt(current, built, returnMode, format));
+    if (negative) setNegativePrompt((current) => mergeNegativePhrases(current, negative));
   };
   const onOpenPromptBuilder = launchPromptBuilder && promptBuilderSupportsModel(selectedModel)
     ? () => launchPromptBuilder({

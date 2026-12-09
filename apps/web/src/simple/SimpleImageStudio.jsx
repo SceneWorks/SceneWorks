@@ -12,7 +12,7 @@ import { assetCanRenderAsImage } from "../components/assetMedia.jsx";
 import { EditPromptTemplates } from "../components/EditPromptTemplates.jsx";
 import { useAppContext } from "../context/AppContext.js";
 import { PromptBuilderButton } from "../screens/promptBuilder/PromptBuilderButton.jsx";
-import { applyBuiltPrompt } from "../screens/promptBuilder/returnPrompt.js";
+import { applyBuiltPrompt, mergeNegativePhrases } from "../screens/promptBuilder/returnPrompt.js";
 import {
   promptBuilderSupportsModel,
   usePromptBuilderLaunch,
@@ -226,10 +226,11 @@ export function SimpleImageStudio() {
   // SW-7473: the full-window Prompt Builder writes into this prompt box (Replace or Append). The
   // studio stays mounted underneath; unmounting it closes the builder it opened.
   const launchPromptBuilder = usePromptBuilderLaunch({ openPromptBuilder, releasePromptBuilder });
-  // SW-7474: negative phrases go to the negative box (sent only where the model takes one).
-  const applyPromptBuilderResult = ({ prompt: built, negative, mode: returnMode }) => {
-    setPrompt((current) => applyBuiltPrompt(current, built, returnMode));
-    if (negative) setNegativePrompt((current) => applyBuiltPrompt(current, negative, returnMode));
+  // SW-7474: negative phrases are added to the negative box (sent only where the model takes one) in
+  // Replace and Append alike; Replace replaces the positive prompt only.
+  const applyPromptBuilderResult = ({ prompt: built, negative, format, mode: returnMode }) => {
+    setPrompt((current) => applyBuiltPrompt(current, built, returnMode, format));
+    if (negative) setNegativePrompt((current) => mergeNegativePhrases(current, negative));
   };
   const onOpenPromptBuilder = launchPromptBuilder && promptBuilderSupportsModel(selectedModel)
     ? () => launchPromptBuilder({

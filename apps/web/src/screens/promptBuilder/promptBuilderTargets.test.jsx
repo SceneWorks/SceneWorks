@@ -141,7 +141,7 @@ describe("Character Studio Angles/Poses prompt box (SW-7473)", () => {
   });
   afterEach(() => unmountRoot(root, container));
 
-  async function renderPanel(model, launchPromptBuilder) {
+  async function renderPanel(model, launchPromptBuilder, mode = PANEL_MODE) {
     await act(async () => root.render(
       <CharacterGenerationPanel
         addCharacterReference={vi.fn()}
@@ -150,7 +150,7 @@ describe("Character Studio Angles/Poses prompt box (SW-7473)", () => {
         createImageJob={vi.fn()}
         importAsset={vi.fn()}
         launchPromptBuilder={launchPromptBuilder}
-        mode={PANEL_MODE}
+        mode={mode}
         model={model}
         models={[model]}
         selectedCharacter={{ id: "char_1", name: "Ada" }}
@@ -175,23 +175,29 @@ describe("Character Studio Angles/Poses prompt box (SW-7473)", () => {
     expect(promptBox().value).toBe("a blue coat");
   });
 
-  // SW-7474 AC2: the panel's negative prompt box takes the result's negative phrases, with the same
-  // Replace/Append rule as the prompt; a result without negatives leaves the box alone.
-  it("writes the result's negative phrases into the panel's negative prompt box", async () => {
+  // SW-7474 AC2: the result's negative phrases are added to the panel's negative prompt box, kept
+  // with its seeded default, in Replace and Append alike (Replace replaces the prompt only); a phrase
+  // already there is not repeated, and a result without negatives leaves the box alone.
+  it("adds the result's negative phrases to the panel's seeded negative prompt", async () => {
     const launchPromptBuilder = vi.fn();
-    await renderPanel({ id: "instantid_realvisxl", name: "InstantID RealVisXL", ui: { viewAngles: ["front"] } }, launchPromptBuilder);
+    await renderPanel(
+      { id: "instantid_realvisxl", name: "InstantID RealVisXL", ui: { viewAngles: ["front"] } },
+      launchPromptBuilder,
+      { ...PANEL_MODE, defaultNegativePrompt: "lowres, bad anatomy" },
+    );
     await act(async () => container.querySelector('button[data-tool="promptBuilder"]').click());
     const launch = launchPromptBuilder.mock.calls[0][0];
     await act(async () => container.querySelector(".character-advanced button").click());
     const negativeBox = () => container.querySelector(".character-advanced textarea");
-    expect(negativeBox().value).toBe("");
+    expect(negativeBox().value).toBe("lowres, bad anatomy");
 
-    await act(async () => launch.onReturn({ prompt: "a red coat", negative: "blurry", mode: "replace" }));
-    expect(negativeBox().value).toBe("blurry");
-    await act(async () => launch.onReturn({ prompt: "a red coat", negative: "extra fingers", mode: "append" }));
-    expect(negativeBox().value).toBe("blurry, extra fingers");
+    await act(async () => launch.onReturn({ prompt: "a red coat", negative: "beard, stubble", mode: "replace" }));
+    expect(promptBox().value).toBe("a red coat");
+    expect(negativeBox().value).toBe("lowres, bad anatomy, beard, stubble");
+    await act(async () => launch.onReturn({ prompt: "a red coat", negative: "Beard, extra fingers", mode: "append" }));
+    expect(negativeBox().value).toBe("lowres, bad anatomy, beard, stubble, extra fingers");
     await act(async () => launch.onReturn({ prompt: "a red coat", negative: "", mode: "replace" }));
-    expect(negativeBox().value).toBe("blurry, extra fingers");
+    expect(negativeBox().value).toBe("lowres, bad anatomy, beard, stubble, extra fingers");
   });
 
   it("shows the button for a structured-prompt backbone (SW-7474), and none without a builder", async () => {

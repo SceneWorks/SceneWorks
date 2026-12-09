@@ -29,7 +29,7 @@ import { resolveJobResultAssets } from "../jobResultAssets.js";
 import { datasetCoverAsset } from "../training/datasetPaths.js";
 import { ValidationSummary } from "../validation/Validation.jsx";
 import { PromptBuilderButton } from "./promptBuilder/PromptBuilderButton.jsx";
-import { applyBuiltPrompt } from "./promptBuilder/returnPrompt.js";
+import { applyBuiltPrompt, mergeNegativePhrases } from "./promptBuilder/returnPrompt.js";
 import { promptBuilderSupportsModel } from "./promptBuilder/usePromptBuilderLaunch.js";
 import { issue } from "../validation/issues.js";
 import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
@@ -74,16 +74,17 @@ const CHARACTER_PANEL_BASE_DIMENSION = 1024;
 
 // SW-7473: the Prompt Builder button under a Character Studio prompt box. The builder returns into
 // `setPrompt` (Replace or Append); models the builder cannot write for get no button. SW-7474: a
-// panel with a negative prompt box (Angles, Poses) passes `setNegativePrompt` for the result's
-// negative phrases; the Test panel has none, so they are not used there.
+// panel with a negative prompt box (Angles, Poses) passes `setNegativePrompt`, and the result's
+// negative phrases are added to what the box holds (its seeded default or the user's text) in Replace
+// and Append alike; the Test panel has none, so they are not used there.
 function CharacterPromptBuilderAction({ launchPromptBuilder, model, setPrompt, setNegativePrompt = null }) {
   if (typeof launchPromptBuilder !== "function" || !promptBuilderSupportsModel(model)) return null;
   const open = () => launchPromptBuilder({
     studioLabel: "Character Studio",
     model,
-    onReturn: ({ prompt: built, negative, mode }) => {
-      setPrompt((current) => applyBuiltPrompt(current, built, mode));
-      if (negative && setNegativePrompt) setNegativePrompt((current) => applyBuiltPrompt(current, negative, mode));
+    onReturn: ({ prompt: built, negative, format, mode }) => {
+      setPrompt((current) => applyBuiltPrompt(current, built, mode, format));
+      if (negative && setNegativePrompt) setNegativePrompt((current) => mergeNegativePhrases(current, negative));
     },
   });
   return (
