@@ -10065,10 +10065,10 @@
       "decoder": null,
       "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -10135,10 +10135,10 @@
       "decoder": null,
       "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -10205,10 +10205,10 @@
       "decoder": null,
       "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -25167,6 +25167,78 @@
         "latentChannels": 4,
         "vaeSpatialScale": 8,
         "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:sana_1600m:mlx:bf16:base:base:optimized:sana-base-bf16-mlx-full-ladder-v1-resident:imc-384542fcae6d847718f3",
+      "modelQuantId": "sana_1600m:mlx:bf16",
+      "modelId": "sana_1600m",
+      "modelFamily": "sana",
+      "route": "sana_1600m",
+      "provider": "sana_1600m",
+      "backend": "mlx",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/sana-1600m-bf16-mlx-optimized-evidence.json",
+        "sha256": "cef3dadbd9e600d685ac9dfaa4f133f1d3f9e7afa60a5d2b70a2be6739c0e912",
+        "recordId": "imc-384542fcae6d847718f3",
+        "calibrationFingerprint": "sana-base-bf16-mlx-full-ladder-v1-resident",
+        "loaderClosureDigest": "ff8f778db31f5083fd77a044096a7c31b4aa7874f75f9c5d11380ba5bd9665cb"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 9822106346,
+        "denoise": 11151574044,
+        "decode": 23953064852
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 9952592596,
+        "denoise": 13280836058,
+        "decode": 56578464082
+      },
+      "overallAllocatorEnvelopeBytes": 56578464082,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 4734214601,
+        "transformer": 4370044248,
+        "decoder": 600000000
+      },
+      "modeComponentBytes": {
+        "image_to_image": 300000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 70,
+        "headDim": 32,
+        "transformerBlocks": 20,
+        "patchSize": 1,
+        "latentChannels": 32,
+        "vaeSpatialScale": 32,
+        "activationDtypeWidth": 4
       }
     },
     {

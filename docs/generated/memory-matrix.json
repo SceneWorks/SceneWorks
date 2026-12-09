@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:726f95c66c8ce714cd4bf3a25693b361193089536b84f9966cc9ee5708f7dc66",
+    "sceneWorksRevision": "source-tree:94ad23e737064e8ed28f58da222dd2f8cea6ce5bf4ea56b802e5759fdddb603b",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "0f294850cb5098c95b103bab1ad0020a656cf6a37c6eb5e1ddf520f61a6c4df6"
+        "sha256": "a2a41387871a965c330aff8390c4a1f87cd0f14ae65f1498ca4be26c6b686081"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "1b67e4df3ae97a5ce9056d2e3c1b07e8f68af438fe5c4ee67fa72468a1b0b863"
+        "sha256": "41fb69ab1a531c3e5d8571a1f3fbfcce754150b083019d3939b83b08bf131167"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -258166,13 +258166,13 @@
       "decoder": null,
       "residentAnchorId": "sana_1600m:mlx:bf16:base:base:sana-base-bf16-mlx-full-ladder-v1-resident:imc-53c3dede048040e2eed8",
       "residentPeakBytes": 23953064852,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 14848806003,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#sana_1600m:mlx:bf16:base:base:sana-base-bf16-mlx-full-ladder-v1-resident:imc-53c3dede048040e2eed8",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "optimizedAnchorId": "regime:sana_1600m:mlx:bf16:base:base:optimized:sana-base-bf16-mlx-full-ladder-v1-resident:imc-384542fcae6d847718f3",
+      "optimizedPeakBytes": 23953064852,
+      "minimumBytes": 23953064852,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:sana_1600m:mlx:bf16:base:base:optimized:sana-base-bf16-mlx-full-ladder-v1-resident:imc-384542fcae6d847718f3",
+      "residentDerivedOptimizedBytes": 5420505447,
+      "residentDerivedGapBytes": -18532559405
     },
     {
       "modelQuantId": "sana_1600m:mlx:q4",
@@ -258186,7 +258186,7 @@
       "residentPeakBytes": 19214464964,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
-      "minimumBytes": 14240121602,
+      "minimumBytes": 3171154289,
       "minimumBasis": "anchor_derived",
       "minimumSource": "config/memory-anchors.json#sana_1600m:mlx:q4:base:base:sana-mlx-full-ladder-2026-08-06-v1-resident:imc-37ec1feff2e2ec823d7f",
       "residentDerivedOptimizedBytes": null,
@@ -258204,7 +258204,7 @@
       "residentPeakBytes": 20650883012,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
-      "minimumBytes": 14240019310,
+      "minimumBytes": 3333649125,
       "minimumBasis": "anchor_derived",
       "minimumSource": "config/memory-anchors.json#sana_1600m:mlx:q8:base:base:sana-base-q8-mlx-full-ladder-v1-resident:imc-72d8be0139fb6a8b37d8",
       "residentDerivedOptimizedBytes": null,
