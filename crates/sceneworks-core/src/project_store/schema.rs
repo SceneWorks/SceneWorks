@@ -267,7 +267,80 @@ pub(super) fn connect_project_db_ready_locked(
     project_path: &Path,
 ) -> ProjectStoreResult<Connection> {
     let connection = connect_project_db(project_path)?;
-    apply_project_migrations(&connection)?;
+    let Some(repair) = asset_index_repair_needed(&connection, project_path)? else {
+        return Ok(connection);
+    };
+    drop(connection);
+    // Another process (the API, or a per-GPU worker on the same project) may be
+    // repairing the same abandoned record. Wait for it rather than rebuilding the
+    // whole index concurrently, then decide again: its repair usually covers ours.
+    let _repair_lock =
+        crate::file_lock::FileLock::open_exclusive(&project_path.join(ASSET_INDEX_REPAIR_LOCK))?;
+    let connection = connect_project_db(project_path)?;
+    let repair = match asset_index_repair_needed(&connection, project_path)? {
+        Some(repair) => repair,
+        None => {
+            tracing::info!(
+                event = "asset_index_repair_skipped",
+                project = %project_path.display(),
+                reason = repair.reason(),
+                "another process repaired the asset index while this one waited"
+            );
+            return Ok(connection);
+        }
+    };
+    drop(connection);
+    let started = std::time::Instant::now();
+    tracing::warn!(
+        event = "asset_index_repair_started",
+        project = %project_path.display(),
+        reason = repair.reason(),
+        "rebuilding the project's asset index from disk"
+    );
+    // Legacy/version-bump rebuilds continue to recover sidecars even when their
+    // media is temporarily unavailable. Only dirty-mutation repair prunes
+    // missing-media rows before clearing its records, closing the partial-purge
+    // resurrection window.
+    let project_id = read_project_summary(project_path)?.id;
+    let counts = reindex_project_path(&project_id, project_path, repair.prunes_orphans())?;
+    tracing::warn!(
+        event = "asset_index_repair_finished",
+        project = %project_path.display(),
+        reason = repair.reason(),
+        assets = counts.assets,
+        elapsed_ms = started.elapsed().as_millis() as u64,
+        "rebuilt the project's asset index from disk"
+    );
+    connect_project_db(project_path)
+}
+
+/// Why an indexed read has to rebuild the asset index first.
+#[derive(Clone, Copy)]
+enum AssetIndexRepair {
+    /// The schema/index version stamp is missing or from another build.
+    Version,
+    /// A mutation, rebuild or purge left a record its owner no longer holds.
+    Abandoned,
+}
+
+impl AssetIndexRepair {
+    fn reason(self) -> &'static str {
+        match self {
+            Self::Version => "index-version",
+            Self::Abandoned => "abandoned-mutation",
+        }
+    }
+
+    fn prunes_orphans(self) -> bool {
+        matches!(self, Self::Abandoned)
+    }
+}
+
+fn asset_index_repair_needed(
+    connection: &Connection,
+    project_path: &Path,
+) -> ProjectStoreResult<Option<AssetIndexRepair>> {
+    apply_project_migrations(connection)?;
     let indexed_version = connection
         .query_row(
             "select value from project_metadata where key = ?1",
@@ -278,22 +351,15 @@ pub(super) fn connect_project_db_ready_locked(
     // The schema stamp and the derived-data rebuild are separate operations.
     // Record completion only in the rebuild transaction so a failed reindex is
     // retried even though PRAGMA user_version already reached this version.
-    let asset_index_dirty = asset_index_is_dirty(project_path)
-        && !current_thread_owns_asset_index_mutation(project_path);
-    if indexed_version.as_deref() != Some(&ASSET_INDEX_VERSION.to_string()) || asset_index_dirty {
-        drop(connection);
-        // Legacy/version-bump rebuilds continue to recover sidecars even when
-        // their media is temporarily unavailable. Only dirty-mutation repair
-        // prunes missing-media rows before clearing the marker, closing the
-        // partial-purge resurrection window.
-        let project_id = read_project_summary(project_path)?.id;
-        reindex_project_path(&project_id, project_path, asset_index_dirty)?;
-        if asset_index_dirty {
-            clear_stale_asset_purge_intents(project_path);
-        }
-        return connect_project_db(project_path);
+    // Dirtiness wins: a repair that prunes also restamps the version.
+    if !current_thread_owns_asset_index_mutation(project_path) && asset_index_is_dirty(project_path)
+    {
+        return Ok(Some(AssetIndexRepair::Abandoned));
     }
-    Ok(connection)
+    if indexed_version.as_deref() != Some(&ASSET_INDEX_VERSION.to_string()) {
+        return Ok(Some(AssetIndexRepair::Version));
+    }
+    Ok(None)
 }
 
 pub(super) fn connect_project_db(project_path: &Path) -> ProjectStoreResult<Connection> {
