@@ -241,14 +241,13 @@ fn qwen_image_2_1_target_trains_dense_bf16_under_the_research_licence() {
             "licence notice must state {phrase:?}"
         );
     }
-    // Every other target is unrestricted, so the gate binds 2.1 (its T2I target and, since
-    // sc-24161, its instruction-edit twin on the same base) and MiniMax-H3-Image (SW-7103, whose
-    // community licence binds derivatives too) alone.
-    for other in registry.targets.iter().filter(|other| {
-        other.base_model != target.base_model && other.base_model != "minimax_h3_image"
-    }) {
-        assert!(
-            !sceneworks_core::training::training_target_requires_license_acknowledgment(other),
+    for other in &registry.targets {
+        assert_eq!(
+            sceneworks_core::training::training_target_requires_license_acknowledgment(other),
+            matches!(
+                other.base_model.as_str(),
+                "qwen_image_2_1" | "minimax_h3_image" | "ideogram_4_6_dev"
+            ),
             "{}",
             other.id
         );
@@ -370,6 +369,7 @@ fn qwen_image_2_1_edit_target_mirrors_the_t2i_rules_and_caps_references_at_the_m
         target.id != edit.id
             && target.id != "flux3_klein_edit_lora"
             && target.id != "minimax_h3_image_edit_lora"
+            && target.id != "ideogram_4_6_dev_edit_lora"
     }) {
         assert_eq!(
             training_target_max_reference_images(other),
@@ -735,7 +735,7 @@ fn edit_plans_keep_reference_order_and_refuse_bad_shapes() {
 }
 
 /// sc-24161 review: the kernel-level edit floor the worker and the raw route share. Keyed off the
-/// targets' declared reference caps, so only the 2.1 edit kernel is an edit kernel.
+/// targets' declared reference caps.
 #[test]
 fn kernel_edit_shape_floor_follows_the_targets_reference_caps() {
     use sceneworks_core::training::{
@@ -749,6 +749,7 @@ fn kernel_edit_shape_floor_follows_the_targets_reference_caps() {
             "qwen_image_2_1_edit_lora",
             "flux3_klein_edit_lora",
             "minimax_h3_image_edit_lora",
+            "ideogram_4_6_dev_edit_lora",
         ]
         .contains(&target.kernel.as_str())
         {
@@ -3031,14 +3032,16 @@ fn adapter_noise_is_gated_on_the_target_flags() {
         .iter()
         .filter(|target| target.output_kind != TrainingOutputKind::ControlBranch)
         .filter(|target| {
-            // The Iris-3B trainers declare no epic 2123 technique, so they advertise neither flag.
-            let iris = sceneworks_core::training::iris::is_iris_training_kernel(&target.kernel)
-                || sceneworks_core::training::flux3::KERNELS.contains(&target.kernel.as_str());
-            if iris {
+            let has_no_noise =
+                sceneworks_core::training::iris::is_iris_training_kernel(&target.kernel)
+                    || sceneworks_core::training::flux3::KERNELS.contains(&target.kernel.as_str())
+                    || sceneworks_core::training::ideogram::KERNELS
+                        .contains(&target.kernel.as_str());
+            if has_no_noise {
                 assert!(!target_supports_weight_noise(target), "{}", target.id);
                 assert!(!target_supports_gradient_noise(target), "{}", target.id);
             }
-            !iris
+            !has_no_noise
         })
         .collect();
     assert!(!lora_targets.is_empty());
@@ -3112,6 +3115,8 @@ fn resolution_buckets_are_refused_at_submit_on_targets_that_do_not_advertise_the
         [
             "flux3_klein_lora",
             "flux3_klein_edit_lora",
+            "ideogram_4_6_dev_lora",
+            "ideogram_4_6_dev_edit_lora",
             "ltx_2_5_video_lora",
             "iris_3b_generation",
             "iris_3b_depth",
@@ -3194,6 +3199,8 @@ fn depth_anchoring_is_refused_at_submit_on_targets_that_do_not_advertise_it() {
             "minimax_h3_image_edit_lora",
             "flux3_klein_lora",
             "flux3_klein_edit_lora",
+            "ideogram_4_6_dev_lora",
+            "ideogram_4_6_dev_edit_lora",
             "iris_3b_generation",
             "iris_3b_depth",
             "iris_3b_restore"
@@ -3250,6 +3257,8 @@ fn subject_mask_loss_is_refused_at_submit_on_targets_that_do_not_advertise_it() 
             "minimax_h3_image_edit_lora",
             "flux3_klein_lora",
             "flux3_klein_edit_lora",
+            "ideogram_4_6_dev_lora",
+            "ideogram_4_6_dev_edit_lora",
             "ltx_2_5_video_lora",
             "iris_3b_generation",
             "iris_3b_depth",
@@ -3805,6 +3814,8 @@ fn face_losses_are_refused_at_submit_on_targets_that_do_not_advertise_them() {
                 "minimax_h3_image_edit_lora",
                 "flux3_klein_lora",
                 "flux3_klein_edit_lora",
+                "ideogram_4_6_dev_lora",
+                "ideogram_4_6_dev_edit_lora",
                 "iris_3b_generation",
                 "iris_3b_depth",
                 "iris_3b_restore"
