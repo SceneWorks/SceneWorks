@@ -224,7 +224,9 @@ mod native {
             request: &ImageRequest,
             project_path: &Path,
         ) -> WorkerResult<Arc<[Image]>> {
-            let references_to_screen = super::reference_ids(request)?;
+            let references_to_screen =
+                sceneworks_core::image_request::ideogram46::reference_ids(&job.payload)
+                    .map_err(WorkerError::InvalidPayload)?;
             check_canceled(api, &job.id).await?;
             let mut screened = std::collections::HashSet::new();
             if let Some(original) = job.payload.get(AUTHORED_PROMPT_KEY).and_then(Value::as_str) {
@@ -400,36 +402,6 @@ pub(super) use native::{ScreenedInputs, Screening};
 
 /// The plural carrier owns ordinals, including deliberate repeated asset IDs. Image Editor also
 /// sends its working image as sourceAssetId, so a first-slot mirror must not occupy a second slot.
-#[cfg(any(native_lane, test))]
-fn reference_ids(request: &ImageRequest) -> crate::WorkerResult<Vec<String>> {
-    if request.mask_asset_id.is_some() {
-        return Err(crate::WorkerError::InvalidPayload(
-            "Ideogram 4.6 edits use instruction prompts and ordered reference images. Remove the mask before retrying.".to_owned(),
-        ));
-    }
-    let mut scalar_ids = [
-        request.source_asset_id.as_ref(),
-        request.reference_asset_id.as_ref(),
-    ]
-    .into_iter()
-    .flatten();
-    // A mirrored scalar may coexist with the list. Conflicting carriers cannot be silently lost.
-    let first = request
-        .reference_asset_ids
-        .first()
-        .or_else(|| scalar_ids.next());
-    if scalar_ids.any(|id| Some(id) != first) {
-        return Err(crate::WorkerError::InvalidPayload(
-            "Ideogram 4.6 received conflicting reference images. Supply one ordered reference list.".to_owned(),
-        ));
-    }
-    Ok(if request.reference_asset_ids.is_empty() {
-        first.cloned().into_iter().collect()
-    } else {
-        request.reference_asset_ids.clone()
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -450,29 +422,6 @@ mod tests {
         }
         for model in ["ideogram_4", "ideogram_4_turbo", "flux3_klein"] {
             assert!(!required(&request(json!({"model":model}))));
-        }
-    }
-
-    #[test]
-    fn source_mirror_keeps_explicit_reference_ordinals() {
-        let edit = request(json!({
-            "model": "ideogram_4_6_dev",
-            "sourceAssetId": "working",
-            "referenceAssetIds": ["working", "extra", "extra"]
-        }));
-        assert_eq!(reference_ids(&edit).unwrap(), ["working", "extra", "extra"]);
-        let single = request(json!({"sourceAssetId":"working", "model":"ideogram_4_6_dev"}));
-        assert_eq!(reference_ids(&single).unwrap(), ["working"]);
-    }
-
-    #[test]
-    fn unconsumed_mask_or_conflicting_reference_carriers_are_refused() {
-        for payload in [
-            json!({"maskAssetId":"unsupported-mask"}),
-            json!({"sourceAssetId":"working", "referenceAssetIds":["different"]}),
-            json!({"sourceAssetId":"working", "referenceAssetId":"different"}),
-        ] {
-            assert!(reference_ids(&request(payload)).is_err());
         }
     }
 }
