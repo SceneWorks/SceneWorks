@@ -9855,7 +9855,7 @@
       }
     },
     {
-      "id": "realvisxl_lightning:candle:q4:base:base:sdxl-candle-realvisxl-lightning-staged-decode-attention-v1:imc-7f88e920563960a05e21",
+      "id": "realvisxl_lightning:candle:q4:base:base:sdxl-candle-realvisxl-lightning-staged-decode-attention-v3:imc-4c8bb8f0b85d939026e9",
       "modelQuantId": "realvisxl_lightning:candle:q4",
       "modelId": "realvisxl_lightning",
       "modelFamily": "sdxl",
@@ -9883,11 +9883,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/realvisxl-lightning-q4-candle-evidence.json",
-        "sha256": "357f1706ad5301b26ce4e21473998667b8dda71048bcb71dc22fb7b473425517",
-        "recordId": "imc-7f88e920563960a05e21",
-        "calibrationFingerprint": "sdxl-candle-realvisxl-lightning-staged-decode-attention-v1",
-        "loaderClosureDigest": "6bd247e956a8487884ffce3269d98718aca6423d207eba90b0210d26fce3c904"
+        "path": "docs/calibration/sw-f398/realvisxl-lightning-q4-candle-evidence.json",
+        "sha256": "fb1f114ab83c957c8569e396c45bc67bff36f65d5121529bad790c977ede4a0b",
+        "recordId": "imc-4c8bb8f0b85d939026e9",
+        "calibrationFingerprint": "sdxl-candle-realvisxl-lightning-staged-decode-attention-v3",
+        "loaderClosureDigest": "2549bc05d6fef278b9eff64a1e4536dba37067813ce07e50f078269e375dc30d"
       },
       "geometry": {
         "width": 768,
@@ -9896,16 +9896,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 2883584000,
-        "denoise": 4898947072,
-        "decode": 11710496768
+        "conditioning": 2739929088,
+        "denoise": 3178233856,
+        "decode": 7305428992
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 2883584000,
-        "denoise": 4898947072,
-        "decode": 11710496768
+        "conditioning": 2739929088,
+        "denoise": 3178233856,
+        "decode": 7305428992
       },
-      "overallAllocatorEnvelopeBytes": 11710496768,
+      "overallAllocatorEnvelopeBytes": 7305428992,
       "componentBytes": {
         "conditioning": 861093651,
         "transformer": 2882791788,
