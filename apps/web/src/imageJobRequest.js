@@ -89,6 +89,7 @@ export function imageRewriteReferenceIds(references, mode) {
 export function buildImageJobRequest(state) {
   const dev = isIdeogram46(state.selectedModel ?? state.model);
   const devOptions = state.ideogram46 ?? ideogram46Defaults;
+  const structuredDev = dev && devOptions.promptMode === "structured";
   if (dev) validateIdeogram46Prompt(state.promptToSend, devOptions);
   const autoSize = dev && devOptions.matchFirst && state.mode === "edit_image" && !state.resolutionOverride;
   const mossEdit = isMossEdit(state.selectedModel ?? state.model, state.mode);
@@ -226,8 +227,8 @@ export function buildImageJobRequest(state) {
   const { prompt: composedPrompt, styleApplied, structuredInjected, appearanceApplied, appearanceNegative } = composeImageJobPrompt({
     promptToSend,
     sendStructured,
-    styleText: dev && devOptions.promptMode === "structured" ? null : styleText,
-    appearance: dev && devOptions.promptMode === "structured" ? null : state.appearance,
+    styleText: structuredDev ? null : styleText,
+    appearance: structuredDev ? null : state.appearance,
     model: state.appearanceModel ?? model,
   });
 
@@ -242,6 +243,7 @@ export function buildImageJobRequest(state) {
   return {
     mode,
     prompt: effectivePrompt,
+    ...(dev && typeof submitIntent === "string" ? { authoredPrompt: submitIntent } : {}),
     ...(mossPrompts ? { prompts: mossPrompts } : {}),
     negativePrompt: composeNegativePrompt(negativePrompt, state.appearanceNegativeEnabled === false ? "" : appearanceNegative),
     ...(appearanceApplied ? { appearance: state.appearance } : {}),
@@ -264,7 +266,7 @@ export function buildImageJobRequest(state) {
     // stacked fragments — the server can't reconstruct a stack from one recipePresetId), so it
     // sends the composed prompt verbatim and this flag tells the server to skip its own
     // prefix/suffix fold (epic 11949, mirrors presetLorasResolvedClientSide).
-    presetPromptResolvedClientSide: presetPromptResolvedClientSide || styleApplied || appearanceApplied || (mossEdit && Boolean(mossPrompts || state.mossImageAdvanced?.positive)) || undefined,
+    presetPromptResolvedClientSide: presetPromptResolvedClientSide || (structuredDev && Boolean(recipePresetId)) || styleApplied || appearanceApplied || (mossEdit && Boolean(mossPrompts || state.mossImageAdvanced?.positive)) || undefined,
     characterId: mode === "character_image" ? characterId || null : null,
     characterLookId: mode === "character_image" ? characterLookId || null : null,
     // edit_image: a single source image, except for a multi-reference model (sc-6211,

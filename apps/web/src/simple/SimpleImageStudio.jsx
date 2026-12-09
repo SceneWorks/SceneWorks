@@ -519,6 +519,7 @@ export function SimpleImageStudio() {
     !editLoraMissing && mossComponents.ready && !mossEditError;
 
   let portableDraft = null;
+  let draftError = "";
   try { portableDraft = buildSimpleImageRequest({
     prompt: (mossEdit || dev) ? prompt : prompt.trim(),
     ideogram46,
@@ -560,7 +561,7 @@ export function SimpleImageStudio() {
     selectedModel,
     transparentBackground,
     ...tier,
-  }); } catch { /* Draft syntax errors are already shown by the form; submit rechecks. */ }
+  }); } catch (error) { draftError = error.message; }
   // Pure option feedback still belongs beside its fields when another input is incomplete.
   const portableFeedback = usePortableFeedback("image", portableDraft, selectedModel, Boolean(prompt.trim() || (mossEdit && mossImageAdvanced.positive)));
   const portableRefusal = portableFeedback?.state === "invalid" ? portableFeedback.refusal : null;
@@ -577,13 +578,15 @@ export function SimpleImageStudio() {
     try {
       const request = portableDraft;
       if (!request) {
-        toast("That resolution isn’t valid");
+        toast(draftError || "That resolution isn’t valid");
         return;
       }
       const job = await createImageJob(request);
       if (job) {
         rememberLocalGenerationJob?.("image", job);
       }
+    } catch (error) {
+      toast(error?.message || "Couldn’t submit this image job.");
     } finally {
       setSubmitting(false);
     }
@@ -1170,14 +1173,14 @@ export function SimpleImageStudio() {
 
       <button
         className={busy ? "su-generate busy" : "su-generate"}
-        disabled={!canGenerate || portableFeedbackBlocks(portableFeedback)}
+        disabled={!canGenerate || Boolean(draftError) || portableFeedbackBlocks(portableFeedback)}
         onClick={generate}
         type="button"
       >
         {busy ? <span aria-hidden="true" className="su-spinner" /> : null}
         {busy ? "Generating…" : `Generate ${variations} image${variations > 1 ? "s" : ""}`}
       </button>
-      {dimensionAdvice || portableRefusal ? <p className="su-error" role="alert">{dimensionAdvice ?? portableRefusal.detail}</p> : null}
+      {draftError || dimensionAdvice || portableRefusal ? <p className="su-error" role="alert">{draftError || dimensionAdvice || portableRefusal.detail}</p> : null}
       {portableFeedbackStatus(portableFeedback) ? <p role="status">{portableFeedbackStatus(portableFeedback)}</p> : null}
       {needsSource ? (
         <p className="su-empty">Pick the image you want to edit to start a run.</p>

@@ -3,7 +3,7 @@ import { isMossEdit } from "../mossImage.js";
 import { composeStyledPrompt } from "../styleComposer.js";
 import { serializeLora } from "../presetUtils.js";
 import { styleTextForId } from "../data/styleCatalog.js";
-import { defaultTierSelection, installedTiers, suggestTier } from "../quantTier.js";
+import { defaultTierSelection, installedTiers, nativeTierEligibility, suggestTier } from "../quantTier.js";
 import { readLastTier } from "../lastTierStore.js";
 import { readDefaultGenerationQuality } from "../generationQuality.js";
 
@@ -29,15 +29,8 @@ import { readDefaultGenerationQuality } from "../generationQuality.js";
 // sticky first, then the global quality setting, then the capability-aware Auto suggestion —
 // all clamped to what's actually installed.
 export function resolveSimpleTier(model, screen, options = {}) {
-  const {
-    convRotEligible = false,
-    nvfp4Eligible = false,
-    fp8rEligible = false,
-    w4a8Eligible = false,
-    unifiedMemoryGb = null,
-    backend = "mlx",
-  } = options;
-  const tierOptions = { convRotEligible, nvfp4Eligible, fp8rEligible, w4a8Eligible };
+  const { unifiedMemoryGb = null, backend = "mlx", ...eligibility } = options;
+  const tierOptions = { ...nativeTierEligibility(model), ...eligibility };
   const available = installedTiers(model, tierOptions);
   if (available.length === 0) {
     return { quantTier: "", tierExplicit: false };

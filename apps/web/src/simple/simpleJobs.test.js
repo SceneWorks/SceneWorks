@@ -6,6 +6,7 @@ import {
   buildSimpleVideoRequest,
   parseResolutionPair,
   referenceStrengthFor,
+  resolveSimpleTier,
   simpleRewriteReferenceIds,
   simpleSentArmedReferenceId,
   simpleNativeControls,
@@ -15,6 +16,17 @@ import { buildImageJobRequest } from "../imageJobRequest.js";
 import { STYLE_GROUPS, styleTextForId } from "../data/styleCatalog.js";
 
 const STYLE_GROUP_ID = STYLE_GROUPS[0].id;
+
+it.each([["fp8", "ideogramFp8Eligible"], ["nf4", "ideogramNf4Eligible"]])(
+  "only selects the installed and qualified Ideogram %s package", (tier, flag) => {
+    const model = { id: "ideogram_4_6_dev", hasVariantMatrix: true,
+      variants: [{ variant: tier, installState: "installed" }] };
+    expect(resolveSimpleTier(model, "image").quantTier).toBe("");
+    expect(resolveSimpleTier(model, "image", { [flag]: true }).quantTier).toBe(tier);
+    expect(resolveSimpleTier({ ...model, variants: [{ variant: tier, installState: "missing" }] },
+      "image", { [flag]: true }).quantTier).toBe("");
+  },
+);
 
 describe("parseResolutionPair", () => {
   it("parses a WxH string and rejects anything that isn't a positive pair", () => {

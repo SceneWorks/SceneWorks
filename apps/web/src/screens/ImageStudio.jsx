@@ -873,7 +873,7 @@ export function ImageStudio() {
   // launch's model can name an id the catalog has not delivered yet: the FLUX.3 reference binding
   // then stays pending (see the effect after the launch effect) and applies only if the model
   // resolves to a FLUX.3 image model.
-  const launchTargetId = launchRequest?.model ?? referenceChangeState.current?.model;
+  const launchTargetId = launchRequest?.model ?? model;
   const launchTargetModel = models.find((entry) => entry.id === launchTargetId);
   const launchTargetsFlux3 = isFlux3ImageModel(launchTargetModel);
   const launchTargetPending = Boolean(launchTargetId) && !launchTargetModel;
@@ -926,10 +926,12 @@ export function ImageStudio() {
       changeSourceAssetId(selectedAssetEditableSourceId, false);
       requestEditAspectSnap(selectedAssetEditableSourceId, { editLaunch: true });
       pendingFlux3Binding.current = null;
-      if (launchTargetsFlux3) {
+      if (launchTargetsFlux3 || isIdeogram46(launchTargetId)) {
         // A launch can switch models in this same commit, before changeSource sees the new model.
         setReferenceAssetIds([selectedAssetEditableSourceId]);
-        setFlux3ReferenceSlots(reconcileLayoutReferences([], [selectedAssetEditableSourceId]));
+        if (launchTargetsFlux3) {
+          setFlux3ReferenceSlots(reconcileLayoutReferences([], [selectedAssetEditableSourceId]));
+        }
       } else if (launchTargetPending) {
         pendingFlux3Binding.current = {
           launchId: launchRequest.id, targetId: launchTargetId, sourceId: selectedAssetEditableSourceId,
@@ -2775,12 +2777,13 @@ export function ImageStudio() {
       if (datasetBatchMode) runBatch(false);
       return;
     }
-    if (submitting) return;
+    if (submitting || draftError) return;
     const error = preflightError("single");
     if (error) {
       setSubmitError(error);
       return;
     }
+    setSubmitError("");
     setSubmitting(true);
     try {
       // posePayload / controlActive / controlPreprocessSourceId / controlPassthroughId are
@@ -2850,6 +2853,8 @@ export function ImageStudio() {
         }),
       );
       onLocalJobCreated?.(job);
+    } catch (error) {
+      setSubmitError(error?.message || "Couldn’t submit this image job.");
     } finally {
       setSubmitting(false);
     }
@@ -2868,6 +2873,7 @@ export function ImageStudio() {
     generalStack, selectedPreset, resolutionOptions, mossEdit,
     mossPromptBatchCount: datasetBatchMode ? 0 : mossPromptBatch.length, activeStyleText,
     appearance: appearance.selection, selectedModel,
+    structuredDev: isIdeogram46(model) && ideogram46.promptMode === "structured",
   });
   const composeJobPrompt = useMemo(() => createPromptComposer(promptComposition), [promptComposition]);
   const promptCharLimit = imagePromptCharLimit(selectedModel);
@@ -3196,6 +3202,7 @@ export function ImageStudio() {
   });
   const effectiveBatchValidity = datasetBatchMode ? datasetBatchValidity : batchValidity;
   let portableDraft = null;
+  let draftError = "";
   // Build the outgoing request even when a separate form requirement is unmet. The portable
   // validator owns option refusals, including model geometry and reference limits.
   if (!batchMode && selectedModel && (!structuredPromptModel || structuredActive)) {
@@ -3207,7 +3214,7 @@ export function ImageStudio() {
         submitCaption: caption,
         submitBackend: magicPromptBackend,
       });
-    } catch { /* Server keeps the authoritative gate. */ }
+    } catch (error) { draftError = error.message; }
   }
   const portableFeedback = usePortableFeedback(
     "image", portableDraft, selectedModel,
@@ -3305,6 +3312,7 @@ export function ImageStudio() {
   });
   const generateDisabled =
     submitting ||
+    Boolean(draftError) ||
     portableFeedbackBlocks(portableFeedback) ||
     replayTierUnavailable ||
     Boolean(characterReferenceError) ||
@@ -3551,7 +3559,7 @@ export function ImageStudio() {
             replayTierUnavailable={replayTierUnavailable}
             quantTier={quantTier}
             setRecipeTierRequest={setRecipeTierRequest}
-            submitError={submitError}
+            submitError={draftError || submitError}
             promptTokenNotice={promptTokenNotice}
             promptHint={promptHint}
             suggestions={suggestions}
