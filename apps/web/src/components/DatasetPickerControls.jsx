@@ -1,6 +1,7 @@
 import React, { lazy, Suspense } from "react";
+import { trackedLazyImport } from "./LazyScreen.jsx";
 
-const DatasetPickerSource = lazy(() => import("./DatasetPickerSource.jsx"));
+const DatasetPickerSource = lazy(() => trackedLazyImport(() => import("./DatasetPickerSource.jsx")));
 
 export function DatasetPickerControls({ picker, disabled = false, children }) {
   const { options, requested, sourceRef, onState } = picker.source;

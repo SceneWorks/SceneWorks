@@ -2,6 +2,7 @@ import { useMediaTicket } from "../hooks/useMediaTicket.js";
 import { canContinueTraining, ContinueTrainingAction } from "./ContinueTrainingAction.jsx";
 import { AssetVedaOutcome, VedaOutcome } from "./VedaOutcome.jsx";
 import React, { useEffect, useMemo, useState } from "react";
+import { trackedLazyImport } from "./LazyScreen.jsx";
 import { actionStatuses, terminalStatuses } from "../jobTypes.js";
 import { formatSeconds, liveElapsedSeconds, percent } from "../formatting.js";
 // m:ss transport clock — shared with the Audio Studio's take deck (epic 14361) so both
@@ -29,7 +30,7 @@ export class PrefixKvCacheDetailBoundary extends React.Component {
   }
 
   createDetail = () => React.lazy(() =>
-    PrefixKvCacheDetailBoundary.loadDetail()
+    trackedLazyImport(() => PrefixKvCacheDetailBoundary.loadDetail())
       .then((module) => ({ default: module.PrefixKvCacheDetail })),
   );
 
