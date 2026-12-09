@@ -261,9 +261,9 @@ describe("Prompt Builder from Advanced Image Studio (SW-7472)", () => {
     const describedBy = (group) => builder().querySelector(`#${group.getAttribute("aria-describedby")}`)?.textContent;
     expect(groups.map(describedBy).every((text) => text === "Pick one" || text === "Pick any")).toBe(true);
     await showStep("Clothing");
-    const accessories = [...builder().querySelectorAll('.prompt-builder-tiles[role="group"]')]
-      .find((group) => builder().querySelector(`#${group.getAttribute("aria-labelledby")}`).textContent === "Accessories");
-    expect(describedBy(accessories)).toBe("Pick any");
+    const jewelry = [...builder().querySelectorAll('.prompt-builder-tiles[role="group"]')]
+      .find((group) => builder().querySelector(`#${group.getAttribute("aria-labelledby")}`).textContent === "Jewelry");
+    expect(describedBy(jewelry)).toBe("Pick any");
     await showStep("Subject");
 
     // Style tiles carry the existing thumbnails; their image is decorative so the title names them.
@@ -352,7 +352,7 @@ describe("Prompt Builder subject variants, exclusions and search (SW-7475)", () 
     await pickTile("Full beard");
     // Full beard replaced Moustache (single pick); pick an outfit Woman also offers.
     await showStep("Clothing");
-    await pickTile("Formal");
+    await pickTile("Tailored suit");
     await click(variantButtons()[1]);
     expect(noticeItems()).toEqual(["Facial hair: Full beard (not offered for Woman)"]);
     await pickTile("Evening gown");

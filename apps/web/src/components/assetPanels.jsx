@@ -14,11 +14,11 @@ import { isDesktop, isPageFullscreen, setViewerFullscreen } from "../runtime.js"
 import { usePreviewArrowNavigation } from "../hooks/usePreviewArrowNavigation.js";
 import { usePreviewImageVariant } from "../hooks/usePreviewImageVariant.js";
 import { useImageAiAnalysis } from "../hooks/useImageAiAnalysis.js";
-import { lazyInteraction } from "./LazyScreen.jsx";
+import { lazyInteraction, trackedLazyImport } from "./LazyScreen.jsx";
 
 // Modal-only dialog; keep out of eager studio route chunks.
 const ImageAiAnalysisDialog = React.lazy(() =>
-  import("./ImageAiAnalysisDialog.jsx").then((mod) => ({ default: mod.ImageAiAnalysisDialog })),
+  trackedLazyImport(() => import("./ImageAiAnalysisDialog.jsx")).then((mod) => ({ default: mod.ImageAiAnalysisDialog })),
 );
 import {
   AssetMedia,
@@ -56,7 +56,7 @@ export { assetSeed } from "../assetSeed.js";
 
 // SW-6132: only an asset whose job opted in to lossy attention carries a receipt, so the note is a
 // lazy chunk fetched for those assets alone (never part of the initial bundle).
-const LazyAttentionExecutionNote = React.lazy(() => import("./AttentionExecutionNote.jsx"));
+const LazyAttentionExecutionNote = React.lazy(() => trackedLazyImport(() => import("./AttentionExecutionNote.jsx")));
 function AttentionExecutionNote({ asset }) {
   if (!asset?.recipe?.rawAdapterSettings?.attentionExecution) return null;
   return (
@@ -68,7 +68,7 @@ function AttentionExecutionNote({ asset }) {
 
 // SW-7367, SW-7368: the RefMods and composition an image or video was rendered with, fetched only for
 // assets that record either.
-const LazyRefModsUsed = React.lazy(() => import("./RefModsUsed.jsx"));
+const LazyRefModsUsed = React.lazy(() => trackedLazyImport(() => import("./RefModsUsed.jsx")));
 function RefModsUsed({ asset }) {
   const { refModIds, refModComposition } = asset?.recipe?.normalizedSettings ?? {};
   if (!refModIds?.length && !refModComposition) return null;

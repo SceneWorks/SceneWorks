@@ -1,6 +1,7 @@
 // Prompt Builder search (SW-7475, feature SW-F401 E12). Filters options across all six steps by
-// title and phrase, in the wording of the build's subject variant. Every whitespace-separated term
-// must appear (case-insensitive) in the option's title or phrase. Pure and React-free; it scans the
+// title, phrase and display group (SW-7480: "formal", "swimwear", "indoor"), in the wording of the
+// build's subject variant. Every whitespace-separated term must appear (case-insensitive) in that
+// text. Pure and React-free; it scans the
 // lowercased index catalog.js precomputes for each variant view.
 import { catalogView } from "./catalog.js";
 

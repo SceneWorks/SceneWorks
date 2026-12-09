@@ -56,8 +56,9 @@ export const ROLL_EACH = "each";
 export const ROLL_ONE = "one";
 
 // How many random candidates a pick tries before it falls back to scanning every candidate.
-// Measured 2026-12-09 in Vitest/jsdom on the shipped 445-option catalog, rolling from an empty
-// build: about 0.10 ms per roll with sampling, against 1.0 ms when every candidate was checked.
+// Measured 2026-12-09 in Vitest/jsdom on the shipped 692-option, 336-exclusion catalog, rolling
+// from an empty Person build: about 0.08 ms per roll with sampling and the indexed exclusion checks
+// in exclusions.js, against 0.84 ms with sampling and the unindexed checks.
 const PICK_ATTEMPTS = 8;
 
 /**
