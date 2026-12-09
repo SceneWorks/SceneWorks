@@ -22765,6 +22765,81 @@
       }
     },
     {
+      "id": "regime:ltx_2_5:mlx:q4:dev:conv:optimized:sc-18797-ltx-2-5-mlx-ladder-v1:imc-b208974241308fe39180",
+      "modelQuantId": "ltx_2_5:mlx:q4:dev:conv",
+      "modelId": "ltx_2_5",
+      "modelFamily": "ltx-video",
+      "route": "ltx_2_5",
+      "provider": "ltx_2_5",
+      "backend": "mlx",
+      "tier": "q4",
+      "transformerVariant": "dev",
+      "decoder": "conv",
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_video",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/ltx-2-5-q4-mlx-optimized-evidence.json",
+        "sha256": "442440059813ef02c010d9cc3d4584fc5069999a4b495589f5e97da650255290",
+        "recordId": "imc-b208974241308fe39180",
+        "calibrationFingerprint": "sc-18797-ltx-2-5-mlx-ladder-v1",
+        "loaderClosureDigest": "6f8eee4bf4e493869cefc096bdeb6abceee474fc3a906837b7ce670fba560d52"
+      },
+      "geometry": {
+        "width": 512,
+        "height": 768,
+        "frames": 145,
+        "fps": 24
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 24542056992,
+        "denoise": 25163631884,
+        "decode": 7866871462
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 27039355804,
+        "denoise": 25163631884,
+        "decode": 7866871462
+      },
+      "overallAllocatorEnvelopeBytes": 27660930696,
+      "componentBytes": {
+        "conditioning": 25740392795,
+        "transformer": 20251032430,
+        "decoder": 814384933
+      },
+      "modeComponentBytes": {
+        "image_to_video": 637919540,
+        "first_last_frame": 637919540,
+        "video_to_video": 637919540,
+        "extend_clip": 637919540,
+        "video_bridge": 637919540
+      },
+      "architectureFacts": {
+        "attentionHeads": 32,
+        "headDim": 128,
+        "transformerBlocks": 48,
+        "latentChannels": 128,
+        "vaeSpatialScale": 32,
+        "vaeTemporalScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:ltx_2_5:mlx:q8:dev:conv:resident:sc-18797-ltx-2-5-mlx-ladder-v1:imc-038c5bc9be604ae9f70e",
       "modelQuantId": "ltx_2_5:mlx:q8:dev:conv",
       "modelId": "ltx_2_5",
