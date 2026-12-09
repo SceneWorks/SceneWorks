@@ -117,6 +117,13 @@ async function openBuilder() {
   expect(builder()).not.toBeNull();
 }
 
+// Reopening for the same studio restores the last build (SW-7477); Clear all starts a new one.
+async function openNewBuild() {
+  await openBuilder();
+  const clearAll = buttonByText(builder(), "Clear all");
+  if (!clearAll.disabled) await click(clearAll);
+}
+
 async function pickTile(title, step) {
   if (step) await click([...builder().querySelectorAll('[role="tab"]')].find((tab) => tab.textContent.includes(step)));
   await click([...builder().querySelectorAll(".prompt-builder-tile")].find((button) => button.textContent.trim() === title));
@@ -171,7 +178,7 @@ describe("Prompt Builder output per model (SW-7474 AC1)", () => {
     expect(container.textContent).not.toContain("Generate will use the Prompt Builder prompt");
 
     // Append adds directive lines on their own line.
-    await openBuilder();
+    await openNewBuild();
     await pickTile("Dock", "Environment");
     await returnWith("Append to prompt");
     expect(container.querySelector('textarea[aria-label="Plain prompt"]').value).toBe(
@@ -209,14 +216,14 @@ describe("Prompt Builder negative phrases (SW-7474 AC2)", () => {
     expect(container.querySelector('textarea[aria-label="Prompt"]').value).toBe("a person in their thirties, on a wooden pier");
     expect(textareaByValue("lowres, bad anatomy, person blur, crowds")).toBeTruthy();
 
-    await openBuilder();
+    await openNewBuild();
     await pickTile("Thirties");
     await returnWith("Append to prompt");
     expect(textareaByValue("lowres, bad anatomy, person blur, crowds")).toBeTruthy();
     expect(container.querySelector('textarea[aria-label="Prompt"]').value).toBe("a person in their thirties, on a wooden pier, a person in their thirties");
 
     await changeField(textareaByValue("lowres, bad anatomy, person blur, crowds"), "grain");
-    await openBuilder();
+    await openNewBuild();
     await pickTile("Pier", "Environment");
     await returnWith("Replace prompt");
     expect(textareaByValue("grain, crowds")).toBeTruthy();

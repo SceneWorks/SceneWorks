@@ -374,6 +374,13 @@ GET	/api/v1/prompt-batches/:batch_id	token
 HEAD	/api/v1/prompt-batches/:batch_id	token
 PATCH	/api/v1/prompt-batches/:batch_id	token
 POST	/api/v1/prompt-batches/:batch_id/duplicate	token
+GET	/api/v1/prompt-builds	token
+HEAD	/api/v1/prompt-builds	token
+POST	/api/v1/prompt-builds	token
+DELETE	/api/v1/prompt-builds/:build_id	token
+GET	/api/v1/prompt-builds/:build_id	token
+HEAD	/api/v1/prompt-builds/:build_id	token
+PATCH	/api/v1/prompt-builds/:build_id	token
 POST	/api/v1/image-restoration/plan	token
 GET	/api/v1/jobs	token
 HEAD	/api/v1/jobs	token
