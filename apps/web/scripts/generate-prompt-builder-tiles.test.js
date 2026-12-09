@@ -17,6 +17,7 @@ import {
   OUTFIT_CATEGORY,
   parseArgs,
   removeStaleTemps,
+  renderTimeoutMs,
   runTiles,
   selectTiles,
   summarize,
@@ -473,6 +474,18 @@ describe("parseArgs", () => {
     expect(() => parseArgs(["--quality", "101"], {})).toThrow(/--quality/);
     expect(() => parseArgs(["--projected-tiles-by-step", "subject"], {})).toThrow(/<step>=<count>/);
     expect(() => parseArgs(["--projected-tiles-by-step", "subject=0"], {})).toThrow(/subject/);
+    expect(() => parseArgs(["--first-tile-timeout", "0"], {})).toThrow(/--first-tile-timeout/);
+    expect(() => parseArgs(["--tile-timeout", "ten"], {})).toThrow(/--tile-timeout/);
+  });
+
+  it("gives the first tile (model load) its own, longer job time limit", () => {
+    const defaults = parseArgs([], {});
+    expect(defaults).toMatchObject({ firstTileTimeout: 2700, tileTimeout: 600 });
+    expect(renderTimeoutMs(defaults, false)).toBe(2_700_000);
+    expect(renderTimeoutMs(defaults, true)).toBe(600_000);
+    const custom = parseArgs(["--first-tile-timeout", "3600", "--tile-timeout", "120"], {});
+    expect(renderTimeoutMs(custom, false)).toBe(3_600_000);
+    expect(renderTimeoutMs(custom, true)).toBe(120_000);
   });
 });
 

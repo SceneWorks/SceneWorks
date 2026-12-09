@@ -4,7 +4,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-import { apiEnv, assertRunnerTarget, boundApiUrl, hfCacheSource, tileArgs } from "./run.mjs";
+import { createServer } from "node:http";
+
+import { apiEnv, assertRunnerTarget, boundApiUrl, hfCacheSource, httpFailure, requestJson, tileArgs } from "./run.mjs";
 
 const read = (rel) => readFile(new URL(`../../../${rel}`, import.meta.url), "utf8");
 
@@ -72,6 +74,58 @@ test("the owned API gets isolated state, an explicit library when given, never i
   assert.equal(ambient.HF_HUB_CACHE, "/runner/hub", "without an explicit library the runner's HF cache stays");
   assert.equal(ambient.HF_HOME, undefined);
   assert.equal(ambient.SCENEWORKS_API_PORT, "0");
+});
+
+async function withStubApi(handler, body) {
+  const server = createServer(handler);
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    return await body(`http://127.0.0.1:${server.address().port}`);
+  } finally {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+test("an API refusal is reported with its route, status and body, bounded", () => {
+  assert.equal(
+    httpFailure("POST", "http://127.0.0.1:1/api/v1/models/z_image_turbo/download", 409, '{"detail":"license"}').message,
+    'POST /api/v1/models/z_image_turbo/download → HTTP 409: {"detail":"license"}',
+  );
+  assert.equal(httpFailure("GET", "http://127.0.0.1:1/api/v1/models", 500, "").message, "GET /api/v1/models → HTTP 500");
+  assert.match(httpFailure("GET", "http://127.0.0.1:1/x", 500, "y".repeat(5000)).message, /… \(5000 chars\)$/);
+});
+
+test("requestJson waits for a slow answer within its own limit, and names the route when the limit passes", async () => {
+  await withStubApi(
+    (req, res) => {
+      if (req.url === "/slow") {
+        setTimeout(() => res.end(JSON.stringify([{ id: "z_image_turbo", installState: "installed" }])), 1500);
+      } else if (req.url === "/refused") {
+        res.writeHead(422, { "content-type": "application/json" });
+        res.end('{"detail":"source is not yet verified on this host"}');
+      } else if (req.method === "POST") {
+        let body = "";
+        req.on("data", (chunk) => (body += chunk));
+        req.on("end", () => res.end(JSON.stringify({ echoed: JSON.parse(body) })));
+      }
+    },
+    async (base) => {
+      assert.deepEqual(await requestJson(`${base}/slow`, { timeoutSeconds: 5 }), [
+        { id: "z_image_turbo", installState: "installed" },
+      ]);
+      await assert.rejects(requestJson(`${base}/slow`, { timeoutSeconds: 1 }), /GET \/slow got no answer within 1s/);
+      await assert.rejects(requestJson(`${base}/refused`), /GET \/refused → HTTP 422: .*not yet verified on this host/);
+      assert.deepEqual(await requestJson(`${base}/post`, { method: "POST", body: {} }), { echoed: {} });
+    },
+  );
+});
+
+test("the catalog read has its own long limit, not the 30 s of the ordinary calls", async () => {
+  const source = await read("scripts/ci/prompt-builder-tiles/run.mjs");
+  assert.match(source, /PB_TILES_CATALOG_TIMEOUT_SECONDS \|\| 1800/);
+  assert.match(source, /requestJson\(`\$\{url\}\/api\/v1\/models`, \{ timeoutSeconds: catalogSeconds \}\)/);
+  assert.doesNotMatch(source, /AbortSignal\.timeout|await fetch\(/);
 });
 
 test("the tile workflow is manual-only, pinned to nax-macos-2, per-run and uploads tiles plus the report", async () => {

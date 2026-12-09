@@ -50,6 +50,11 @@
 // `.<name>.webp.tmp` beside it and renamed, so an interrupted run never leaves a partial `*.webp`
 // that the resume rule would skip; leftover temp files under --out are removed at start.
 //
+// TIME LIMITS. Until a tile has rendered in this run, a job may wait up to --first-tile-timeout
+// (default 2700 s): that job pays for the worker's first load of the model, including verifying its
+// files on a host that has not yet verified them. Every later job gets --tile-timeout (default 600 s).
+// A job that fails or runs out of time is reported with the API's whole job snapshot.
+//
 // RESUMABLE. An existing tile is skipped unless --force. Each tile retries 3 times and a failure
 // is recorded and skipped; the run continues and exits 1 at the end if anything failed.
 //
@@ -288,6 +293,10 @@ const DEFAULTS = Object.freeze({
   size: 1024,
   tile: 256,
   quality: 80,
+  // Seconds a job may take before it counts as failed: the first rendered tile of a run includes
+  // the model's first load (and file verification on a fresh host); later tiles are warm.
+  firstTileTimeout: 2700,
+  tileTimeout: 600,
   base: undefined,
   host: undefined,
   port: undefined,
@@ -350,6 +359,12 @@ export function parseArgs(argv, env = process.env) {
       case "--quality":
         opts.quality = toInt(arg, next());
         if (opts.quality > 100) throw new Error(`--quality expects 0-100, got ${opts.quality}`);
+        break;
+      case "--first-tile-timeout":
+        opts.firstTileTimeout = toInt(arg, next(), 1);
+        break;
+      case "--tile-timeout":
+        opts.tileTimeout = toInt(arg, next(), 1);
         break;
       case "--project":
         opts.project = next();
@@ -617,7 +632,12 @@ const seconds = (fromIso, toIso) => {
   return Number.isFinite(ms) ? round(ms / 1000) : null;
 };
 
-async function renderTile(opts, encoder, tile) {
+/** How long one job may take: the first-tile limit until a tile has rendered, then the per-tile one. */
+export function renderTimeoutMs(opts, warm) {
+  return (warm ? opts.tileTimeout : opts.firstTileTimeout) * 1000;
+}
+
+async function renderTile(opts, encoder, tile, { timeoutMs } = {}) {
   const started = Date.now();
   const payload = buildJobPayload({
     prompt: tile.prompt,
@@ -626,7 +646,7 @@ async function renderTile(opts, encoder, tile) {
     size: opts.size,
     projectId: opts.project,
   });
-  const { png, job } = await renderImage(opts.base, payload);
+  const { png, job } = await renderImage(opts.base, payload, { timeoutMs });
   const webp = await encoder.encodePng(png, opts);
   const size = webpSize(webp);
   if (size?.width !== opts.tile || size?.height !== opts.tile) {
@@ -707,6 +727,8 @@ function printHelp() {
       "  --quality <0-100>     WebP quality (default 80)",
       "  --project <id>        target project (omit → auto-create a scratch project)",
       "  --base <url> | --host <h> --port <n>   rust-api (default http://127.0.0.1:8000 or env)",
+      "  --first-tile-timeout <s>  job time limit until a tile has rendered: model load (default 2700)",
+      "  --tile-timeout <s>    job time limit for every later tile (default 600)",
       "Output:",
       "  --out <dir>           tile root (default apps/web/public/prompt-builder)",
       "  --report <file.json>  write the measurement report (+ .md) after every tile",
@@ -807,10 +829,17 @@ async function main() {
     writeFileSync(opts.report.replace(/\.json$/, "") + ".md", formatMarkdown(report));
   };
 
+  // The first job that renders loads the model; until one has, every attempt gets the long limit.
+  let warm = false;
+  console.log(`job time limits: ${opts.firstTileTimeout}s until a tile renders, then ${opts.tileTimeout}s per tile`);
   await runTiles(tiles, {
     out: opts.out,
     force: opts.force,
-    render: (tile) => renderTile(opts, encoder, tile),
+    render: async (tile) => {
+      const record = await renderTile(opts, encoder, tile, { timeoutMs: renderTimeoutMs(opts, warm) });
+      warm = true;
+      return record;
+    },
     onRecord: (record) => {
       report.tiles.push(record);
       saveReport();

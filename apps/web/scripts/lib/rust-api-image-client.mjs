@@ -108,7 +108,7 @@ export async function submitJob(base, payload) {
     body: JSON.stringify(payload),
   });
   if (res.status !== 201) {
-    throw new Error(`submit → HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
+    throw new Error(`submit → HTTP ${res.status}: ${(await res.text()).slice(0, 2000)}`);
   }
   const snap = await res.json();
   if (!snap?.id) {
@@ -117,19 +117,25 @@ export async function submitJob(base, payload) {
   return snap.id;
 }
 
+/** A job snapshot for an error message: the whole snapshot as JSON, bounded. */
+export function describeJob(snap) {
+  const text = JSON.stringify(snap ?? null);
+  return text.length > 2000 ? `${text.slice(0, 2000)}… (${text.length} chars)` : text;
+}
+
 export async function pollJob(base, jobId, { intervalMs = 1500, timeoutMs = 10 * 60 * 1000 } = {}) {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     const res = await fetch(`${base}/api/v1/jobs/${jobId}`, { method: "GET" });
     if (!res.ok) {
-      throw new Error(`poll → HTTP ${res.status}`);
+      throw new Error(`poll → HTTP ${res.status}: ${(await res.text()).slice(0, 2000)}`);
     }
     const snap = await res.json();
     if (TERMINAL.has(snap.status)) {
       return snap;
     }
     if (Date.now() > deadline) {
-      throw new Error(`timed out after ${Math.round(timeoutMs / 1000)}s (last status: ${snap.status})`);
+      throw new Error(`job ${jobId} timed out after ${Math.round(timeoutMs / 1000)}s; last snapshot: ${describeJob(snap)}`);
     }
     await sleep(intervalMs);
   }
@@ -150,15 +156,18 @@ export async function downloadImage(base, projectId, relativePath) {
 }
 
 /**
- * Submit one image job, wait for it and download its single PNG. Returns `{ png, job }` where `job`
- * is the terminal snapshot (its startedAt/completedAt/backend feed the tile report).
+ * Submit one image job, wait for it (up to `timeoutMs`) and download its single PNG. Returns
+ * `{ png, job }` where `job` is the terminal snapshot (its startedAt/completedAt/backend feed the
+ * tile report). A job that ends any other way throws with its whole snapshot in the message.
  */
-export async function renderImage(base, payload) {
+export async function renderImage(base, payload, { timeoutMs } = {}) {
   const jobId = await submitJob(base, payload);
-  const job = await pollJob(base, jobId);
+  const job = await pollJob(base, jobId, timeoutMs ? { timeoutMs } : {});
   if (job.status !== "completed") {
     const reason = job.error || job.result?.error || job.status;
-    throw new Error(`job ${job.status}: ${typeof reason === "string" ? reason : JSON.stringify(reason)}`);
+    throw new Error(
+      `job ${job.status}: ${typeof reason === "string" ? reason : JSON.stringify(reason)}; snapshot: ${describeJob(job)}`,
+    );
   }
   const rel = job.result?.assets?.[0]?.file?.path;
   if (!rel) {

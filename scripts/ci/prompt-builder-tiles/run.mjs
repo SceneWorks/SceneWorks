@@ -14,19 +14,25 @@
 //      downloads) and one native MLX GPU worker, holding the lease, under the external
 //      phys_footprint guard scripts/ci/iris-mlx-real-weights/tree_guard.py (SIGTERM at the cap —
 //      the only kill path; MLX is never SIGKILLed);
-//   4. installs z_image_turbo through the ordinary download job if the model library lacks it
+//   4. reads the model catalog once, with its own long time limit (PB_TILES_CATALOG_TIMEOUT_SECONDS,
+//      default 1800): the API's first GET /api/v1/models after start sweeps the install state of the
+//      whole model library, and on nax-macos-2's full library that cold read takes well over the 30 s
+//      the ordinary calls get (run 48343460879 aborted there and stopped the worker at +31 s). Then it
+//      installs z_image_turbo through the ordinary download job if the model library lacks it
 //      (public Apache-2.0 re-host SceneWorks/z-image-turbo-mlx, default q4 tier);
 //   5. runs apps/web/scripts/generate-prompt-builder-tiles.mjs against that API with the tile
 //      options, writing tiles + report.json/report.md (per-tile KB and seconds, projection);
 //   6. stops the worker and the API and records the worker's peak memory.
 //
 // Env: PB_TILES_OUTPUT (required, under RUNNER_TEMP), PB_TILES_OPTIONS (JSON, see tileArgs),
-// PB_TILES_RUNNER_TARGET (secondary, the only target), PB_TILES_HF_HOME (model library root; unset
+// PB_TILES_RUNNER_TARGET (secondary, the only target), PB_TILES_CATALOG_TIMEOUT_SECONDS (default 1800),
+// PB_TILES_HF_HOME (model library root; unset
 // keeps the runner's own HF cache settings, i.e. the app's default ~/.cache/huggingface unless the
 // runner exports HF_HOME/HF_HUB_CACHE), PB_TILES_WORKER_CAP_GIB
 // (default 40), CARGO_TARGET_DIR (default ~/sceneworks-prompt-builder-tiles-target).
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -148,19 +154,58 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function waitFor(fn, seconds, label, alive) {
   const end = Date.now() + seconds * 1000;
+  let lastError = null;
   while (Date.now() < end) {
     alive();
-    const value = await fn().catch(() => undefined);
+    const value = await fn().catch((err) => {
+      lastError = err;
+      return undefined;
+    });
     if (value) return value;
     await sleep(1000);
   }
-  throw new Error(`${label} timed out after ${seconds}s`);
+  throw new Error(`${label} timed out after ${seconds}s${lastError ? ` (last error: ${lastError.message})` : ""}`);
 }
 
-async function getJson(url, init) {
-  const res = await fetch(url, { ...init, signal: AbortSignal.timeout(30_000) });
-  if (!res.ok) throw new Error(`${init?.method ?? "GET"} ${url} → HTTP ${res.status}`);
-  return res.json();
+/** The error for a non-2xx API answer: method, route, status and the body the API sent, bounded. */
+export function httpFailure(method, url, status, body) {
+  const text = String(body ?? "").trim();
+  const shown = text.length > 2000 ? `${text.slice(0, 2000)}… (${text.length} chars)` : text;
+  return new Error(`${method} ${new URL(url).pathname} → HTTP ${status}${shown ? `: ${shown}` : ""}`);
+}
+
+/**
+ * One JSON request to the owned API with its own time limit. node:http rather than fetch: Node's
+ * fetch gives up on any response whose headers take more than 300 s, whatever its AbortSignal
+ * says, and the API's cold catalog read can take longer than that on a full model library.
+ */
+export function requestJson(url, { method = "GET", body = null, timeoutSeconds = 30 } = {}) {
+  return new Promise((resolve, reject) => {
+    const payload = body == null ? null : JSON.stringify(body);
+    const req = http.request(
+      url,
+      { method, headers: payload == null ? {} : { "content-type": "application/json", "content-length": Buffer.byteLength(payload) } },
+      (res) => {
+        const chunks = [];
+        res.on("data", (chunk) => chunks.push(chunk));
+        res.on("error", reject);
+        res.on("end", () => {
+          const text = Buffer.concat(chunks).toString("utf8");
+          if (res.statusCode < 200 || res.statusCode > 299) return reject(httpFailure(method, url, res.statusCode, text));
+          try {
+            resolve(JSON.parse(text));
+          } catch {
+            reject(new Error(`${method} ${new URL(url).pathname} → HTTP ${res.statusCode} with a body that is not JSON: ${text.slice(0, 300)}`));
+          }
+        });
+      },
+    );
+    req.setTimeout(timeoutSeconds * 1000, () => {
+      req.destroy(new Error(`${method} ${new URL(url).pathname} got no answer within ${timeoutSeconds}s`));
+    });
+    req.on("error", reject);
+    req.end(payload ?? undefined);
+  });
 }
 
 function freeGiB(memGiB) {
@@ -267,7 +312,7 @@ async function main(env = process.env) {
   try {
     const url = await waitFor(async () => boundApiUrl(readFileSync(apiLog, "utf8")), 180, "API port announcement", alive);
     await waitFor(
-      async () => (await getJson(`${url}/api/v1/health`)).readiness?.status === "ready",
+      async () => (await requestJson(`${url}/api/v1/health`)).readiness?.status === "ready",
       180,
       "API readiness",
       alive,
@@ -299,32 +344,46 @@ async function main(env = process.env) {
     );
     closeSync(guardFd);
     await waitFor(
-      async () => (await getJson(`${url}/api/v1/workers`)).some((w) => w.id === workerId && w.status === "idle"),
+      async () => (await requestJson(`${url}/api/v1/workers`)).some((w) => w.id === workerId && w.status === "idle"),
       300,
       "MLX worker registration",
       alive,
     );
 
-    // 4. Model.
-    const model = async () => (await getJson(`${url}/api/v1/models`)).find((m) => m.id === MODEL_ID);
+    // 4. Model. The catalog read is the API's install-state sweep of the whole model library: cold
+    // on the first read after start and after the download job invalidates it, so it gets its own
+    // limit, and the run says how long it took.
+    const catalogSeconds = Number(env.PB_TILES_CATALOG_TIMEOUT_SECONDS || 1800);
+    const model = async () => {
+      const started = Date.now();
+      console.log(`reading the model catalog (cold install-state sweep; limit ${catalogSeconds}s)`);
+      const models = await requestJson(`${url}/api/v1/models`, { timeoutSeconds: catalogSeconds });
+      const entry = models.find((m) => m.id === MODEL_ID);
+      console.log(
+        `model catalog: ${models.length} models in ${Math.round((Date.now() - started) / 1000)}s; ` +
+          `${MODEL_ID} installState=${entry?.installState ?? "absent"}`,
+      );
+      return entry;
+    };
     if ((await model())?.installState !== "installed") {
       console.log(`${MODEL_ID} not installed in the model library; installing through the ordinary download job`);
-      const job = await getJson(`${url}/api/v1/models/${MODEL_ID}/download`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: "{}",
-      });
+      const job = await requestJson(`${url}/api/v1/models/${MODEL_ID}/download`, { method: "POST", body: {} });
       const done = await waitFor(
         async () => {
-          const snap = await getJson(`${url}/api/v1/jobs/${job.id}`);
+          const snap = await requestJson(`${url}/api/v1/jobs/${job.id}`);
           return ["completed", "failed", "canceled", "interrupted"].includes(snap.status) && snap;
         },
         3600,
         `${MODEL_ID} download`,
         alive,
       );
-      if (done.status !== "completed") throw new Error(`${MODEL_ID} download ${done.status}: ${done.error ?? ""}`);
-      if ((await model())?.installState !== "installed") throw new Error(`${MODEL_ID} still not installed after download`);
+      if (done.status !== "completed") {
+        throw new Error(`${MODEL_ID} download ${done.status}; job: ${JSON.stringify(done).slice(0, 2000)}`);
+      }
+      const installed = await model();
+      if (installed?.installState !== "installed") {
+        throw new Error(`${MODEL_ID} still not installed after download: ${JSON.stringify(installed ?? null).slice(0, 2000)}`);
+      }
     }
 
     // 5. Tiles.
