@@ -1014,24 +1014,33 @@ export function ImageStudio() {
   // the studio stays mounted underneath, so every other setting is untouched. Unmounting this
   // studio closes the builder it opened.
   const launchPromptBuilder = usePromptBuilderLaunch({ openPromptBuilder, releasePromptBuilder });
-  const applyPromptBuilderResult = ({ prompt: built, mode: returnMode }) => {
+  // SW-7478: a Batch Roulette return carries the prompt batch the builder saved (`batch`); it loads
+  // as the Text/Character batch and runs (the effect after useImageBatchRun). Edit mode's batch is a
+  // dataset batch with one prompt, so there it only loads. A single prompt goes into the prompt box:
+  // Text/Character Batch hides that box, so the return ends Batch; a dataset batch keeps it.
+  const [rolledBatchRun, setRolledBatchRun] = useState(false);
+  const applyPromptBuilderResult = ({ prompt: built, mode: returnMode, batch }) => {
+    setSubmitError("");
+    if (mode !== "edit_image") {
+      setBatchMode(Boolean(batch));
+      setRolledBatchRun(Boolean(batch));
+    }
+    if (batch) return handleLoadBatch(batch);
     promptEdited.current = true;
     setPrompt((current) => applyBuiltPrompt(current, built, returnMode));
-    setSubmitError("");
   };
   const onOpenPromptBuilder = launchPromptBuilder && promptBuilderSupportsModel(selectedModel)
     ? () => launchPromptBuilder({
       studioLabel: "Image Studio",
       modelLabel: selectedModel?.name ?? "",
       onReturn: applyPromptBuilderResult,
+      batch: mode !== "edit_image",
     })
     : null;
   // SW-7473: the main-navigation entry's return lands here as a studio launch carrying the model
-  // picked with this studio and the builder's result. Text/character Batch hides the prompt box,
-  // so the return ends it; a dataset (edit) batch keeps its one prompt box and stays.
+  // picked with this studio and the builder's result.
   usePromptBuilderStudioLaunch(studioLaunch, "Image", ({ model: launchModel, result }) => {
     if (launchModel) handleModelChange(launchModel);
-    if (mode !== "edit_image") setBatchMode(false);
     applyPromptBuilderResult(result);
   });
   // An untouched negative draft follows the current model's curated default. Authored text,
@@ -3325,6 +3334,13 @@ export function ImageStudio() {
   }) : null,
   createImageJob
   });
+  useEffect(() => {
+    if (rolledBatchRun) {
+      setRolledBatchRun(false);
+      runBatch(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rolledBatchRun]);
   const generateDisabled =
     submitting ||
     portableFeedbackBlocks(portableFeedback) ||

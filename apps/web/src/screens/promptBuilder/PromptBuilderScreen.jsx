@@ -20,6 +20,7 @@ import {
   switchVariant,
 } from "./buildState.js";
 import { catalogView, PROMPT_BUILDER_CATALOG, SUBJECT_VARIANT_TITLES, SUBJECT_VARIANTS } from "./catalog.js";
+import { BatchRoulettePanel, useBatchRoulette } from "./BatchRoulettePanel.jsx";
 import { activeConflicts, describeConflict } from "./exclusions.js";
 import { PROMPT_BUILDER_APPEND, PROMPT_BUILDER_REPLACE } from "./returnPrompt.js";
 import {
@@ -50,7 +51,12 @@ import "./PromptBuilder.css";
 // on the subject variant. The roll itself is roulette.js `rollBuildDetailed`; roll history lives in
 // this component, not in the build, because only rolled selections are history.
 //
-// `launch` is the App-level launch object: `{ studioLabel, modelLabel, onReturn({ prompt, mode }) }`.
+// SW-7478 adds Batch Roulette (E17/E18): a panel, opened from the toolbar, that rolls N prompts from
+// the current build for review; Generate saves them as a prompt batch and returns them all to the
+// studio through the same `onReturn`.
+//
+// `launch` is the App-level launch object: `{ studioLabel, modelLabel, onReturn({ prompt, mode }) }`,
+// plus `batch` (whether the studio runs a Batch Roulette, see batchRoulette.js).
 // The studio that opened the builder stays mounted underneath, so `onReturn` writes straight into
 // its prompt state and leaves every other setting untouched.
 
@@ -268,8 +274,14 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
   const [rollHistory, setRollHistory] = useState(emptyRollHistory);
   const [rollStatus, setRollStatus] = useState("");
   const rngRef = useRef(null);
-  const assembled = assemblePrompt(build, catalog);
-  const dirty = hasUnreturnedWork(build);
+  const randomSource = () => (rngRef.current ??= rng ?? createRng(randomSeed()));
+  // The one build-to-prompt function: Replace, Append, Copy and every Batch Roulette entry use it.
+  const promptOf = (target) => assemblePrompt(target, catalog);
+  const assembled = promptOf(build);
+  const [batchShown, setBatchShown] = useState(false);
+  const batch = useBatchRoulette({ build, catalog, randomSource, promptOf });
+  // An unreturned Batch Roulette list is work too (E4).
+  const dirty = hasUnreturnedWork(build) || batch.entries.length > 0;
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
   const confirmingRef = useRef(false);
@@ -317,16 +329,17 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
   // `onReturn` may answer false (or a promise of false) when the prompt could not be delivered —
   // the main-navigation entry's move to its studio was refused by the page being left — and the
   // builder then stays open with the build intact.
-  const finish = async (mode) => {
-    if (!assembled || returningRef.current) return;
+  const deliver = async (result) => {
+    if (returningRef.current) return;
     returningRef.current = true;
     try {
-      const delivered = await launch?.onReturn?.({ prompt: assembled, mode });
+      const delivered = await launch?.onReturn?.(result);
       if (delivered !== false) onClose();
     } finally {
       returningRef.current = false;
     }
   };
+  const finish = (mode) => (assembled ? deliver({ prompt: assembled, mode }) : undefined);
 
   const copy = async () => {
     const ok = await writeClipboardText(assembled);
@@ -365,8 +378,7 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
 
   // Roulette (E14/E15): roll outside the reducer (the random source is stateful) and record it.
   const roll = () => {
-    rngRef.current ??= rng ?? createRng(randomSeed());
-    const result = rollBuildDetailed(build, catalog, rngRef.current);
+    const result = rollBuildDetailed(build, catalog, randomSource());
     const history = recordRoll(rollHistory, build, result.build);
     dispatch({ type: "replace", build: result.build });
     setRollHistory(history);
@@ -458,7 +470,25 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
               position={historyPosition(rollHistory)}
               status={rollStatus}
             />
+            <button
+              aria-controls={batchShown ? "prompt-builder-batch" : undefined}
+              aria-expanded={batchShown}
+              className="secondary-action"
+              onClick={() => setBatchShown((shown) => !shown)}
+              type="button"
+            >
+              Batch Roulette
+            </button>
           </div>
+          {batchShown ? (
+            <BatchRoulettePanel
+              batch={launch?.batch}
+              id="prompt-builder-batch"
+              onGenerate={() => batch.generate(deliver)}
+              state={batch}
+              studioLabel={launch?.studioLabel}
+            />
+          ) : null}
           <StepTabs
             activeStepId={activeStep?.id}
             filledStepIds={filledStepIds}

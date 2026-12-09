@@ -60,7 +60,10 @@ export function promptBuilderTargets(shell, { lastSelection = () => ({}), ...cat
     const last = lastSelection(target.view) ?? {};
     const models = offeredModels(shell, target.view, last.mode, catalogs);
     const defaultModelId = models.some((entry) => entry.id === last.model) ? last.model : models[0]?.id ?? "";
-    return { ...target, models, defaultModelId };
+    // SW-7478: whether the studio runs a Batch Roulette (the launch's `batch`, see batchRoulette.js).
+    // Only Advanced Image Studio has a prompt batch, and not in Edit mode, whose batch is a dataset.
+    const batch = shell === "advanced" && target.view === "Image" ? imageMode(last.mode) !== "edit_image" : undefined;
+    return { ...target, models, defaultModelId, batch };
   });
 }
 
