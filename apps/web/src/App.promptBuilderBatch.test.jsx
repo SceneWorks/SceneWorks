@@ -2,7 +2,7 @@ import React, { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App.jsx";
 import { resetAccessTokenForTests } from "./accessToken.js";
-import { FakeEventSource, response, settle } from "./main.testSupport.jsx";
+import { changeField, FakeEventSource, response, settle } from "./main.testSupport.jsx";
 import { click, mountRoot, unmountRoot } from "./testUtils/dom.js";
 import { writeWorkflowEmbedNoticeSeen } from "./workflowEmbed.js";
 
@@ -17,6 +17,7 @@ let imageJobs;
 const VIDEO_LIMITS = { durations: [4, 6, 8], fps: [24, 25, 30], resolutions: ["768x512", "1280x720"] };
 const MODELS = [
   { id: "z_image_turbo", name: "Z-Image", type: "image", family: "z-image" },
+  { id: "flux_klein", name: "FLUX Klein", type: "image", family: "flux" },
   { id: "wan_t2v", name: "Wan T2V", type: "video", capabilities: ["text_to_video", "image_to_video"], limits: VIDEO_LIMITS, recommended: true },
 ];
 
@@ -133,6 +134,66 @@ describe("Batch Roulette end to end (SW-7478)", () => {
     expect(batchToggle().getAttribute("aria-pressed")).toBe("true");
     await vi.waitFor(() => expect(imageJobs).toHaveLength(4));
     expect(imageJobs.map((job) => job.prompt)).toEqual(prompts);
+  });
+
+  it("from the main navigation with another model: the batch runs with that model's defaults, not the old model's", async () => {
+    // Image Studio was left on Z-Image with a hand-set step count; a model switch resets it.
+    localStorage.setItem("sceneworks-studio-image-project-1", JSON.stringify({ model: "z_image_turbo", steps: "37" }));
+    await act(async () => root.render(<App />));
+    await settle();
+    await navigate("Image");
+    await click([...container.querySelectorAll(".nav-item")].find((button) => button.textContent === "Prompt Builder"));
+    await settle({ lazy: true });
+    const picker = document.querySelector(".prompt-builder-target[role='dialog']");
+    const select = picker.querySelector("select");
+    await changeField(select, "flux_klein");
+    await click(buttonByText(picker, "Open Prompt Builder"));
+    await settle({ lazy: true });
+    const prompts = await rollFour();
+    await click(generateButton());
+    await settle({ lazy: true });
+
+    await vi.waitFor(() => expect(imageJobs).toHaveLength(4));
+    expect(imageJobs.map((job) => job.prompt)).toEqual(prompts);
+    for (const job of imageJobs) {
+      expect(job.model).toBe("flux_klein");
+      // Z-Image's step override is gone: the model change reset it before the batch was built.
+      expect(job.steps ?? job.advanced?.steps).not.toBe(37);
+      expect(JSON.stringify(job)).not.toContain('"steps":37');
+    }
+  });
+
+  it("from the main navigation while a batch is running: Generate is off with its reason", async () => {
+    await act(async () => root.render(<App />));
+    await settle();
+    await navigate("Image");
+    await click(batchToggle());
+    // A batch over the render cap waits for confirmation; confirm it so it is queueing. The job API
+    // never answers, so the batch stays submitting.
+    let release;
+    const hold = new Promise((resolve) => { release = resolve; });
+    const fallback = globalThis.fetch.getMockImplementation();
+    globalThis.fetch.mockImplementation(async (url, options = {}) => {
+      if (new URL(url).pathname.endsWith("/image/jobs") && options.method === "POST") await hold;
+      return fallback(url, options);
+    });
+    const batchText = container.querySelector('textarea[aria-label="Batch prompts"]');
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value").set;
+    await act(async () => {
+      setter.call(batchText, "a fox\na heron");
+      batchText.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click([...container.querySelectorAll("button")].find((button) => button.textContent.includes("Run batch")));
+    await settle();
+    await click([...container.querySelectorAll(".nav-item")].find((button) => button.textContent === "Prompt Builder"));
+    await settle({ lazy: true });
+    await click(buttonByText(document.querySelector(".prompt-builder-target[role='dialog']"), "Open Prompt Builder"));
+    await settle({ lazy: true });
+    await rollFour();
+    expect(generateButton().disabled).toBe(true);
+    expect(builder().querySelector("#prompt-builder-batch-generate-note").textContent).toMatch(/^Image Studio is still running a batch/);
+    expect(savedBatches).toEqual([]);
+    release();
   });
 
   it("from Video Studio: Generate is off with its reason, and nothing is saved", async () => {

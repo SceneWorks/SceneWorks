@@ -4,8 +4,9 @@
 // Every roll starts from the same build, so pins, Roll / Pinned / Off states and hand-edited steps
 // hold in every entry exactly as they do for a single Roulette roll (roulette.js `rollBuild`). An
 // entry keeps its rolled build and the prompt `promptOf(build)` assembled from it; `promptOf` is the
-// builder's one build-to-prompt function, the same one Replace and Append return, so a batch prompt
-// is always exactly what Replace would have sent for that roll.
+// builder's one build-to-prompt function, the same one Replace and Append return. A batch prompt is
+// that text made safe for a prompt batch (`batchPromptText`): one line, with no `{{…}}` that the
+// batch would read as a variable.
 //
 // Entries avoid repeating each other's prompt: a roll whose prompt (compared without case or
 // spacing differences) is already in the list is rolled again, up to DISTINCT_ATTEMPTS times. When
@@ -21,9 +22,16 @@ import { rollBuild } from "./roulette.js";
 // - `batch`: the prompt batch the builder saved from them (the server's record: id, name, scope,
 //   prompts, tags, variables), which a studio with saved prompt batches loads as is.
 //
-// A studio tells a batch result from a single prompt by `batch` (or `mode`). The launch offers
-// Generate only when it sets `batch: true`, meaning its studio runs this payload; `batch: false`
-// means the studio has a batch mode but not in its current mode; no `batch` means no batch mode.
+// A studio tells a batch result from a single prompt by `batch` (or `mode`). The launch's `batch`
+// says whether Generate is on:
+//
+// - `true`: the studio runs this payload. Only Image Studio sets it, so the builder reads whether
+//   it can start one now (the app's background image batch, the open project) from the app context;
+// - `false`: the studio has a batch mode, but not in its current mode;
+// - absent: the studio has no batch mode.
+//
+// A launch that runs batches also carries `batchText`, the studio's current batch list, so the
+// builder can tell whether Generate would replace unsaved changes (`hasUnsavedBatchList`).
 export const PROMPT_BUILDER_BATCH = "batch";
 
 // The most prompts one batch rolls. Matches Image Studio's BATCH_RENDER_CAP (100): a batch at the
@@ -44,11 +52,42 @@ export function promptKey(prompt) {
   return String(prompt ?? "").replace(/\s+/g, " ").trim().toLowerCase();
 }
 
+/** Why a typed count is not a batch size, or null when it is one. */
+export function batchCountProblem(value) {
+  const text = String(value ?? "").trim();
+  if (!text) return "Enter how many prompts to roll.";
+  const count = Number(text);
+  if (!Number.isInteger(count) || count < 1) return `Enter a whole number from 1 to ${BATCH_ROULETTE_MAX}.`;
+  if (count > BATCH_ROULETTE_MAX) return `Batch Roulette rolls at most ${BATCH_ROULETTE_MAX} prompts at a time.`;
+  return null;
+}
+
 /** A typed count as a batch size: a whole number from 1 to BATCH_ROULETTE_MAX, or null. */
 export function batchCount(value) {
-  const count = Number(String(value ?? "").trim());
-  if (!Number.isInteger(count) || count < 1) return null;
-  return Math.min(count, BATCH_ROULETTE_MAX);
+  return batchCountProblem(value) ? null : Number(String(value).trim());
+}
+
+/**
+ * A prompt as a prompt-batch entry. A batch reads each line as one prompt (a multi-line prompt
+ * would become a `---` block) and `{{…}}` as a variable or alternation (promptBatch.js), and it has
+ * no escape. So line breaks become spaces, and each `{{` / `}}` gets a space inside it, which the
+ * batch keeps as literal text.
+ */
+export function batchPromptText(prompt) {
+  return String(prompt ?? "")
+    .replace(/\s*\n\s*/g, " ")
+    .replace(/\{(?=\{)/g, "{ ")
+    .replace(/\}(?=\})/g, "} ")
+    .trim();
+}
+
+/**
+ * Whether the studio's current batch list (`batchText`) holds text that no saved prompt batch holds.
+ * `savedBatches` is the app's prompt-batch list; `joinLines` is promptBatch.js `joinPromptLines`.
+ */
+export function hasUnsavedBatchList(batchText, savedBatches, joinLines) {
+  if (!String(batchText ?? "").trim()) return false;
+  return !(savedBatches ?? []).some((entry) => joinLines(entry.prompts ?? []) === batchText);
 }
 
 // One roll whose prompt is not in `taken`, or the last of DISTINCT_ATTEMPTS rolls when every one was.
@@ -57,7 +96,7 @@ function rollDistinct(build, catalog, rng, promptOf, taken) {
   let prompt;
   for (let attempt = 0; attempt < DISTINCT_ATTEMPTS; attempt += 1) {
     rolled = rollBuild(build, catalog, rng);
-    prompt = promptOf(rolled);
+    prompt = batchPromptText(promptOf(rolled));
     if (!taken.has(promptKey(prompt))) break;
   }
   return { build: rolled, prompt };

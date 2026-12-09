@@ -159,12 +159,43 @@ describe("Batch Roulette in Advanced Image Studio (SW-7478)", () => {
     expect(launch).toMatchObject({ studioLabel: "Image Studio", batch: true });
   });
 
-  it("AC3: Edit mode tells the builder its batch cannot take a prompt list", async () => {
+  it("AC3: Edit mode tells the builder its batch cannot take a prompt list, and ignores a returned batch", async () => {
     saveSettings({ mode: "edit_image" });
     const value = context();
     await render(value);
     const launch = await openBuilder(value);
     expect(launch.batch).toBe(false);
+    const prompt = container.querySelector('textarea[aria-label="Prompt"]').value;
+    await act(async () => launch.onReturn(batchResult(rolledPrompts(2))));
+    await settle();
+    expect(container.querySelector(".batch-toggle").getAttribute("aria-pressed")).toBe("false");
+    expect(container.querySelector('textarea[aria-label="Prompt"]').value).toBe(prompt);
+    expect(value.createImageJob).not.toHaveBeenCalled();
+  });
+
+  it("hands the builder its current batch list so Generate can warn about unsaved changes", async () => {
+    saveSettings({ batchMode: true, batchPromptsText: "an old line" });
+    const value = context();
+    await render(value);
+    const launch = await openBuilder(value);
+    expect(launch).toMatchObject({ batch: true, batchText: "an old line" });
+  });
+
+  it("a batch returned while another is still queueing does not replace the list and says why", async () => {
+    saveSettings({ batchMode: true, batchPromptsText: "a fox\na heron" });
+    // The job API never answers, so the first batch stays submitting.
+    const value = context({ createImageJob: vi.fn(() => new Promise(() => {})) });
+    await render(value);
+    await click([...container.querySelectorAll("button")].find((button) => button.textContent.includes("Run batch")));
+    await settle();
+    await vi.waitFor(() => expect(value.createImageJob).toHaveBeenCalled());
+    const launch = await openBuilder(value);
+    // The builder turns Generate off from the app's batch state (BatchRoulettePanel tests); the
+    // studio is the backstop: the list stays and the batch panel says why.
+    await act(async () => launch.onReturn(batchResult(rolledPrompts(4))));
+    await settle();
+    expect(container.querySelector('textarea[aria-label="Batch prompts"]').value).toBe("a fox\na heron");
+    expect(container.textContent).toContain("Batch Roulette did not start: a batch is running or no project is open.");
   });
 
   it("AC2: a returned batch loads as the saved batch and queues one job per prompt, each with its own prompt", async () => {

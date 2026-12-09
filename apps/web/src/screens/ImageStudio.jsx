@@ -1015,18 +1015,23 @@ export function ImageStudio() {
   // the studio stays mounted underneath, so every other setting is untouched. Unmounting this
   // studio closes the builder it opened.
   const launchPromptBuilder = usePromptBuilderLaunch({ openPromptBuilder, releasePromptBuilder });
-  // SW-7478: a Batch Roulette return carries the prompt batch the builder saved (`batch`); it loads
-  // as the Text/Character batch and runs (the effect after useImageBatchRun). Edit mode's batch is a
-  // dataset batch with one prompt, so there it only loads. A single prompt goes into the prompt box:
-  // Text/Character Batch hides that box, so the return ends Batch; a dataset batch keeps it.
-  const [rolledBatchRun, setRolledBatchRun] = useState(false);
+  // SW-7478: a Batch Roulette return carries the prompt batch the builder saved (`batch`). Edit mode
+  // ignores it (its batch is a dataset batch with one prompt). Otherwise it becomes the batch list
+  // and runs (the effect after useImageBatchRun) unless a batch is running or no project is open.
+  // The builder turns Generate off in those cases (BatchRoulettePanel); this is the backstop: the
+  // list stays as it was and the batch panel says why. A single prompt goes into the prompt box:
+  // Text/Character Batch hides that box, so the return ends Batch.
+  const [rolledBatchRun, setRolledBatchRun] = useState(0);
   const applyPromptBuilderResult = ({ prompt: built, mode: returnMode, batch }) => {
     setSubmitError("");
-    if (mode !== "edit_image") {
-      setBatchMode(Boolean(batch));
-      setRolledBatchRun(Boolean(batch));
+    if (batch) {
+      if (mode === "edit_image") return;
+      setBatchMode(true);
+      if (batchRun?.submitting || !activeProject) return setBatchError("Batch Roulette did not start: a batch is running or no project is open.");
+      handleLoadBatch(batch);
+      return setRolledBatchRun(1);
     }
-    if (batch) return handleLoadBatch(batch);
+    if (mode !== "edit_image") setBatchMode(false);
     promptEdited.current = true;
     setPrompt((current) => applyBuiltPrompt(current, built, returnMode));
   };
@@ -1035,7 +1040,9 @@ export function ImageStudio() {
       studioLabel: "Image Studio",
       modelLabel: selectedModel?.name ?? "",
       onReturn: applyPromptBuilderResult,
+      // Whether this mode runs a Batch Roulette, and the batch list it would replace (batchRoulette.js).
       batch: mode !== "edit_image",
+      batchText: batchPromptsText,
     })
     : null;
   // SW-7473: the main-navigation entry's return lands here as a studio launch carrying the model
@@ -3335,11 +3342,15 @@ export function ImageStudio() {
   }) : null,
   createImageJob
   });
+  // SW-7478: run a returned batch only on a render whose model defaults have settled. A
+  // main-navigation return that also switched the model renders once with the reset effect's
+  // values still queued; that render waits (bumping the counter) and the next one runs.
+  const rolledBatchModelSettled = advancedDefaultsModel.current === model;
   useEffect(() => {
-    if (rolledBatchRun) {
-      setRolledBatchRun(false);
-      runBatch(false);
-    }
+    if (!rolledBatchRun) return;
+    if (!rolledBatchModelSettled) return setRolledBatchRun((count) => count + 1);
+    setRolledBatchRun(0);
+    runBatch(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rolledBatchRun]);
   const generateDisabled =

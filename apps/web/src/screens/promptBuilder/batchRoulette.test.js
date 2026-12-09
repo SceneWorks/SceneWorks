@@ -1,13 +1,17 @@
 import { describe, expect, it } from "vitest";
+import { cardinality, extractKeys, iterateBatch, joinPromptLines, splitPromptLines } from "../../promptBatch.js";
 import { assemblePrompt, editStep, emptyBuild, setStepPinned, stepText } from "./buildState.js";
 import { PROMPT_BUILDER_CATALOG } from "./catalog.js";
 import {
   BATCH_ROULETTE_MAX,
   batchCount,
+  batchCountProblem,
+  batchPromptText,
   batchResult,
   DISTINCT_ATTEMPTS,
   duplicateCount,
   emptyCount,
+  hasUnsavedBatchList,
   PROMPT_BUILDER_BATCH,
   promptKey,
   removeBatchEntry,
@@ -137,10 +141,44 @@ describe("Batch Roulette entry edits (SW-7478)", () => {
     });
   });
 
-  it("reads a typed count as a whole number from 1 to the maximum", () => {
+  it("reads a typed count as a whole number from 1 to the maximum, and refuses anything else with a reason", () => {
     expect(batchCount("4")).toBe(4);
     expect(batchCount(" 12 ")).toBe(12);
-    expect(batchCount("250")).toBe(BATCH_ROULETTE_MAX);
-    for (const bad of ["", "0", "-3", "2.5", "four", null]) expect(batchCount(bad)).toBeNull();
+    expect(batchCount(String(BATCH_ROULETTE_MAX))).toBe(BATCH_ROULETTE_MAX);
+    for (const bad of ["", "0", "-3", "2.5", "four", null, "250"]) expect(batchCount(bad)).toBeNull();
+    expect(batchCountProblem("")).toBe("Enter how many prompts to roll.");
+    expect(batchCountProblem("0")).toBe("Enter a whole number from 1 to 100.");
+    expect(batchCountProblem("2.5")).toBe("Enter a whole number from 1 to 100.");
+    expect(batchCountProblem("250")).toBe("Batch Roulette rolls at most 100 prompts at a time.");
+    expect(batchCountProblem("100")).toBeNull();
+  });
+});
+
+describe("Batch Roulette entries as prompt-batch lines (SW-7478)", () => {
+  it("keeps hand-typed {{…}} and line breaks literal: each entry stays one prompt with no batch variables", () => {
+    const typed = "a {{hero}} with a {{red|blue}} cape\nstanding {{{tall}}}";
+    expect(batchPromptText(typed)).toBe("a { {hero} } with a { {red|blue} } cape standing { { {tall} } }");
+    const base = editStep(pinnedCharacter(), "pose", typed);
+    const prompts = rollBatch(base, real, 3, createRng(4), promptOf).map((entry) => entry.prompt);
+    for (const prompt of prompts) {
+      expect(prompt).toContain("a { {hero} } with a { {red|blue} } cape standing");
+      expect(prompt).not.toContain("\n");
+    }
+    // Saved and loaded as a batch, the list is still exactly these three prompts.
+    const loaded = splitPromptLines(joinPromptLines(prompts));
+    expect(loaded).toEqual(prompts);
+    expect(extractKeys(loaded)).toEqual([]);
+    expect(cardinality(loaded, [], 1)).toBe(3);
+    expect([...iterateBatch(loaded, [])].map((entry) => entry.prompt)).toEqual(prompts);
+  });
+
+  it("tells whether the studio's batch list holds text no saved batch holds", () => {
+    const saved = [{ id: "kept", prompts: ["a fox", "a heron"] }, { id: "multi", prompts: ["two\nlines"] }];
+    expect(hasUnsavedBatchList("", saved, joinPromptLines)).toBe(false);
+    expect(hasUnsavedBatchList("  \n ", saved, joinPromptLines)).toBe(false);
+    expect(hasUnsavedBatchList("a fox\na heron", saved, joinPromptLines)).toBe(false);
+    expect(hasUnsavedBatchList(joinPromptLines(["two\nlines"]), saved, joinPromptLines)).toBe(false);
+    expect(hasUnsavedBatchList("a fox\na crane", saved, joinPromptLines)).toBe(true);
+    expect(hasUnsavedBatchList("a fox", [], joinPromptLines)).toBe(true);
   });
 });

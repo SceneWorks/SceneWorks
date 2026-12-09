@@ -1,13 +1,17 @@
 import React, { useEffect, useRef, useState } from "react";
+import { appConfirm } from "../../appConfirm.jsx";
 import { Icon } from "../../components/Icons.jsx";
-import { useAppStaticOptional } from "../../context/AppContext.js";
+import { useAppContextOptional, useAppStaticOptional } from "../../context/AppContext.js";
+import { joinPromptLines } from "../../promptBatch.js";
 import {
   BATCH_ROULETTE_DEFAULT,
   BATCH_ROULETTE_MAX,
   batchCount,
+  batchCountProblem,
   batchResult,
   duplicateCount,
   emptyCount,
+  hasUnsavedBatchList,
   removeBatchEntry,
   rerollBatchEntry,
   rollBatch,
@@ -19,7 +23,9 @@ import {
 // controls.
 
 const COUNT_ID = "prompt-builder-batch-count";
+const COUNT_ERROR_ID = "prompt-builder-batch-count-error";
 const GENERATE_NOTE_ID = "prompt-builder-batch-generate-note";
+const REPLACES_NOTE_ID = "prompt-builder-batch-replaces-note";
 
 /**
  * The list state. `randomSource()` returns the builder's random source (the one Roulette uses), and
@@ -96,31 +102,61 @@ export function useBatchRoulette({ build, catalog, randomSource, promptOf }) {
   };
 }
 
-// Why Generate is off, or null when it is on.
-function generateBlocker({ entries, batch, studioLabel }) {
-  const studio = studioLabel || "This studio";
+export const REPLACE_UNSAVED_BATCH_CONFIRM = Object.freeze({
+  title: "Replace the unsaved batch list?",
+  message: "Generate replaces the studio's batch list, which has changes that are not saved in a prompt batch. Those changes are lost.",
+  confirmLabel: "Replace and generate",
+  cancelLabel: "Keep reviewing",
+  tone: "danger",
+});
+
+// Why Generate is off, or null when it is on. `batch` is the launch's batch support (see
+// PROMPT_BUILDER_BATCH in batchRoulette.js); `running` and `noProject` say the studio cannot start
+// a batch now.
+function generateBlocker({ entries, batch, studio, running, noProject }) {
   if (batch === false) {
     return `${studio} cannot run a prompt batch in its current mode. Image Studio runs them in Text to image and Character mode; its Edit batch runs one prompt over a dataset.`;
   }
   if (batch !== true) return `${studio} has no batch mode yet. Return one prompt at a time with Replace or Append.`;
+  if (running) return `${studio} is still running a batch. Generate turns on when it has finished queueing.`;
+  if (noProject) return `${studio} has no project open. Open a project to generate.`;
   if (!entries.length) return "Roll a batch to review its prompts first.";
   if (emptyCount(entries)) return "Some prompts are empty. Reroll or remove them, or pick something in a step and roll again.";
   return null;
 }
 
 /**
- * `batch` is the launch's batch support (see PROMPT_BUILDER_BATCH in batchRoulette.js); `onGenerate`
- * returns the list to the studio.
+ * `launch` is the builder's launch (`studioLabel`, `batch`, `batchText`); `onGenerate` returns the
+ * list to the studio.
  */
-export function BatchRoulettePanel({ id, state, batch, studioLabel, onGenerate }) {
+export function BatchRoulettePanel({ id, state, launch, onGenerate }) {
   const [countText, setCountText] = useState(String(BATCH_ROULETTE_DEFAULT));
   const listRef = useRef(null);
   const rollButtonRef = useRef(null);
   const focusAfterRemove = useRef(null);
+  const savedBatches = useAppStaticOptional()?.promptBatches;
+  // Image Studio's batch runs on in the app with the studio closed (useImageBatchController), so its
+  // state and the open project come from the app, live: Generate turns on when a batch finishes.
+  const app = useAppContextOptional();
+  const running = Boolean(app?.backgroundImageBatch?.batchRun?.submitting);
+  const noProject = Boolean(app) && !app.activeProject;
+  const countProblem = batchCountProblem(countText);
   const count = batchCount(countText);
   const { entries } = state;
   const duplicates = duplicateCount(entries);
-  const blocker = generateBlocker({ entries, batch, studioLabel });
+  const studio = launch?.studioLabel || "This studio";
+  const blocker = generateBlocker({ entries, batch: launch?.batch, studio, running, noProject });
+  const replaces = launch?.batch === true
+    ? `Generate replaces ${studio}'s current batch list with these prompts and runs them.`
+    : null;
+  const noteIds = [blocker ? GENERATE_NOTE_ID : null, replaces ? REPLACES_NOTE_ID : null].filter(Boolean).join(" ");
+
+  // Generate replaces the studio's batch list; when that list has unsaved changes, ask first.
+  const generate = async () => {
+    if (launch?.batch === true && hasUnsavedBatchList(launch.batchText, savedBatches, joinPromptLines)
+      && !(await appConfirm(REPLACE_UNSAVED_BATCH_CONFIRM))) return;
+    onGenerate();
+  };
 
   // Removing an entry moves focus to the entry that takes its place (or the one before it), and to
   // Roll batch when the list empties, so keyboard focus never falls out of the builder.
@@ -141,7 +177,8 @@ export function BatchRoulettePanel({ id, state, batch, studioLabel, onGenerate }
       <div className="prompt-builder-batch-controls">
         <label htmlFor={COUNT_ID}>Prompts</label>
         <input
-          aria-describedby={`${COUNT_ID}-hint`}
+          aria-describedby={countProblem ? `${COUNT_ID}-hint ${COUNT_ERROR_ID}` : `${COUNT_ID}-hint`}
+          aria-invalid={Boolean(countProblem)}
           id={COUNT_ID}
           inputMode="numeric"
           max={BATCH_ROULETTE_MAX}
@@ -153,6 +190,7 @@ export function BatchRoulettePanel({ id, state, batch, studioLabel, onGenerate }
         />
         <span className="prompt-builder-batch-hint" id={`${COUNT_ID}-hint`}>1 to {BATCH_ROULETTE_MAX}</span>
         <button
+          aria-describedby={countProblem ? COUNT_ERROR_ID : undefined}
           className="secondary-action"
           disabled={!count}
           onClick={() => state.roll(count)}
@@ -174,15 +212,17 @@ export function BatchRoulettePanel({ id, state, batch, studioLabel, onGenerate }
         </button>
         <span aria-hidden="true" className="prompt-builder-spacer" />
         <button
-          aria-describedby={blocker ? GENERATE_NOTE_ID : undefined}
+          aria-describedby={noteIds || undefined}
           className="primary-action"
           disabled={Boolean(blocker) || state.saving}
-          onClick={onGenerate}
+          onClick={generate}
           type="button"
         >
           {entries.length ? `Generate ${entries.length}` : "Generate"}
         </button>
       </div>
+      {countProblem ? <p className="prompt-builder-batch-error" id={COUNT_ERROR_ID}>{countProblem}</p> : null}
+      {replaces ? <p className="prompt-builder-batch-note" id={REPLACES_NOTE_ID}>{replaces}</p> : null}
       {blocker ? <p className="prompt-builder-batch-note" id={GENERATE_NOTE_ID}>{blocker}</p> : null}
       {state.error ? <p className="prompt-builder-batch-error" role="alert">{state.error}</p> : null}
       <div className="prompt-builder-live" role="status">

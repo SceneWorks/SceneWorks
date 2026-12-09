@@ -56,7 +56,7 @@ import "./PromptBuilder.css";
 // studio through the same `onReturn`.
 //
 // `launch` is the App-level launch object: `{ studioLabel, modelLabel, onReturn({ prompt, mode }) }`,
-// plus `batch` (whether the studio runs a Batch Roulette, see batchRoulette.js).
+// plus `batch` and `batchText` (the studio's batch support and list, see batchRoulette.js).
 // The studio that opened the builder stays mounted underneath, so `onReturn` writes straight into
 // its prompt state and leaves every other setting untouched.
 
@@ -492,11 +492,10 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
           </div>
           {batchShown ? (
             <BatchRoulettePanel
-              batch={launch?.batch}
               id="prompt-builder-batch"
+              launch={launch}
               onGenerate={() => batch.generate(deliver)}
               state={batch}
-              studioLabel={launch?.studioLabel}
             />
           ) : null}
           <StepTabs

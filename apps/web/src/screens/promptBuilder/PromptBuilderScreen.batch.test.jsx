@@ -4,6 +4,7 @@ import { appConfirm } from "../../appConfirm.jsx";
 import { AppStaticContext } from "../../context/AppContext.js";
 import { click, mountRoot, unmountRoot } from "../../testUtils/dom.js";
 import { PROMPT_BUILDER_BATCH } from "./batchRoulette.js";
+import { REPLACE_UNSAVED_BATCH_CONFIRM } from "./BatchRoulettePanel.jsx";
 import { DISCARD_PROMPT_BUILD_CONFIRM, PromptBuilderScreen } from "./PromptBuilderScreen.jsx";
 import { createRng } from "./roulette.js";
 
@@ -34,12 +35,13 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-async function renderBuilder({ seed = 1, studioLabel = "Image Studio", ...options } = {}) {
+async function renderBuilder({ seed = 1, studioLabel = "Image Studio", promptBatches = [], batchText, app = {}, ...options } = {}) {
   const batch = "batch" in options ? options.batch : true;
+  const value = { registerLeaveGuard: () => () => {}, createPromptBatch, promptBatches, activeProject: { id: "project-1" }, ...app };
   await act(async () => {
     root.render(
-      <AppStaticContext.Provider value={{ registerLeaveGuard: () => () => {}, createPromptBatch }}>
-        <PromptBuilderScreen launch={{ studioLabel, onReturn, batch }} onClose={onClose} rng={createRng(seed)} />
+      <AppStaticContext.Provider value={value}>
+        <PromptBuilderScreen launch={{ studioLabel, onReturn, batch, batchText }} onClose={onClose} rng={createRng(seed)} />
       </AppStaticContext.Provider>,
     );
   });
@@ -225,13 +227,72 @@ describe("Batch Roulette in the Prompt Builder (SW-7478)", () => {
     expect(builder().querySelector(".prompt-builder-batch-note").textContent).toMatch(/^Image Studio cannot run a prompt batch in its current mode/);
   });
 
-  it("rolls only a whole count from 1 to 100", async () => {
+  it("refuses a count that is empty, zero, fractional or over 100, with the reason linked to the field", async () => {
     await renderBuilder();
     await click(buttonByText("Batch Roulette"));
-    await setCount("0");
-    expect(buttonByText("Roll batch").disabled).toBe(true);
-    await setCount("250");
+    const input = () => builder().querySelector("#prompt-builder-batch-count");
+    const reason = () => builder().querySelector("#prompt-builder-batch-count-error")?.textContent ?? null;
+    expect(input().getAttribute("aria-invalid")).toBe("false");
+    expect(reason()).toBeNull();
+    for (const [typed, message] of [
+      ["", "Enter how many prompts to roll."],
+      ["0", "Enter a whole number from 1 to 100."],
+      ["2.5", "Enter a whole number from 1 to 100."],
+      ["250", "Batch Roulette rolls at most 100 prompts at a time."],
+    ]) {
+      await setCount(typed);
+      expect(input().getAttribute("aria-invalid")).toBe("true");
+      expect(input().getAttribute("aria-describedby").split(" ")).toContain("prompt-builder-batch-count-error");
+      expect(reason()).toBe(message);
+      expect(buttonByText("Roll batch").disabled).toBe(true);
+      expect(buttonByText("Roll batch").getAttribute("aria-describedby")).toBe("prompt-builder-batch-count-error");
+    }
+    await setCount("100");
+    expect(input().getAttribute("aria-invalid")).toBe("false");
     await click(buttonByText("Roll batch"));
     expect(listed()).toHaveLength(100);
+  });
+
+  it("says Generate replaces the studio's batch list, and asks first when that list has unsaved changes", async () => {
+    await renderBuilder({ seed: 13, batchText: "a fox\na crane", promptBatches: [{ id: "kept", prompts: ["a fox", "a heron"] }] });
+    await pinnedCharacter();
+    await click(buttonByText("Roll batch"));
+    const note = builder().querySelector("#prompt-builder-batch-replaces-note");
+    expect(note.textContent).toBe("Generate replaces Image Studio's current batch list with these prompts and runs them.");
+    expect(generateButton().getAttribute("aria-describedby")).toContain("prompt-builder-batch-replaces-note");
+    // Declining keeps the builder and saves nothing.
+    await click(generateButton());
+    expect(appConfirm).toHaveBeenCalledWith(REPLACE_UNSAVED_BATCH_CONFIRM);
+    expect(createPromptBatch).not.toHaveBeenCalled();
+    expect(onReturn).not.toHaveBeenCalled();
+    // Confirming replaces it.
+    appConfirm.mockImplementation(() => Promise.resolve(true));
+    await click(generateButton());
+    expect(createPromptBatch).toHaveBeenCalledTimes(1);
+    expect(onReturn).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not ask when the studio's batch list matches a saved batch", async () => {
+    await renderBuilder({ seed: 14, batchText: "a fox\na heron", promptBatches: [{ id: "kept", prompts: ["a fox", "a heron"] }] });
+    await pinnedCharacter();
+    await click(buttonByText("Roll batch"));
+    await click(generateButton());
+    expect(appConfirm).not.toHaveBeenCalled();
+    expect(onReturn).toHaveBeenCalledTimes(1);
+  });
+
+  it("turns Generate off with the studio's reason while a batch runs or no project is open", async () => {
+    await renderBuilder({ app: { backgroundImageBatch: { batchRun: { submitting: true } } } });
+    await click(buttonByText("Batch Roulette"));
+    await click(buttonByText("Roll batch"));
+    expect(generateButton().disabled).toBe(true);
+    expect(builder().querySelector("#prompt-builder-batch-generate-note").textContent).toMatch(/^Image Studio is still running a batch\./);
+    await act(async () => unmountRoot(root, container));
+    ({ root, container } = mountRoot());
+    await renderBuilder({ app: { activeProject: null } });
+    await click(buttonByText("Batch Roulette"));
+    await click(buttonByText("Roll batch"));
+    expect(generateButton().disabled).toBe(true);
+    expect(builder().querySelector("#prompt-builder-batch-generate-note").textContent).toBe("Image Studio has no project open. Open a project to generate.");
   });
 });
