@@ -9919,7 +9919,7 @@
       }
     },
     {
-      "id": "realvisxl_lightning:candle:q8:base:base:sdxl-candle-realvisxl-lightning-staged-decode-attention-v1:imc-15631749f3a60486ddd0",
+      "id": "realvisxl_lightning:candle:q8:base:base:sdxl-candle-realvisxl-lightning-staged-decode-attention-v3:imc-0d2a11b8787757f55890",
       "modelQuantId": "realvisxl_lightning:candle:q8",
       "modelId": "realvisxl_lightning",
       "modelFamily": "sdxl",
@@ -9947,11 +9947,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/realvisxl-lightning-q8-candle-evidence.json",
-        "sha256": "39d038fbab136ebd5b34559a1b236688b6b3284f813aaa2275dc466c064797fd",
-        "recordId": "imc-15631749f3a60486ddd0",
-        "calibrationFingerprint": "sdxl-candle-realvisxl-lightning-staged-decode-attention-v1",
-        "loaderClosureDigest": "6bd247e956a8487884ffce3269d98718aca6423d207eba90b0210d26fce3c904"
+        "path": "docs/calibration/sw-f398/realvisxl-lightning-q8-candle-evidence.json",
+        "sha256": "0be52cba32cea10b04006bc98d24e18bc534e060619c892f631c5e3ed669e121",
+        "recordId": "imc-0d2a11b8787757f55890",
+        "calibrationFingerprint": "sdxl-candle-realvisxl-lightning-staged-decode-attention-v3",
+        "loaderClosureDigest": "2549bc05d6fef278b9eff64a1e4536dba37067813ce07e50f078269e375dc30d"
       },
       "geometry": {
         "width": 1024,
@@ -9960,16 +9960,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 4096786432,
-        "denoise": 11111759872,
-        "decode": 15842934784
+        "conditioning": 3947888640,
+        "denoise": 4654628864,
+        "decode": 8379170816
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 4096786432,
-        "denoise": 11111759872,
-        "decode": 15842934784
+        "conditioning": 3947888640,
+        "denoise": 4654628864,
+        "decode": 8379170816
       },
-      "overallAllocatorEnvelopeBytes": 15842934784,
+      "overallAllocatorEnvelopeBytes": 8379170816,
       "componentBytes": {
         "conditioning": 1200156461,
         "transformer": 4017915108,
