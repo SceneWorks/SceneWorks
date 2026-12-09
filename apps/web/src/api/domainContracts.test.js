@@ -7,6 +7,7 @@ import { trainingApi } from "./trainingResources.js";
 import { mediaResponse, projectFileUrl } from "./media.js";
 import { projectFileBlob } from "./datasetPickerResources.js";
 import { accessApi } from "./access.js";
+import { apiFetch } from "./client.js";
 
 const hostile = "org/item ?#%";
 const segment = "org%2Fitem%20%3F%23%25";
@@ -96,5 +97,26 @@ describe("domain route contracts", () => {
     expect(actual.bodyUsed).toBe(false);
     expect(fetch.mock.calls[1]).toEqual([url, { signal, credentials: "include" }]);
     expect(await actual.text()).toBe("streamed bytes");
+  });
+});
+
+describe("response bodies", () => {
+  it("rejects a 2xx response whose body could not be read instead of answering null", async () => {
+    // A large catalog response whose connection dropped mid-body: resolving it as a successful
+    // `null` made the asset catalog commit an empty, cursorless reset.
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"assets":['));
+        controller.error(new TypeError("network error"));
+      },
+    }))));
+    await expect(apiFetch("/api/v1/projects/p/assets", "token")).rejects.toThrow("network error");
+  });
+
+  it("keeps answering null for an empty or non-JSON 2xx body", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("")));
+    await expect(apiFetch("/api/v1/empty", "token")).resolves.toBeNull();
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("not json")));
+    await expect(apiFetch("/api/v1/text", "token")).resolves.toBeNull();
   });
 });

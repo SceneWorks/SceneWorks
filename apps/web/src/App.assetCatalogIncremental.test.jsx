@@ -66,7 +66,7 @@ function stubApi({ catalog, details, onImageJob = () => {} }) {
     if (path.endsWith("/jobs/events/ticket")) return response({ ticket: "test" });
     if (path.endsWith("/ui-preferences")) return response({ activeView: "Library", simpleUi: false });
     if (path.endsWith("/projects")) return response([{ id: "project-1", name: "Noir" }]);
-    if (path.endsWith("/projects/project-1/assets")) return response(catalog(parsed.searchParams));
+    if (path.endsWith("/projects/project-1/assets")) return response(await catalog(parsed.searchParams));
     const detail = /\/projects\/project-1\/assets\/([^/]+)$/.exec(path);
     if (detail && details[detail[1]]) return response(details[detail[1]]);
     if (detail) return { ok: false, status: 404, json: async () => ({ detail: "Asset not found" }) };
@@ -125,6 +125,49 @@ it("reads the summary catalog once, then merges only changes since the cursor", 
   // The untouched asset keeps its upgraded envelope; the new one arrives as a summary.
   expect(captures.current.assets[1]).toBe(upgraded);
   expect(captures.current.assets[0].listView).toBe("summary");
+});
+
+// A large project's full read outlasts the job-image refresh cadence. Aborting it for each newer
+// refresh meant it never committed its cursor, so every refresh re-read the whole catalog (61 MB
+// on an 18k-asset project). It must land, then be followed up once from its cursor.
+it("lets a slow full read land and follows it up from its cursor instead of re-reading everything", async () => {
+  const older = fullAsset("older", "2026-10-24T00:00:01Z");
+  const newer = fullAsset("newer", "2026-10-24T00:00:02Z");
+  const added = fullAsset("added", "2026-10-24T00:00:03Z");
+  let releaseFullRead;
+  const fullRead = new Promise((resolve) => { releaseFullRead = resolve; });
+  stubApi({
+    details: { older, newer, added },
+    catalog: async (params) => {
+      if (params.get("since") === "epoch.2") {
+        return { cursor: "epoch.4", reset: false, assets: [summaryOf(added)], removedIds: [] };
+      }
+      await fullRead;
+      return { cursor: "epoch.2", reset: true, assets: [summaryOf(newer), summaryOf(older)], removedIds: [] };
+    },
+  });
+  await act(async () => root.render(<App />));
+  await settle();
+  expect(catalogRequests()).toHaveLength(1);
+
+  // Two job images finish while the full read is still on the wire.
+  for (const id of ["job-1", "job-2"]) {
+    const job = { id, type: "image_generate", projectId: "project-1", status: "completed", revision: 2,
+      createdAt: "2026-10-24T00:00:03Z", updatedAt: "2026-10-24T00:00:03Z", payload: {},
+      result: { assetIds: ["added"], assets: [summaryOf(added)] } };
+    await act(async () => FakeEventSource.instances[0].listeners["job.updated"]({ data: JSON.stringify(job) }));
+  }
+  await settle();
+  const fullReadCall = fetch.mock.calls.find(([url]) => new URL(url).pathname.endsWith("/projects/project-1/assets"));
+  expect(fullReadCall[1].signal.aborted).toBe(false);
+  expect(catalogRequests()).toHaveLength(1);
+
+  await act(async () => releaseFullRead());
+  await settle();
+  await vi.waitFor(() => expect(captures.current.assets.map((asset) => asset.id)).toEqual(["added", "newer", "older"]));
+  const requests = catalogRequests();
+  expect(requests).toHaveLength(2);
+  expect(requests[1].searchParams.get("since")).toBe("epoch.2");
 });
 
 it("loads the Library slice on the Library route and widens it in place for a full-catalog route", async () => {
