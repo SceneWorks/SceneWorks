@@ -1,0 +1,216 @@
+{
+  "$schema": "../../packages/schemas/prompt-builder.schema.json",
+  "schemaVersion": 1,
+  "steps": [
+    {
+      "id": "subject",
+      "title": "Subject",
+      "categories": [
+        {
+          "id": "subject-age",
+          "title": "Age",
+          "selection": "single",
+          "options": [
+            { "id": "subject-age-young-adult", "title": "Young adult", "phrase": "a person in their early twenties", "tag": "young adult" },
+            { "id": "subject-age-thirties", "title": "Thirties", "phrase": "a person in their thirties", "tag": "adult" },
+            { "id": "subject-age-middle-aged", "title": "Middle-aged", "phrase": "a middle-aged person with a few laugh lines", "tag": "middle-aged" },
+            { "id": "subject-age-elderly", "title": "Elderly", "phrase": "an elderly person with a weathered, kind face", "tag": "elderly" }
+          ]
+        },
+        {
+          "id": "subject-build",
+          "title": "Build",
+          "selection": "single",
+          "options": [
+            { "id": "subject-build-slender", "title": "Slender", "phrase": "a slender frame", "tag": "slender" },
+            { "id": "subject-build-athletic", "title": "Athletic", "phrase": "an athletic, toned build", "tag": "athletic build" },
+            { "id": "subject-build-broad", "title": "Broad", "phrase": "broad shoulders and a sturdy build", "tag": "broad build" },
+            { "id": "subject-build-soft", "title": "Soft and rounded", "phrase": "a soft, rounded figure", "tag": "curvy" }
+          ]
+        },
+        {
+          "id": "subject-hair",
+          "title": "Hair",
+          "selection": "single",
+          "options": [
+            { "id": "subject-hair-cropped", "title": "Short cropped", "phrase": "short, neatly cropped hair", "tag": "short hair" },
+            { "id": "subject-hair-wavy-shoulder", "title": "Wavy, shoulder length", "phrase": "loose shoulder-length waves", "tag": "wavy hair" },
+            { "id": "subject-hair-long-straight", "title": "Long and straight", "phrase": "long straight hair falling past the shoulders", "tag": "long hair" },
+            { "id": "subject-hair-curly", "title": "Curly", "phrase": "full, springy curls", "tag": "curly hair" },
+            { "id": "subject-hair-shaved", "title": "Shaved head", "phrase": "a cleanly shaved head", "tag": "shaved head" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pose",
+      "title": "Pose",
+      "categories": [
+        {
+          "id": "pose-body",
+          "title": "Body pose",
+          "selection": "single",
+          "options": [
+            { "id": "pose-body-standing", "title": "Standing", "phrase": "standing upright with relaxed shoulders", "tag": "standing" },
+            { "id": "pose-body-seated", "title": "Seated", "phrase": "sitting on a wooden chair, leaning slightly forward", "tag": "sitting" },
+            { "id": "pose-body-walking", "title": "Walking", "phrase": "walking mid-stride", "tag": "walking" },
+            { "id": "pose-body-leaning", "title": "Leaning", "phrase": "leaning one shoulder against a wall", "tag": "leaning on wall" },
+            { "id": "pose-body-kneeling", "title": "Kneeling", "phrase": "kneeling on one knee", "tag": "kneeling" }
+          ]
+        },
+        {
+          "id": "pose-expression",
+          "title": "Expression",
+          "selection": "single",
+          "options": [
+            { "id": "pose-expression-soft-smile", "title": "Soft smile", "phrase": "a soft, closed-lip smile", "tag": "light smile" },
+            { "id": "pose-expression-serious", "title": "Serious", "phrase": "a calm, serious expression", "tag": "serious" },
+            { "id": "pose-expression-laughing", "title": "Laughing", "phrase": "laughing openly", "tag": "laughing" },
+            { "id": "pose-expression-thoughtful", "title": "Thoughtful", "phrase": "a thoughtful, faraway look", "tag": "pensive" }
+          ]
+        },
+        {
+          "id": "pose-gaze",
+          "title": "Gaze",
+          "selection": "single",
+          "options": [
+            { "id": "pose-gaze-camera", "title": "At the camera", "phrase": "looking straight into the lens", "tag": "looking at viewer" },
+            { "id": "pose-gaze-away", "title": "Looking away", "phrase": "glancing off to one side", "tag": "looking away" },
+            { "id": "pose-gaze-up", "title": "Looking up", "phrase": "gazing upward", "tag": "looking up" },
+            { "id": "pose-gaze-closed", "title": "Eyes closed", "phrase": "eyes gently closed", "tag": "closed eyes" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "clothing",
+      "title": "Clothing",
+      "categories": [
+        {
+          "id": "clothing-outfit",
+          "title": "Outfit",
+          "selection": "single",
+          "options": [
+            { "id": "clothing-outfit-casual", "title": "Casual", "phrase": "wearing faded jeans and a plain cotton t-shirt", "tag": "casual clothes" },
+            { "id": "clothing-outfit-formal", "title": "Formal", "phrase": "wearing a tailored charcoal suit", "tag": "formal suit" },
+            { "id": "clothing-outfit-knitwear", "title": "Knitwear", "phrase": "wearing a chunky cream knit sweater", "tag": "knit sweater" },
+            { "id": "clothing-outfit-workwear", "title": "Workwear", "phrase": "wearing canvas work overalls with rolled sleeves", "tag": "overalls" },
+            { "id": "clothing-outfit-raincoat", "title": "Raincoat", "phrase": "wearing a bright yellow raincoat", "tag": "raincoat" }
+          ]
+        },
+        {
+          "id": "clothing-footwear",
+          "title": "Footwear",
+          "selection": "single",
+          "options": [
+            { "id": "clothing-footwear-sneakers", "title": "Sneakers", "phrase": "white canvas sneakers", "tag": "sneakers" },
+            { "id": "clothing-footwear-boots", "title": "Leather boots", "phrase": "scuffed brown leather boots", "tag": "boots" },
+            { "id": "clothing-footwear-sandals", "title": "Sandals", "phrase": "simple strap sandals", "tag": "sandals" },
+            { "id": "clothing-footwear-barefoot", "title": "Barefoot", "phrase": "bare feet", "tag": "barefoot" }
+          ]
+        },
+        {
+          "id": "clothing-accessories",
+          "title": "Accessories",
+          "selection": "multiple",
+          "options": [
+            { "id": "clothing-accessory-glasses", "title": "Round glasses", "phrase": "thin round wire-rimmed glasses", "tag": "glasses" },
+            { "id": "clothing-accessory-hat", "title": "Wide-brimmed hat", "phrase": "a wide-brimmed felt hat", "tag": "hat" },
+            { "id": "clothing-accessory-watch", "title": "Wristwatch", "phrase": "a slim analog wristwatch", "tag": "wristwatch" },
+            { "id": "clothing-accessory-scarf", "title": "Scarf", "phrase": "a loosely wrapped wool scarf", "tag": "scarf" },
+            { "id": "clothing-accessory-necklace", "title": "Pendant necklace", "phrase": "a small silver pendant necklace", "tag": "necklace" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "style",
+      "title": "Style",
+      "categories": [
+        { "id": "style-anime", "selection": "single", "ref": { "catalog": "styles", "group": "anime-style" } },
+        { "id": "style-cartoon", "selection": "single", "ref": { "catalog": "styles", "group": "cartoon-style" } },
+        { "id": "style-comics", "selection": "single", "ref": { "catalog": "styles", "group": "comics-style" } },
+        { "id": "style-drawing", "selection": "single", "ref": { "catalog": "styles", "group": "drawing" } },
+        { "id": "style-photography", "selection": "single", "ref": { "catalog": "styles", "group": "photography" } },
+        { "id": "style-design", "selection": "single", "ref": { "catalog": "styles", "group": "design" } },
+        { "id": "style-digital-painting", "selection": "single", "ref": { "catalog": "styles", "group": "digital-painting" } },
+        { "id": "style-painting", "selection": "single", "ref": { "catalog": "styles", "group": "painting" } }
+      ]
+    },
+    {
+      "id": "environment",
+      "title": "Environment",
+      "categories": [
+        {
+          "id": "environment-setting",
+          "title": "Setting",
+          "selection": "single",
+          "options": [
+            { "id": "environment-setting-kitchen", "title": "Sunlit kitchen", "phrase": "in a sunlit kitchen with tiled walls and potted herbs", "tag": "kitchen" },
+            { "id": "environment-setting-city-street", "title": "City street", "phrase": "on a busy city street lined with shopfronts", "tag": "city street" },
+            { "id": "environment-setting-forest", "title": "Forest clearing", "phrase": "in a mossy forest clearing", "tag": "forest" },
+            { "id": "environment-setting-beach", "title": "Beach", "phrase": "on a wide sandy beach with low waves", "tag": "beach" },
+            { "id": "environment-setting-library", "title": "Library", "phrase": "between tall shelves in a quiet old library", "tag": "library" },
+            { "id": "environment-setting-rooftop", "title": "Rooftop", "phrase": "on a city rooftop overlooking the skyline", "tag": "rooftop" }
+          ]
+        },
+        {
+          "id": "environment-time",
+          "title": "Time of day",
+          "selection": "single",
+          "options": [
+            { "id": "environment-time-dawn", "title": "Dawn", "phrase": "just after dawn", "tag": "dawn" },
+            { "id": "environment-time-midday", "title": "Midday", "phrase": "at midday", "tag": "daytime" },
+            { "id": "environment-time-golden-hour", "title": "Golden hour", "phrase": "during the late-afternoon golden hour", "tag": "golden hour" },
+            { "id": "environment-time-night", "title": "Night", "phrase": "late at night", "tag": "night" }
+          ]
+        },
+        {
+          "id": "environment-weather",
+          "title": "Weather",
+          "selection": "single",
+          "options": [
+            { "id": "environment-weather-clear", "title": "Clear sky", "phrase": "under a clear sky", "tag": "clear sky" },
+            { "id": "environment-weather-rain", "title": "Light rain", "phrase": "in a light, steady rain", "tag": "rain" },
+            { "id": "environment-weather-fog", "title": "Fog", "phrase": "wrapped in low fog", "tag": "fog" },
+            { "id": "environment-weather-snow", "title": "Snowfall", "phrase": "as soft snow falls", "tag": "snowing" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "camera-light",
+      "title": "Camera and light",
+      "categories": [
+        {
+          "id": "camera-shot-size",
+          "title": "Shot size",
+          "selection": "single",
+          "options": [
+            { "id": "camera-shot-extreme-close-up", "title": "Extreme close-up", "phrase": "extreme close-up on the face", "tag": "extreme close-up" },
+            { "id": "camera-shot-close-up", "title": "Close-up", "phrase": "close-up framing of the head and shoulders", "tag": "close-up" },
+            { "id": "camera-shot-medium", "title": "Medium shot", "phrase": "medium shot framed from the waist up", "tag": "medium shot" },
+            { "id": "camera-shot-full-body", "title": "Full body", "phrase": "full-body shot from head to toe", "tag": "full body" },
+            { "id": "camera-shot-wide", "title": "Wide shot", "phrase": "wide shot with the figure small in the frame", "tag": "wide shot" }
+          ]
+        },
+        {
+          "id": "camera-angle",
+          "title": "Camera angle",
+          "selection": "single",
+          "options": [
+            { "id": "camera-angle-eye-level", "title": "Eye level", "phrase": "camera at eye level", "tag": "eye level" },
+            { "id": "camera-angle-low", "title": "Low angle", "phrase": "low camera angle looking up", "tag": "from below" },
+            { "id": "camera-angle-high", "title": "High angle", "phrase": "high camera angle looking down", "tag": "from above" },
+            { "id": "camera-angle-overhead", "title": "Overhead", "phrase": "straight-down overhead view", "tag": "overhead view" },
+            { "id": "camera-angle-tilted", "title": "Tilted", "phrase": "tilted, off-kilter camera angle", "tag": "dutch angle" }
+          ]
+        },
+        { "id": "camera-body", "selection": "single", "ref": { "catalog": "appearance", "axis": "camera" } },
+        { "id": "camera-film", "selection": "single", "ref": { "catalog": "appearance", "axis": "film" } },
+        { "id": "camera-look", "selection": "multiple", "ref": { "catalog": "appearance", "axis": "look" } },
+        { "id": "camera-lighting", "selection": "single", "ref": { "catalog": "appearance", "axis": "lighting" } }
+      ]
+    }
+  ]
+}

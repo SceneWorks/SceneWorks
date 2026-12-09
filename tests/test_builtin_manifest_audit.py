@@ -3476,6 +3476,61 @@ def test_styles_schema_requires_a_style_prompt():
     )
 
 
+# --- Prompt Builder catalog (builtin.prompt-builder.json) ------------------
+# SW-7472 (feature SW-F401, E21). The schema checks shape and step order; the web resolver
+# (apps/web/src/screens/promptBuilder/catalog.test.js) checks id uniqueness and that every
+# styles/appearance reference resolves.
+
+PROMPT_BUILDER_MANIFEST_PATH = ROOT / "config" / "manifests" / "builtin.prompt-builder.json"
+PROMPT_BUILDER_SCHEMA_PATH = ROOT / "packages" / "schemas" / "prompt-builder.schema.json"
+
+
+def _load_prompt_builder_manifest() -> dict:
+    return copy.deepcopy(_cached_json(PROMPT_BUILDER_MANIFEST_PATH))
+
+
+def test_builtin_prompt_builder_manifest_satisfies_its_schema():
+    errors = _schema_errors(_load_prompt_builder_manifest(), PROMPT_BUILDER_SCHEMA_PATH)
+    assert not errors, "builtin.prompt-builder.json violates prompt-builder.schema.json:\n" + _format_errors(errors)
+
+
+def test_prompt_builder_schema_rejects_an_unknown_option_key():
+    manifest = _load_prompt_builder_manifest()
+    manifest["steps"][0]["categories"][0]["options"][0]["phrse"] = "typo"
+    errors = _schema_errors(manifest, PROMPT_BUILDER_SCHEMA_PATH)
+    assert any(
+        error.validator == "additionalProperties"
+        and list(error.absolute_path) == ["steps", 0, "categories", 0, "options", 0]
+        for error in errors
+    )
+
+
+def test_prompt_builder_schema_pins_the_six_step_order():
+    manifest = _load_prompt_builder_manifest()
+    steps = manifest["steps"]
+    steps[0], steps[1] = steps[1], steps[0]
+    assert _schema_errors(manifest, PROMPT_BUILDER_SCHEMA_PATH)
+    manifest = _load_prompt_builder_manifest()
+    manifest["steps"].pop()
+    assert _schema_errors(manifest, PROMPT_BUILDER_SCHEMA_PATH)
+
+
+def test_prompt_builder_schema_rejects_a_category_with_both_options_and_a_reference():
+    manifest = _load_prompt_builder_manifest()
+    style_step = next(step for step in manifest["steps"] if step["id"] == "style")
+    style_step["categories"][0]["options"] = [
+        {"id": "copied-style", "title": "Copied", "phrase": "copied text", "tag": "copied"}
+    ]
+    assert _schema_errors(manifest, PROMPT_BUILDER_SCHEMA_PATH)
+
+
+def test_prompt_builder_schema_requires_option_phrase_and_tag():
+    manifest = _load_prompt_builder_manifest()
+    del manifest["steps"][0]["categories"][0]["options"][0]["tag"]
+    errors = _schema_errors(manifest, PROMPT_BUILDER_SCHEMA_PATH)
+    assert any(error.validator == "required" and "tag" in error.validator_value for error in errors)
+
+
 # --- Recipe-preset catalog (builtin.recipe-presets.jsonc) -------------------
 
 

@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sceneworks.local/schemas/prompt-builder.schema.json",
+  "title": "SceneWorks Prompt Builder Catalog",
+  "description": "The Prompt Builder catalog (feature SW-F401, requirement E21): six steps in a fixed order, each holding categories of picture options. A category either authors its own options or references an existing catalog by its existing id: a style group in apps/web/src/data/styles.json, or an appearance axis in config/manifests/builtin.appearance.json. Referenced entries are never copied here. Every phrase is original SceneWorks text (E22). The web resolver (apps/web/src/screens/promptBuilder/catalog.js) checks what this schema cannot: id uniqueness across the whole catalog and that every reference resolves.",
+  "type": "object",
+  "required": ["$schema", "schemaVersion", "steps"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "schemaVersion": { "const": 1 },
+    "steps": {
+      "type": "array",
+      "description": "The six steps, in the fixed order the builder shows them.",
+      "prefixItems": [
+        { "$ref": "#/$defs/step", "properties": { "id": { "const": "subject" } } },
+        { "$ref": "#/$defs/step", "properties": { "id": { "const": "pose" } } },
+        { "$ref": "#/$defs/step", "properties": { "id": { "const": "clothing" } } },
+        { "$ref": "#/$defs/step", "properties": { "id": { "const": "style" } } },
+        { "$ref": "#/$defs/step", "properties": { "id": { "const": "environment" } } },
+        { "$ref": "#/$defs/step", "properties": { "id": { "const": "camera-light" } } }
+      ],
+      "items": false,
+      "minItems": 6
+    }
+  },
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+    "text": { "type": "string", "minLength": 1, "pattern": "\\S" },
+    "step": {
+      "type": "object",
+      "required": ["id", "title", "categories"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "title": { "$ref": "#/$defs/text" },
+        "categories": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/category" }
+        }
+      }
+    },
+    "category": {
+      "type": "object",
+      "description": "Either authored (`options`) or a reference (`ref`), never both. `selection` says whether the user may pick one option or several (E8).",
+      "required": ["id", "selection"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "title": { "$ref": "#/$defs/text" },
+        "selection": { "enum": ["single", "multiple"] },
+        "options": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/option" }
+        },
+        "ref": { "$ref": "#/$defs/ref" }
+      },
+      "oneOf": [
+        { "required": ["title", "options"], "not": { "required": ["ref"] } },
+        { "required": ["ref"], "not": { "required": ["options"] } }
+      ]
+    },
+    "ref": {
+      "oneOf": [
+        {
+          "type": "object",
+          "description": "Every style of one styles.json group, plus the group's own overall style. The title defaults to the group name.",
+          "required": ["catalog", "group"],
+          "additionalProperties": false,
+          "properties": {
+            "catalog": { "const": "styles" },
+            "group": { "$ref": "#/$defs/id" }
+          }
+        },
+        {
+          "type": "object",
+          "description": "Every builtin.appearance.json entry on one axis. The title defaults to the axis name.",
+          "required": ["catalog", "axis"],
+          "additionalProperties": false,
+          "properties": {
+            "catalog": { "const": "appearance" },
+            "axis": { "enum": ["camera", "film", "look", "lighting"] }
+          }
+        }
+      ]
+    },
+    "option": {
+      "type": "object",
+      "description": "One picture option. `phrase` is the natural-language text, `tag` the tag-style form, `negative` an optional phrase for the negative prompt, `image` an optional preview path under apps/web/public (a tile without one shows its title only).",
+      "required": ["id", "title", "phrase", "tag"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "title": { "$ref": "#/$defs/text" },
+        "phrase": { "$ref": "#/$defs/text" },
+        "tag": { "$ref": "#/$defs/text" },
+        "negative": { "$ref": "#/$defs/text" },
+        "image": { "type": "string", "pattern": "^/prompt-builder/[a-z0-9][a-z0-9/_-]*\\.(webp|png)$" }
+      }
+    }
+  }
+}

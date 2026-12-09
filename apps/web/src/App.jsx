@@ -239,6 +239,13 @@ const WorkflowEmbedDecisionModal = lazyInteraction(
   "WorkflowEmbedDecisionModal",
   "Workflow sharing choice",
 );
+// SW-7472: the full-window Prompt Builder. Loaded only when a studio opens it.
+const PromptBuilderScreen = lazyInteraction(
+  () => import("./screens/promptBuilder/PromptBuilderScreen.jsx"),
+  "PromptBuilderScreen",
+  "Prompt Builder",
+  { modal: true },
+);
 
 export { navSections, viewTitles } from "./components/shell/ShellChrome.jsx";
 
@@ -395,6 +402,12 @@ export function App() {
     setPreviewAsset(asset);
   }, [closePreview]);
   const [studioLaunch, setStudioLaunch] = useState(null);
+  // SW-7472: the open Prompt Builder, or null. A studio opens it with
+  // `{ studioLabel, modelLabel, onReturn({ prompt, mode }) }` and stays mounted underneath, so
+  // `onReturn` writes into that studio's prompt without touching its other settings.
+  const [promptBuilderLaunch, setPromptBuilderLaunch] = useState(null);
+  const openPromptBuilder = useCallback((launch) => setPromptBuilderLaunch(launch ?? null), []);
+  const closePromptBuilder = useCallback(() => setPromptBuilderLaunch(null), []);
   // sc-8730: the launch channel INTO the Image Editor canvas (crop/upscale/refine
   // screen, activeView === "ImageEditor"). Mirrors studioLaunch but targets the
   // editor's openAsset(assetId) rather than Image Studio. `id` is a fresh UUID per
@@ -821,6 +834,12 @@ export function App() {
     }
     return proceed(0);
   }, []);
+  // The Prompt Builder belongs to the studio page that opened it: leaving or remounting that page
+  // (the builder's own leave guard has already asked about its unreturned work) closes it, so a
+  // return never targets a studio that is gone.
+  useEffect(() => {
+    setPromptBuilderLaunch(null);
+  }, [activeView, activeProject?.id, uiMode, studioRestoreEpoch]);
   const navTo = useCallback((viewId) => {
     if (viewId === activeViewRef.current) return true;
     return requestPageExit(() => setActiveView(viewId));
@@ -1810,6 +1829,7 @@ export function App() {
     trainingTargets,
     trainingTargetsError,
     setActiveView: navTo,
+    openPromptBuilder,
     registerLeaveGuard,
     registerProjectSwitchGuard,
     trackEditorScratchOp,
@@ -2200,6 +2220,13 @@ export function App() {
           appConfirm()/useConfirm() anywhere — including a leave-guard callback handed to
           navTo — resolve through a real React dialog instead of window.confirm (which
           silently no-ops in the Tauri WebView). Renders nothing until a confirm is asked. */}
+      {/* SW-7472: the full-window Prompt Builder, above the whole shell (sidebar and header
+          included). Its Modal portals to the document body before the confirm host's dialog
+          does, so a discard confirmation still stacks on top of it. */}
+      {promptBuilderLaunch ? (
+        <PromptBuilderScreen launch={promptBuilderLaunch} onClose={closePromptBuilder} />
+      ) : null}
+
       <ConfirmHost />
 
       {/* The unavailable-model-library prompt and its post-relocation restart disclosure

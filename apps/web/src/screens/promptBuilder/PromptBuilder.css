@@ -1,0 +1,325 @@
+/* Prompt Builder (SW-7472). The dialog is fixed to the viewport, so it covers the whole app window —
+   sidebar and header included — above the shared modal backdrop. */
+.prompt-builder {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--bg);
+  color: var(--text);
+  outline: none;
+}
+
+.prompt-builder-header {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-2);
+  padding: var(--gap-3) var(--gap-4);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.prompt-builder-heading h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.prompt-builder-heading p {
+  margin: 2px 0 0;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.prompt-builder-spacer {
+  flex: 1;
+}
+
+.prompt-builder-header .primary-action {
+  min-height: 36px;
+  padding: 0 16px;
+  font-size: 13.5px;
+  border-radius: var(--r-sm);
+}
+
+.prompt-builder-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 360px);
+  flex: 1;
+  min-height: 0;
+}
+
+.prompt-builder-main {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+.prompt-builder-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-1);
+  padding: var(--gap-3) var(--gap-4) 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.prompt-builder-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 14px;
+  border-bottom: 2px solid transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.prompt-builder-step:hover {
+  color: var(--text);
+}
+
+.prompt-builder-step.active {
+  border-bottom-color: var(--accent);
+  color: var(--text);
+}
+
+.prompt-builder-step-index {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--r-pill);
+  background: var(--surface-2);
+  font-size: 11px;
+}
+
+.prompt-builder-step.active .prompt-builder-step-index {
+  background: var(--accent-soft);
+}
+
+.prompt-builder-step-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+}
+
+.prompt-builder-problems {
+  margin: var(--gap-2) var(--gap-4) 0;
+  color: var(--danger);
+  font-size: 13px;
+}
+
+.prompt-builder-step-panel {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--gap-3) var(--gap-4) var(--gap-5);
+}
+
+.prompt-builder-category + .prompt-builder-category {
+  margin-top: var(--gap-4);
+}
+
+.prompt-builder-category-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--gap-2);
+  margin-bottom: var(--gap-2);
+}
+
+.prompt-builder-category-head h3 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 700;
+}
+
+.prompt-builder-category-mode {
+  color: var(--text-faint);
+  font-size: 12px;
+}
+
+.prompt-builder-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+  gap: var(--gap-2);
+}
+
+.prompt-builder-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-height: 52px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  transition: border-color var(--t-fast), background var(--t-fast);
+}
+
+.prompt-builder-tile:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+}
+
+.prompt-builder-tile:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.prompt-builder-tile.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+  background: var(--accent-soft);
+}
+
+.prompt-builder-tile-image {
+  display: block;
+  aspect-ratio: 1;
+  background: var(--surface-2);
+}
+
+.prompt-builder-tile-image img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.prompt-builder-tile-title {
+  padding: 8px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.prompt-builder-tile.text-only {
+  justify-content: center;
+}
+
+.prompt-builder-tile-check {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+.prompt-builder-side {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-left: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.prompt-builder-side-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--gap-2);
+  padding: var(--gap-3) var(--gap-4) var(--gap-2);
+}
+
+.prompt-builder-side-head h3 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 700;
+}
+
+.prompt-builder-filled {
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+.prompt-builder-step-texts {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 var(--gap-4);
+}
+
+.prompt-builder-step-text + .prompt-builder-step-text {
+  margin-top: var(--gap-3);
+}
+
+.prompt-builder-step-text-head {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-1);
+  margin-bottom: 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.prompt-builder-edited {
+  padding: 0 6px;
+  border-radius: var(--r-pill);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.prompt-builder-clear {
+  margin-left: auto;
+  color: var(--accent-strong);
+  font: inherit;
+  font-size: 12px;
+}
+
+.prompt-builder-clear:disabled {
+  color: var(--text-faint);
+}
+
+.prompt-builder-step-text textarea {
+  width: 100%;
+  min-height: 52px;
+  resize: vertical;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.prompt-builder-side-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-1);
+  padding: var(--gap-3) var(--gap-4);
+  border-top: 1px solid var(--border);
+}
+
+.prompt-builder-copy-status {
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+@media (max-width: 860px) {
+  .prompt-builder-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 40%);
+  }
+
+  .prompt-builder-side {
+    border-top: 1px solid var(--border);
+    border-left: 0;
+  }
+}
