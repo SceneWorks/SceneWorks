@@ -1,4 +1,5 @@
 import React from "react";
+import { trackedLazyImport } from "../../components/LazyScreen.jsx";
 import { GeneratedOptionDisclosure } from "../../optionPanels/GeneratedOptionControl.jsx";
 import {
   createIrisRestoreRenderer,
@@ -22,11 +23,11 @@ import BatchPromptPanel from "../../components/BatchPromptPanel.jsx";
 
 // Only mounted for FLUX.3 layout-enabled models; lazy-loaded with boxGeometry to keep Image Studio under its route budget.
 const LazyFlux3LayoutEditor = React.lazy(() =>
-  import("../../components/Flux3LayoutEditor.jsx").then((mod) => ({ default: mod.Flux3LayoutEditor })),
+  trackedLazyImport(() => import("../../components/Flux3LayoutEditor.jsx")).then((mod) => ({ default: mod.Flux3LayoutEditor })),
 );
 // Only mounted when a pose-control drawer is opened; lazy-loaded to keep Image Studio under its route budget.
 const LazyPoseLibraryPicker = React.lazy(() =>
-  import("../../components/PoseLibraryPicker.jsx").then((mod) => ({ default: mod.PoseLibraryPicker })),
+  trackedLazyImport(() => import("../../components/PoseLibraryPicker.jsx")).then((mod) => ({ default: mod.PoseLibraryPicker })),
 );
 import { StyleAxisRow } from "../../components/generationStudio.jsx";
 import { InfoTip } from "../../components/InfoTip.jsx";

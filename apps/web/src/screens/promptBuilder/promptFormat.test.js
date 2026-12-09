@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import appearance from "../../../../../config/manifests/builtin.appearance.json";
-import { parseDirectiveLines } from "../../styleComposer.js";
+import { parseDirectiveLines, STYLE_DIRECTIVE_KEYS } from "../../styleComposer.js";
 import { assemblePrompt, emptyBuild, reducePromptBuild } from "./buildState.js";
 import { catalogView, PROMPT_BUILDER_CATALOG, resolvePromptBuilderCatalog } from "./catalog.js";
 import {
+  directiveKeyFor,
   formatPrompt,
   PROMPT_FORMAT_DIRECTIVES,
   PROMPT_FORMAT_PHRASES,
@@ -141,8 +142,8 @@ describe("formatPrompt subject noun (SW-7474)", () => {
       "Subject: a woman",
       `Action: ${shipped("pose-expression").phrase}`,
     ]);
-    const person = apply(emptyBuild("person"), pick("clothing-accessories", shipped("clothing-accessories").id));
-    expect(formatPrompt(person, catalog, TAGS).prompt).toBe(`person, ${shipped("clothing-accessories").tag}`);
+    const person = apply(emptyBuild("person"), pick("clothing-eyewear", shipped("clothing-eyewear").id));
+    expect(formatPrompt(person, catalog, TAGS).prompt).toBe(`person, ${shipped("clothing-eyewear").tag}`);
   });
 
   it("adds no noun when Age names the subject, the Subject step is hand-edited, or there is no subject content", () => {
@@ -154,6 +155,64 @@ describe("formatPrompt subject noun (SW-7474)", () => {
     expect(formatPrompt(edited, catalog, PROSE).prompt).toBe(`an old sailor, ${shipped("pose-gaze").phrase}`);
     const scene = apply(emptyBuild("man"), pick("environment-setting", shipped("environment-setting").id));
     expect(formatPrompt(scene, catalog, PROSE).prompt).toBe(shipped("environment-setting").phrase);
+  });
+});
+
+describe("formatPrompt on the shipped catalog's variants (SW-7474)", () => {
+  const womanPicks = ["subject-age", "subject-hair", "pose-body", "clothing-outfit"].map((categoryId) => [categoryId, shipped(categoryId, 0, "woman")]);
+  const womanBuild = apply(emptyBuild("woman"), ...womanPicks.map(([categoryId, option]) => pick(categoryId, option.id)));
+
+  it("returns a Woman build's own wording, tags and directive lines", () => {
+    const [age, hair, pose, outfit] = womanPicks.map(([, option]) => option);
+    expect(age.phrase).toMatch(/^a woman\b/);
+    expect(formatPrompt(womanBuild, catalog, PROSE).prompt).toBe([age, hair, pose, outfit].map((option) => option.phrase.replace(/[\s.,;]+$/, "")).join(", "));
+    expect(formatPrompt(womanBuild, catalog, TAGS).prompt).toBe([...new Set([age, hair, pose, outfit].map((option) => option.tag))].join(", "));
+    expect(formatPrompt(womanBuild, catalog, STRUCTURED).prompt.split("\n")).toEqual([
+      `Subject: ${[age, hair, outfit].map((option) => option.phrase.replace(/[\s.,;]+$/, "")).join(", ")}`,
+      `Action: ${pose.phrase.replace(/[\s.,;]+$/, "")}`,
+    ]);
+    // The same picks as Man read the Man wording.
+    const man = formatPrompt(apply(womanBuild, { type: "setVariant", variant: "man" }), catalog, PROSE).prompt;
+    expect(man.startsWith("a man")).toBe(true);
+    expect(man).not.toContain("woman");
+  });
+
+  it("never doubles the subject noun when an Age pick names the subject", () => {
+    expect(catalog.categoryById.get(SUBJECT_NOUN_CATEGORY_ID)?.stepId).toBe("subject");
+    for (const variant of ["man", "woman", "person"]) {
+      for (const age of catalogView(catalog, variant).categoryById.get(SUBJECT_NOUN_CATEGORY_ID).options) {
+        const build = apply(emptyBuild(variant), pick(SUBJECT_NOUN_CATEGORY_ID, age.id), pick("subject-hair", shipped("subject-hair", 0, variant).id));
+        for (const model of [PROSE, STRUCTURED]) {
+          const prompt = formatPrompt(build, catalog, model).prompt;
+          expect(prompt.match(new RegExp(`\\ba ${variant}\\b`, "g"))?.length ?? 0).toBeLessThanOrEqual(1);
+        }
+      }
+    }
+  });
+
+  it("maps every shipped category to a directive key the studios parse", () => {
+    for (const step of catalog.steps) {
+      expect(STYLE_DIRECTIVE_KEYS).toContain(directiveKeyFor(step.id));
+      for (const category of step.categories) {
+        for (const option of category.options) {
+          expect(STYLE_DIRECTIVE_KEYS).toContain(directiveKeyFor(step.id, category.id, option));
+        }
+      }
+    }
+    expect(directiveKeyFor("subject", "subject-skin-detail")).toBe("Subject");
+    expect(directiveKeyFor("clothing", "clothing-watches")).toBe("Subject");
+    expect(directiveKeyFor("pose", "pose-hands")).toBe("Action");
+    expect(directiveKeyFor("camera-light", "camera-shot-size")).toBe("Composition");
+    expect(directiveKeyFor("camera-light")).toBe("Camera");
+  });
+
+  it("writes only recognised directive lines for a pick in every shipped category", () => {
+    let build = emptyBuild("person");
+    for (const category of catalogView(catalog, "person").steps.flatMap((step) => step.categories)) {
+      if (category.options.length) build = apply(build, pick(category.id, category.options[0].id));
+    }
+    const prompt = formatPrompt(build, catalog, STRUCTURED).prompt;
+    expect(parseDirectiveLines(prompt).every((line) => line.type === "directive")).toBe(true);
   });
 });
 

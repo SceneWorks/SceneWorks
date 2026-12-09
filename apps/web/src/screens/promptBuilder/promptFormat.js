@@ -1,7 +1,9 @@
 // Prompt Builder output in the target model's format (SW-7474, feature SW-F401 E9/E11).
 //
 // Pure and React-free. `formatPrompt(build, catalog, model)` turns a build into the text the
-// builder returns to the studio, for the model the studio has selected:
+// builder returns to the studio, for the model the studio has selected. It is the one place a
+// build becomes a prompt: the builder's preview, Copy, Replace/Append and Batch Roulette all call
+// it. Every wording comes from the build's subject variant (`catalogView`).
 //
 // - natural-language models get the steps' phrases, comma-joined in step order;
 // - tag-style models (`captionStyle: "tags"`) get each picked option's tag form;
@@ -20,7 +22,7 @@
 // its negative prompt box when it has one.
 import { appearanceProfile, APPEARANCE_CATALOG } from "../../data/appearanceCatalog.js";
 import { imagePromptCharLimit, promptCharCount } from "../../imagePromptLimit.js";
-import { joinablePhrase, selectedOptionIds } from "./buildState.js";
+import { isStepEdited, joinablePhrase, selectedOptionIds } from "./buildState.js";
 import { catalogView, DEFAULT_APPEARANCE_PROFILE, VARIANT_STEP_IDS } from "./catalog.js";
 import { PROMPT_FORMAT_DIRECTIVES, PROMPT_FORMAT_PHRASES, PROMPT_FORMAT_TAGS } from "./returnPrompt.js";
 
@@ -36,9 +38,12 @@ const SUBJECT_NOUNS = Object.freeze({
   person: { phrase: "a person", tag: "person" },
 });
 
-// Directive section per step (E9). Clothing describes the subject, so it joins the Subject line;
-// Pose becomes Action. Camera and light splits per category below; a step this table does not
-// know writes a Description line.
+// Directive section per step (E9). Every Subject category (age, build, skin and skin detail, hair,
+// hair colour, facial hair, eyes, lips, ethnicity) and every Clothing category (outfit, footwear,
+// headwear, eyewear, jewelry, bags, gloves, scarves, belts, watches) describes the subject, so both
+// steps write the Subject line; every Pose category (body pose, expression, orientation, gaze,
+// hands, legs) writes Action. Camera and light splits per category below. A step this table does
+// not know writes a Description line.
 const STEP_DIRECTIVES = Object.freeze({
   subject: "Subject",
   pose: "Action",
@@ -85,9 +90,15 @@ function optionText(option, profile) {
   };
 }
 
-function directiveFor(stepId, category, option) {
-  if (stepId !== "camera-light") return STEP_DIRECTIVES[stepId] ?? "Description";
-  if (CATEGORY_DIRECTIVES[category.id]) return CATEGORY_DIRECTIVES[category.id];
+/**
+ * The directive key a pick writes under: by step, and for Camera and light by category (shot size
+ * is Composition, camera angle is Angle, appearance entries take their axis: Camera, Film, Look or
+ * Lighting). Without a category (a hand-edited step's text) the step's own key is used, Camera for
+ * Camera and light. Every key is one of styleComposer.js `STYLE_DIRECTIVE_KEYS`.
+ */
+export function directiveKeyFor(stepId, categoryId = null, option = null) {
+  if (stepId !== "camera-light" || !categoryId) return STEP_DIRECTIVES[stepId] ?? "Description";
+  if (CATEGORY_DIRECTIVES[categoryId]) return CATEGORY_DIRECTIVES[categoryId];
   if (option?.source?.catalog === "appearance") {
     return APPEARANCE_AXIS_DIRECTIVES[appearanceEntryById.get(option.source.id)?.axis] ?? "Camera";
   }
@@ -136,8 +147,8 @@ export function formatPrompt(build, catalog, model) {
   let subjectContent = false;
   let subjectNamed = false;
   for (const step of view.steps) {
-    const edited = Object.prototype.hasOwnProperty.call(build.edits, step.id);
-    const stepKey = format === PROMPT_FORMAT_DIRECTIVES ? STEP_DIRECTIVES[step.id] ?? "Description" : step.id;
+    const edited = isStepEdited(build, step.id);
+    const stepKey = format === PROMPT_FORMAT_DIRECTIVES ? directiveKeyFor(step.id) : step.id;
     if (step.id === SUBJECT_STEP_ID) {
       subjectNamed = edited || Boolean(selectedOptionIds(build, SUBJECT_NOUN_CATEGORY_ID).length);
       subjectPartsIndex = section(stepKey).parts.length;
@@ -159,7 +170,7 @@ export function formatPrompt(build, catalog, model) {
         if (edited) continue;
         const words = useTags ? text.tag || text.phrase : text.phrase;
         if (!joinablePhrase(words)) continue;
-        const key = format === PROMPT_FORMAT_DIRECTIVES ? directiveFor(step.id, category, option) : stepKey;
+        const key = format === PROMPT_FORMAT_DIRECTIVES ? directiveKeyFor(step.id, category.id, option) : stepKey;
         section(key).parts.push(words);
         stepHasText = true;
       }
