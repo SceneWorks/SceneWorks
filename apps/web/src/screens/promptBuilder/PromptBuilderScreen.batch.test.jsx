@@ -35,13 +35,13 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-async function renderBuilder({ seed = 1, studioLabel = "Image Studio", promptBatches = [], batchText, app = {}, model = null, ...options } = {}) {
+async function renderBuilder({ seed = 1, studioLabel = "Image Studio", promptBatches = [], batchText, app = {}, model = null, studio, ...options } = {}) {
   const batch = "batch" in options ? options.batch : true;
   const value = { registerLeaveGuard: () => () => {}, createPromptBatch, promptBatches, activeProject: { id: "project-1" }, ...app };
   await act(async () => {
     root.render(
       <AppStaticContext.Provider value={value}>
-        <PromptBuilderScreen launch={{ studioLabel, model, onReturn, batch, batchText }} onClose={onClose} rng={createRng(seed)} />
+        <PromptBuilderScreen launch={{ studio, shell: "advanced", studioLabel, model, onReturn, batch, batchText }} onClose={onClose} rng={createRng(seed)} />
       </AppStaticContext.Provider>,
     );
   });
@@ -211,6 +211,29 @@ describe("Batch Roulette in the Prompt Builder (SW-7478)", () => {
     await click(buttonByText("Exit"));
     expect(appConfirm).not.toHaveBeenCalled();
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("with a restored session the build alone is not unsaved work, but an unreturned batch list is", async () => {
+    localStorage.clear();
+    await renderBuilder({ seed: 12, studio: "image" });
+    await click(buttonByText("Roulette"));
+    const rolled = stepText("subject");
+    expect(rolled).not.toBe("");
+    // Reopen for the same studio: the session comes back unchanged.
+    await act(async () => unmountRoot(root, container));
+    ({ root, container } = mountRoot());
+    await renderBuilder({ seed: 12, studio: "image" });
+    expect(stepText("subject")).toBe(rolled);
+    await click(buttonByText("Exit"));
+    expect(appConfirm).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledTimes(1);
+    onClose.mockClear();
+    await click(buttonByText("Batch Roulette"));
+    await click(buttonByText("Roll batch"));
+    await click(buttonByText("Exit"));
+    expect(appConfirm).toHaveBeenCalledWith(DISCARD_PROMPT_BUILD_CONFIRM);
+    expect(onClose).not.toHaveBeenCalled();
+    localStorage.clear();
   });
 
   it("turns Generate off with a reason when the studio cannot run a batch", async () => {
