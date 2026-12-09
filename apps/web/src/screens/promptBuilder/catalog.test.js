@@ -145,6 +145,23 @@ describe("Prompt Builder catalog (SW-7472)", () => {
     expect(PROMPT_BUILDER_CATALOG.stepById.get("style").rollAs).toBe("one");
   });
 
+  it("passes a declared display group through to plain and variant options in every view (SW-7480)", () => {
+    for (const variant of SUBJECT_VARIANTS) {
+      const view = catalogView(PROMPT_BUILDER_CATALOG, variant);
+      for (const option of view.categoryById.get("clothing-outfit").options) expect(option.group).toEqual(expect.any(String));
+      for (const option of view.categoryById.get("environment-setting").options) expect(["Indoor", "Outdoor"]).toContain(option.group);
+      for (const option of view.categoryById.get("subject-hair-colour").options) expect("group" in option).toBe(false);
+    }
+    expect(PROMPT_BUILDER_CATALOG.categoryById.get("clothing-outfit").options[0].group).toBe("Casual");
+    const resolved = resolvePromptBuilderCatalog(fixture([
+      { id: "places", title: "Places", selection: "single", options: [
+        { id: "attic", title: "Attic", group: " Indoor ", phrase: "in an attic", tag: "attic" },
+        { id: "dune", title: "Dune", phrase: "on a dune", tag: "dune" },
+      ] },
+    ]), { styleGroups: [], appearanceEntries: [] });
+    expect(resolved.categoryById.get("places").options.map((option) => option.group)).toEqual(["Indoor", undefined]);
+  });
+
   it("reports an option id used in two categories", () => {
     const option = { id: "dup", title: "Dup", phrase: "dup", tag: "dup" };
     const resolved = resolvePromptBuilderCatalog(fixture([

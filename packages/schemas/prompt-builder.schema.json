@@ -122,12 +122,13 @@
     },
     "option": {
       "type": "object",
-      "description": "One picture option. `phrase` is the natural-language text, `tag` the tag-style form, `negative` an optional phrase for the negative prompt, `image` an optional preview path under apps/web/public (a tile without one shows its title only).",
+      "description": "One picture option. `phrase` is the natural-language text, `tag` the tag-style form, `negative` an optional phrase for the negative prompt, `image` an optional preview path under apps/web/public (a tile without one shows its title only), `group` an optional display group within the category (for example an outfit type, or Indoor and Outdoor settings): the builder shows a subheading where the group changes and search matches it.",
       "required": ["id", "title", "phrase", "tag"],
       "additionalProperties": false,
       "properties": {
         "id": { "$ref": "#/$defs/id" },
         "title": { "$ref": "#/$defs/text" },
+        "group": { "$ref": "#/$defs/text" },
         "phrase": { "$ref": "#/$defs/text" },
         "tag": { "$ref": "#/$defs/text" },
         "negative": { "$ref": "#/$defs/text" },
@@ -136,12 +137,13 @@
     },
     "variantOption": {
       "type": "object",
-      "description": "An option whose wording depends on the subject variant (E7). `variants` lists every variant the option exists in, each with its own phrase, tag form, optional negative and optional preview image. A variant it does not list does not offer the option (for example facial hair).",
+      "description": "An option whose wording depends on the subject variant (E7). `variants` lists every variant the option exists in, each with its own phrase, tag form, optional negative and optional preview image. A variant it does not list does not offer the option (for example facial hair). `group` is an optional display group, as on a plain option.",
       "required": ["id", "title", "variants"],
       "additionalProperties": false,
       "properties": {
         "id": { "$ref": "#/$defs/id" },
         "title": { "$ref": "#/$defs/text" },
+        "group": { "$ref": "#/$defs/text" },
         "variants": {
           "type": "object",
           "minProperties": 1,

@@ -70,6 +70,14 @@ function OptionTile({ option, selected, conflicted, onToggle }) {
   );
 }
 
+// A subheading inside a category's tile grid wherever the options' display group changes (SW-7480:
+// outfit types, Indoor and Outdoor settings). It spans the whole grid row; categories without
+// groups render none.
+function OptionGroupHeading({ group, previous }) {
+  if (!group || group === previous) return null;
+  return <h4 className="prompt-builder-option-group">{group}</h4>;
+}
+
 // One category's heading and tiles, in the build's variant. A variant category the variant does not
 // offer at all (facial hair for Woman) says so instead of showing an empty group.
 function CategorySection({ category, idPrefix, build, conflictedIds, variantTitle, onToggle }) {
@@ -85,14 +93,16 @@ function CategorySection({ category, idPrefix, build, conflictedIds, variantTitl
       </div>
       {category.options.length ? (
         <div aria-describedby={modeId} aria-labelledby={headingId} className="prompt-builder-tiles" role="group">
-          {category.options.map((option) => (
-            <OptionTile
-              conflicted={conflictedIds.has(option.id)}
-              key={option.id}
-              onToggle={() => onToggle(category.id, option.id)}
-              option={option}
-              selected={isOptionSelected(build, category.id, option.id)}
-            />
+          {category.options.map((option, index) => (
+            <React.Fragment key={option.id}>
+              <OptionGroupHeading group={option.group} previous={category.options[index - 1]?.group} />
+              <OptionTile
+                conflicted={conflictedIds.has(option.id)}
+                onToggle={() => onToggle(category.id, option.id)}
+                option={option}
+                selected={isOptionSelected(build, category.id, option.id)}
+              />
+            </React.Fragment>
           ))}
         </div>
       ) : (

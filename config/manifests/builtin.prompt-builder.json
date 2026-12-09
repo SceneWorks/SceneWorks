@@ -53,9 +53,9 @@
               "id": "subject-age-middle-aged",
               "title": "Middle-aged",
               "variants": {
-                "man": { "phrase": "a middle-aged man with a few laugh lines", "tag": "middle-aged man" },
-                "woman": { "phrase": "a middle-aged woman with a few laugh lines", "tag": "middle-aged woman" },
-                "person": { "phrase": "a middle-aged person with a few laugh lines", "tag": "middle-aged" }
+                "man": { "phrase": "a man in middle age with a few laugh lines", "tag": "middle-aged man" },
+                "woman": { "phrase": "a woman in middle age with a few laugh lines", "tag": "middle-aged woman" },
+                "person": { "phrase": "a person in middle age with a few laugh lines", "tag": "middle-aged" }
               }
             },
             {
@@ -71,9 +71,9 @@
               "id": "subject-age-elderly",
               "title": "Elderly",
               "variants": {
-                "man": { "phrase": "an elderly man with a weathered, kind face", "tag": "old man" },
-                "woman": { "phrase": "an elderly woman with a weathered, kind face", "tag": "old woman" },
-                "person": { "phrase": "an elderly person with a weathered, kind face", "tag": "elderly" }
+                "man": { "phrase": "a man of advanced years with a weathered, kind face", "tag": "old man" },
+                "woman": { "phrase": "a woman of advanced years with a weathered, kind face", "tag": "old woman" },
+                "person": { "phrase": "a person of advanced years with a weathered, kind face", "tag": "elderly" }
               }
             }
           ]
@@ -161,7 +161,7 @@
               "title": "Soft and rounded",
               "variants": {
                 "man": { "phrase": "a soft, heavyset build", "tag": "heavyset" },
-                "woman": { "phrase": "a soft, rounded figure", "tag": "curvy" },
+                "woman": { "phrase": "a soft, rounded figure", "tag": "plump" },
                 "person": { "phrase": "a soft, rounded build", "tag": "plump" }
               }
             }
@@ -169,19 +169,31 @@
         },
         {
           "id": "subject-skin",
-          "title": "Skin",
+          "title": "Skin tone",
           "selection": "single",
           "options": [
             { "id": "subject-skin-very-fair", "title": "Very fair", "phrase": "very fair skin with cool pink undertones", "tag": "pale skin" },
-            { "id": "subject-skin-fair-freckled", "title": "Fair and freckled", "phrase": "fair skin dusted with freckles", "tag": "fair skin, freckles" },
+            { "id": "subject-skin-fair", "title": "Fair", "phrase": "fair skin with warm undertones", "tag": "fair skin" },
             { "id": "subject-skin-light-olive", "title": "Light olive", "phrase": "light olive skin", "tag": "olive skin" },
             { "id": "subject-skin-golden", "title": "Warm golden", "phrase": "warm golden-tan skin", "tag": "tan skin" },
             { "id": "subject-skin-medium-brown", "title": "Medium brown", "phrase": "smooth medium-brown skin", "tag": "brown skin" },
             { "id": "subject-skin-deep-brown", "title": "Deep brown", "phrase": "rich deep-brown skin with warm undertones", "tag": "dark skin" },
-            { "id": "subject-skin-very-dark", "title": "Very dark", "phrase": "very dark skin with a cool, satiny glow", "tag": "very dark skin" },
+            { "id": "subject-skin-very-dark", "title": "Very dark", "phrase": "very dark skin with a cool, satiny glow", "tag": "very dark skin" }
+          ]
+        },
+        {
+          "id": "subject-skin-detail",
+          "title": "Skin detail",
+          "selection": "multiple",
+          "rollMax": 1,
+          "options": [
+            { "id": "subject-skin-fair-freckled", "title": "Freckles", "phrase": "a light dusting of freckles", "tag": "freckles" },
             { "id": "subject-skin-weathered", "title": "Sun-weathered", "phrase": "sun-weathered skin creased with fine lines", "tag": "weathered skin" },
+            { "id": "subject-skin-dewy", "title": "Dewy", "phrase": "smooth, dewy skin with a natural glow", "tag": "glowing skin" },
             { "id": "subject-skin-vitiligo", "title": "Vitiligo", "phrase": "skin marked with soft, pale patches of vitiligo", "tag": "vitiligo" },
-            { "id": "subject-skin-dewy", "title": "Dewy", "phrase": "smooth, dewy skin with a natural glow", "tag": "glowing skin" }
+            { "id": "subject-skin-beauty-mark", "title": "Beauty mark", "phrase": "a small beauty mark on one cheek", "tag": "mole" },
+            { "id": "subject-skin-scar", "title": "Faint scar", "phrase": "a faint old scar across one eyebrow", "tag": "scar" },
+            { "id": "subject-skin-tattoos", "title": "Tattoos", "phrase": "a sleeve of fine-line tattoos down one arm", "tag": "tattoo" }
           ]
         },
         {
@@ -526,9 +538,9 @@
               "id": "pose-body-seated",
               "title": "Seated",
               "variants": {
-                "man": { "phrase": "sitting on a wooden chair, leaning forward with his elbows on his knees", "tag": "sitting" },
-                "woman": { "phrase": "sitting on a wooden chair, leaning forward with her elbows on her knees", "tag": "sitting" },
-                "person": { "phrase": "sitting on a wooden chair, leaning forward with elbows on knees", "tag": "sitting" }
+                "man": { "phrase": "sitting on the edge of his chair, leaning slightly forward", "tag": "sitting" },
+                "woman": { "phrase": "sitting on the edge of her chair, leaning slightly forward", "tag": "sitting" },
+                "person": { "phrase": "sitting on the edge of a chair, leaning slightly forward", "tag": "sitting" }
               }
             },
             {
@@ -589,9 +601,9 @@
               "id": "pose-body-lying",
               "title": "Lying down",
               "variants": {
-                "man": { "phrase": "lying on his back, one arm tucked behind his head", "tag": "lying on back" },
-                "woman": { "phrase": "lying on her back, one arm tucked behind her head", "tag": "lying on back" },
-                "person": { "phrase": "lying on the back, one arm tucked behind the head", "tag": "lying on back" }
+                "man": { "phrase": "lying on his back, relaxed and at ease", "tag": "lying on back" },
+                "woman": { "phrase": "lying on her back, relaxed and at ease", "tag": "lying on back" },
+                "person": { "phrase": "lying on the back, relaxed and at ease", "tag": "lying on back" }
               }
             },
             {
@@ -607,9 +619,9 @@
               "id": "pose-body-dancing",
               "title": "Dancing",
               "variants": {
-                "man": { "phrase": "caught mid-turn in a dance, his arms loose", "tag": "dancing" },
-                "woman": { "phrase": "caught mid-turn in a dance, her arms loose", "tag": "dancing" },
-                "person": { "phrase": "caught mid-turn in a dance, arms loose", "tag": "dancing" }
+                "man": { "phrase": "caught mid-turn in a dance, his movement loose and easy", "tag": "dancing" },
+                "woman": { "phrase": "caught mid-turn in a dance, her movement loose and easy", "tag": "dancing" },
+                "person": { "phrase": "caught mid-turn in a dance, the movement loose and easy", "tag": "dancing" }
               }
             },
             {
@@ -717,6 +729,7 @@
             {
               "id": "clothing-outfit-casual",
               "title": "Everyday denim",
+              "group": "Casual",
               "variants": {
                 "man": { "phrase": "wearing faded jeans and a plain cotton t-shirt", "tag": "casual clothes" },
                 "woman": { "phrase": "wearing faded jeans and a loose cotton blouse", "tag": "casual clothes" },
@@ -726,6 +739,7 @@
             {
               "id": "clothing-outfit-knitwear",
               "title": "Knitwear",
+              "group": "Casual",
               "variants": {
                 "man": { "phrase": "wearing a chunky cream knit sweater", "tag": "knit sweater" },
                 "woman": { "phrase": "wearing a chunky cream knit sweater", "tag": "knit sweater" },
@@ -735,6 +749,7 @@
             {
               "id": "clothing-outfit-hoodie",
               "title": "Hoodie and joggers",
+              "group": "Casual",
               "variants": {
                 "man": { "phrase": "wearing a soft grey hoodie and joggers", "tag": "hoodie, sweatpants" },
                 "woman": { "phrase": "wearing a soft grey hoodie and joggers", "tag": "hoodie, sweatpants" },
@@ -744,6 +759,7 @@
             {
               "id": "clothing-outfit-denim-jacket",
               "title": "Denim jacket",
+              "group": "Casual",
               "variants": {
                 "man": { "phrase": "wearing a faded denim jacket over a white t-shirt and chinos", "tag": "denim jacket" },
                 "woman": { "phrase": "wearing a cropped denim jacket over a striped top and wide-leg trousers", "tag": "denim jacket" },
@@ -753,6 +769,7 @@
             {
               "id": "clothing-outfit-linen",
               "title": "Summer linen",
+              "group": "Casual",
               "variants": {
                 "man": { "phrase": "wearing a loose linen shirt and drawstring shorts", "tag": "linen shirt, shorts" },
                 "woman": { "phrase": "wearing a flowing linen sundress", "tag": "sundress" },
@@ -762,6 +779,7 @@
             {
               "id": "clothing-outfit-flannel",
               "title": "Flannel shirt",
+              "group": "Casual",
               "variants": {
                 "man": { "phrase": "wearing a red plaid flannel shirt over a white t-shirt", "tag": "plaid shirt" },
                 "woman": { "phrase": "wearing a red plaid flannel shirt over a white t-shirt", "tag": "plaid shirt" },
@@ -771,6 +789,7 @@
             {
               "id": "clothing-outfit-raincoat",
               "title": "Raincoat",
+              "group": "Casual",
               "variants": {
                 "man": { "phrase": "wearing a bright yellow raincoat", "tag": "raincoat" },
                 "woman": { "phrase": "wearing a bright yellow raincoat", "tag": "raincoat" },
@@ -780,6 +799,7 @@
             {
               "id": "clothing-outfit-parka",
               "title": "Winter parka",
+              "group": "Casual",
               "variants": {
                 "man": { "phrase": "wearing a padded winter parka with a faux-fur-trimmed hood", "tag": "winter coat, parka" },
                 "woman": { "phrase": "wearing a padded winter parka with a faux-fur-trimmed hood", "tag": "winter coat, parka" },
@@ -789,6 +809,7 @@
             {
               "id": "clothing-outfit-formal",
               "title": "Tailored suit",
+              "group": "Formal",
               "variants": {
                 "man": { "phrase": "wearing a tailored charcoal suit and a silk tie", "tag": "suit and tie" },
                 "woman": { "phrase": "wearing a tailored charcoal trouser suit", "tag": "pantsuit" },
@@ -798,6 +819,7 @@
             {
               "id": "clothing-outfit-tuxedo",
               "title": "Black tie",
+              "group": "Formal",
               "variants": {
                 "man": { "phrase": "wearing a black tuxedo with a satin bow tie", "tag": "tuxedo, bow tie" },
                 "woman": { "phrase": "wearing a sharply tailored black tuxedo jacket and trousers", "tag": "tuxedo" },
@@ -807,6 +829,7 @@
             {
               "id": "clothing-outfit-evening-gown",
               "title": "Evening gown",
+              "group": "Formal",
               "variants": {
                 "woman": { "phrase": "wearing a floor-length midnight-blue evening gown", "tag": "evening gown" }
               }
@@ -814,6 +837,7 @@
             {
               "id": "clothing-outfit-business-casual",
               "title": "Business casual",
+              "group": "Formal",
               "variants": {
                 "man": { "phrase": "wearing a crisp button-down shirt and pressed chinos", "tag": "collared shirt, chinos" },
                 "woman": { "phrase": "wearing a silk blouse tucked into tailored trousers", "tag": "blouse, trousers" },
@@ -823,6 +847,7 @@
             {
               "id": "clothing-outfit-trench-coat",
               "title": "Trench coat",
+              "group": "Formal",
               "variants": {
                 "man": { "phrase": "wearing a belted camel trench coat", "tag": "trench coat" },
                 "woman": { "phrase": "wearing a belted camel trench coat", "tag": "trench coat" },
@@ -832,6 +857,7 @@
             {
               "id": "clothing-outfit-kimono",
               "title": "Kimono",
+              "group": "Traditional",
               "variants": {
                 "man": { "phrase": "wearing a traditional Japanese kimono in deep indigo, tied with a narrow obi", "tag": "kimono" },
                 "woman": { "phrase": "wearing a traditional Japanese kimono in soft plum silk, tied with a wide obi", "tag": "kimono" },
@@ -841,6 +867,7 @@
             {
               "id": "clothing-outfit-hanbok",
               "title": "Hanbok",
+              "group": "Traditional",
               "variants": {
                 "man": { "phrase": "wearing a traditional Korean hanbok with a short jacket and roomy trousers", "tag": "hanbok" },
                 "woman": { "phrase": "wearing a traditional Korean hanbok with a short jacket and a full, high-waisted skirt", "tag": "hanbok" },
@@ -850,6 +877,7 @@
             {
               "id": "clothing-outfit-sari",
               "title": "Sari",
+              "group": "Traditional",
               "variants": {
                 "woman": { "phrase": "wearing a silk sari in saffron and gold, draped over one shoulder", "tag": "sari" }
               }
@@ -857,6 +885,7 @@
             {
               "id": "clothing-outfit-kurta",
               "title": "Kurta",
+              "group": "Traditional",
               "variants": {
                 "man": { "phrase": "wearing a long cotton kurta with loose trousers", "tag": "kurta" },
                 "woman": { "phrase": "wearing an embroidered kurta with slim trousers and a light dupatta", "tag": "kurta" },
@@ -866,6 +895,7 @@
             {
               "id": "clothing-outfit-dashiki",
               "title": "Dashiki",
+              "group": "Traditional",
               "variants": {
                 "man": { "phrase": "wearing a brightly patterned West African dashiki", "tag": "dashiki" },
                 "woman": { "phrase": "wearing a brightly patterned West African dashiki", "tag": "dashiki" },
@@ -875,6 +905,7 @@
             {
               "id": "clothing-outfit-kilt",
               "title": "Kilt",
+              "group": "Traditional",
               "variants": {
                 "man": { "phrase": "wearing a tartan kilt with a sporran and knee-length wool socks", "tag": "kilt" },
                 "person": { "phrase": "wearing a tartan kilt with knee-length wool socks", "tag": "kilt" }
@@ -883,6 +914,7 @@
             {
               "id": "clothing-outfit-qipao",
               "title": "Qipao",
+              "group": "Traditional",
               "variants": {
                 "woman": { "phrase": "wearing a fitted silk qipao with a mandarin collar", "tag": "qipao" }
               }
@@ -890,6 +922,7 @@
             {
               "id": "clothing-outfit-poncho",
               "title": "Andean poncho",
+              "group": "Traditional",
               "variants": {
                 "man": { "phrase": "wearing a handwoven Andean wool poncho in bold stripes", "tag": "poncho" },
                 "woman": { "phrase": "wearing a handwoven Andean wool poncho in bold stripes", "tag": "poncho" },
@@ -899,6 +932,7 @@
             {
               "id": "clothing-outfit-workwear",
               "title": "Workwear",
+              "group": "Uniform",
               "variants": {
                 "man": { "phrase": "wearing canvas work overalls with rolled sleeves", "tag": "overalls" },
                 "woman": { "phrase": "wearing canvas work overalls with rolled sleeves", "tag": "overalls" },
@@ -908,6 +942,7 @@
             {
               "id": "clothing-outfit-chef",
               "title": "Chef's whites",
+              "group": "Uniform",
               "variants": {
                 "man": { "phrase": "wearing crisp chef's whites and a long apron", "tag": "chef uniform" },
                 "woman": { "phrase": "wearing crisp chef's whites and a long apron", "tag": "chef uniform" },
@@ -917,6 +952,7 @@
             {
               "id": "clothing-outfit-lab-coat",
               "title": "Lab coat",
+              "group": "Uniform",
               "variants": {
                 "man": { "phrase": "wearing a white lab coat over a collared shirt", "tag": "lab coat" },
                 "woman": { "phrase": "wearing a white lab coat over a collared shirt", "tag": "lab coat" },
@@ -926,6 +962,7 @@
             {
               "id": "clothing-outfit-scrubs",
               "title": "Medical scrubs",
+              "group": "Uniform",
               "variants": {
                 "man": { "phrase": "wearing teal medical scrubs", "tag": "scrubs" },
                 "woman": { "phrase": "wearing teal medical scrubs", "tag": "scrubs" },
@@ -935,6 +972,7 @@
             {
               "id": "clothing-outfit-pilot",
               "title": "Pilot uniform",
+              "group": "Uniform",
               "variants": {
                 "man": { "phrase": "wearing an airline pilot's uniform with gold-striped cuffs", "tag": "pilot uniform" },
                 "woman": { "phrase": "wearing an airline pilot's uniform with gold-striped cuffs", "tag": "pilot uniform" },
@@ -944,6 +982,7 @@
             {
               "id": "clothing-outfit-firefighter",
               "title": "Firefighter gear",
+              "group": "Uniform",
               "variants": {
                 "man": { "phrase": "wearing firefighter turnout gear with reflective stripes", "tag": "firefighter" },
                 "woman": { "phrase": "wearing firefighter turnout gear with reflective stripes", "tag": "firefighter" },
@@ -953,6 +992,7 @@
             {
               "id": "clothing-outfit-spacesuit",
               "title": "Spacesuit",
+              "group": "Uniform",
               "variants": {
                 "man": { "phrase": "wearing a white spacesuit covered in mission patches", "tag": "spacesuit" },
                 "woman": { "phrase": "wearing a white spacesuit covered in mission patches", "tag": "spacesuit" },
@@ -962,6 +1002,7 @@
             {
               "id": "clothing-outfit-cocktail-dress",
               "title": "Cocktail dress",
+              "group": "Partywear",
               "variants": {
                 "woman": { "phrase": "wearing a knee-length emerald cocktail dress", "tag": "cocktail dress" }
               }
@@ -969,6 +1010,7 @@
             {
               "id": "clothing-outfit-sequins",
               "title": "Sequins",
+              "group": "Partywear",
               "variants": {
                 "man": { "phrase": "wearing a sequined jacket over a black shirt", "tag": "sequins" },
                 "woman": { "phrase": "wearing a sequined top with wide-leg trousers", "tag": "sequins" },
@@ -978,6 +1020,7 @@
             {
               "id": "clothing-outfit-velvet-blazer",
               "title": "Velvet blazer",
+              "group": "Partywear",
               "variants": {
                 "man": { "phrase": "wearing a burgundy velvet blazer over a black turtleneck", "tag": "velvet jacket" },
                 "woman": { "phrase": "wearing a burgundy velvet blazer over a black turtleneck", "tag": "velvet jacket" },
@@ -987,6 +1030,7 @@
             {
               "id": "clothing-outfit-jumpsuit",
               "title": "Metallic jumpsuit",
+              "group": "Partywear",
               "variants": {
                 "man": { "phrase": "wearing a shimmering silver wide-leg jumpsuit", "tag": "jumpsuit" },
                 "woman": { "phrase": "wearing a shimmering silver wide-leg jumpsuit", "tag": "jumpsuit" },
@@ -996,6 +1040,7 @@
             {
               "id": "clothing-outfit-party-shirt",
               "title": "Party shirt",
+              "group": "Partywear",
               "variants": {
                 "man": { "phrase": "wearing a bold, patterned silk shirt", "tag": "patterned shirt" },
                 "woman": { "phrase": "wearing a bold, patterned silk shirt", "tag": "patterned shirt" },
@@ -1005,6 +1050,7 @@
             {
               "id": "clothing-outfit-pajamas",
               "title": "Pajamas",
+              "group": "Sleepwear",
               "variants": {
                 "man": { "phrase": "wearing classic striped button-up cotton pajamas", "tag": "pajamas" },
                 "woman": { "phrase": "wearing classic striped button-up cotton pajamas", "tag": "pajamas" },
@@ -1014,6 +1060,7 @@
             {
               "id": "clothing-outfit-bathrobe",
               "title": "Bathrobe",
+              "group": "Sleepwear",
               "variants": {
                 "man": { "phrase": "wearing a plush white bathrobe, belted at the waist", "tag": "bathrobe" },
                 "woman": { "phrase": "wearing a plush white bathrobe, belted at the waist", "tag": "bathrobe" },
@@ -1023,6 +1070,7 @@
             {
               "id": "clothing-outfit-loungewear",
               "title": "Loungewear",
+              "group": "Sleepwear",
               "variants": {
                 "man": { "phrase": "wearing an oversized t-shirt and soft lounge pants", "tag": "loungewear" },
                 "woman": { "phrase": "wearing an oversized t-shirt and soft lounge pants", "tag": "loungewear" },
@@ -1032,13 +1080,16 @@
             {
               "id": "clothing-outfit-nightgown",
               "title": "Nightgown",
+              "group": "Sleepwear",
               "variants": {
-                "woman": { "phrase": "wearing an ankle-length cotton nightgown with long sleeves", "tag": "nightgown" }
+                "woman": { "phrase": "wearing an ankle-length cotton nightgown with long sleeves", "tag": "nightgown" },
+                "person": { "phrase": "wearing an ankle-length cotton nightgown with long sleeves", "tag": "nightgown" }
               }
             },
             {
               "id": "clothing-outfit-swim-trunks",
               "title": "Swim trunks",
+              "group": "Swimwear",
               "variants": {
                 "man": { "phrase": "wearing knee-length patterned swim trunks", "tag": "swim trunks" },
                 "person": { "phrase": "wearing knee-length patterned swim trunks", "tag": "swim trunks" }
@@ -1047,6 +1098,7 @@
             {
               "id": "clothing-outfit-one-piece",
               "title": "One-piece swimsuit",
+              "group": "Swimwear",
               "variants": {
                 "woman": { "phrase": "wearing a classic navy one-piece swimsuit", "tag": "one-piece swimsuit" },
                 "person": { "phrase": "wearing a classic navy one-piece swimsuit", "tag": "one-piece swimsuit" }
@@ -1055,6 +1107,7 @@
             {
               "id": "clothing-outfit-rash-guard",
               "title": "Rash guard",
+              "group": "Swimwear",
               "variants": {
                 "man": { "phrase": "wearing a long-sleeved rash guard and swim shorts", "tag": "rash guard" },
                 "woman": { "phrase": "wearing a long-sleeved rash guard and swim shorts", "tag": "rash guard" },
@@ -1064,6 +1117,7 @@
             {
               "id": "clothing-outfit-wetsuit",
               "title": "Wetsuit",
+              "group": "Swimwear",
               "variants": {
                 "man": { "phrase": "wearing a black full-length wetsuit", "tag": "wetsuit" },
                 "woman": { "phrase": "wearing a black full-length wetsuit", "tag": "wetsuit" },
@@ -1073,6 +1127,7 @@
             {
               "id": "clothing-outfit-cover-up",
               "title": "Beach cover-up",
+              "group": "Swimwear",
               "variants": {
                 "woman": { "phrase": "wearing a loose cotton beach cover-up over a swimsuit", "tag": "beach cover-up" },
                 "person": { "phrase": "wearing a loose cotton beach cover-up over a swimsuit", "tag": "beach cover-up" }
@@ -1195,18 +1250,106 @@
           "id": "clothing-headwear",
           "title": "Headwear",
           "selection": "single",
+          "subjectVariants": true,
           "options": [
-            { "id": "clothing-accessory-hat", "title": "Wide-brimmed hat", "phrase": "a wide-brimmed felt hat", "tag": "hat" },
-            { "id": "clothing-headwear-beanie", "title": "Beanie", "phrase": "a ribbed knit beanie", "tag": "beanie" },
-            { "id": "clothing-headwear-baseball-cap", "title": "Baseball cap", "phrase": "a faded baseball cap", "tag": "baseball cap" },
-            { "id": "clothing-headwear-fedora", "title": "Fedora", "phrase": "a grey felt fedora with a dark band", "tag": "fedora" },
-            { "id": "clothing-headwear-flat-cap", "title": "Flat cap", "phrase": "a tweed flat cap", "tag": "flat cap" },
-            { "id": "clothing-headwear-beret", "title": "Beret", "phrase": "a wool beret worn at a tilt", "tag": "beret" },
-            { "id": "clothing-headwear-straw-hat", "title": "Straw sun hat", "phrase": "a woven straw sun hat", "tag": "straw hat" },
-            { "id": "clothing-headwear-headband", "title": "Headband", "phrase": "a wide fabric headband", "tag": "headband" },
-            { "id": "clothing-headwear-headscarf", "title": "Headscarf", "phrase": "a patterned silk headscarf knotted at the nape", "tag": "head scarf" },
-            { "id": "clothing-headwear-hijab", "title": "Hijab", "phrase": "a soft jersey hijab in a muted tone", "tag": "hijab" },
-            { "id": "clothing-headwear-turban", "title": "Turban", "phrase": "a neatly wrapped turban", "tag": "turban" }
+            {
+              "id": "clothing-accessory-hat",
+              "title": "Wide-brimmed hat",
+              "variants": {
+                "man": { "phrase": "a wide-brimmed felt hat", "tag": "hat" },
+                "woman": { "phrase": "a wide-brimmed felt hat", "tag": "hat" },
+                "person": { "phrase": "a wide-brimmed felt hat", "tag": "hat" }
+              }
+            },
+            {
+              "id": "clothing-headwear-beanie",
+              "title": "Beanie",
+              "variants": {
+                "man": { "phrase": "a ribbed knit beanie", "tag": "beanie" },
+                "woman": { "phrase": "a ribbed knit beanie", "tag": "beanie" },
+                "person": { "phrase": "a ribbed knit beanie", "tag": "beanie" }
+              }
+            },
+            {
+              "id": "clothing-headwear-baseball-cap",
+              "title": "Baseball cap",
+              "variants": {
+                "man": { "phrase": "a faded baseball cap", "tag": "baseball cap" },
+                "woman": { "phrase": "a faded baseball cap", "tag": "baseball cap" },
+                "person": { "phrase": "a faded baseball cap", "tag": "baseball cap" }
+              }
+            },
+            {
+              "id": "clothing-headwear-fedora",
+              "title": "Fedora",
+              "variants": {
+                "man": { "phrase": "a grey felt fedora with a dark band", "tag": "fedora" },
+                "woman": { "phrase": "a grey felt fedora with a dark band", "tag": "fedora" },
+                "person": { "phrase": "a grey felt fedora with a dark band", "tag": "fedora" }
+              }
+            },
+            {
+              "id": "clothing-headwear-flat-cap",
+              "title": "Flat cap",
+              "variants": {
+                "man": { "phrase": "a tweed flat cap", "tag": "flat cap" },
+                "woman": { "phrase": "a tweed flat cap", "tag": "flat cap" },
+                "person": { "phrase": "a tweed flat cap", "tag": "flat cap" }
+              }
+            },
+            {
+              "id": "clothing-headwear-beret",
+              "title": "Beret",
+              "variants": {
+                "man": { "phrase": "a wool beret worn at a tilt", "tag": "beret" },
+                "woman": { "phrase": "a wool beret worn at a tilt", "tag": "beret" },
+                "person": { "phrase": "a wool beret worn at a tilt", "tag": "beret" }
+              }
+            },
+            {
+              "id": "clothing-headwear-straw-hat",
+              "title": "Straw sun hat",
+              "variants": {
+                "man": { "phrase": "a woven straw sun hat", "tag": "straw hat" },
+                "woman": { "phrase": "a woven straw sun hat", "tag": "straw hat" },
+                "person": { "phrase": "a woven straw sun hat", "tag": "straw hat" }
+              }
+            },
+            {
+              "id": "clothing-headwear-headband",
+              "title": "Headband",
+              "variants": {
+                "man": { "phrase": "a wide fabric headband", "tag": "headband" },
+                "woman": { "phrase": "a wide fabric headband", "tag": "headband" },
+                "person": { "phrase": "a wide fabric headband", "tag": "headband" }
+              }
+            },
+            {
+              "id": "clothing-headwear-headscarf",
+              "title": "Headscarf",
+              "variants": {
+                "man": { "phrase": "a patterned silk headscarf knotted at the nape", "tag": "head scarf" },
+                "woman": { "phrase": "a patterned silk headscarf knotted at the nape", "tag": "head scarf" },
+                "person": { "phrase": "a patterned silk headscarf knotted at the nape", "tag": "head scarf" }
+              }
+            },
+            {
+              "id": "clothing-headwear-hijab",
+              "title": "Hijab",
+              "variants": {
+                "woman": { "phrase": "a soft jersey hijab in a muted tone", "tag": "hijab" },
+                "person": { "phrase": "a soft jersey hijab in a muted tone", "tag": "hijab" }
+              }
+            },
+            {
+              "id": "clothing-headwear-turban",
+              "title": "Turban",
+              "variants": {
+                "man": { "phrase": "a neatly wrapped turban", "tag": "turban" },
+                "woman": { "phrase": "a neatly wrapped turban", "tag": "turban" },
+                "person": { "phrase": "a neatly wrapped turban", "tag": "turban" }
+              }
+            }
           ]
         },
         {
@@ -1331,32 +1474,32 @@
           "title": "Setting",
           "selection": "single",
           "options": [
-            { "id": "environment-setting-kitchen", "title": "Sunlit kitchen", "phrase": "in a sunlit kitchen with tiled walls and potted herbs", "tag": "kitchen" },
-            { "id": "environment-setting-living-room", "title": "Cosy living room", "phrase": "in a cosy living room with a worn sofa and warm lamps", "tag": "living room" },
-            { "id": "environment-setting-cafe", "title": "Café", "phrase": "in a small café with marble tables and a chalkboard menu", "tag": "cafe" },
-            { "id": "environment-setting-library", "title": "Library", "phrase": "between tall shelves in a quiet old library", "tag": "library" },
-            { "id": "environment-setting-office", "title": "Office", "phrase": "in a bright open-plan office with tall windows", "tag": "office" },
-            { "id": "environment-setting-art-studio", "title": "Art studio", "phrase": "in a cluttered art studio with canvases stacked against the walls", "tag": "art studio" },
-            { "id": "environment-setting-loft", "title": "Industrial loft", "phrase": "in an industrial loft with exposed brick and steel beams", "tag": "loft" },
-            { "id": "environment-setting-greenhouse", "title": "Greenhouse", "phrase": "inside a glass greenhouse crowded with ferns", "tag": "greenhouse" },
-            { "id": "environment-setting-museum", "title": "Museum gallery", "phrase": "in a hushed museum gallery with marble floors", "tag": "museum" },
-            { "id": "environment-setting-jazz-club", "title": "Jazz club", "phrase": "in a dim jazz club with a small stage", "tag": "jazz club" },
-            { "id": "environment-setting-train", "title": "Train carriage", "phrase": "in a vintage train carriage with velvet seats", "tag": "train interior" },
-            { "id": "environment-setting-subway", "title": "Subway platform", "phrase": "on a tiled underground subway platform", "tag": "subway station" },
-            { "id": "environment-setting-city-street", "title": "City street", "phrase": "on a busy city street lined with shopfronts", "tag": "city street" },
-            { "id": "environment-setting-rooftop", "title": "Rooftop", "phrase": "on a city rooftop overlooking the skyline", "tag": "rooftop" },
-            { "id": "environment-setting-old-town", "title": "Old town square", "phrase": "in a cobblestone old-town square", "tag": "town square" },
-            { "id": "environment-setting-lantern-market", "title": "Lantern market", "phrase": "in a crowded street market strung with paper lanterns", "tag": "street market, lanterns" },
-            { "id": "environment-setting-park", "title": "City park", "phrase": "in a leafy city park", "tag": "park" },
-            { "id": "environment-setting-harbour", "title": "Harbour", "phrase": "on a wooden pier in a busy fishing harbour", "tag": "harbor, pier" },
-            { "id": "environment-setting-beach", "title": "Beach", "phrase": "on a wide sandy beach with low waves", "tag": "beach" },
-            { "id": "environment-setting-lakeside", "title": "Lakeside", "phrase": "on the shore of a still mountain lake", "tag": "lake" },
-            { "id": "environment-setting-forest", "title": "Forest clearing", "phrase": "in a mossy forest clearing", "tag": "forest" },
-            { "id": "environment-setting-rainforest", "title": "Rainforest", "phrase": "deep in a humid rainforest hung with vines", "tag": "jungle" },
-            { "id": "environment-setting-meadow", "title": "Wildflower meadow", "phrase": "in a meadow full of wildflowers", "tag": "field, flowers" },
-            { "id": "environment-setting-country-road", "title": "Country road", "phrase": "on a quiet country road between fields", "tag": "countryside, road" },
-            { "id": "environment-setting-mountain", "title": "Mountain ridge", "phrase": "on a rocky mountain ridge above the clouds", "tag": "mountain" },
-            { "id": "environment-setting-desert", "title": "Desert dunes", "phrase": "among rolling desert dunes", "tag": "desert" }
+            { "id": "environment-setting-kitchen", "title": "Sunlit kitchen", "group": "Indoor", "phrase": "in a sunlit kitchen with tiled walls and potted herbs", "tag": "kitchen" },
+            { "id": "environment-setting-living-room", "title": "Cosy living room", "group": "Indoor", "phrase": "in a cosy living room with a worn sofa and warm lamps", "tag": "living room" },
+            { "id": "environment-setting-cafe", "title": "Café", "group": "Indoor", "phrase": "in a small café with marble tables and a chalkboard menu", "tag": "cafe" },
+            { "id": "environment-setting-library", "title": "Library", "group": "Indoor", "phrase": "between tall shelves in a quiet old library", "tag": "library" },
+            { "id": "environment-setting-office", "title": "Office", "group": "Indoor", "phrase": "in a bright open-plan office with tall windows", "tag": "office" },
+            { "id": "environment-setting-art-studio", "title": "Art studio", "group": "Indoor", "phrase": "in a cluttered art studio with canvases stacked against the walls", "tag": "art studio" },
+            { "id": "environment-setting-loft", "title": "Industrial loft", "group": "Indoor", "phrase": "in an industrial loft with exposed brick and steel beams", "tag": "loft" },
+            { "id": "environment-setting-greenhouse", "title": "Greenhouse", "group": "Indoor", "phrase": "inside a glass greenhouse crowded with ferns", "tag": "greenhouse" },
+            { "id": "environment-setting-museum", "title": "Museum gallery", "group": "Indoor", "phrase": "in a hushed museum gallery with marble floors", "tag": "museum" },
+            { "id": "environment-setting-jazz-club", "title": "Jazz club", "group": "Indoor", "phrase": "in a dim jazz club with a small stage", "tag": "jazz club" },
+            { "id": "environment-setting-train", "title": "Train carriage", "group": "Indoor", "phrase": "in a vintage train carriage with velvet seats", "tag": "train interior" },
+            { "id": "environment-setting-subway", "title": "Subway platform", "group": "Indoor", "phrase": "on a tiled underground subway platform", "tag": "subway station" },
+            { "id": "environment-setting-city-street", "title": "City street", "group": "Outdoor", "phrase": "on a busy city street lined with shopfronts", "tag": "city street" },
+            { "id": "environment-setting-rooftop", "title": "Rooftop", "group": "Outdoor", "phrase": "on a city rooftop overlooking the skyline", "tag": "rooftop" },
+            { "id": "environment-setting-old-town", "title": "Old town square", "group": "Outdoor", "phrase": "in a cobblestone old-town square", "tag": "town square" },
+            { "id": "environment-setting-lantern-market", "title": "Lantern market", "group": "Outdoor", "phrase": "in a crowded street market strung with paper lanterns", "tag": "street market, lanterns" },
+            { "id": "environment-setting-park", "title": "City park", "group": "Outdoor", "phrase": "in a leafy city park", "tag": "park" },
+            { "id": "environment-setting-harbour", "title": "Harbour", "group": "Outdoor", "phrase": "on a wooden pier in a busy fishing harbour", "tag": "harbor, pier" },
+            { "id": "environment-setting-beach", "title": "Beach", "group": "Outdoor", "phrase": "on a wide sandy beach with low waves", "tag": "beach" },
+            { "id": "environment-setting-lakeside", "title": "Lakeside", "group": "Outdoor", "phrase": "on the shore of a still mountain lake", "tag": "lake" },
+            { "id": "environment-setting-forest", "title": "Forest clearing", "group": "Outdoor", "phrase": "in a mossy forest clearing", "tag": "forest" },
+            { "id": "environment-setting-rainforest", "title": "Rainforest", "group": "Outdoor", "phrase": "deep in a humid rainforest hung with vines", "tag": "jungle" },
+            { "id": "environment-setting-meadow", "title": "Wildflower meadow", "group": "Outdoor", "phrase": "in a meadow full of wildflowers", "tag": "field, flowers" },
+            { "id": "environment-setting-country-road", "title": "Country road", "group": "Outdoor", "phrase": "on a quiet country road between fields", "tag": "countryside, road" },
+            { "id": "environment-setting-mountain", "title": "Mountain ridge", "group": "Outdoor", "phrase": "on a rocky mountain ridge above the clouds", "tag": "mountain" },
+            { "id": "environment-setting-desert", "title": "Desert dunes", "group": "Outdoor", "phrase": "among rolling desert dunes", "tag": "desert" }
           ]
         },
         {
@@ -1435,8 +1578,16 @@
   "exclusions": [
     { "option": "subject-hair-shaved", "category": "subject-hair-colour" },
     { "option": "clothing-headwear-hijab", "category": "subject-hair" },
+    { "option": "clothing-headwear-hijab", "category": "subject-hair-colour" },
     { "option": "clothing-headwear-turban", "category": "subject-hair" },
+    { "option": "clothing-headwear-turban", "category": "subject-hair-colour" },
     { "option": "pose-body-cross-legged", "category": "pose-legs" },
+    { "option": "pose-body-walking", "category": "pose-legs" },
+    { "option": "pose-body-running", "category": "pose-legs" },
+    { "option": "pose-body-kneeling", "category": "pose-legs" },
+    { "option": "pose-body-crouching", "category": "pose-legs" },
+    { "option": "pose-body-jumping", "category": "pose-legs" },
+    { "option": "pose-body-stretching", "category": "pose-hands" },
     { "options": ["pose-gaze-camera", "pose-orientation-back"] },
     { "options": ["clothing-jewelry-stud-earrings", "clothing-jewelry-hoop-earrings"] },
     { "option": "environment-setting-kitchen", "category": "environment-weather" },
@@ -1460,6 +1611,7 @@
     { "option": "camera-shot-extreme-close-up", "category": "clothing-footwear" },
     { "option": "camera-shot-extreme-close-up", "category": "pose-legs" },
     { "option": "camera-shot-close-up", "category": "clothing-footwear" },
+    { "option": "camera-shot-close-up", "category": "pose-legs" },
     { "option": "camera-2000s-digicam", "category": "camera-film" },
     { "option": "camera-fujifilm-classic-chrome", "category": "camera-film" },
     { "option": "camera-glass-plate", "category": "camera-film" },
@@ -1469,11 +1621,296 @@
     { "option": "film-expired-polaroid", "category": "camera-body" },
     { "option": "film-instax-mini", "category": "camera-body" },
     { "option": "film-super-8", "category": "camera-body" },
-    { "option": "film-kodak-tri-x-400", "category": "camera-look" },
-    { "option": "film-ilford-hp5-pushed-to-3200", "category": "camera-look" },
-    { "option": "film-kodak-t-max-100", "category": "camera-look" },
-    { "option": "camera-glass-plate", "category": "camera-look" },
-    { "option": "camera-tintype-wet-plate", "category": "camera-look" },
-    { "option": "camera-daguerreotype", "category": "camera-look" }
+    { "options": ["film-kodak-tri-x-400", "look-warm-golden"] },
+    { "options": ["film-kodak-tri-x-400", "look-cool-muted"] },
+    { "options": ["film-kodak-tri-x-400", "look-teal-and-orange"] },
+    { "options": ["film-kodak-tri-x-400", "look-warm-vintage-filter"] },
+    { "options": ["film-kodak-tri-x-400", "look-pastel-dream"] },
+    { "options": ["film-kodak-tri-x-400", "look-golden-hour-glow"] },
+    { "options": ["film-kodak-tri-x-400", "look-faded-1970s-print"] },
+    { "options": ["film-kodak-tri-x-400", "look-faded-1990s-snapshot"] },
+    { "options": ["film-ilford-hp5-pushed-to-3200", "look-warm-golden"] },
+    { "options": ["film-ilford-hp5-pushed-to-3200", "look-cool-muted"] },
+    { "options": ["film-ilford-hp5-pushed-to-3200", "look-teal-and-orange"] },
+    { "options": ["film-ilford-hp5-pushed-to-3200", "look-warm-vintage-filter"] },
+    { "options": ["film-ilford-hp5-pushed-to-3200", "look-pastel-dream"] },
+    { "options": ["film-ilford-hp5-pushed-to-3200", "look-golden-hour-glow"] },
+    { "options": ["film-ilford-hp5-pushed-to-3200", "look-faded-1970s-print"] },
+    { "options": ["film-ilford-hp5-pushed-to-3200", "look-faded-1990s-snapshot"] },
+    { "options": ["film-kodak-t-max-100", "look-warm-golden"] },
+    { "options": ["film-kodak-t-max-100", "look-cool-muted"] },
+    { "options": ["film-kodak-t-max-100", "look-teal-and-orange"] },
+    { "options": ["film-kodak-t-max-100", "look-warm-vintage-filter"] },
+    { "options": ["film-kodak-t-max-100", "look-pastel-dream"] },
+    { "options": ["film-kodak-t-max-100", "look-golden-hour-glow"] },
+    { "options": ["film-kodak-t-max-100", "look-faded-1970s-print"] },
+    { "options": ["film-kodak-t-max-100", "look-faded-1990s-snapshot"] },
+    { "options": ["camera-glass-plate", "look-warm-golden"] },
+    { "options": ["camera-glass-plate", "look-cool-muted"] },
+    { "options": ["camera-glass-plate", "look-teal-and-orange"] },
+    { "options": ["camera-glass-plate", "look-warm-vintage-filter"] },
+    { "options": ["camera-glass-plate", "look-pastel-dream"] },
+    { "options": ["camera-glass-plate", "look-golden-hour-glow"] },
+    { "options": ["camera-glass-plate", "look-faded-1970s-print"] },
+    { "options": ["camera-glass-plate", "look-faded-1990s-snapshot"] },
+    { "options": ["camera-tintype-wet-plate", "look-warm-golden"] },
+    { "options": ["camera-tintype-wet-plate", "look-cool-muted"] },
+    { "options": ["camera-tintype-wet-plate", "look-teal-and-orange"] },
+    { "options": ["camera-tintype-wet-plate", "look-warm-vintage-filter"] },
+    { "options": ["camera-tintype-wet-plate", "look-pastel-dream"] },
+    { "options": ["camera-tintype-wet-plate", "look-golden-hour-glow"] },
+    { "options": ["camera-tintype-wet-plate", "look-faded-1970s-print"] },
+    { "options": ["camera-tintype-wet-plate", "look-faded-1990s-snapshot"] },
+    { "options": ["camera-daguerreotype", "look-warm-golden"] },
+    { "options": ["camera-daguerreotype", "look-cool-muted"] },
+    { "options": ["camera-daguerreotype", "look-teal-and-orange"] },
+    { "options": ["camera-daguerreotype", "look-warm-vintage-filter"] },
+    { "options": ["camera-daguerreotype", "look-pastel-dream"] },
+    { "options": ["camera-daguerreotype", "look-golden-hour-glow"] },
+    { "options": ["camera-daguerreotype", "look-faded-1970s-print"] },
+    { "options": ["camera-daguerreotype", "look-faded-1990s-snapshot"] },
+    { "options": ["lighting-hard-midday-sun", "environment-time-dawn"] },
+    { "options": ["lighting-hard-midday-sun", "environment-time-morning"] },
+    { "options": ["lighting-hard-midday-sun", "environment-time-golden-hour"] },
+    { "options": ["lighting-hard-midday-sun", "environment-time-sunset"] },
+    { "options": ["lighting-hard-midday-sun", "environment-time-blue-hour"] },
+    { "options": ["lighting-hard-midday-sun", "environment-time-night"] },
+    { "options": ["lighting-hard-midday-window-light", "environment-time-dawn"] },
+    { "options": ["lighting-hard-midday-window-light", "environment-time-morning"] },
+    { "options": ["lighting-hard-midday-window-light", "environment-time-golden-hour"] },
+    { "options": ["lighting-hard-midday-window-light", "environment-time-sunset"] },
+    { "options": ["lighting-hard-midday-window-light", "environment-time-blue-hour"] },
+    { "options": ["lighting-hard-midday-window-light", "environment-time-night"] },
+    { "options": ["lighting-golden-hour", "environment-time-midday"] },
+    { "options": ["lighting-golden-hour", "environment-time-afternoon"] },
+    { "options": ["lighting-golden-hour", "environment-time-blue-hour"] },
+    { "options": ["lighting-golden-hour", "environment-time-night"] },
+    { "options": ["lighting-sunset", "environment-time-dawn"] },
+    { "options": ["lighting-sunset", "environment-time-morning"] },
+    { "options": ["lighting-sunset", "environment-time-midday"] },
+    { "options": ["lighting-sunset", "environment-time-afternoon"] },
+    { "options": ["lighting-sunset", "environment-time-blue-hour"] },
+    { "options": ["lighting-sunset", "environment-time-night"] },
+    { "options": ["lighting-snow-at-dusk", "environment-time-dawn"] },
+    { "options": ["lighting-snow-at-dusk", "environment-time-morning"] },
+    { "options": ["lighting-snow-at-dusk", "environment-time-midday"] },
+    { "options": ["lighting-snow-at-dusk", "environment-time-afternoon"] },
+    { "options": ["lighting-snow-at-dusk", "environment-time-golden-hour"] },
+    { "options": ["lighting-snow-at-dusk", "environment-time-night"] },
+    { "options": ["lighting-blue-hour", "environment-time-dawn"] },
+    { "options": ["lighting-blue-hour", "environment-time-morning"] },
+    { "options": ["lighting-blue-hour", "environment-time-midday"] },
+    { "options": ["lighting-blue-hour", "environment-time-afternoon"] },
+    { "options": ["lighting-blue-hour", "environment-time-golden-hour"] },
+    { "options": ["lighting-blue-hour", "environment-time-night"] },
+    { "options": ["lighting-blue-hour-and-one-lamp", "environment-time-dawn"] },
+    { "options": ["lighting-blue-hour-and-one-lamp", "environment-time-morning"] },
+    { "options": ["lighting-blue-hour-and-one-lamp", "environment-time-midday"] },
+    { "options": ["lighting-blue-hour-and-one-lamp", "environment-time-afternoon"] },
+    { "options": ["lighting-blue-hour-and-one-lamp", "environment-time-golden-hour"] },
+    { "options": ["lighting-blue-hour-and-one-lamp", "environment-time-night"] },
+    { "options": ["lighting-morning-fog", "environment-time-midday"] },
+    { "options": ["lighting-morning-fog", "environment-time-afternoon"] },
+    { "options": ["lighting-morning-fog", "environment-time-golden-hour"] },
+    { "options": ["lighting-morning-fog", "environment-time-sunset"] },
+    { "options": ["lighting-morning-fog", "environment-time-blue-hour"] },
+    { "options": ["lighting-morning-fog", "environment-time-night"] },
+    { "options": ["lighting-morning-window-light", "environment-time-midday"] },
+    { "options": ["lighting-morning-window-light", "environment-time-afternoon"] },
+    { "options": ["lighting-morning-window-light", "environment-time-golden-hour"] },
+    { "options": ["lighting-morning-window-light", "environment-time-sunset"] },
+    { "options": ["lighting-morning-window-light", "environment-time-blue-hour"] },
+    { "options": ["lighting-morning-window-light", "environment-time-night"] },
+    { "options": ["lighting-dawn-window-light", "environment-time-midday"] },
+    { "options": ["lighting-dawn-window-light", "environment-time-afternoon"] },
+    { "options": ["lighting-dawn-window-light", "environment-time-golden-hour"] },
+    { "options": ["lighting-dawn-window-light", "environment-time-sunset"] },
+    { "options": ["lighting-dawn-window-light", "environment-time-blue-hour"] },
+    { "options": ["lighting-dawn-window-light", "environment-time-night"] },
+    { "options": ["lighting-late-afternoon-window-light", "environment-time-dawn"] },
+    { "options": ["lighting-late-afternoon-window-light", "environment-time-morning"] },
+    { "options": ["lighting-late-afternoon-window-light", "environment-time-midday"] },
+    { "options": ["lighting-late-afternoon-window-light", "environment-time-blue-hour"] },
+    { "options": ["lighting-late-afternoon-window-light", "environment-time-night"] },
+    { "options": ["chibi-anime", "clothing-outfit-swim-trunks"] },
+    { "options": ["chibi-anime", "clothing-outfit-one-piece"] },
+    { "options": ["chibi-anime", "clothing-outfit-rash-guard"] },
+    { "options": ["chibi-anime", "clothing-outfit-wetsuit"] },
+    { "options": ["chibi-anime", "clothing-outfit-cover-up"] },
+    { "options": ["chibi-anime", "clothing-outfit-pajamas"] },
+    { "options": ["chibi-anime", "clothing-outfit-bathrobe"] },
+    { "options": ["chibi-anime", "clothing-outfit-loungewear"] },
+    { "options": ["chibi-anime", "clothing-outfit-nightgown"] },
+    { "options": ["sailor-moon-style", "clothing-outfit-swim-trunks"] },
+    { "options": ["sailor-moon-style", "clothing-outfit-one-piece"] },
+    { "options": ["sailor-moon-style", "clothing-outfit-rash-guard"] },
+    { "options": ["sailor-moon-style", "clothing-outfit-wetsuit"] },
+    { "options": ["sailor-moon-style", "clothing-outfit-cover-up"] },
+    { "options": ["sailor-moon-style", "clothing-outfit-pajamas"] },
+    { "options": ["sailor-moon-style", "clothing-outfit-bathrobe"] },
+    { "options": ["sailor-moon-style", "clothing-outfit-loungewear"] },
+    { "options": ["sailor-moon-style", "clothing-outfit-nightgown"] },
+    { "options": ["nickelodeon-animation-style", "clothing-outfit-swim-trunks"] },
+    { "options": ["nickelodeon-animation-style", "clothing-outfit-one-piece"] },
+    { "options": ["nickelodeon-animation-style", "clothing-outfit-rash-guard"] },
+    { "options": ["nickelodeon-animation-style", "clothing-outfit-wetsuit"] },
+    { "options": ["nickelodeon-animation-style", "clothing-outfit-cover-up"] },
+    { "options": ["nickelodeon-animation-style", "clothing-outfit-pajamas"] },
+    { "options": ["nickelodeon-animation-style", "clothing-outfit-bathrobe"] },
+    { "options": ["nickelodeon-animation-style", "clothing-outfit-loungewear"] },
+    { "options": ["nickelodeon-animation-style", "clothing-outfit-nightgown"] },
+    { "options": ["adventure-time-style", "clothing-outfit-swim-trunks"] },
+    { "options": ["adventure-time-style", "clothing-outfit-one-piece"] },
+    { "options": ["adventure-time-style", "clothing-outfit-rash-guard"] },
+    { "options": ["adventure-time-style", "clothing-outfit-wetsuit"] },
+    { "options": ["adventure-time-style", "clothing-outfit-cover-up"] },
+    { "options": ["adventure-time-style", "clothing-outfit-pajamas"] },
+    { "options": ["adventure-time-style", "clothing-outfit-bathrobe"] },
+    { "options": ["adventure-time-style", "clothing-outfit-loungewear"] },
+    { "options": ["adventure-time-style", "clothing-outfit-nightgown"] },
+    { "options": ["steven-universe-style", "clothing-outfit-swim-trunks"] },
+    { "options": ["steven-universe-style", "clothing-outfit-one-piece"] },
+    { "options": ["steven-universe-style", "clothing-outfit-rash-guard"] },
+    { "options": ["steven-universe-style", "clothing-outfit-wetsuit"] },
+    { "options": ["steven-universe-style", "clothing-outfit-cover-up"] },
+    { "options": ["steven-universe-style", "clothing-outfit-pajamas"] },
+    { "options": ["steven-universe-style", "clothing-outfit-bathrobe"] },
+    { "options": ["steven-universe-style", "clothing-outfit-loungewear"] },
+    { "options": ["steven-universe-style", "clothing-outfit-nightgown"] },
+    { "options": ["playful-hand-drawn-illustration", "clothing-outfit-swim-trunks"] },
+    { "options": ["playful-hand-drawn-illustration", "clothing-outfit-one-piece"] },
+    { "options": ["playful-hand-drawn-illustration", "clothing-outfit-rash-guard"] },
+    { "options": ["playful-hand-drawn-illustration", "clothing-outfit-wetsuit"] },
+    { "options": ["playful-hand-drawn-illustration", "clothing-outfit-cover-up"] },
+    { "options": ["playful-hand-drawn-illustration", "clothing-outfit-pajamas"] },
+    { "options": ["playful-hand-drawn-illustration", "clothing-outfit-bathrobe"] },
+    { "options": ["playful-hand-drawn-illustration", "clothing-outfit-loungewear"] },
+    { "options": ["playful-hand-drawn-illustration", "clothing-outfit-nightgown"] },
+    { "options": ["beatrix-potter-style", "clothing-outfit-swim-trunks"] },
+    { "options": ["beatrix-potter-style", "clothing-outfit-one-piece"] },
+    { "options": ["beatrix-potter-style", "clothing-outfit-rash-guard"] },
+    { "options": ["beatrix-potter-style", "clothing-outfit-wetsuit"] },
+    { "options": ["beatrix-potter-style", "clothing-outfit-cover-up"] },
+    { "options": ["beatrix-potter-style", "clothing-outfit-pajamas"] },
+    { "options": ["beatrix-potter-style", "clothing-outfit-bathrobe"] },
+    { "options": ["beatrix-potter-style", "clothing-outfit-loungewear"] },
+    { "options": ["beatrix-potter-style", "clothing-outfit-nightgown"] },
+    { "options": ["children-s-book-drawing", "clothing-outfit-swim-trunks"] },
+    { "options": ["children-s-book-drawing", "clothing-outfit-one-piece"] },
+    { "options": ["children-s-book-drawing", "clothing-outfit-rash-guard"] },
+    { "options": ["children-s-book-drawing", "clothing-outfit-wetsuit"] },
+    { "options": ["children-s-book-drawing", "clothing-outfit-cover-up"] },
+    { "options": ["children-s-book-drawing", "clothing-outfit-pajamas"] },
+    { "options": ["children-s-book-drawing", "clothing-outfit-bathrobe"] },
+    { "options": ["children-s-book-drawing", "clothing-outfit-loungewear"] },
+    { "options": ["children-s-book-drawing", "clothing-outfit-nightgown"] },
+    { "options": ["vintage-children-s-book-drawing", "clothing-outfit-swim-trunks"] },
+    { "options": ["vintage-children-s-book-drawing", "clothing-outfit-one-piece"] },
+    { "options": ["vintage-children-s-book-drawing", "clothing-outfit-rash-guard"] },
+    { "options": ["vintage-children-s-book-drawing", "clothing-outfit-wetsuit"] },
+    { "options": ["vintage-children-s-book-drawing", "clothing-outfit-cover-up"] },
+    { "options": ["vintage-children-s-book-drawing", "clothing-outfit-pajamas"] },
+    { "options": ["vintage-children-s-book-drawing", "clothing-outfit-bathrobe"] },
+    { "options": ["vintage-children-s-book-drawing", "clothing-outfit-loungewear"] },
+    { "options": ["vintage-children-s-book-drawing", "clothing-outfit-nightgown"] },
+    { "options": ["gris-grimly-style", "clothing-outfit-swim-trunks"] },
+    { "options": ["gris-grimly-style", "clothing-outfit-one-piece"] },
+    { "options": ["gris-grimly-style", "clothing-outfit-rash-guard"] },
+    { "options": ["gris-grimly-style", "clothing-outfit-wetsuit"] },
+    { "options": ["gris-grimly-style", "clothing-outfit-cover-up"] },
+    { "options": ["gris-grimly-style", "clothing-outfit-pajamas"] },
+    { "options": ["gris-grimly-style", "clothing-outfit-bathrobe"] },
+    { "options": ["gris-grimly-style", "clothing-outfit-loungewear"] },
+    { "options": ["gris-grimly-style", "clothing-outfit-nightgown"] },
+    { "options": ["crayola-colored-book-style", "clothing-outfit-swim-trunks"] },
+    { "options": ["crayola-colored-book-style", "clothing-outfit-one-piece"] },
+    { "options": ["crayola-colored-book-style", "clothing-outfit-rash-guard"] },
+    { "options": ["crayola-colored-book-style", "clothing-outfit-wetsuit"] },
+    { "options": ["crayola-colored-book-style", "clothing-outfit-cover-up"] },
+    { "options": ["crayola-colored-book-style", "clothing-outfit-pajamas"] },
+    { "options": ["crayola-colored-book-style", "clothing-outfit-bathrobe"] },
+    { "options": ["crayola-colored-book-style", "clothing-outfit-loungewear"] },
+    { "options": ["crayola-colored-book-style", "clothing-outfit-nightgown"] },
+    { "options": ["whimsical-illustration", "clothing-outfit-swim-trunks"] },
+    { "options": ["whimsical-illustration", "clothing-outfit-one-piece"] },
+    { "options": ["whimsical-illustration", "clothing-outfit-rash-guard"] },
+    { "options": ["whimsical-illustration", "clothing-outfit-wetsuit"] },
+    { "options": ["whimsical-illustration", "clothing-outfit-cover-up"] },
+    { "options": ["whimsical-illustration", "clothing-outfit-pajamas"] },
+    { "options": ["whimsical-illustration", "clothing-outfit-bathrobe"] },
+    { "options": ["whimsical-illustration", "clothing-outfit-loungewear"] },
+    { "options": ["whimsical-illustration", "clothing-outfit-nightgown"] },
+    { "options": ["very-simplistic-doodle", "clothing-outfit-swim-trunks"] },
+    { "options": ["very-simplistic-doodle", "clothing-outfit-one-piece"] },
+    { "options": ["very-simplistic-doodle", "clothing-outfit-rash-guard"] },
+    { "options": ["very-simplistic-doodle", "clothing-outfit-wetsuit"] },
+    { "options": ["very-simplistic-doodle", "clothing-outfit-cover-up"] },
+    { "options": ["very-simplistic-doodle", "clothing-outfit-pajamas"] },
+    { "options": ["very-simplistic-doodle", "clothing-outfit-bathrobe"] },
+    { "options": ["very-simplistic-doodle", "clothing-outfit-loungewear"] },
+    { "options": ["very-simplistic-doodle", "clothing-outfit-nightgown"] },
+    { "options": ["kay-nielsen-style", "clothing-outfit-swim-trunks"] },
+    { "options": ["kay-nielsen-style", "clothing-outfit-one-piece"] },
+    { "options": ["kay-nielsen-style", "clothing-outfit-rash-guard"] },
+    { "options": ["kay-nielsen-style", "clothing-outfit-wetsuit"] },
+    { "options": ["kay-nielsen-style", "clothing-outfit-cover-up"] },
+    { "options": ["kay-nielsen-style", "clothing-outfit-pajamas"] },
+    { "options": ["kay-nielsen-style", "clothing-outfit-bathrobe"] },
+    { "options": ["kay-nielsen-style", "clothing-outfit-loungewear"] },
+    { "options": ["kay-nielsen-style", "clothing-outfit-nightgown"] },
+    { "options": ["stranger-things-inspired-art", "clothing-outfit-swim-trunks"] },
+    { "options": ["stranger-things-inspired-art", "clothing-outfit-one-piece"] },
+    { "options": ["stranger-things-inspired-art", "clothing-outfit-rash-guard"] },
+    { "options": ["stranger-things-inspired-art", "clothing-outfit-wetsuit"] },
+    { "options": ["stranger-things-inspired-art", "clothing-outfit-cover-up"] },
+    { "options": ["stranger-things-inspired-art", "clothing-outfit-pajamas"] },
+    { "options": ["stranger-things-inspired-art", "clothing-outfit-bathrobe"] },
+    { "options": ["stranger-things-inspired-art", "clothing-outfit-loungewear"] },
+    { "options": ["stranger-things-inspired-art", "clothing-outfit-nightgown"] },
+    { "options": ["funko-pop-style", "clothing-outfit-swim-trunks"] },
+    { "options": ["funko-pop-style", "clothing-outfit-one-piece"] },
+    { "options": ["funko-pop-style", "clothing-outfit-rash-guard"] },
+    { "options": ["funko-pop-style", "clothing-outfit-wetsuit"] },
+    { "options": ["funko-pop-style", "clothing-outfit-cover-up"] },
+    { "options": ["funko-pop-style", "clothing-outfit-pajamas"] },
+    { "options": ["funko-pop-style", "clothing-outfit-bathrobe"] },
+    { "options": ["funko-pop-style", "clothing-outfit-loungewear"] },
+    { "options": ["funko-pop-style", "clothing-outfit-nightgown"] },
+    { "options": ["lego-minifigure", "clothing-outfit-swim-trunks"] },
+    { "options": ["lego-minifigure", "clothing-outfit-one-piece"] },
+    { "options": ["lego-minifigure", "clothing-outfit-rash-guard"] },
+    { "options": ["lego-minifigure", "clothing-outfit-wetsuit"] },
+    { "options": ["lego-minifigure", "clothing-outfit-cover-up"] },
+    { "options": ["lego-minifigure", "clothing-outfit-pajamas"] },
+    { "options": ["lego-minifigure", "clothing-outfit-bathrobe"] },
+    { "options": ["lego-minifigure", "clothing-outfit-loungewear"] },
+    { "options": ["lego-minifigure", "clothing-outfit-nightgown"] },
+    { "options": ["minecraft-style", "clothing-outfit-swim-trunks"] },
+    { "options": ["minecraft-style", "clothing-outfit-one-piece"] },
+    { "options": ["minecraft-style", "clothing-outfit-rash-guard"] },
+    { "options": ["minecraft-style", "clothing-outfit-wetsuit"] },
+    { "options": ["minecraft-style", "clothing-outfit-cover-up"] },
+    { "options": ["minecraft-style", "clothing-outfit-pajamas"] },
+    { "options": ["minecraft-style", "clothing-outfit-bathrobe"] },
+    { "options": ["minecraft-style", "clothing-outfit-loungewear"] },
+    { "options": ["minecraft-style", "clothing-outfit-nightgown"] },
+    { "options": ["pixar-animation", "clothing-outfit-swim-trunks"] },
+    { "options": ["pixar-animation", "clothing-outfit-one-piece"] },
+    { "options": ["pixar-animation", "clothing-outfit-rash-guard"] },
+    { "options": ["pixar-animation", "clothing-outfit-wetsuit"] },
+    { "options": ["pixar-animation", "clothing-outfit-cover-up"] },
+    { "options": ["pixar-animation", "clothing-outfit-pajamas"] },
+    { "options": ["pixar-animation", "clothing-outfit-bathrobe"] },
+    { "options": ["pixar-animation", "clothing-outfit-loungewear"] },
+    { "options": ["pixar-animation", "clothing-outfit-nightgown"] },
+    { "options": ["zelda-wind-waker-style", "clothing-outfit-swim-trunks"] },
+    { "options": ["zelda-wind-waker-style", "clothing-outfit-one-piece"] },
+    { "options": ["zelda-wind-waker-style", "clothing-outfit-rash-guard"] },
+    { "options": ["zelda-wind-waker-style", "clothing-outfit-wetsuit"] },
+    { "options": ["zelda-wind-waker-style", "clothing-outfit-cover-up"] },
+    { "options": ["zelda-wind-waker-style", "clothing-outfit-pajamas"] },
+    { "options": ["zelda-wind-waker-style", "clothing-outfit-bathrobe"] },
+    { "options": ["zelda-wind-waker-style", "clothing-outfit-loungewear"] },
+    { "options": ["zelda-wind-waker-style", "clothing-outfit-nightgown"] }
   ]
 }

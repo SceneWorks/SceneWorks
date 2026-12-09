@@ -54,10 +54,17 @@ function trimText(value) {
   return typeof value === "string" ? value.trim() : "";
 }
 
+// An optional display group within the category (an outfit type, Indoor or Outdoor), kept only when
+// the catalog declares one.
+function optionGroup(option) {
+  return typeof option.group === "string" && option.group.trim() ? { group: option.group.trim() } : {};
+}
+
 function authoredOption(option) {
   return {
     id: option.id,
     title: option.title,
+    ...optionGroup(option),
     phrase: trimText(option.phrase),
     tag: trimText(option.tag),
     negative: trimText(option.negative),
@@ -80,7 +87,7 @@ function authoredVariantOption(option) {
       image: form.image ?? null,
     };
   }
-  return { id: option.id, title: option.title, variants, source: { catalog: "authored", id: option.id } };
+  return { id: option.id, title: option.title, ...optionGroup(option), variants, source: { catalog: "authored", id: option.id } };
 }
 
 function styleOptions(group) {
@@ -165,11 +172,16 @@ function resolveCategory(category, sources, problems) {
 function optionInVariant(option, variant) {
   if (!option.variants) return option;
   const form = option.variants[variant];
-  return form ? { id: option.id, title: option.title, ...form, source: option.source } : null;
+  return form ? { id: option.id, title: option.title, ...optionGroup(option), ...form, source: option.source } : null;
 }
 
-// `searchIndex` holds, in catalog order, every option the view offers with its title and phrase
-// lowercased once here, so a search never re-lowercases the whole catalog per keystroke.
+// What search matches for an option: its title, phrase and display group, lowercased once.
+export function searchText(option) {
+  return [option.title, option.phrase, option.group].filter(Boolean).join(" ").toLowerCase();
+}
+
+// `searchIndex` holds, in catalog order, every option the view offers with its title, phrase and
+// display group lowercased once here, so a search never re-lowercases the whole catalog per keystroke.
 function buildView(steps, variant) {
   const stepById = new Map();
   const categoryById = new Map();
@@ -180,7 +192,7 @@ function buildView(steps, variant) {
       const viewCategory = { ...category, options };
       categoryById.set(category.id, viewCategory);
       for (const option of options) {
-        searchIndex.push({ stepId: step.id, categoryId: category.id, option, text: `${option.title} ${option.phrase}`.toLowerCase() });
+        searchIndex.push({ stepId: step.id, categoryId: category.id, option, text: searchText(option) });
       }
       return viewCategory;
     });
@@ -258,7 +270,7 @@ function resolveExclusions(declared, categoryIdByOption, categoryById, problems)
  * `{ id, stepId, title, selection, subjectVariants, options }`, plus `rollMax` when the catalog
  * declares one. A variant-free option is
  * `{ id, title, phrase, tag, negative, image, source }`; a variant option is
- * `{ id, title, variants, source }`. `views[variant]` is
+ * `{ id, title, variants, source }`. Either carries `group` (its display group) when declared. `views[variant]` is
  * `{ variant, steps, stepById, categoryById, searchIndex }` with every option in that variant's
  * wording (read it through `catalogView`). `exclusions` holds
  * `{ type: "options", options: [a, b] }` and `{ type: "category", option, category }` entries.
