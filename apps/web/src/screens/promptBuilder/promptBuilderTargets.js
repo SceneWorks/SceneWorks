@@ -11,16 +11,17 @@ import { promptBuilderSupportsModel } from "./usePromptBuilderLaunch.js";
 // SW-7473 (E5): the studios the main-navigation entry can send a built prompt to, per shell.
 // `view` is the id that shell navigates by — an Advanced `activeView` or a Simple screen id — and
 // is also the `view` of the studio launch that carries the prompt there. The Simple UI has no
-// Character Studio.
+// Character Studio. `studio` is the shell-independent studio id the builder launch carries (the same
+// one each studio's own button sets); SW-7477 keys the builder session by it.
 export const PROMPT_BUILDER_TARGET_STUDIOS = Object.freeze({
   advanced: Object.freeze([
-    { view: "Image", label: "Image Studio" },
-    { view: "Video", label: "Video Studio" },
-    { view: "Characters", label: "Character Studio" },
+    { view: "Image", studio: "image", label: "Image Studio" },
+    { view: "Video", studio: "video", label: "Video Studio" },
+    { view: "Characters", studio: "character", label: "Character Studio" },
   ]),
   simple: Object.freeze([
-    { view: "image", label: "Image Studio" },
-    { view: "video", label: "Video Studio" },
+    { view: "image", studio: "image", label: "Image Studio" },
+    { view: "video", studio: "video", label: "Video Studio" },
   ]),
 });
 

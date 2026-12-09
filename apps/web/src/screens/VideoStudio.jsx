@@ -331,6 +331,7 @@ export function VideoStudio() {
   };
   const onOpenPromptBuilder = launchPromptBuilder && promptBuilderSupportsModel(selectedModel)
     ? () => launchPromptBuilder({
+      studio: "video",
       studioLabel: "Video Studio",
       model: selectedModel,
       onReturn: applyPromptBuilderResult,

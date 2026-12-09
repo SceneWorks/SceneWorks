@@ -6,7 +6,6 @@ import { Modal } from "../../components/Modal.jsx";
 import { usePageLeaveGuard } from "../../hooks/usePageLeaveGuard.js";
 import {
   categoryState,
-  emptyBuild,
   filledStepCount,
   hasUnreturnedWork,
   isOptionPinned,
@@ -35,7 +34,9 @@ import {
   rollBuildDetailed,
 } from "./roulette.js";
 import { CategoryStateControl, describeRoll, describeShownRoll, PinToggle, RouletteBar } from "./RouletteControls.jsx";
+import { BuildNotice, loadedBuildNotice, SavedBuildsControls } from "./SavedBuildsDialog.jsx";
 import { SEARCH_RESULT_LIMIT, searchCatalog, searchTerms } from "./search.js";
+import { usePromptBuilderSession, useStorePromptBuilderSession } from "./usePromptBuilderSession.js";
 import "./PromptBuilder.css";
 
 // Prompt Builder (SW-7472, feature SW-F401). A full-window view over the whole app — sidebar and
@@ -59,9 +60,16 @@ import "./PromptBuilder.css";
 // the current build for review; Generate saves them as a prompt batch and returns them all to the
 // studio through the same `onReturn`.
 //
-// `launch` is the App-level launch object: `{ studioLabel, model, onReturn({ prompt, negative,
-// format, mode }) }`, where `model` is the target studio's selected model entry (null when unknown),
-// plus `batch` and `batchText` (the studio's batch support and list, see batchRoulette.js).
+// SW-7477 adds the session (E19: reopening for the same target studio restores the last build;
+// usePromptBuilderSession.js, keyed by `launch.shell` and the launch's `studio` id: "image",
+// "video" or "character") and saved builds (E20: Save build / Load build; SavedBuildsDialog.jsx).
+// Unsaved work, for the Exit guard, is work changed since the builder opened or since the last
+// load or save; a restored session alone is not.
+//
+// `launch` is the App-level launch object: `{ studio, studioLabel, shell, model, onReturn({ prompt,
+// negative, format, mode }) }`, where `studio` is the target studio's id, `shell` is "advanced" or
+// "simple" (App stamps it) and `model` is the target studio's selected model entry (null when
+// unknown), plus `batch` and `batchText` (the studio's batch support and list, see batchRoulette.js).
 // The studio that opened the builder stays mounted underneath, so `onReturn` writes straight into
 // its prompt state and leaves every other setting untouched.
 
@@ -317,11 +325,13 @@ function StepTabs({ steps, activeStepId, filledStepIds, panelShown, onSelect }) 
 // `rng` (optional) is the random source Roulette rolls with; tests pass a seeded one. Without it the
 // builder seeds its own once.
 export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_CATALOG, rng }) {
+  const session = usePromptBuilderSession(launch, catalog);
   const [build, dispatch] = useReducer(
     (state, action) => reducePromptBuild(state, action, catalog),
-    undefined,
-    emptyBuild,
+    session.initialBuild,
   );
+  useStorePromptBuilderSession(session, build);
+  const [buildNotice, setBuildNotice] = useState(session.notice);
   const [activeStepId, setActiveStepId] = useState(catalog.steps[0]?.id ?? null);
   const [copyStatus, setCopyStatus] = useState("");
   const [query, setQuery] = useState("");
@@ -336,8 +346,9 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
   const assembled = output.prompt;
   const [batchShown, setBatchShown] = useState(false);
   const batch = useBatchRoulette({ build, catalog, randomSource, formatOf });
-  // An unreturned Batch Roulette list is work too (E4).
-  const dirty = hasUnreturnedWork(build) || batch.entries.length > 0;
+  const hasWork = hasUnreturnedWork(build);
+  // An unreturned Batch Roulette list is unsaved work too (E4), alongside the session's changes.
+  const dirty = (hasWork && session.isModified(build)) || batch.entries.length > 0;
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
   const confirmingRef = useRef(false);
@@ -366,7 +377,13 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
 
   // App navigation while the builder is open (it closes the builder) goes through the same
   // page-exit guard every other page uses.
-  usePageLeaveGuard(() => returningRef.current || !dirtyRef.current || appConfirm(DISCARD_PROMPT_BUILD_CONFIRM));
+  // A confirmed discard also puts the stored session back (SW-7477) once the builder closes, so the
+  // picks really are gone; a later guard that refuses the navigation leaves the builder and its
+  // session as they were.
+  usePageLeaveGuard(() => returningRef.current || !dirtyRef.current || appConfirm(DISCARD_PROMPT_BUILD_CONFIRM).then((discard) => {
+    session.confirmDiscard(discard);
+    return discard;
+  }));
 
   // Exit and Esc ask only about the builder's own work. They do not run the page-exit guards:
   // leaving the builder keeps the user in the studio that opened it.
@@ -379,8 +396,10 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
     confirmingRef.current = true;
     const discard = await appConfirm(DISCARD_PROMPT_BUILD_CONFIRM);
     confirmingRef.current = false;
-    if (discard) onClose();
-  }, [onClose]);
+    if (!discard) return;
+    session.confirmDiscard(true);
+    onClose();
+  }, [onClose, session]);
 
   // `onReturn` may answer false (or a promise of false) when the prompt could not be delivered —
   // the main-navigation entry's move to its studio was refused by the page being left — and the
@@ -388,6 +407,9 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
   const deliver = async (result) => {
     if (returningRef.current) return;
     returningRef.current = true;
+    // A returned build is kept as the session, even after an earlier discard whose navigation
+    // another page refused.
+    session.confirmDiscard(false);
     try {
       const delivered = await launch?.onReturn?.(result);
       if (delivered !== false) onClose();
@@ -467,6 +489,20 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
     setQuery("");
     setActiveStepId(stepId);
   };
+  // Saved builds (E20). A saved build is safe, so it is the new reference for unsaved work; a loaded
+  // build starts a fresh roll history, because history restores picks onto the current pins.
+  const buildSaved = (entry, saved) => {
+    session.markBaseline(saved);
+    setBuildNotice({ message: `Saved "${entry.name}".`, dropped: [] });
+  };
+  const loadBuild = ({ entry, restored }) => {
+    session.markBaseline(restored.build);
+    dispatch({ type: "replace", build: restored.build });
+    setRollHistory(emptyRollHistory());
+    setRollStatus("");
+    setVariantNotice(null);
+    setBuildNotice(loadedBuildNotice(entry, restored, catalog));
+  };
 
   const view = catalogView(catalog, build.variant);
   const variantTitle = SUBJECT_VARIANT_TITLES[build.variant];
@@ -486,6 +522,7 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
           {target ? <p>For {target}</p> : null}
         </div>
         <span aria-hidden="true" className="prompt-builder-spacer" />
+        <SavedBuildsControls build={build} catalog={catalog} onLoad={loadBuild} onSaved={buildSaved} />
         <button
           className="secondary-action"
           disabled={!assembled}
@@ -585,6 +622,15 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
               </div>
             ) : null}
           </div>
+          <div className="prompt-builder-live" role="status">
+            <BuildNotice
+              notice={buildNotice}
+              onDismiss={() => {
+                setBuildNotice(null);
+                toolbarRef.current?.querySelector('button[aria-pressed="true"]')?.focus();
+              }}
+            />
+          </div>
           <div className="prompt-builder-live prompt-builder-conflicts" id={CONFLICTS_ID} role="status">
             {conflicts.map((conflict) => (
               <p className="prompt-builder-conflict" key={JSON.stringify(conflict.exclusion)}>
@@ -671,7 +717,7 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
             <PromptOutput modelName={launch?.model?.name} output={output} />
           </div>
           <div className="prompt-builder-side-actions">
-            <button className="secondary-action" disabled={!dirty} onClick={() => dispatch({ type: "clearAll" })} type="button">
+            <button className="secondary-action" disabled={!hasWork} onClick={() => dispatch({ type: "clearAll" })} type="button">
               Clear all
             </button>
             <button className="secondary-action" disabled={!assembled} onClick={copy} ref={copyButtonRef} type="button">

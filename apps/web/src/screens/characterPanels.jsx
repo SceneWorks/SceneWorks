@@ -80,6 +80,7 @@ const CHARACTER_PANEL_BASE_DIMENSION = 1024;
 function CharacterPromptBuilderAction({ launchPromptBuilder, model, setPrompt, setNegativePrompt = null }) {
   if (typeof launchPromptBuilder !== "function" || !promptBuilderSupportsModel(model)) return null;
   const open = () => launchPromptBuilder({
+    studio: "character",
     studioLabel: "Character Studio",
     model,
     onReturn: ({ prompt: built, negative, format, mode }) => {

@@ -64,6 +64,7 @@ import { writeDefaultGenerationQuality } from "./generationQuality.js";
 import { persistNavigationPreferences, putUiPreferences } from "./uiPreferences.js";
 import { seedLastTiersFromServer } from "./lastTierStore.js";
 import { seedH3ExpanderModelFromServer } from "./h3ExpanderModelStore.js";
+import { seedPromptBuilderSessionsFromServer } from "./promptBuilderSessionStore.js";
 import { seedSimpleStudiosFromServer } from "./simpleStudioStore.js";
 import { seedStudioSettingsFromServer } from "./hooks/useStudioSettings.js";
 import { UpgradeError } from "./requestUpgrade.js";
@@ -411,8 +412,11 @@ export function App() {
   }, [closePreview]);
   const [studioLaunch, setStudioLaunch] = useState(null);
   // SW-7472: the open Prompt Builder, or null. A studio opens it with
-  // `{ owner, studioLabel, model, onReturn({ prompt, negative, format, mode }) }` and stays mounted underneath,
-  // so `onReturn` writes into that studio's prompt without touching its other settings.
+  // `{ owner, studio, studioLabel, model, onReturn({ prompt, negative, format, mode }) }` and stays
+  // mounted underneath, so `onReturn` writes into that studio's prompt without touching its other
+  // settings. `studio` is the target studio's id ("image", "video" or "character"), which keys the
+  // builder's stored session (SW-7477); `studioLabel` is only display text, and `model` is the
+  // studio's selected model entry, which sets the prompt format (SW-7474).
   // The builder lives only as long as its owner: `owner` is a token unique to the opening studio
   // instance, and that studio calls `releasePromptBuilder(owner)` when it unmounts — whatever
   // unmounted it (navigation, project or UI-mode switch, the access gate, a settings refusal) — so
@@ -880,11 +884,12 @@ export function App() {
   // shell has no page guards and moves by screen id.
   // SW-7478: `batchLaunch` (`batch`, `batchText`) says whether the target studio runs a Batch
   // Roulette and holds its current batch list; the list returns the same way.
-  const openPromptBuilderForStudio = useCallback(({ view, label, model, ...batchLaunch }) => {
+  const openPromptBuilderForStudio = useCallback(({ view, studio, label, model, ...batchLaunch }) => {
     // The shell on screen now is the one the builder belongs to (openPromptBuilder stamps the same).
     const shell = promptBuilderHostShellRef.current;
     openPromptBuilder({
       owner: {},
+      studio,
       studioLabel: label,
       model: model ?? null,
       ...batchLaunch,
@@ -1362,6 +1367,8 @@ export function App() {
         }
         // SW-7208: the MiniMax-H3-Image expander's saved model, for the same reason.
         seedH3ExpanderModelFromServer(prefs?.h3ImageExpanderModel);
+        // SW-7477: the Prompt Builder's last build per target studio, for the same reason.
+        seedPromptBuilderSessionsFromServer(prefs?.promptBuilderSessions);
         // Re-prime the Simple studios' settings cache from the durable server copy, for exactly
         // the same reason as the tier sticky above: the desktop shell's per-launch origin wipes
         // localStorage, so the model/prompt/resolution a user left in a Simple studio would be
