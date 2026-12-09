@@ -6516,7 +6516,7 @@
       "decoder": null,
       "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": true,
         "attentionChunked": false
@@ -6591,7 +6591,7 @@
       "decoder": null,
       "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": true,
         "attentionChunked": false
@@ -6666,7 +6666,7 @@
       "decoder": null,
       "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": true,
         "attentionChunked": false
@@ -22463,20 +22463,20 @@
       }
     },
     {
-      "id": "regime:ltx_2_3:mlx:q8:base:base:optimized:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
-      "modelQuantId": "ltx_2_3:mlx:q8",
+      "id": "regime:ltx_2_3:mlx:bf16:base:base:optimized:sc-20772-ltx-2-3-bf16-mlx-memory-ladder-v2:imc-90b533632e9ab8eb564c",
+      "modelQuantId": "ltx_2_3:mlx:bf16",
       "modelId": "ltx_2_3",
       "modelFamily": "ltx-video",
       "route": "ltx_2_3",
       "provider": "ltx_2_3",
       "backend": "mlx",
-      "tier": "q8",
+      "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
       "anchorRole": "optimized",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": true,
         "attentionChunked": false
@@ -22486,39 +22486,39 @@
       "referenceCount": 0,
       "loadShape": "eager_materialization",
       "measuredRegime": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": true,
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/generated/ltx-mlx-geometry-sweep-sc-18810.json",
-        "sha256": "5dc147628fb5ca955c4584e23aacb8e9acc81bc0c3a5aba0aa5b3b1fe584702d",
-        "recordId": "imc-5aff3e74b46b30fb797c",
-        "calibrationFingerprint": "sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1",
-        "loaderClosureDigest": "d222a8533557b354015248a90f254ff74b9497251c5f5555f377be77cb7e9af0"
+        "path": "docs/calibration/sw-f398/ltx-2-3-bf16-mlx-optimized-evidence.json",
+        "sha256": "b01cdbec6f14d50f23799dcfe555a7df592b869c9eac9b842d618eff9047a9ea",
+        "recordId": "imc-90b533632e9ab8eb564c",
+        "calibrationFingerprint": "sc-20772-ltx-2-3-bf16-mlx-memory-ladder-v2",
+        "loaderClosureDigest": "8a94d02d661e17735e78ebf149533c5d3c2e705b0b31333377a6d5ecc101bec6"
       },
       "geometry": {
-        "width": 704,
-        "height": 1280,
-        "frames": 177,
+        "width": 768,
+        "height": 512,
+        "frames": 121,
         "fps": 30
       },
       "phaseActivePeakBytes": {
-        "conditioning": 35678641896,
-        "denoise": 43473686612,
-        "decode": 54153098156
+        "conditioning": 42177719000,
+        "denoise": 47195843608,
+        "decode": 6893678664
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 41858403034,
-        "denoise": 43473686612,
-        "decode": 159636259044
+        "conditioning": 44382865256,
+        "denoise": 47195843608,
+        "decode": 6893678664
       },
-      "overallAllocatorEnvelopeBytes": 159636259044,
+      "overallAllocatorEnvelopeBytes": 49400989864,
       "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
       "componentBytes": {
         "conditioning": 26427894918,
-        "transformer": 28528720716,
+        "transformer": 45892811992,
         "decoder": 1200000000
       },
       "modeComponentBytes": {
