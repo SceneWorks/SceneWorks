@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:f31843dbe29973ea1c301e4941cb455c38043b254660f529bc47d2fe20bfe5be",
+    "sceneWorksRevision": "source-tree:ac97efe1564fcfa2bf1e4bf835aa106458a8b7f88dce5d38f20ff7d964255586",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "92c550dac572945fe4a2be7d3fc08565c807509ac5a57b7aa09937a42a4f1732"
+        "sha256": "0bdf8e87f0d377f2c572d472b85a8c217e834e3feaa30c511772ed0d8ee404e8"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "658ca37e146a1761e5d00313374c984fdc8ed791037abf8971c6c857c55d52d8"
+        "sha256": "81af59dfd830cf278dc2ecd2e733c19cae3ff4f09052c7c88818784db26d65b3"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -193,7 +193,7 @@
     "anchors": 229,
     "analyticOnlyCells": 102,
     "anchoredCells": 4069,
-    "staleAnchors": 97,
+    "staleAnchors": 96,
     "attestedAnchors": 0,
     "fullModels": 0
   },
@@ -5800,7 +5800,7 @@
       "cells": 30
     },
     {
-      "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+      "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
       "modelId": "illustrious_xl_v2",
       "backend": "candle",
       "tier": "bf16",
@@ -5812,8 +5812,8 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/illustrious-xl-v2-bf16-candle-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/illustrious-xl-v2-bf16-candle-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 55
     },
@@ -82583,10 +82583,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -82603,7 +82603,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -82644,10 +82644,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -82664,7 +82664,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -82695,10 +82695,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -82715,7 +82715,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -82761,10 +82761,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -82781,7 +82781,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -82822,10 +82822,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -82842,7 +82842,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -82873,10 +82873,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -82893,7 +82893,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -82928,10 +82928,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -82948,7 +82948,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -82994,10 +82994,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -83014,7 +83014,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -83055,10 +83055,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -83075,7 +83075,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -83106,10 +83106,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -83126,7 +83126,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -83161,10 +83161,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -83181,7 +83181,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -83227,10 +83227,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -83247,7 +83247,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -83288,10 +83288,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -83308,7 +83308,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -83339,10 +83339,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -83359,7 +83359,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -83405,10 +83405,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -83425,7 +83425,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -83466,10 +83466,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -83486,7 +83486,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -83517,10 +83517,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -83537,7 +83537,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -83572,10 +83572,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -83592,7 +83592,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -83638,10 +83638,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -83658,7 +83658,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -83699,10 +83699,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -83719,7 +83719,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -83750,10 +83750,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -83770,7 +83770,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -83805,10 +83805,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -83825,7 +83825,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -83871,10 +83871,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -83891,7 +83891,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -83932,10 +83932,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -83952,7 +83952,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -83983,10 +83983,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -84003,7 +84003,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -84049,10 +84049,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -84069,7 +84069,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -84110,10 +84110,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -84130,7 +84130,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -84161,10 +84161,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -84181,7 +84181,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -84216,10 +84216,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -84236,7 +84236,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -84282,10 +84282,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -84302,7 +84302,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -84343,10 +84343,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -84363,7 +84363,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -84394,10 +84394,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -84414,7 +84414,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -84449,10 +84449,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -84469,7 +84469,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -84515,10 +84515,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -84535,7 +84535,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -84576,10 +84576,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -84596,7 +84596,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -84627,10 +84627,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -84647,7 +84647,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -84693,10 +84693,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -84713,7 +84713,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -84754,10 +84754,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -84774,7 +84774,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -84805,10 +84805,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -84825,7 +84825,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -84860,10 +84860,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -84880,7 +84880,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -84926,10 +84926,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -84946,7 +84946,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -84987,10 +84987,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -85007,7 +85007,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -85038,10 +85038,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -85058,7 +85058,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -85093,10 +85093,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -85113,7 +85113,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -85159,10 +85159,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -85179,7 +85179,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -85220,10 +85220,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -85240,7 +85240,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -85271,10 +85271,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -85291,7 +85291,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -85337,10 +85337,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -85357,7 +85357,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -85398,10 +85398,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -85418,7 +85418,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -85449,10 +85449,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -85469,7 +85469,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -85500,10 +85500,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -85520,7 +85520,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -85566,10 +85566,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -85586,7 +85586,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -85627,10 +85627,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -85647,7 +85647,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -85678,10 +85678,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -85698,7 +85698,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -85729,10 +85729,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+        "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-        "current": false,
+        "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -85749,7 +85749,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301"
+            "source": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c"
           }
         ]
       }
@@ -256188,9 +256188,9 @@
       "residentPeakBytes": null,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
-      "minimumBytes": 13192134656,
+      "minimumBytes": 6836715520,
       "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
+      "minimumSource": "config/memory-anchors.json#illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-e22e25a1fa07a7cba71c",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
