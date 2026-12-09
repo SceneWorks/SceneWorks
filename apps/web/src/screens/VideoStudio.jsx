@@ -60,7 +60,7 @@ import {
 
 import { loadStudioSettings } from "../hooks/useStudioSettings.js";
 import { applyBuiltPrompt } from "./promptBuilder/returnPrompt.js";
-import { promptBuilderSupportsModel, usePromptBuilderLaunch, usePromptBuilderStudioLaunch } from "./promptBuilder/usePromptBuilderLaunch.js";
+import { promptBuilderSupportsModel, useLaunchOutsidePromptBuilder, usePromptBuilderLaunch, usePromptBuilderStudioLaunch } from "./promptBuilder/usePromptBuilderLaunch.js";
 
 import { stepsMenuFromModel } from "../samplerOptions.js";
 import { minStepsForModel, normalizeRefModSelections, referenceCaps } from "../videoModelLimits.js";
@@ -153,7 +153,7 @@ export function VideoStudio() {
     () => (recentVideoAssets ?? latestVideoAssets).filter((asset) => !asset.status?.trashed),
     [recentVideoAssets, latestVideoAssets],
   );
-  const launchRequest = studioLaunch;
+  const launchRequest = useLaunchOutsidePromptBuilder(studioLaunch);
   const trackedLocalJobs = videoLocalJobs;
   const onCancelJob = (job) => jobAction(job, "cancel");
   const onLocalJobCreated = (job) => rememberLocalGenerationJob("video", job);
@@ -333,8 +333,9 @@ export function VideoStudio() {
       onReturn: applyPromptBuilderResult,
     })
     : null;
-  usePromptBuilderStudioLaunch(launchRequest, "Video", ({ model: launchModel, result }) => {
-    if (launchModel) setUserModel(launchModel);
+  usePromptBuilderStudioLaunch(studioLaunch, "Video", ({ model: launchModel, result }) => {
+    // Only a different model is a user model change; the same model keeps a replay's state.
+    if (launchModel && launchModel !== model) setUserModel(launchModel);
     applyPromptBuilderResult(result);
   });
   const appearance = useAppearance({ model: selectedModel, initial: saved.appearance, enabled: !selectedModel?.promptless && selectedModel?.captionStyle !== "tags", prompt });

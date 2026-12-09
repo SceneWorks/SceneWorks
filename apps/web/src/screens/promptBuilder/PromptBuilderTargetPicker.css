@@ -31,6 +31,22 @@
   gap: 6px;
 }
 
+.prompt-builder-target-studio {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.prompt-builder-target-studio small {
+  padding-left: 22px;
+  color: var(--text-muted);
+  font-size: 11.5px;
+}
+
+.prompt-builder-target-studios label:has(input:disabled) {
+  color: var(--text-muted);
+}
+
 .prompt-builder-target-model {
   margin-bottom: -6px;
 }

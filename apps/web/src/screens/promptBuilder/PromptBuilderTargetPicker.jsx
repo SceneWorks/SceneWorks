@@ -8,6 +8,15 @@ import {
 } from "./promptBuilderTargets.js";
 import "./PromptBuilderTargetPicker.css";
 
+// The catalogs the picker reads, per shell. The Simple UI has no Character Studio.
+const PICKER_CATALOGS = Object.freeze({
+  advanced: Object.freeze(["models", "characters"]),
+  simple: Object.freeze(["models"]),
+});
+const CATALOG_NAMES = { models: "model list", characters: "character list" };
+// No project means no characters, not a failed load.
+const catalogLoaded = (result) => result?.ok === true || result?.reason === "missing-project";
+
 // SW-7473 (E5): the main-navigation entry's first question — which studio gets the prompt, and
 // which of that studio's models it is for. Each studio starts on the model it last had selected.
 // `onChoose({ view, label, model })` receives the picked studio and the full model entry.
@@ -18,17 +27,41 @@ export function PromptBuilderTargetPicker({ shell, studioState = null, onChoose,
   const {
     imageModels = [],
     videoModels = [],
+    characters = [],
     macCapabilities,
     activeProject,
     ensureCatalogDomains,
-    modelCatalogStatus,
+    heldCatalogDomains,
+    holdCatalogDomains,
   } = useAppContext();
   const workspaceId = activeProject?.id ?? null;
-  // The picker opens over any page, and not every page loads the model catalog.
+  const catalogDomains = PICKER_CATALOGS[shell] ?? PICKER_CATALOGS.simple;
+  // The picker opens over any page, and not every page keeps these catalogs loaded: hold them
+  // while it is open, and load them once the hold is in place.
+  useEffect(() => holdCatalogDomains?.(catalogDomains), [holdCatalogDomains, catalogDomains]);
+  const held = !holdCatalogDomains || heldCatalogDomains === catalogDomains;
+  const [attempt, setAttempt] = useState(0);
+  // Per catalog: absent while loading, then true (loaded) or false (failed).
+  const [loaded, setLoaded] = useState({});
   useEffect(() => {
-    ensureCatalogDomains?.(["models"]);
-  }, [ensureCatalogDomains]);
-  const catalogLoading = modelCatalogStatus === "idle" || modelCatalogStatus === "loading";
+    if (!held || !ensureCatalogDomains) return undefined;
+    let current = true;
+    ensureCatalogDomains(catalogDomains).then((results) => {
+      if (!current) return;
+      setLoaded(Object.fromEntries(catalogDomains.map((domain, index) => [domain, catalogLoaded(results[index])])));
+    });
+    return () => {
+      current = false;
+    };
+  }, [held, attempt, ensureCatalogDomains, catalogDomains]);
+  const retry = () => {
+    setLoaded({});
+    setAttempt((count) => count + 1);
+  };
+  const tracksLoads = Boolean(ensureCatalogDomains);
+  const modelsLoading = tracksLoads && loaded.models === undefined;
+  const failedCatalogs = catalogDomains.filter((domain) => loaded[domain] === false);
+
   const targets = useMemo(
     () => promptBuilderTargets(shell, {
       imageModels,
@@ -38,14 +71,25 @@ export function PromptBuilderTargetPicker({ shell, studioState = null, onChoose,
     }),
     [shell, imageModels, videoModels, macCapabilities, studioState, workspaceId],
   );
-  const [view, setView] = useState(() => targets[0]?.view ?? "");
+  // Why a studio cannot take a prompt right now, or null when it can. Character Studio writes the
+  // prompt into a character's Test tab, so it needs a character.
+  const unavailable = (entry) => {
+    if (entry.view !== "Characters" || !tracksLoads) return null;
+    if (loaded.characters === undefined) return "Loading characters…";
+    if (!loaded.characters) return "Characters did not load.";
+    return characters.length ? null : "Create a character first.";
+  };
+  const [view, setView] = useState(null);
   // Only the picks the user changed; everything else follows the studio's own last selection.
   const [modelByView, setModelByView] = useState({});
   const ids = useId();
   const titleId = `${ids}-title`;
   const modelFieldId = `${ids}-model`;
 
-  const target = targets.find((entry) => entry.view === view) ?? targets[0] ?? null;
+  // The chosen studio while it can take a prompt, otherwise the first one that can.
+  const target = targets.find((entry) => entry.view === view && !unavailable(entry))
+    ?? targets.find((entry) => !unavailable(entry))
+    ?? null;
   const pickedModelId = target ? modelByView[target.view] ?? target.defaultModelId : "";
   const model = target?.models.find((entry) => entry.id === pickedModelId) ?? null;
 
@@ -62,18 +106,27 @@ export function PromptBuilderTargetPicker({ shell, studioState = null, onChoose,
         <p className="discard-confirm-body">Choose the studio that gets the prompt, and the model it is for.</p>
         <fieldset className="prompt-builder-target-studios">
           <legend>Studio</legend>
-          {targets.map((entry) => (
-            <label key={entry.view}>
-              <input
-                checked={entry.view === target?.view}
-                name={`${ids}-studio`}
-                onChange={() => setView(entry.view)}
-                type="radio"
-                value={entry.view}
-              />
-              {entry.label}
-            </label>
-          ))}
+          {targets.map((entry) => {
+            const reason = unavailable(entry);
+            const reasonId = `${ids}-${entry.view}-reason`;
+            return (
+              <span className="prompt-builder-target-studio" key={entry.view}>
+                <label>
+                  <input
+                    aria-describedby={reason ? reasonId : undefined}
+                    checked={entry.view === target?.view}
+                    disabled={Boolean(reason)}
+                    name={`${ids}-studio`}
+                    onChange={() => setView(entry.view)}
+                    type="radio"
+                    value={entry.view}
+                  />
+                  {entry.label}
+                </label>
+                {reason ? <small id={reasonId}>{reason}</small> : null}
+              </span>
+            );
+          })}
         </fieldset>
         <label className="prompt-builder-target-model" htmlFor={modelFieldId}>Model</label>
         <select
@@ -82,12 +135,19 @@ export function PromptBuilderTargetPicker({ shell, studioState = null, onChoose,
           onChange={(event) => setModelByView((current) => ({ ...current, [target.view]: event.target.value }))}
           value={model?.id ?? ""}
         >
-          {target?.models.length ? null : <option value="">{catalogLoading ? "Loading models…" : "No model available"}</option>}
+          {target?.models.length ? null : (
+            <option value="">{modelsLoading ? "Loading models…" : "No model available"}</option>
+          )}
           {target?.models.map((entry) => (
             <option key={entry.id} value={entry.id}>{entry.name ?? entry.id}</option>
           ))}
         </select>
-        {target && !target.models.length && !catalogLoading ? (
+        {failedCatalogs.length ? (
+          <p className="prompt-builder-target-note" role="alert">
+            The {failedCatalogs.map((domain) => CATALOG_NAMES[domain]).join(" and ")} did not load.{" "}
+            <button className="link-button" onClick={retry} type="button">Try again</button>
+          </p>
+        ) : target && !target.models.length && !modelsLoading ? (
           <p className="prompt-builder-target-note" role="status">
             {target.label} has no model ready for the Prompt Builder. Download one in Models first.
           </p>

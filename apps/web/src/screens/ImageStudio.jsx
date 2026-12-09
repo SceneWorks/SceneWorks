@@ -165,7 +165,7 @@ import { useImageReferenceStatus } from "../hooks/useImageReferenceStatus.js";
 import { useDatasetSourceAssets } from "../hooks/useDatasetSourceAssets.js";
 import { useImageRefMods } from "./imageStudio/useImageRefMods.js";
 import { applyBuiltPrompt } from "./promptBuilder/returnPrompt.js";
-import { promptBuilderSupportsModel, usePromptBuilderLaunch, usePromptBuilderStudioLaunch } from "./promptBuilder/usePromptBuilderLaunch.js";
+import { promptBuilderSupportsModel, useLaunchOutsidePromptBuilder, usePromptBuilderLaunch, usePromptBuilderStudioLaunch } from "./promptBuilder/usePromptBuilderLaunch.js";
 import { jobPresetId } from "../hooks/useRefModPreset.js";
 import { useH3Expander } from "../minimaxH3ImageExpand.js";
 import { usePortableBatchFeedback, usePortableFeedback } from "../hooks/usePortableFeedback.js";
@@ -401,7 +401,7 @@ export function ImageStudio() {
     () => (recentImageAssets ?? latestImageAssets).filter((asset) => !asset.status?.trashed),
     [recentImageAssets, latestImageAssets],
   );
-  const launchRequest = studioLaunch;
+  const launchRequest = useLaunchOutsidePromptBuilder(studioLaunch);
   const nonRecipeLaunchIdRef = useRef(null);
   const trackedLocalJobs = imageLocalJobs;
   const onCancelJob = (job) => jobAction(job, "cancel");
@@ -883,9 +883,7 @@ export function ImageStudio() {
     if (launchRequest?.view !== "Image") {
       return;
     }
-    // A Prompt Builder return (SW-7473) only writes the prompt and model; it is applied below by
-    // usePromptBuilderStudioLaunch and must not reset the rest of the studio like a new intent.
-    if (launchRequest.recipe || launchRequest.promptBatch || launchRequest.refModId || launchRequest.promptBuilder) {
+    if (launchRequest.recipe || launchRequest.promptBatch || launchRequest.refModId) {
       return;
     }
     const freshLaunch = nonRecipeLaunchIdRef.current !== launchRequest.id;
@@ -1029,9 +1027,11 @@ export function ImageStudio() {
     })
     : null;
   // SW-7473: the main-navigation entry's return lands here as a studio launch carrying the model
-  // picked with this studio and the builder's result.
-  usePromptBuilderStudioLaunch(launchRequest, "Image", ({ model: launchModel, result }) => {
+  // picked with this studio and the builder's result. Text/character Batch hides the prompt box,
+  // so the return ends it; a dataset (edit) batch keeps its one prompt box and stays.
+  usePromptBuilderStudioLaunch(studioLaunch, "Image", ({ model: launchModel, result }) => {
     if (launchModel) handleModelChange(launchModel);
+    if (mode !== "edit_image") setBatchMode(false);
     applyPromptBuilderResult(result);
   });
   // An untouched negative draft follows the current model's curated default. Authored text,

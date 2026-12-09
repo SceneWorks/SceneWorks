@@ -5,7 +5,7 @@ import { CharacterGenerationPanel } from "../characterPanels.jsx";
 import { mountRoot, unmountRoot } from "../../testUtils/dom.js";
 import { createStudioStateStore } from "../../simple/useStudioState.js";
 import { advancedLastSelection, promptBuilderTargets, simpleLastSelection } from "./promptBuilderTargets.js";
-import { promptBuilderSupportsModel } from "./usePromptBuilderLaunch.js";
+import { promptBuilderSupportsModel, useLaunchOutsidePromptBuilder } from "./usePromptBuilderLaunch.js";
 
 // SW-7473: which studios and models the main-navigation entry offers, the one structured-model
 // rule every launch point shares, and the Character Studio Angles/Poses prompt box.
@@ -18,13 +18,16 @@ const IMAGE_MODELS = [
 const VIDEO_MODELS = [
   { id: "wan_t2v", name: "Wan", type: "video", capabilities: ["text_to_video"] },
   { id: "svd", name: "SVD", type: "video", capabilities: ["image_to_video"] },
+  // A promptless model: it has no prompt box for the builder to write into.
+  { id: "svd_xt", name: "SVD XT", type: "video", capabilities: ["image_to_video"], promptless: true },
 ];
 const catalogs = { imageModels: IMAGE_MODELS, videoModels: VIDEO_MODELS, caps: undefined };
 const ids = (models) => models.map((model) => model.id);
 
 describe("promptBuilderSupportsModel (SW-7473)", () => {
-  it("leaves out structured-prompt models only", () => {
+  it("leaves out structured-prompt and promptless models only", () => {
     expect(promptBuilderSupportsModel({ id: "ideogram_4", structuredPrompt: true })).toBe(false);
+    expect(promptBuilderSupportsModel({ id: "svd_xt", promptless: true })).toBe(false);
     expect(promptBuilderSupportsModel({ id: "z_image_turbo" })).toBe(true);
     expect(promptBuilderSupportsModel({ id: "tagger", captionStyle: "tags" })).toBe(true);
     // No model resolved yet: the button does not flicker away while the catalog loads.
@@ -42,7 +45,7 @@ describe("promptBuilderTargets (SW-7473)", () => {
     ]);
   });
 
-  it("offers each studio's models for the mode it was left in, never a structured-prompt model", () => {
+  it("offers each studio's models for the mode it was left in, never a structured-prompt or promptless model", () => {
     const [image, video, character] = promptBuilderTargets("advanced", catalogs);
     expect(ids(image.models)).toEqual(["z_image_turbo"]);
     expect(ids(video.models)).toEqual(["wan_t2v"]);
@@ -52,6 +55,9 @@ describe("promptBuilderTargets (SW-7473)", () => {
     const [editImage, i2v] = promptBuilderTargets("advanced", { ...catalogs, lastSelection });
     expect(ids(editImage.models)).toEqual(["qwen_edit"]);
     expect(ids(i2v.models)).toEqual(["svd"]);
+    // Simple Video follows the same rule as the Advanced studio.
+    const [, simpleI2v] = promptBuilderTargets("simple", { ...catalogs, lastSelection: () => ({ mode: "image_to_video" }) });
+    expect(ids(simpleI2v.models)).toEqual(["svd"]);
   });
 
   it("preselects the studio's last model while it is still offered, otherwise the first offered", () => {
@@ -73,6 +79,39 @@ describe("promptBuilderTargets (SW-7473)", () => {
     store.values.set("image:mode", "edit_image");
     expect(simpleLastSelection(store)("image")).toEqual({ mode: "edit_image", model: "qwen_edit" });
     localStorage.clear();
+  });
+});
+
+describe("useLaunchOutsidePromptBuilder (SW-7473)", () => {
+  let root;
+  let container;
+  beforeEach(() => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    ({ root, container } = mountRoot());
+  });
+  afterEach(() => unmountRoot(root, container));
+
+  it("hides a prompt-builder launch from the other launch consumers, keeping the launch before it", async () => {
+    const seen = [];
+    function Consumer({ launch }) {
+      seen.push(useLaunchOutsidePromptBuilder(launch));
+      return null;
+    }
+    const recipe = { id: "recipe", view: "Video", recipe: {} };
+    const built = { id: "built", view: "Video", promptBuilder: { result: { prompt: "p", mode: "replace" } } };
+    const next = { id: "next", view: "Video", presetId: "preset" };
+    const last = () => seen[seen.length - 1];
+
+    await act(async () => root.render(<Consumer launch={built} />));
+    expect(last()).toBeNull();
+    await act(async () => root.render(<Consumer launch={recipe} />));
+    expect(last()).toBe(recipe);
+    await act(async () => root.render(<Consumer launch={built} />));
+    expect(last()).toBe(recipe);
+    await act(async () => root.render(<Consumer launch={next} />));
+    expect(last()).toBe(next);
+    await act(async () => root.render(<Consumer launch={null} />));
+    expect(last()).toBeNull();
   });
 });
 

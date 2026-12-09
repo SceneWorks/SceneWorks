@@ -2,7 +2,7 @@ import React, { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App.jsx";
 import { resetAccessTokenForTests } from "./accessToken.js";
-import { changeField, field, FakeEventSource, response, settle } from "./main.testSupport.jsx";
+import { changeField, errorResponse, field, FakeEventSource, response, settle } from "./main.testSupport.jsx";
 import { click, mountRoot, unmountRoot } from "./testUtils/dom.js";
 import { joinablePhrase } from "./screens/promptBuilder/buildState.js";
 import { PROMPT_BUILDER_CATALOG } from "./screens/promptBuilder/catalog.js";
@@ -25,19 +25,23 @@ const MODELS = [
 ];
 const CHARACTER = { id: "character", name: "Mira", type: "person", description: "", looks: [], loras: [], approvedReferences: [] };
 
-function mockFetch({ models = MODELS } = {}) {
+// A promptless model: it has no prompt box, so no launch point offers the builder for it.
+const PROMPTLESS = { id: "svd_xt", name: "SVD XT", type: "video", capabilities: ["image_to_video"], limits: VIDEO_LIMITS, promptless: true };
+
+function mockFetch({ models = MODELS, characters = [CHARACTER], activeView, failModels = false } = {}) {
   vi.stubGlobal("fetch", vi.fn(async (url) => {
     const path = new URL(url).pathname;
     if (path.endsWith("/health")) return response({ status: "ok" });
     if (path.endsWith("/access")) return response({ authRequired: false });
     if (path.endsWith("/projects")) return response([{ id: "project-1", name: "Noir" }]);
-    if (path.endsWith("/ui-preferences")) return response({ simpleUi: false });
+    if (path.endsWith("/ui-preferences")) return response({ simpleUi: false, ...(activeView ? { activeView } : {}) });
     if (path.endsWith("/jobs/events/ticket")) return response({ ticket: "ticket" });
-    if (path.endsWith("/models")) return response(models);
-    if (path.endsWith("/characters")) return response([CHARACTER]);
+    if (path.endsWith("/models")) return failModels ? errorResponse(503, "catalog unavailable") : response(models);
+    if (path.endsWith("/characters")) return response(characters);
     return response([]);
   }));
 }
+const fetchedPaths = () => globalThis.fetch.mock.calls.map(([url]) => new URL(String(url), "http://localhost").pathname);
 
 beforeEach(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -201,6 +205,21 @@ describe("Prompt Builder launch points (SW-7473)", () => {
     await simpleNavigate("Video");
     expect(builderButton()).not.toBeNull();
   });
+
+  it("hides the Simple Video Studio button for a promptless model, as the Advanced studio does", async () => {
+    mockFetch({ models: [...MODELS, PROMPTLESS] });
+    localStorage.setItem("sceneworks-simple-studio", JSON.stringify({ "project-1": { video: { mode: "image_to_video", model: "svd_xt" } } }));
+    await renderApp();
+    await switchToSimple();
+    await simpleNavigate("Video");
+    // The studio is on the promptless model (its settings row names it) and offers no button.
+    expect(container.querySelector(".su-root").textContent).toContain("SVD XT");
+    expect(builderButton()).toBeNull();
+    // The main-navigation entry leaves it out of Video Studio's models too.
+    await openNavEntry([...container.querySelectorAll(".su-nav-item")].find((button) => button.textContent.trim() === "Prompt Builder"));
+    await chooseStudio("Video Studio");
+    expect(pickerModels()).toEqual(["Wan T2V", "LTX"]);
+  });
 });
 
 describe("Prompt Builder lifetime across shells (SW-7473)", () => {
@@ -254,9 +273,14 @@ async function openNavEntry(navButton) {
 const pickerStudios = () => [...picker().querySelectorAll('input[type="radio"]')].map((input) => input.parentElement.textContent.trim());
 const pickerModels = () => [...picker().querySelectorAll("select option")].map((option) => option.textContent);
 
+const studioRadio = (studio) => [...picker().querySelectorAll('input[type="radio"]')].find((input) => input.parentElement.textContent.trim() === studio);
+
+async function chooseStudio(studio) {
+  await click(studioRadio(studio));
+}
+
 async function chooseTarget(studio, modelName) {
-  const radio = [...picker().querySelectorAll('input[type="radio"]')].find((input) => input.parentElement.textContent.trim() === studio);
-  await click(radio);
+  await chooseStudio(studio);
   const select = picker().querySelector("select");
   if (modelName) {
     const option = [...select.options].find((entry) => entry.textContent === modelName);
@@ -377,6 +401,71 @@ describe("Prompt Builder from the main navigation (SW-7473)", () => {
     await pickSubjectTile();
     await returnWith("Append to prompt");
     expect(container.querySelector("#su-image-prompt").value).toBe(`Lighthouse, ${subjectPhrase}`);
+  });
+
+  it("Advanced: with no character, Character Studio is disabled with its reason and another studio is preselected", async () => {
+    mockFetch({ characters: [] });
+    await renderApp();
+    await navigate("Characters");
+    await openNavEntry(advancedNavEntry());
+
+    const character = studioRadio("Character Studio");
+    expect(character.disabled).toBe(true);
+    const reason = document.getElementById(character.getAttribute("aria-describedby"));
+    expect(reason.textContent).toBe("Create a character first.");
+    expect(picker().contains(reason)).toBe(true);
+    // Opened from Character Studio itself, the picker still starts on a studio that can take it.
+    expect(studioRadio("Image Studio").checked).toBe(true);
+    expect(pickerModels()).toEqual(["Z-Image", "FLUX Klein"]);
+    expect(buttonByText(picker(), "Open Prompt Builder").disabled).toBe(false);
+  });
+
+  it("Advanced: loads the models and characters itself over a page that keeps neither", async () => {
+    mockFetch({ activeView: "Licenses" });
+    await renderApp();
+    expect(fetchedPaths().some((path) => path.endsWith("/models"))).toBe(false);
+    expect(fetchedPaths().some((path) => path.endsWith("/characters"))).toBe(false);
+
+    await openNavEntry(advancedNavEntry());
+    expect(pickerModels()).toEqual(["Z-Image", "FLUX Klein"]);
+    expect(studioRadio("Character Studio").disabled).toBe(false);
+    await chooseTarget("Character Studio", "FLUX Klein");
+    expect(builderTarget()).toBe("For Character Studio · FLUX Klein");
+  });
+
+  it("Advanced: says the model list did not load, and Try again loads it", async () => {
+    mockFetch({ activeView: "Licenses", failModels: true });
+    await renderApp();
+    await openNavEntry(advancedNavEntry());
+
+    const alert = picker().querySelector('[role="alert"]');
+    expect(alert.textContent).toContain("The model list did not load.");
+    expect(picker().textContent).not.toContain("Download one in Models first");
+    expect(pickerModels()).toEqual(["No model available"]);
+    expect(buttonByText(picker(), "Open Prompt Builder").disabled).toBe(true);
+
+    mockFetch({ activeView: "Licenses" });
+    await click(buttonByText(alert, "Try again"));
+    await settle();
+    expect(picker().querySelector('[role="alert"]')).toBeNull();
+    expect(pickerModels()).toEqual(["Z-Image", "FLUX Klein"]);
+  });
+
+  it("Advanced: a return into Image Studio ends a text Batch so the prompt box shows the prompt", async () => {
+    await renderApp();
+    await navigate("Image");
+    const batchToggle = () => container.querySelector(".batch-toggle");
+    await click(batchToggle());
+    expect(batchToggle().getAttribute("aria-pressed")).toBe("true");
+
+    await openNavEntry(advancedNavEntry());
+    await chooseTarget("Image Studio");
+    await pickSubjectTile();
+    await returnWith("Replace prompt");
+
+    expect(builder()).toBeNull();
+    expect(batchToggle().getAttribute("aria-pressed")).toBe("false");
+    expect(container.querySelector('textarea[aria-label="Prompt"]').value).toBe(subjectPhrase);
   });
 
   it("drops a nav-opened builder on a shell switch", async () => {

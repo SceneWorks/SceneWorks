@@ -253,6 +253,7 @@ const PromptBuilderTargetPicker = lazyInteraction(
   "Prompt Builder",
   { modal: true },
 );
+const NO_HELD_CATALOGS = Object.freeze([]);
 
 export { navSections, viewTitles } from "./components/shell/ShellChrome.jsx";
 
@@ -430,6 +431,13 @@ export function App() {
   const closePromptBuilder = useCallback(() => setPromptBuilderLaunch(null), []);
   // SW-7473: the Advanced main-navigation entry's target picker (the Simple shell owns its own).
   const [promptBuilderPickerOpen, setPromptBuilderPickerOpen] = useState(false);
+  // Catalogs a dialog keeps loaded over whatever page it opens on: the picker lists every studio's
+  // models and the project's characters from any page. `holdCatalogDomains` returns the release.
+  const [heldCatalogDomains, setHeldCatalogDomains] = useState(NO_HELD_CATALOGS);
+  const holdCatalogDomains = useCallback((domains) => {
+    setHeldCatalogDomains(domains);
+    return () => setHeldCatalogDomains((current) => (current === domains ? NO_HELD_CATALOGS : current));
+  }, []);
   const releasePromptBuilder = useCallback((owner) => {
     setPromptBuilderLaunch((current) => (current && current.owner === owner ? null : current));
   }, []);
@@ -955,7 +963,8 @@ export function App() {
   const residentDomains = useMemo(() => new Set(ready ? [
     ...hydrationDomainsForRoute(hydrationRoute, { simple: simpleHydrationRoute }),
     ...hydrationDomainsForRoute(hydrationRoute, { simple: simpleHydrationRoute, deferred: true }),
-  ] : []), [hydrationRoute, simpleHydrationRoute, ready]);
+    ...heldCatalogDomains,
+  ] : []), [hydrationRoute, simpleHydrationRoute, ready, heldCatalogDomains]);
 
   useInsertionEffect(() => {
     assetsResidentRef.current = residentDomains.has("assets");
@@ -1851,6 +1860,8 @@ export function App() {
 
   const shellContext = useAppDomainValue({
     activeProject,
+    heldCatalogDomains,
+    holdCatalogDomains,
     mediaAssets,
     setPreviewAsset: openPreview,
     assets,
