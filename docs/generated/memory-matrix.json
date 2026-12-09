@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:1ebc984c98b6ee1932038aa2efecabe3ce0ea2abbe433cbd3092ff4862d18164",
+    "sceneWorksRevision": "source-tree:9e4a64500865c6b16924fc10f1d2f6232ddab95ceb9a756d1c98c84380dbef96",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "3dadf092ca8601fd518d97b7df320ecedec1997737242ca420e358b6a2cc73d4"
+        "sha256": "24437c37025c220a0a522d9202e86f4e38711b01f93d6d5948159259cc962011"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "98e8b7acd59f30f6223f09e3c897653379fc834ddd03647aa250398068e24a86"
+        "sha256": "d830ff26562691f31befbd4e35a6d9caba9d11cbc92bb4ceda273be05db5d73a"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -258398,15 +258398,15 @@
       "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": null,
-      "residentPeakBytes": null,
+      "residentAnchorId": "regime:sd3_5_large_turbo:candle:bf16:base:base:resident:sd35-large-turbo-candle-resident-staged-v1:imc-79855d3e0e6b0b7720db",
+      "residentPeakBytes": 34820063232,
       "optimizedAnchorId": "sd3_5_large_turbo:candle:bf16:base:base:sd35-large-turbo-candle-resident-staged-v1:imc-85c11bf50b6a5d48ad55",
       "optimizedPeakBytes": 18512609280,
       "minimumBytes": 18512609280,
       "minimumBasis": "measured",
       "minimumSource": "config/memory-anchors.json#sd3_5_large_turbo:candle:bf16:base:base:sd35-large-turbo-candle-resident-staged-v1:imc-85c11bf50b6a5d48ad55",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "residentDerivedOptimizedBytes": 34820063232,
+      "residentDerivedGapBytes": 16307453952
     },
     {
       "modelQuantId": "sd3_5_large_turbo:candle:q4",
