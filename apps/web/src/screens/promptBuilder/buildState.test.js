@@ -120,6 +120,25 @@ describe("Prompt Builder build state (SW-7472)", () => {
     expect(removePhrase("a, b, c", "b")).toBe("a, c");
     expect(removePhrase("a, b", "a")).toBe("b");
     expect(removePhrase("a, b", "z")).toBe("a, b");
+    expect(removePhrase("a, b.", "b")).toBe("a");
+  });
+
+  it("removes only a whole comma-separated part, never a match inside hand-typed words", () => {
+    expect(removePhrase("outstanding light, standing", "standing")).toBe("outstanding light");
+    expect(removePhrase("standing tall, standing", "standing")).toBe("standing tall");
+    expect(removePhrase("outstanding light", "standing")).toBe("outstanding light");
+    expect(removePhrase("Standing, x", "standing")).toBe("Standing, x");
+    // A phrase with its own commas still matches as one part.
+    expect(removePhrase("a dancer, warm skin, soft greens, dusk", "warm skin, soft greens.")).toBe("a dancer, dusk");
+  });
+
+  it("unpicking a tile leaves a longer hand-typed word that contains its phrase intact", () => {
+    let build = editStep(emptyBuild(), "environment", "a sunlit forest path");
+    build = pick(build, ["setting", "forest"]);
+    expect(stepText(build, catalog, "environment")).toBe("a sunlit forest path, in a forest");
+    build = editStep(build, "environment", "within a forest glade, in a forest");
+    build = pick(build, ["setting", "forest"]);
+    expect(stepText(build, catalog, "environment")).toBe("within a forest glade");
   });
 });
 

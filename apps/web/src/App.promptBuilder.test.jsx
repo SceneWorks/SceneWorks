@@ -1,7 +1,8 @@
 import React, { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App.jsx";
-import { FakeEventSource, response, settle } from "./main.testSupport.jsx";
+import { resetAccessTokenForTests } from "./accessToken.js";
+import { buttonInside, changeField, FakeEventSource, response, settle } from "./main.testSupport.jsx";
 import { click, mountRoot, unmountRoot } from "./testUtils/dom.js";
 import { joinablePhrase } from "./screens/promptBuilder/buildState.js";
 import { PROMPT_BUILDER_CATALOG } from "./screens/promptBuilder/catalog.js";
@@ -16,6 +17,7 @@ beforeEach(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   ({ root, container } = mountRoot());
   localStorage.clear();
+  resetAccessTokenForTests();
   window.innerWidth = 1440;
   writeWorkflowEmbedNoticeSeen(true);
   FakeEventSource.instances = [];
@@ -33,6 +35,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetAccessTokenForTests();
   unmountRoot(root, container);
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -204,6 +207,38 @@ describe("Prompt Builder from Advanced Image Studio (SW-7472)", () => {
     expect(studioPrompt()).toBeNull();
   });
 
+  it("keeps focus in the builder after Copy takes the clipboard fallback, so Esc still exits", async () => {
+    await openImageStudio();
+    await openBuilder();
+    const option = firstOption(PROMPT_BUILDER_CATALOG.steps[0]);
+    await pickTile(option.title);
+    const clipboard = Object.getOwnPropertyDescriptor(window.navigator, "clipboard");
+    Object.defineProperty(window.navigator, "clipboard", { configurable: true, value: undefined });
+    // WebKitGTK's fallback path: the temporary textarea takes focus, then is removed.
+    const execCommand = vi.fn(() => {
+      document.querySelector("body > textarea[readonly]").focus();
+      return true;
+    });
+    document.execCommand = execCommand;
+    try {
+      const copyButton = buttonByText(builder(), "Copy");
+      await click(copyButton);
+      await settle();
+      expect(execCommand).toHaveBeenCalledWith("copy");
+      expect(builder().querySelector(".prompt-builder-copy-status").textContent).toBe("Copied");
+      expect(document.activeElement).toBe(copyButton);
+      await act(async () => {
+        document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      });
+      await settle();
+      expect(document.querySelector(".app-confirm-modal")).not.toBeNull();
+    } finally {
+      delete document.execCommand;
+      if (clipboard) Object.defineProperty(window.navigator, "clipboard", clipboard);
+      else delete window.navigator.clipboard;
+    }
+  });
+
   it("exposes tiles and steps to the keyboard and screen readers", async () => {
     await openImageStudio();
     await openBuilder();
@@ -215,9 +250,18 @@ describe("Prompt Builder from Advanced Image Studio (SW-7472)", () => {
     expect(tile.getAttribute("aria-pressed")).toBe("true");
     await click(tile);
     expect(tile.getAttribute("aria-pressed")).toBe("false");
-    for (const group of builder().querySelectorAll('[role="group"]')) {
+    const groups = [...builder().querySelectorAll('[role="group"]')];
+    for (const group of groups) {
       expect(builder().querySelector(`#${group.getAttribute("aria-labelledby")}`).textContent).not.toBe("");
     }
+    // Each tile group announces whether it takes one pick or several.
+    const describedBy = (group) => builder().querySelector(`#${group.getAttribute("aria-describedby")}`)?.textContent;
+    expect(groups.map(describedBy).every((text) => text === "Pick one" || text === "Pick any")).toBe(true);
+    await showStep("Clothing");
+    const accessories = [...builder().querySelectorAll('[role="group"]')]
+      .find((group) => builder().querySelector(`#${group.getAttribute("aria-labelledby")}`).textContent === "Accessories");
+    expect(describedBy(accessories)).toBe("Pick any");
+    await showStep("Subject");
 
     // Style tiles carry the existing thumbnails; their image is decorative so the title names them.
     await showStep("Style");
@@ -239,5 +283,52 @@ describe("Prompt Builder from Advanced Image Studio (SW-7472)", () => {
     expect(document.activeElement).toBe(second);
     expect(first.tabIndex).toBe(-1);
     expect(builder().querySelector('[role="tabpanel"]').getAttribute("aria-labelledby")).toBe(second.id);
+  });
+});
+
+describe("Prompt Builder lifetime behind the access gate (SW-7472)", () => {
+  beforeEach(() => {
+    window.localStorage.setItem("sceneworks-token", "remote-token");
+    vi.stubGlobal("fetch", vi.fn(async (url) => {
+      const path = new URL(url).pathname;
+      if (path.endsWith("/health")) return response({ status: "ok", authRequired: true });
+      if (path.endsWith("/access")) return response({ authRequired: true });
+      if (path.endsWith("/auth/verify")) return response({ ok: true });
+      if (path.endsWith("/files/ticket")) return response({ ticket: "media-ticket", expiresInSeconds: 300 });
+      if (path.endsWith("/projects")) return response([{ id: "project-1", name: "Noir" }]);
+      if (path.endsWith("/ui-preferences")) return response({ simpleUi: false });
+      if (path.endsWith("/jobs/events/ticket")) return response({ ticket: "ticket" });
+      if (path.endsWith("/models")) return response([{ id: "z_image_turbo", name: "Z-Image", type: "image", family: "z-image" }]);
+      return response([]);
+    }));
+  });
+
+  it("drops the builder when the gate locks, so it never comes back aimed at the unmounted studio", async () => {
+    await openImageStudio();
+    await openBuilder();
+    const subject = firstOption(PROMPT_BUILDER_CATALOG.steps[0]);
+    await pickTile(subject.title);
+
+    // Lock (a 401 or token change does the same): the gate replaces the shell, and the studio
+    // and the builder unmount.
+    await click(buttonInside(document.body, "Lock"));
+    await settle();
+    expect(document.body.querySelector("#token")).not.toBeNull();
+    expect(builder()).toBeNull();
+
+    await changeField(document.body.querySelector("#token"), "remote-token");
+    await click(buttonInside(document.body, "Unlock"));
+    await settle({ lazy: true });
+
+    // A fresh studio mounts; the old launch is gone rather than reappearing empty with a return
+    // into the dead studio's prompt state.
+    expect(studioPrompt()).not.toBeNull();
+    expect(builder()).toBeNull();
+    await typeInto(studioPrompt(), "After unlock");
+    await openBuilder();
+    await pickTile(subject.title);
+    await click(buttonByText(builder(), "Append to prompt"));
+    await settle();
+    expect(studioPrompt().value).toBe(`After unlock, ${joinablePhrase(subject.phrase)}`);
   });
 });

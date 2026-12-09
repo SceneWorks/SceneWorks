@@ -36,14 +36,24 @@ export function appendPhrase(text, phrase) {
   return current.endsWith(",") ? `${current} ${addition}` : `${current}, ${addition}`;
 }
 
-// Remove the first verbatim occurrence of `phrase` and the separator that joined it.
+// Remove the first occurrence of `phrase` that stands as a whole comma-separated part (start or a
+// comma before it, end or a comma after it, case as stored) and the separator that joined it. A
+// match inside a longer word or a longer part of hand-typed text is left alone. Phrases may
+// themselves contain commas, so this matches on boundaries rather than splitting on commas.
 export function removePhrase(text, phrase) {
   const target = joinablePhrase(phrase);
   const current = String(text ?? "");
-  const index = target ? current.indexOf(target) : -1;
+  if (!target) return current;
+  let index = current.indexOf(target);
+  while (index >= 0) {
+    const startsPart = /(^|,)\s*$/.test(current.slice(0, index));
+    const endsPart = /^[\s.]*(,|$)/.test(current.slice(index + target.length));
+    if (startsPart && endsPart) break;
+    index = current.indexOf(target, index + 1);
+  }
   if (index < 0) return current;
   const before = current.slice(0, index).replace(/[\s,]+$/, "");
-  const after = current.slice(index + target.length).replace(/^[\s,]+/, "");
+  const after = current.slice(index + target.length).replace(/^[\s.]*[\s,]*/, "");
   if (!before) return after;
   if (!after) return before;
   return `${before}, ${after}`;

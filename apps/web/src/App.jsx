@@ -403,11 +403,18 @@ export function App() {
   }, [closePreview]);
   const [studioLaunch, setStudioLaunch] = useState(null);
   // SW-7472: the open Prompt Builder, or null. A studio opens it with
-  // `{ studioLabel, modelLabel, onReturn({ prompt, mode }) }` and stays mounted underneath, so
-  // `onReturn` writes into that studio's prompt without touching its other settings.
+  // `{ owner, studioLabel, modelLabel, onReturn({ prompt, mode }) }` and stays mounted underneath,
+  // so `onReturn` writes into that studio's prompt without touching its other settings.
+  // The builder lives only as long as its owner: `owner` is a token unique to the opening studio
+  // instance, and that studio calls `releasePromptBuilder(owner)` when it unmounts — whatever
+  // unmounted it (navigation, project or UI-mode switch, the access gate, a settings refusal) — so
+  // a return can never target a studio that is gone. A release from a stale owner is ignored.
   const [promptBuilderLaunch, setPromptBuilderLaunch] = useState(null);
   const openPromptBuilder = useCallback((launch) => setPromptBuilderLaunch(launch ?? null), []);
   const closePromptBuilder = useCallback(() => setPromptBuilderLaunch(null), []);
+  const releasePromptBuilder = useCallback((owner) => {
+    setPromptBuilderLaunch((current) => (current && current.owner === owner ? null : current));
+  }, []);
   // sc-8730: the launch channel INTO the Image Editor canvas (crop/upscale/refine
   // screen, activeView === "ImageEditor"). Mirrors studioLaunch but targets the
   // editor's openAsset(assetId) rather than Image Studio. `id` is a fresh UUID per
@@ -834,12 +841,6 @@ export function App() {
     }
     return proceed(0);
   }, []);
-  // The Prompt Builder belongs to the studio page that opened it: leaving or remounting that page
-  // (the builder's own leave guard has already asked about its unreturned work) closes it, so a
-  // return never targets a studio that is gone.
-  useEffect(() => {
-    setPromptBuilderLaunch(null);
-  }, [activeView, activeProject?.id, uiMode, studioRestoreEpoch]);
   const navTo = useCallback((viewId) => {
     if (viewId === activeViewRef.current) return true;
     return requestPageExit(() => setActiveView(viewId));
@@ -1749,6 +1750,13 @@ export function App() {
   // clause here too; it now short-circuits BOTH shells from the early return below.)
   const shellGated = showSetupWizard || setupGateLoading || needsFirstProject;
   const showSimpleShell = uiMode === SIMPLE_MODE && !shellGated;
+  // SW-7472: the builder renders only in the Advanced shell below. Whenever that shell is not on
+  // screen (access gate, settings refusal, Simple shell) any launch is dropped, owned or not, so a
+  // builder never reappears later with a return aimed at something that has since remounted.
+  const promptBuilderHostShown = gateStatus === "open" && !studioSettingsRefusal && !showSimpleShell;
+  useEffect(() => {
+    if (!promptBuilderHostShown) setPromptBuilderLaunch(null);
+  }, [promptBuilderHostShown]);
 
   // sc-1651 Phase B: shared primitives screens read via useAppContext() instead of
   // drilled props. Screens build any screen-specific wrappers from these (e.g. a
@@ -1830,6 +1838,7 @@ export function App() {
     trainingTargetsError,
     setActiveView: navTo,
     openPromptBuilder,
+    releasePromptBuilder,
     registerLeaveGuard,
     registerProjectSwitchGuard,
     trackEditorScratchOp,

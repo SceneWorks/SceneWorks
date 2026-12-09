@@ -118,6 +118,7 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
   const confirmingRef = useRef(false);
+  const copyButtonRef = useRef(null);
 
   // App navigation while the builder is open (it closes the builder) goes through the same
   // page-exit guard every other page uses.
@@ -145,6 +146,9 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
 
   const copy = async () => {
     const ok = await writeClipboardText(assembled);
+    // The clipboard fallback (WebKitGTK) focuses a temporary textarea outside this dialog and then
+    // removes it, which would strand focus on <body> where Esc no longer reaches the builder.
+    copyButtonRef.current?.focus();
     setCopyStatus(ok ? "Copied" : "Copy failed");
   };
 
@@ -205,11 +209,12 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
                 <section className="prompt-builder-category" key={category.id}>
                   <div className="prompt-builder-category-head">
                     <h3 id={`prompt-builder-category-${category.id}`}>{category.title}</h3>
-                    <span className="prompt-builder-category-mode">
+                    <span className="prompt-builder-category-mode" id={`prompt-builder-category-mode-${category.id}`}>
                       {category.selection === "multiple" ? "Pick any" : "Pick one"}
                     </span>
                   </div>
                   <div
+                    aria-describedby={`prompt-builder-category-mode-${category.id}`}
                     aria-labelledby={`prompt-builder-category-${category.id}`}
                     className="prompt-builder-tiles"
                     role="group"
@@ -271,7 +276,7 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
             <button className="secondary-action" disabled={!dirty} onClick={() => dispatch({ type: "clearAll" })} type="button">
               Clear all
             </button>
-            <button className="secondary-action" disabled={!assembled} onClick={copy} type="button">
+            <button className="secondary-action" disabled={!assembled} onClick={copy} ref={copyButtonRef} type="button">
               <Icon.Duplicate size={14} /> Copy
             </button>
             <span className="prompt-builder-copy-status" role="status">{copyStatus}</span>
