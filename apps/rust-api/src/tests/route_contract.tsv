@@ -73,6 +73,7 @@ GET	/api/v1/projects/:project_id/assets	token
 HEAD	/api/v1/projects/:project_id/assets	token
 POST	/api/v1/projects/:project_id/assets	token
 POST	/api/v1/workflows/inspect	token
+POST	/api/v1/projects/:project_id/assets/purge	token
 DELETE	/api/v1/projects/:project_id/assets/:asset_id	token
 GET	/api/v1/projects/:project_id/assets/:asset_id	token
 HEAD	/api/v1/projects/:project_id/assets/:asset_id	token

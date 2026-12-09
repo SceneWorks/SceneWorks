@@ -36,6 +36,12 @@ pub(super) fn routes() -> Router<AppState> {
             "/api/v1/workflows/inspect",
             post(inspect_workflow).layer(DefaultBodyLimit::max(max_inspect_multipart_body_bytes())),
         )
+        // Empty Trash: purge many assets per request (one OS-trash call per batch). A
+        // static segment beside `:asset_id`; asset ids are `asset_<hex>`, never `purge`.
+        .route(
+            "/api/v1/projects/:project_id/assets/purge",
+            post(purge_assets),
+        )
         .route(
             "/api/v1/projects/:project_id/assets/:asset_id",
             get(get_asset).delete(delete_asset),

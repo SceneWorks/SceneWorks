@@ -465,7 +465,20 @@ impl<'a> CharacterStore<'a> {
     }
 
     pub fn remove_asset_references(&self, asset_id: &str) -> ProjectStoreResult<u32> {
-        validate_required_text(asset_id, "assetId")?;
+        self.remove_assets_references(&[asset_id])
+    }
+
+    /// Drop every character reference to any of `asset_ids`, reading and rewriting
+    /// each character sidecar at most once (a batch purge would otherwise scan every
+    /// character once per asset).
+    pub fn remove_assets_references(&self, asset_ids: &[&str]) -> ProjectStoreResult<u32> {
+        for asset_id in asset_ids {
+            validate_required_text(asset_id, "assetId")?;
+        }
+        if asset_ids.is_empty() {
+            return Ok(0);
+        }
+        let asset_ids: std::collections::HashSet<&str> = asset_ids.iter().copied().collect();
         let mut connection = connect_project_db_migrated(&self.project_path)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut changed_count = 0;
@@ -474,7 +487,7 @@ impl<'a> CharacterStore<'a> {
             let Ok(mut character) = read_json(&sidecar_path) else {
                 continue;
             };
-            if !remove_asset_references_from_character(&mut character, asset_id)? {
+            if !remove_asset_references_from_character(&mut character, &asset_ids)? {
                 continue;
             }
             value_object_mut(&mut character, "Character sidecar")?
@@ -1313,7 +1326,7 @@ fn update_asset_character_link(
 
 fn remove_asset_references_from_character(
     character: &mut Value,
-    asset_id: &str,
+    asset_ids: &std::collections::HashSet<&str>,
 ) -> ProjectStoreResult<bool> {
     let object = value_object_mut(character, "Character sidecar")?;
     let mut changed = false;
@@ -1323,7 +1336,12 @@ fn remove_asset_references_from_character(
             ProjectStoreError::BadRequest("Character references must be an array".to_owned())
         })?;
         let before = references.len();
-        references.retain(|item| item.get("assetId").and_then(Value::as_str) != Some(asset_id));
+        references.retain(|item| {
+            !item
+                .get("assetId")
+                .and_then(Value::as_str)
+                .is_some_and(|id| asset_ids.contains(id))
+        });
         changed |= references.len() != before;
     }
 
@@ -1341,7 +1359,7 @@ fn remove_asset_references_from_character(
                 )
             })?;
             let before = reference_ids.len();
-            reference_ids.retain(|item| item.as_str() != Some(asset_id));
+            reference_ids.retain(|item| !item.as_str().is_some_and(|id| asset_ids.contains(id)));
             changed |= reference_ids.len() != before;
         }
     }

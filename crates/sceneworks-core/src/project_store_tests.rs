@@ -6,13 +6,14 @@ use super::{
     guess_mime_from_filename, index_timeline, install_ensure_ready_before_lock_hook,
     is_safe_relative_path, is_safe_upload_extension, normalize_asset_tags, normalize_image_upload,
     read_json, read_registry_payload, set_asset_trash_hook, upload_extension,
-    upscale_lineage_group, write_json, AssetIndexMutation, AssetScope, AssetStatusPatch,
-    CharacterCreateInput, CharacterLookInput, CharacterReferenceInput, FilmReferenceInput,
-    ProjectStore, ProjectStoreError, UploadAsset, WorkflowScan, ASSET_INDEX_DIRTY_MARKER,
-    ASSET_INDEX_VERSION, ASSET_INDEX_VERSION_KEY, ASSET_PURGE_INTENTS_DIR,
-    GLOBAL_KEYPOINTS_PROJECT_ID, GLOBAL_POSES_PROJECT_ID, IMPORTED_WORKFLOW_KEY,
-    MAX_REGISTRY_BYTES, ORPHANED_SIDECAR_DIR, PROJECT_FOLDERS, PROJECT_SCHEMA_VERSION,
-    REFERENCE_PACK_SCHEMA_VERSION, SAFE_UPLOAD_EXTENSIONS, UPSCALE_LINEAGE_QUERY,
+    upscale_lineage_group, write_json, AssetIndexMutation, AssetPurgeOutcome, AssetScope,
+    AssetStatusPatch, CharacterCreateInput, CharacterLookInput, CharacterReferenceInput,
+    FilmReferenceInput, ProjectStore, ProjectStoreError, UploadAsset, WorkflowScan,
+    ASSET_INDEX_DIRTY_MARKER, ASSET_INDEX_VERSION, ASSET_INDEX_VERSION_KEY,
+    ASSET_PURGE_INTENTS_DIR, ASSET_PURGE_STAGING_DIR, GLOBAL_KEYPOINTS_PROJECT_ID,
+    GLOBAL_POSES_PROJECT_ID, IMPORTED_WORKFLOW_KEY, MAX_ASSET_PURGE_BATCH, MAX_REGISTRY_BYTES,
+    ORPHANED_SIDECAR_DIR, PROJECT_FOLDERS, PROJECT_SCHEMA_VERSION, REFERENCE_PACK_SCHEMA_VERSION,
+    SAFE_UPLOAD_EXTENSIONS, UPSCALE_LINEAGE_QUERY,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
@@ -7761,6 +7762,322 @@ fn purge_asset_finishes_when_a_racing_purge_already_trashed_the_files() {
         store.get_asset(&project.id, "raced"),
         Err(ProjectStoreError::NotFound(_))
     ));
+}
+
+fn purge_outcome_statuses(outcomes: &[(String, AssetPurgeOutcome)]) -> Vec<(&str, &str)> {
+    outcomes
+        .iter()
+        .map(|(id, outcome)| (id.as_str(), outcome.status()))
+        .collect()
+}
+
+fn asset_ids(ids: &[&str]) -> Vec<String> {
+    ids.iter().map(|id| (*id).to_owned()).collect()
+}
+
+fn is_staging_folder(path: &Path) -> bool {
+    path.components()
+        .any(|component| component.as_os_str() == ASSET_PURGE_STAGING_DIR)
+}
+
+#[test]
+fn purge_assets_recycles_a_whole_batch_as_one_staged_folder() {
+    // Empty Trash on a large Trashcan: the Windows shell costs ~120 ms per recycled
+    // item even within one call, so the batch must reach the OS trash as a single
+    // staged folder rather than one item per asset.
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let store = ProjectStore::new(temp_dir.path().join("data"), "test-version");
+    let project = store
+        .create_project("Batch purge")
+        .expect("project creates");
+    let project_path = std::path::PathBuf::from(&project.path);
+    for id in ["one", "two", "three"] {
+        persist_discarded_image(&store, &project.id, id);
+    }
+    persist_image(&store, &project.id, "kept");
+    let calls = Arc::new(std::sync::Mutex::new(Vec::<Vec<std::path::PathBuf>>::new()));
+    let recorded = calls.clone();
+    let _hook = set_asset_trash_hook(&project_path, move |targets| {
+        let staged = targets
+            .iter()
+            .map(|target| {
+                let mut names: Vec<String> = std::fs::read_dir(target)
+                    .map(|entries| {
+                        entries
+                            .filter_map(Result::ok)
+                            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                names.sort();
+                (target.clone(), names)
+            })
+            .collect::<Vec<_>>();
+        recorded
+            .lock()
+            .unwrap()
+            .push(staged.iter().map(|(target, _)| target.clone()).collect());
+        assert_eq!(staged.len(), 1);
+        assert_eq!(
+            staged[0].1,
+            ["one", "three", "two"],
+            "every asset is staged"
+        );
+        remove_trash_targets(targets)
+    });
+
+    let outcomes = store
+        .purge_assets(
+            &project.id,
+            &asset_ids(&["one", "missing", "two", "one", "three"]),
+            false,
+        )
+        .expect("batch purges");
+    assert_eq!(
+        purge_outcome_statuses(&outcomes),
+        [
+            ("one", "purged"),
+            ("missing", "not_found"),
+            ("two", "purged"),
+            ("three", "purged"),
+        ],
+        "one outcome per distinct id, in request order"
+    );
+    let calls = calls.lock().unwrap();
+    assert_eq!(calls.len(), 1, "a single OS-trash call for the whole batch");
+    assert!(is_staging_folder(&calls[0][0]));
+    for id in ["one", "two", "three"] {
+        assert!(!project_path.join("trash").join(id).exists());
+    }
+    let listed = store
+        .list_assets(&project.id, true, true, AssetScope::All)
+        .expect("listing reads");
+    let ids: Vec<&str> = listed
+        .iter()
+        .filter_map(|asset| asset["id"].as_str())
+        .collect();
+    assert_eq!(ids, ["kept"]);
+    assert!(!project_path.join(ASSET_PURGE_INTENTS_DIR).exists());
+    assert!(!project_path.join(ASSET_PURGE_STAGING_DIR).exists());
+    assert!(!project_path.join(ASSET_INDEX_DIRTY_MARKER).exists());
+}
+
+#[test]
+fn purge_assets_reports_only_the_refused_assets_as_trash_unavailable() {
+    // The OS trash refuses the staged folder (say, it is larger than the Recycle
+    // Bin allows). The assets go back where they were and are retried one by one,
+    // so only the asset the shell itself refuses awaits a permanent delete.
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let store = ProjectStore::new(temp_dir.path().join("data"), "test-version");
+    let project = store
+        .create_project("Partly refused")
+        .expect("project creates");
+    let project_path = std::path::PathBuf::from(&project.path);
+    for id in ["moved", "refused", "also_moved"] {
+        persist_discarded_image(&store, &project.id, id);
+    }
+    let refused_media = store.get_asset(&project.id, "refused").unwrap()["file"]["path"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = calls.clone();
+    let _hook = set_asset_trash_hook(&project_path, move |targets| {
+        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if targets.iter().any(|target| is_staging_folder(target)) {
+            return Err("the folder is too large for the Recycle Bin".to_owned());
+        }
+        let movable: Vec<_> = targets
+            .iter()
+            .filter(|target| target.file_name().is_none_or(|name| name != "refused"))
+            .cloned()
+            .collect();
+        remove_trash_targets(&movable)?;
+        Err("the file is too large for the Recycle Bin".to_owned())
+    });
+
+    let outcomes = store
+        .purge_assets(
+            &project.id,
+            &asset_ids(&["moved", "refused", "also_moved"]),
+            false,
+        )
+        .expect("batch reports");
+    assert_eq!(
+        purge_outcome_statuses(&outcomes),
+        [
+            ("moved", "purged"),
+            ("refused", "trash_unavailable"),
+            ("also_moved", "purged"),
+        ]
+    );
+    assert_eq!(
+        calls.load(std::sync::atomic::Ordering::SeqCst),
+        3,
+        "the staged folder, then the assets directly, then the refused remainder once"
+    );
+    let asset = store
+        .get_asset(&project.id, "refused")
+        .expect("refused asset is kept");
+    assert_eq!(asset["status"]["trashed"], true);
+    assert_eq!(asset["file"]["path"], refused_media);
+    assert!(
+        project_path.join(&refused_media).exists(),
+        "the refused asset is back where it was"
+    );
+    assert!(!project_path.join(ASSET_PURGE_STAGING_DIR).exists());
+    assert!(
+        !project_path.join(ASSET_INDEX_DIRTY_MARKER).exists(),
+        "an untouched refused asset needs no repair"
+    );
+
+    let outcomes = store
+        .purge_assets(&project.id, &asset_ids(&["refused"]), true)
+        .expect("permanent purge follows the confirmation");
+    assert_eq!(purge_outcome_statuses(&outcomes), [("refused", "purged")]);
+    let listed = store
+        .list_assets(&project.id, true, true, AssetScope::All)
+        .expect("listing reads");
+    assert!(listed.is_empty());
+}
+
+#[test]
+fn purge_assets_retries_the_rest_when_a_target_vanished_before_the_trash_call() {
+    // The trash crate resolves every path first, so one target removed by a racing
+    // purge fails the whole direct call with nothing moved. The rest must still be
+    // recycled rather than offered for permanent deletion.
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let store = ProjectStore::new(temp_dir.path().join("data"), "test-version");
+    let project = store
+        .create_project("Racing batch")
+        .expect("project creates");
+    let project_path = std::path::PathBuf::from(&project.path);
+    for id in ["raced", "second", "third"] {
+        persist_discarded_image(&store, &project.id, id);
+    }
+    let raced_dir = project_path.join("trash").join("raced");
+    let calls = Arc::new(std::sync::Mutex::new(Vec::<Vec<std::path::PathBuf>>::new()));
+    let recorded = calls.clone();
+    let _hook = set_asset_trash_hook(&project_path, move |targets| {
+        let mut calls = recorded.lock().unwrap();
+        calls.push(targets.to_vec());
+        match calls.len() {
+            1 => Err("the staged folder is refused".to_owned()),
+            2 => {
+                std::fs::remove_dir_all(&raced_dir).map_err(|error| error.to_string())?;
+                Err("could not canonicalize a path".to_owned())
+            }
+            _ => remove_trash_targets(targets),
+        }
+    });
+
+    let outcomes = store
+        .purge_assets(
+            &project.id,
+            &asset_ids(&["raced", "second", "third"]),
+            false,
+        )
+        .expect("batch purges");
+    assert_eq!(
+        purge_outcome_statuses(&outcomes),
+        [
+            ("raced", "purged"),
+            ("second", "purged"),
+            ("third", "purged")
+        ]
+    );
+    let calls = calls.lock().unwrap();
+    assert_eq!(calls.len(), 3, "staged, direct, then one retry");
+    assert_eq!(
+        calls[1].len(),
+        3,
+        "the restored assets are retried directly"
+    );
+    assert_eq!(calls[2].len(), 2, "the retry skips the vanished target");
+    assert!(store
+        .list_assets(&project.id, true, true, AssetScope::All)
+        .expect("listing reads")
+        .is_empty());
+}
+
+#[test]
+fn purge_assets_recycles_a_staging_folder_an_interrupted_batch_left_behind() {
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let store = ProjectStore::new(temp_dir.path().join("data"), "test-version");
+    let project = store
+        .create_project("Leftover staging")
+        .expect("project creates");
+    let project_path = std::path::PathBuf::from(&project.path);
+    let leftover = project_path
+        .join(ASSET_PURGE_STAGING_DIR)
+        .join("sceneworks-emptied-trash-leftover");
+    std::fs::create_dir_all(leftover.join("asset_old")).unwrap();
+    std::fs::write(leftover.join("asset_old").join("media.png"), b"media").unwrap();
+    for id in ["one", "two"] {
+        persist_discarded_image(&store, &project.id, id);
+    }
+    let calls = Arc::new(std::sync::Mutex::new(Vec::<Vec<std::path::PathBuf>>::new()));
+    let recorded = calls.clone();
+    let _hook = set_asset_trash_hook(&project_path, move |targets| {
+        recorded.lock().unwrap().push(targets.to_vec());
+        remove_trash_targets(targets)
+    });
+
+    let outcomes = store
+        .purge_assets(&project.id, &asset_ids(&["one", "two"]), false)
+        .expect("batch purges");
+    assert!(outcomes
+        .iter()
+        .all(|(_, outcome)| outcome.status() == "purged"));
+    let calls = calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(
+        calls[0].len(),
+        2,
+        "this batch's folder and the leftover one"
+    );
+    assert!(calls[0].contains(&leftover));
+    assert!(!project_path.join(ASSET_PURGE_STAGING_DIR).exists());
+}
+
+#[test]
+fn purge_assets_isolates_a_bad_asset_from_the_rest_of_the_batch() {
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let store = ProjectStore::new(temp_dir.path().join("data"), "test-version");
+    let project = store
+        .create_project("Bad batch member")
+        .expect("project creates");
+    let project_path = std::path::PathBuf::from(&project.path);
+    persist_discarded_image(&store, &project.id, "good");
+    let _hook = set_asset_trash_hook(&project_path, remove_trash_targets);
+
+    let outcomes = store
+        .purge_assets(&project.id, &asset_ids(&["../escape", "good"]), false)
+        .expect("batch purges");
+    assert!(matches!(
+        outcomes[0].1,
+        AssetPurgeOutcome::Failed(ProjectStoreError::BadRequest(_))
+    ));
+    assert_eq!(outcomes[1].1.status(), "purged");
+}
+
+#[test]
+fn purge_assets_bounds_the_batch_size() {
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let store = ProjectStore::new(temp_dir.path().join("data"), "test-version");
+    let project = store.create_project("Huge batch").expect("project creates");
+    let ids: Vec<String> = (0..=MAX_ASSET_PURGE_BATCH)
+        .map(|index| format!("asset_{index}"))
+        .collect();
+    assert!(matches!(
+        store.purge_assets(&project.id, &ids, false),
+        Err(ProjectStoreError::BadRequest(_))
+    ));
+    assert!(store
+        .purge_assets(&project.id, &ids[..MAX_ASSET_PURGE_BATCH], true)
+        .expect("a full batch of unknown ids reports")
+        .iter()
+        .all(|(_, outcome)| outcome.status() == "not_found"));
 }
 
 #[test]
