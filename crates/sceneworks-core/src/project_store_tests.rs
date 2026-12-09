@@ -1,25 +1,30 @@
 use super::{
-    apply_project_migrations, backfill_upscale_variant_lineage, build_generated_asset_sidecar,
-    build_image_sidecar_parts, build_video_sidecar_parts, connect_project_db,
-    ensure_project_db_ready, fail_next_asset_index_db_mutation, fail_next_asset_poster_db_read,
-    fail_next_asset_sidecar_remove, fail_next_upscale_lineage_db_read, find_timeline_file,
-    guess_mime_from_filename, index_timeline, install_ensure_ready_before_lock_hook,
-    is_safe_relative_path, is_safe_upload_extension, normalize_asset_tags, normalize_image_upload,
-    read_json, read_registry_payload, set_asset_trash_hook, upload_extension,
-    upscale_lineage_group, write_json, AssetIndexMutation, AssetPurgeOutcome, AssetScope,
+    apply_project_migrations, asset_index_is_dirty, backfill_upscale_variant_lineage,
+    build_generated_asset_sidecar, build_image_sidecar_parts, build_video_sidecar_parts,
+    connect_project_db, ensure_project_db_ready, fail_next_asset_index_db_mutation,
+    fail_next_asset_poster_db_read, fail_next_asset_sidecar_remove,
+    fail_next_upscale_lineage_db_read, find_timeline_file, guess_mime_from_filename,
+    index_timeline, install_ensure_ready_before_lock_hook, is_safe_relative_path,
+    is_safe_upload_extension, normalize_asset_tags, normalize_image_upload, read_json,
+    read_registry_payload, set_asset_trash_hook, upload_extension, upscale_lineage_group,
+    write_json, AssetIndexMutation, AssetPurgeIntent, AssetPurgeOutcome, AssetScope,
     AssetStatusPatch, CharacterCreateInput, CharacterLookInput, CharacterReferenceInput,
     FilmReferenceInput, ProjectStore, ProjectStoreError, UploadAsset, WorkflowScan,
-    ASSET_INDEX_DIRTY_MARKER, ASSET_INDEX_VERSION, ASSET_INDEX_VERSION_KEY,
-    ASSET_PURGE_INTENTS_DIR, ASSET_PURGE_STAGING_DIR, GLOBAL_KEYPOINTS_PROJECT_ID,
-    GLOBAL_POSES_PROJECT_ID, IMPORTED_WORKFLOW_KEY, MAX_ASSET_PURGE_BATCH, MAX_REGISTRY_BYTES,
-    ORPHANED_SIDECAR_DIR, PROJECT_FOLDERS, PROJECT_SCHEMA_VERSION, REFERENCE_PACK_SCHEMA_VERSION,
-    SAFE_UPLOAD_EXTENSIONS, UPSCALE_LINEAGE_QUERY,
+    ASSET_INDEX_DIRTY_MARKER, ASSET_INDEX_MUTATIONS_DIR, ASSET_INDEX_VERSION,
+    ASSET_INDEX_VERSION_KEY, ASSET_PURGE_INTENTS_DIR, ASSET_PURGE_STAGING_DIR,
+    GLOBAL_KEYPOINTS_PROJECT_ID, GLOBAL_POSES_PROJECT_ID, IMPORTED_WORKFLOW_KEY,
+    MAX_ASSET_PURGE_BATCH, MAX_REGISTRY_BYTES, ORPHANED_SIDECAR_DIR, PROJECT_FOLDERS,
+    PROJECT_SCHEMA_VERSION, REFERENCE_PACK_SCHEMA_VERSION, SAFE_UPLOAD_EXTENSIONS,
+    UPSCALE_LINEAGE_QUERY,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use std::sync::Arc;
 use std::time::Duration;
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 fn jpeg_fixture(rgb: [u8; 3]) -> Vec<u8> {
     let mut bytes = Vec::new();
@@ -1123,22 +1128,26 @@ fn project_db_schema_fingerprint(connection: &Connection) -> String {
 /// alongside a deliberate schema change — and when you do, you MUST bump
 /// `PROJECT_SCHEMA_VERSION` so the `user_version=` line below changes too.
 const EXPECTED_PROJECT_DB_SCHEMA: &str = concat!(
-        "user_version=10\n",
+        "user_version=11\n",
         "table asset_changes: asset_id TEXT notnull=0 default=NULL pk=1, seq INTEGER notnull=1 default=NULL pk=0, deleted INTEGER notnull=1 default=0 pk=0\n",
         "table assets: id TEXT notnull=0 default=NULL pk=1, type TEXT notnull=1 default=NULL pk=0, display_name TEXT notnull=1 default=NULL pk=0, file_path TEXT notnull=1 default=NULL pk=0, generation_set_id TEXT notnull=0 default=NULL pk=0, created_at TEXT notnull=1 default=NULL pk=0, favorite INTEGER notnull=1 default=0 pk=0, rating INTEGER notnull=1 default=0 pk=0, rejected INTEGER notnull=1 default=0 pk=0, trashed INTEGER notnull=1 default=0 pk=0, sidecar_path TEXT notnull=0 default=NULL pk=0, origin TEXT notnull=0 default=NULL pk=0, asset_json TEXT notnull=0 default=NULL pk=0, source_asset_id TEXT notnull=0 default=NULL pk=0, upscaled_from_asset_id TEXT notnull=0 default=NULL pk=0, sidecar_size INTEGER notnull=0 default=NULL pk=0, sidecar_modified_ns TEXT notnull=0 default=NULL pk=0, sidecar_sha256 TEXT notnull=0 default=NULL pk=0, poster_bytes BLOB notnull=0 default=NULL pk=0, poster_sha256 TEXT notnull=0 default=NULL pk=0\n",
         "table character_looks: id TEXT notnull=0 default=NULL pk=1, character_id TEXT notnull=1 default=NULL pk=0, name TEXT notnull=1 default=NULL pk=0, description TEXT notnull=1 default='' pk=0, approved_reference_ids TEXT notnull=1 default='[]' pk=0, recipe_settings TEXT notnull=1 default='{}' pk=0, created_at TEXT notnull=1 default=NULL pk=0, updated_at TEXT notnull=1 default=NULL pk=0\n",
         "table character_loras: id TEXT notnull=0 default=NULL pk=1, character_id TEXT notnull=1 default=NULL pk=0, lora_id TEXT notnull=0 default=NULL pk=0, name TEXT notnull=1 default=NULL pk=0, source_path TEXT notnull=0 default=NULL pk=0, project_path TEXT notnull=0 default=NULL pk=0, copied_into_project INTEGER notnull=1 default=0 pk=0, category TEXT notnull=1 default='character' pk=0, scope TEXT notnull=1 default='project' pk=0, trigger_words TEXT notnull=1 default='[]' pk=0, default_weight REAL notnull=1 default=1.0 pk=0, compatibility TEXT notnull=1 default='{}' pk=0, created_at TEXT notnull=1 default=NULL pk=0, updated_at TEXT notnull=1 default=NULL pk=0\n",
         "table character_references: character_id TEXT notnull=1 default=NULL pk=1, asset_id TEXT notnull=1 default=NULL pk=2, approved INTEGER notnull=1 default=0 pk=0, role TEXT notnull=1 default='reference' pk=0, notes TEXT notnull=1 default='' pk=0, added_at TEXT notnull=1 default=NULL pk=0, approved_at TEXT notnull=0 default=NULL pk=0\n",
-        "table characters: id TEXT notnull=0 default=NULL pk=1, project_id TEXT notnull=1 default=NULL pk=0, name TEXT notnull=1 default=NULL pk=0, type TEXT notnull=1 default=NULL pk=0, description TEXT notnull=1 default='' pk=0, sidecar_path TEXT notnull=1 default=NULL pk=0, created_at TEXT notnull=1 default=NULL pk=0, updated_at TEXT notnull=1 default=NULL pk=0, archived INTEGER notnull=1 default=0 pk=0\n",
+        "table characters: id TEXT notnull=0 default=NULL pk=1, project_id TEXT notnull=1 default=NULL pk=0, name TEXT notnull=1 default=NULL pk=0, type TEXT notnull=1 default=NULL pk=0, description TEXT notnull=1 default='' pk=0, sidecar_path TEXT notnull=1 default=NULL pk=0, created_at TEXT notnull=1 default=NULL pk=0, updated_at TEXT notnull=1 default=NULL pk=0, archived INTEGER notnull=1 default=0 pk=0, sidecar_stamp TEXT notnull=0 default=NULL pk=0\n",
         "table generation_sets: id TEXT notnull=0 default=NULL pk=1, mode TEXT notnull=1 default=NULL pk=0, model TEXT notnull=1 default=NULL pk=0, prompt TEXT notnull=1 default=NULL pk=0, created_at TEXT notnull=1 default=NULL pk=0, job_id TEXT notnull=0 default=NULL pk=0\n",
         "table project_metadata: key TEXT notnull=0 default=NULL pk=1, value TEXT notnull=1 default=NULL pk=0\n",
         "table saved_voices: id TEXT notnull=0 default=NULL pk=1, project_id TEXT notnull=1 default=NULL pk=0, name TEXT notnull=1 default=NULL pk=0, reference_audio_asset_id TEXT notnull=1 default=NULL pk=0, embedding TEXT notnull=1 default=NULL pk=0, created_at TEXT notnull=1 default=NULL pk=0\n",
         "table timelines: id TEXT notnull=0 default=NULL pk=1, name TEXT notnull=1 default=NULL pk=0, file_path TEXT notnull=1 default=NULL pk=0, aspect_ratio TEXT notnull=1 default=NULL pk=0, width INTEGER notnull=1 default=NULL pk=0, height INTEGER notnull=1 default=NULL pk=0, fps INTEGER notnull=1 default=NULL pk=0, duration REAL notnull=1 default=0 pk=0, created_at TEXT notnull=1 default=NULL pk=0, updated_at TEXT notnull=1 default=NULL pk=0\n",
         "table training_datasets: id TEXT notnull=0 default=NULL pk=1, project_id TEXT notnull=1 default=NULL pk=0, name TEXT notnull=1 default=NULL pk=0, modality TEXT notnull=1 default=NULL pk=0, status TEXT notnull=1 default=NULL pk=0, version INTEGER notnull=1 default=NULL pk=0, item_count INTEGER notnull=1 default=0 pk=0, character_id TEXT notnull=0 default=NULL pk=0, file_path TEXT notnull=1 default=NULL pk=0, created_at TEXT notnull=1 default=NULL pk=0, updated_at TEXT notnull=1 default=NULL pk=0\n",
         "index idx_asset_changes_seq on asset_changes\n",
+        "index idx_assets_generation_set on assets\n",
         "index idx_assets_listing on assets\n",
         "index idx_assets_source_asset on assets\n",
         "index idx_assets_upscaled_from on assets\n",
+        "index idx_character_looks_character on character_looks\n",
+        "index idx_character_loras_character on character_loras\n",
+        "index idx_character_references_asset on character_references\n",
         "index idx_training_datasets_project_updated on training_datasets\n",
         "trigger asset_changes_after_delete on assets\n",
         "trigger asset_changes_after_insert on assets\n",
@@ -2495,7 +2504,7 @@ fn injected_sqlite_reads_abort_or_record_asset_moves() {
         store.move_asset_to_library(&project.id, "move_me"),
         Err(ProjectStoreError::Sqlite(_))
     ));
-    assert!(project_path.join(ASSET_INDEX_DIRTY_MARKER).exists());
+    assert!(index_marked_dirty(&project_path));
     assert_eq!(
         read_json(&sidecar).expect("unmoved sidecar")["origin"],
         json!("character_studio"),
@@ -2510,13 +2519,13 @@ fn injected_sqlite_reads_abort_or_record_asset_moves() {
         .move_asset_to_library(&project.id, "move_me")
         .expect_err("poster database failure propagates");
     assert!(matches!(error, ProjectStoreError::Sqlite(_)), "{error:?}");
-    assert!(project_path.join(ASSET_INDEX_DIRTY_MARKER).exists());
+    assert!(index_marked_dirty(&project_path));
     let repaired = store
         .list_assets(&project.id, true, true, AssetScope::All)
         .expect("dirty marker records and repairs the post-index failure");
     assert_eq!(repaired.len(), 1);
     assert_eq!(repaired[0]["origin"], json!("image_studio"));
-    assert!(!project_path.join(ASSET_INDEX_DIRTY_MARKER).exists());
+    assert!(!index_marked_dirty(&project_path));
 }
 
 /// V-4: a pre-migration project surfaces an EMPTY `assets` table even though
@@ -3223,7 +3232,7 @@ fn dirty_marker_repairs_create_update_trash_and_purge_after_db_failure() {
             "prompt": "repair",
         })
     };
-    let marker_exists = |project_path: &Path| project_path.join(ASSET_INDEX_DIRTY_MARKER).exists();
+    let marker_exists = |project_path: &Path| index_marked_dirty(project_path);
 
     // Create: the sidecar commits, the injected DB failure leaves the marker,
     // and the next list rebuilds the previously absent row.
@@ -3353,7 +3362,7 @@ fn concurrent_list_waits_for_mutation_owner_before_repairing_marker() {
     });
     barrier.wait();
     assert!(
-        project_path.join(ASSET_INDEX_DIRTY_MARKER).exists(),
+        index_marked_dirty(&project_path),
         "the waiting list cannot clear the active owner's marker"
     );
     assert!(matches!(
@@ -3368,7 +3377,7 @@ fn concurrent_list_waits_for_mutation_owner_before_repairing_marker() {
         .expect("repair succeeds");
     list_thread.join().unwrap();
     assert_eq!(listed[0]["displayName"], json!("After"));
-    assert!(!project_path.join(ASSET_INDEX_DIRTY_MARKER).exists());
+    assert!(!index_marked_dirty(&project_path));
 }
 
 #[test]
@@ -3402,13 +3411,13 @@ fn native_asset_persistence_repairs_after_index_failure() {
     assert!(project_path
         .join("recipes/native_asset.recipe.json")
         .exists());
-    assert!(project_path.join(ASSET_INDEX_DIRTY_MARKER).exists());
+    assert!(index_marked_dirty(&project_path));
 
     let listed = store
         .list_assets(&project.id, true, true, AssetScope::All)
         .unwrap();
     assert_eq!(listed[0]["id"], json!("native_asset"));
-    assert!(!project_path.join(ASSET_INDEX_DIRTY_MARKER).exists());
+    assert!(!index_marked_dirty(&project_path));
 }
 
 #[test]
@@ -3441,7 +3450,7 @@ fn purge_sidecar_remove_failure_is_pruned_before_marker_clear() {
         .is_err());
     assert!(!media_path.exists());
     assert!(sidecar_path.exists());
-    assert!(project_path.join(ASSET_INDEX_DIRTY_MARKER).exists());
+    assert!(index_marked_dirty(&project_path));
 
     assert!(store
         .list_assets(&project.id, true, true, AssetScope::All)
@@ -3452,7 +3461,7 @@ fn purge_sidecar_remove_failure_is_pruned_before_marker_clear() {
         .join(ORPHANED_SIDECAR_DIR)
         .join("partial_purge.sceneworks.json")
         .exists());
-    assert!(!project_path.join(ASSET_INDEX_DIRTY_MARKER).exists());
+    assert!(!index_marked_dirty(&project_path));
 }
 
 #[test]
@@ -4276,7 +4285,7 @@ fn dirty_marker_repair_reconciles_poster_blob_after_db_failure() {
             },
         )
         .is_err());
-    assert!(project_path.join(ASSET_INDEX_DIRTY_MARKER).exists());
+    assert!(index_marked_dirty(&project_path));
     let listed = store
         .list_assets(&project.id, true, true, AssetScope::All)
         .unwrap();
@@ -4299,7 +4308,7 @@ fn dirty_marker_repair_reconciles_poster_blob_after_db_failure() {
         store.get_asset_poster(&project.id, "repaired", &old_sha),
         Err(ProjectStoreError::NotFound(_))
     ));
-    assert!(!project_path.join(ASSET_INDEX_DIRTY_MARKER).exists());
+    assert!(!index_marked_dirty(&project_path));
 }
 
 #[test]
@@ -7635,7 +7644,7 @@ fn purge_interrupted_after_the_os_trash_is_repaired_on_the_next_read() {
         .collect();
     assert_eq!(ids, ["kept"], "no ghost row survives the repair");
     assert!(!project_path.join(ASSET_PURGE_INTENTS_DIR).exists());
-    assert!(!project_path.join(ASSET_INDEX_DIRTY_MARKER).exists());
+    assert!(!index_marked_dirty(&project_path));
     assert!(matches!(
         store.get_asset(&project.id, "ghost"),
         Err(ProjectStoreError::NotFound(_))
@@ -7735,7 +7744,7 @@ fn trash_failure_inside_a_trashed_directory_keeps_recovery_state() {
     );
     assert!(!media.exists(), "media went");
     assert!(
-        project_path.join(ASSET_INDEX_DIRTY_MARKER).exists(),
+        index_marked_dirty(&project_path),
         "the partial deletion leaves the dirty marker for the next read"
     );
 }
@@ -7859,7 +7868,7 @@ fn purge_assets_recycles_a_whole_batch_as_one_staged_folder() {
     assert_eq!(ids, ["kept"]);
     assert!(!project_path.join(ASSET_PURGE_INTENTS_DIR).exists());
     assert!(!project_path.join(ASSET_PURGE_STAGING_DIR).exists());
-    assert!(!project_path.join(ASSET_INDEX_DIRTY_MARKER).exists());
+    assert!(!index_marked_dirty(&project_path));
 }
 
 #[test]
@@ -7927,7 +7936,7 @@ fn purge_assets_reports_only_the_refused_assets_as_trash_unavailable() {
     );
     assert!(!project_path.join(ASSET_PURGE_STAGING_DIR).exists());
     assert!(
-        !project_path.join(ASSET_INDEX_DIRTY_MARKER).exists(),
+        !index_marked_dirty(&project_path),
         "an untouched refused asset needs no repair"
     );
 
@@ -10603,4 +10612,170 @@ fn a_builtin_generation_records_no_imported_identity() {
         recipe["normalizedSettings"]["referenceAssetIds"],
         json!(["img_3", "img_1", "img_2"])
     );
+}
+
+/// v11: lookups that scanned whole tables on a large project now search an index —
+/// the generation-set fan-out every job completion runs (72-108 ms on an 18k-asset
+/// project, inside a write transaction), the purge/move character-reference
+/// pre-check, and character look/LoRA rewrites.
+#[test]
+fn hot_project_lookups_search_their_indexes() {
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let store = ProjectStore::new(temp_dir.path().join("data"), "test-version");
+    let project = store.create_project("Query plans").unwrap();
+    let project_path = store.find_project_path(&project.id).unwrap();
+    ensure_project_db_ready(&project_path).unwrap();
+    let connection = connect_project_db(&project_path).unwrap();
+    for (sql, index) in [
+        (
+            "select id, asset_json from assets where generation_set_id = ?1",
+            "idx_assets_generation_set",
+        ),
+        (
+            "select 1 from character_references where asset_id = ?1",
+            "idx_character_references_asset",
+        ),
+        (
+            "delete from character_looks where character_id = ?1",
+            "idx_character_looks_character",
+        ),
+        (
+            "delete from character_loras where character_id = ?1",
+            "idx_character_loras_character",
+        ),
+    ] {
+        let plan = connection
+            .prepare(&format!("explain query plan {sql}"))
+            .unwrap()
+            .query_map(params!["x"], |row| row.get::<_, String>(3))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(plan.contains(index), "`{sql}` must search {index}:\n{plan}");
+    }
+}
+
+/// Whether a mutation left (or is holding) a repair marker: the legacy single marker
+/// or a per-operation one.
+fn index_marked_dirty(project_path: &Path) -> bool {
+    project_path.join(ASSET_INDEX_DIRTY_MARKER).exists()
+        || std::fs::read_dir(project_path.join(ASSET_INDEX_MUTATIONS_DIR))
+            .is_ok_and(|mut entries| entries.next().is_some())
+}
+
+/// The project a child test process holds a recovery record in; see
+/// [`recovery_record_holder_child`].
+const RECORD_HOLDER_PROJECT_ENV: &str = "SCENEWORKS_TEST_RECORD_HOLDER_PROJECT";
+/// Which record the child holds: `mutation` or `purge`.
+const RECORD_HOLDER_KIND_ENV: &str = "SCENEWORKS_TEST_RECORD_HOLDER_KIND";
+
+/// Child half of [`another_process_live_records_never_trigger_a_rebuild`]: begins an
+/// asset-index mutation (or records a purge intent) in its own process, signals that
+/// it holds it, waits to be released, then exits WITHOUT finishing it — exactly what
+/// a worker process killed mid-write leaves behind. Does nothing when run directly.
+#[test]
+#[ignore = "child process of another_process_live_records_never_trigger_a_rebuild"]
+fn recovery_record_holder_child() {
+    let Some(project_path) = std::env::var_os(RECORD_HOLDER_PROJECT_ENV).map(PathBuf::from) else {
+        return;
+    };
+    let kind = std::env::var(RECORD_HOLDER_KIND_ENV).unwrap_or_default();
+    let _held: Box<dyn std::any::Any> = if kind == "purge" {
+        Box::new(AssetPurgeIntent::record(&project_path, &["held"]).expect("intent records"))
+    } else {
+        Box::new(AssetIndexMutation::begin(&project_path).expect("mutation begins"))
+    };
+    std::fs::write(project_path.join("holder.ready"), b"ready").expect("ready signal writes");
+    let deadline = std::time::Instant::now() + Duration::from_secs(120);
+    while !project_path.join("holder.release").exists() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Die holding the record: no destructor runs, the OS drops the lock.
+    std::process::exit(0);
+}
+
+/// The API and the per-GPU worker processes open the same project. A record another
+/// process is still holding must never make this one rebuild the index (on a large
+/// project that froze every request for minutes, and deleted the holder's in-flight
+/// purge intents); once that process dies without finishing, the record is abandoned
+/// and the next read repairs from disk.
+#[test]
+fn another_process_live_records_never_trigger_a_rebuild() {
+    for (kind, record_dir) in [
+        ("mutation", ASSET_INDEX_MUTATIONS_DIR),
+        ("purge", ASSET_PURGE_INTENTS_DIR),
+    ] {
+        let temp_dir = tempfile::tempdir().expect("temp dir");
+        let store = ProjectStore::new(temp_dir.path().join("data"), "test-version");
+        let project = store.create_project("Cross-process records").unwrap();
+        let project_path = store.find_project_path(&project.id).unwrap();
+        persist_image(&store, &project.id, "kept");
+        store
+            .list_assets(&project.id, true, true, AssetScope::All)
+            .expect("index is clean");
+
+        let mut child = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args([
+                "--exact",
+                "project_store::tests::recovery_record_holder_child",
+                "--ignored",
+                "--test-threads=1",
+            ])
+            .env(RECORD_HOLDER_PROJECT_ENV, &project_path)
+            .env(RECORD_HOLDER_KIND_ENV, kind)
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .expect("child test process starts");
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        while !project_path.join("holder.ready").exists() {
+            assert!(
+                child.try_wait().expect("child polls").is_none(),
+                "{kind}: the child exited before holding its record"
+            );
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{kind}: child never held its record"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let held: Vec<_> = std::fs::read_dir(project_path.join(record_dir))
+            .expect("record directory")
+            .filter_map(Result::ok)
+            .collect();
+        assert_eq!(held.len(), 1, "{kind}: the child holds one record");
+
+        assert!(
+            !asset_index_is_dirty(&project_path),
+            "{kind}: another process's live record is not a repair signal"
+        );
+        let (assets, operations) = store
+            .list_assets_with_filesystem_operations(&project.id, false, false, AssetScope::All)
+            .expect("listing beside a live record");
+        assert_eq!(assets.len(), 1);
+        assert_eq!(
+            operations.sidecar_reads, 0,
+            "{kind}: listing must not rebuild the index under another process's live record"
+        );
+        assert!(
+            held[0].path().exists(),
+            "{kind}: a reader never removes another process's live record"
+        );
+
+        std::fs::write(project_path.join("holder.release"), b"go").expect("release writes");
+        assert!(child.wait().expect("child exits").success());
+        assert!(
+            asset_index_is_dirty(&project_path),
+            "{kind}: a record whose process died holding it is abandoned"
+        );
+        let listed = store
+            .list_assets(&project.id, true, true, AssetScope::All)
+            .expect("listing repairs the abandoned record");
+        assert_eq!(listed.len(), 1);
+        assert!(
+            !project_path.join(record_dir).exists(),
+            "{kind}: the repair settles the abandoned record"
+        );
+        assert!(!asset_index_is_dirty(&project_path));
+    }
 }

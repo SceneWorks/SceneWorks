@@ -2107,16 +2107,64 @@ async fn download_snapshot_into_cache_confines_a_path_escaping_revision() {
 /// carried into the assertions rather than mirrored beside them.
 #[tokio::test]
 async fn pinned_snapshot_layout_materializes_without_network() {
+    assert_pinned_snapshot_layout(false).await;
+}
+
+/// The same pinned-layout download, with a worker keepalive heartbeat forced to land while a
+/// post-download verify hash is running.
+///
+/// Every post-download hash runs under `heartbeat_while_blocking`, whose clock is the
+/// PROCESS-WIDE last-heartbeat time for the worker id. Under the full parallel suite another test
+/// heartbeating as the shared `test-worker` id, or a hash slowed past one 5 s interval on a loaded
+/// runner, makes that keepalive POST mid-download. The stub used to answer only the HF GET/HEAD
+/// routes, so that POST got a 405 and failed the download (`Api { status: 405 }`), a flake on the
+/// candle-worker lane unrelated to the PRs it failed. This variant holds the first verify hash open
+/// until the stub has received a heartbeat, so the keepalive tick is certain rather than
+/// load-dependent, and the download must still materialize the exact layout.
+#[tokio::test]
+async fn pinned_snapshot_layout_survives_a_keepalive_heartbeat_mid_verify() {
+    assert_pinned_snapshot_layout(true).await;
+}
+
+async fn assert_pinned_snapshot_layout(force_keepalive_tick: bool) {
     let pin = crate::manifest_pins::builtin_model_pin("whisper_base");
     let temp = tempdir().expect("tempdir creates");
     // A file the manifest does NOT allow-list. whisper-base really does ship many more files
     // upstream, so serving one here makes "only the allow-listed files materialize" a
     // DISCRIMINATING assertion rather than a tautology over a stub that offered nothing else.
     let decoy = "pytorch_model.bin";
-    let (base_url, contents) = spawn_pinned_repo_stub(&pin, decoy).await;
+    let (base_url, contents, beats) = spawn_pinned_repo_stub(&pin, decoy).await;
 
     let mut settings = test_settings(base_url.clone(), None);
     settings.api_url = base_url;
+    let gate_marker = temp
+        .path()
+        .file_name()
+        .expect("tempdir has a name")
+        .to_string_lossy()
+        .into_owned();
+    if force_keepalive_tick {
+        // The last-heartbeat clock is process-wide per worker id; keep this test's clock its own
+        // so the tick below comes from this download's keepalive, not another test's heartbeat.
+        settings.worker_id = "worker-pinned-snapshot-keepalive".to_owned();
+        let gate_beats = beats.clone();
+        crate::downloads::VERIFY_HASH_GATES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push((
+                gate_marker.clone(),
+                Box::new(move || {
+                    // Bounded so a regression that never heartbeats fails the assertion below
+                    // instead of hanging the suite.
+                    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+                    while gate_beats.load(Ordering::SeqCst) == 0
+                        && std::time::Instant::now() < deadline
+                    {
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                }),
+            ));
+    }
     let api = ApiClient::new(&settings);
     let client = reqwest::Client::new();
     let repo_dir = temp.path().join(pin.repo_slug());
@@ -2208,18 +2256,39 @@ async fn pinned_snapshot_layout_materializes_without_network() {
         !snapshot_dir.join(decoy).exists(),
         "the non-allow-listed {decoy} must never be fetched"
     );
+
+    if force_keepalive_tick {
+        assert!(
+            !crate::downloads::VERIFY_HASH_GATES
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .iter()
+                .any(|(marker, _)| marker == &gate_marker),
+            "a verify hash of this download must have run through the gate"
+        );
+        assert!(
+            beats.load(Ordering::SeqCst) >= 1,
+            "the keepalive must have heartbeated mid-verify (got {})",
+            beats.load(Ordering::SeqCst)
+        );
+    }
 }
 
 /// Serve one pinned HF repo — the tree listing plus the file bytes — from a local socket, so the
-/// real download seam can run with no internet. Returns the base URL and the exact bytes served for
-/// each allow-listed file, so the caller can assert content round-trips through the placement.
+/// real download seam can run with no internet. Returns the base URL, the exact bytes served for
+/// each allow-listed file (so the caller can assert content round-trips through the placement),
+/// and a count of the worker heartbeats it answered.
 ///
 /// The HEAD mirrors the metadata `download_snapshot_into_cache` reads: `x-repo-commit` (set to the
 /// PINNED sha, so the layout is asserted against the pin) and an `ETag` that names the blob.
+///
+/// The same socket is the worker's `api_url`, so it also answers the worker API routes a download
+/// can reach: the job snapshot/progress routes and the worker heartbeat the verify keepalive
+/// (`heartbeat_while_blocking`) posts whenever a hash outlasts the heartbeat interval.
 async fn spawn_pinned_repo_stub(
     pin: &crate::manifest_pins::ManifestPin,
     decoy: &str,
-) -> (String, HashMap<String, Vec<u8>>) {
+) -> (String, HashMap<String, Vec<u8>>, Arc<AtomicUsize>) {
     // Deterministic per-file content, distinct per name so a mixed-up placement is detectable.
     let mut contents: HashMap<String, Vec<u8>> = pin
         .files
@@ -2232,6 +2301,7 @@ async fn spawn_pinned_repo_stub(
     struct PinnedRepoState {
         contents: HashMap<String, Vec<u8>>,
         revision: String,
+        beats: Arc<AtomicUsize>,
     }
 
     // The tree API lists the allow-listed files AND the decoy; `resolve` applies the filter.
@@ -2298,22 +2368,24 @@ async fn spawn_pinned_repo_stub(
         response
     }
 
+    let beats = Arc::new(AtomicUsize::new(0));
     let state = PinnedRepoState {
         contents: contents.clone(),
         revision: pin.revision.clone(),
+        beats: beats.clone(),
     };
-    let app = Router::new()
-        .route("/api/models/:owner/:repo/tree/:revision", get(tree))
-        .route("/*path", get(file_get).head(file_head))
-        .with_state(state);
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("listener binds");
-    let address = listener.local_addr().expect("listener has address");
-    tokio::spawn(async move {
-        axum::serve(listener, app).await.expect("stub serves");
-    });
-    (format!("http://{address}"), contents)
+    let app = crate::test_api_stub::routes(
+        |_: &PinnedRepoState, id, _| job_snapshot_json(id, false),
+        |_, _, _| {},
+        |state, id| {
+            state.beats.fetch_add(1, Ordering::SeqCst);
+            worker_snapshot_json(id)
+        },
+    )
+    .route("/api/models/:owner/:repo/tree/:revision", get(tree))
+    .route("/*path", get(file_get).head(file_head))
+    .with_state(state);
+    (crate::test_api_stub::serve(app).await, contents, beats)
 }
 
 /// A tree stub that paginates: page 1 (no cursor) returns bf16/q4 files plus a `Link: rel="next"`

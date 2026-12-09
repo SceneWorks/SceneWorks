@@ -104,7 +104,13 @@ export async function apiFetch(path, token, options = {}) {
   const { responseType, ...fetchOptions } = options;
   const response = await fetchResource(`${API_BASE_URL}${path}`, { ...fetchOptions, headers });
   const payload = response.status === 204 ? null : response.ok && responseType === "blob"
-    ? await response.blob() : await response.json().catch(() => null);
+    ? await response.blob() : await response.json().catch((error) => {
+      // An empty or non-JSON body reads as no payload. A body that could not be READ is a
+      // failed request, not an empty answer: a large 2xx response whose connection dropped (or
+      // whose request was aborted) mid-body must never reach a caller as a successful `null`.
+      if (response.ok && error?.name !== "SyntaxError") throw error;
+      return null;
+    });
   if (!response.ok) {
     const detail = payload?.detail;
     const message =
