@@ -9579,7 +9579,7 @@
       }
     },
     {
-      "id": "realvisxl:candle:q8:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-3f86f4606793cf7b116f",
+      "id": "realvisxl:candle:q8:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-fb1597d10eb07eaf06df",
       "modelQuantId": "realvisxl:candle:q8",
       "modelId": "realvisxl",
       "modelFamily": "sdxl",
@@ -9607,11 +9607,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/realvisxl-q8-candle-evidence.json",
-        "sha256": "7a8c40827abeed07fa876945e5fe26985b3671b06172bace6440c1c1a30d5715",
-        "recordId": "imc-3f86f4606793cf7b116f",
-        "calibrationFingerprint": "sdxl-candle-realvisxl-staged-decode-attention-v1",
-        "loaderClosureDigest": "2bb264f768f90b84fac735df6954ae879016c11f76cc152f6f26da856ad071d0"
+        "path": "docs/calibration/sw-f398/realvisxl-q8-candle-evidence.json",
+        "sha256": "bb3543cc746628578617f28e9d3131ed1b0b6de406992647ef6a26c96132d36d",
+        "recordId": "imc-fb1597d10eb07eaf06df",
+        "calibrationFingerprint": "sdxl-candle-realvisxl-staged-decode-attention-v3",
+        "loaderClosureDigest": "3aa885166588d93cab1535f200ed0b380acd95a5c679684fc7cab9190946b2c5"
       },
       "geometry": {
         "width": 1024,
@@ -9620,16 +9620,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 4084203520,
-        "denoise": 10061086720,
-        "decode": 14892924928
+        "conditioning": 3947888640,
+        "denoise": 4654628864,
+        "decode": 8379170816
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 4084203520,
-        "denoise": 10061086720,
-        "decode": 14892924928
+        "conditioning": 3947888640,
+        "denoise": 4654628864,
+        "decode": 8379170816
       },
-      "overallAllocatorEnvelopeBytes": 14892924928,
+      "overallAllocatorEnvelopeBytes": 8379170816,
       "componentBytes": {
         "conditioning": 1200155645,
         "transformer": 4017912378,
