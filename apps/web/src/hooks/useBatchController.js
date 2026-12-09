@@ -3,7 +3,10 @@ import { useAppDomainValue } from "../context/useAppDomainValue.js";
 
 // The shell owns submission lifetime. The page supplies the lazy runtime factory with
 // its plan, keeping the machinery and its preload graph out of shell startup.
-export function useImageBatchController({
+// SW-7479: one controller per studio that runs prompt batches (Image, Video, Character). The plan's
+// `loadRuntime()` resolves to a module whose `createBatchRuntime` makes that studio's runtime:
+// Image Studio's imageBatchRuntime.js, or batchFanOut.js for studios that hand over built requests.
+export function useBatchController({
   activeProject, jobs, jobAction, cancelJobs = null, batchRun: providedRun, setBatchRun: providedSetRun,
 }) {
   const [ownedRun, setOwnedRun] = useState(null);
@@ -40,9 +43,9 @@ function createBatchHost(publish) {
       const started = epoch;
       const projectId = environment.projectId;
       try {
-        let createImageBatchRuntime;
+        let createBatchRuntime;
         try {
-          ({ createImageBatchRuntime } = await plan.loadRuntime());
+          ({ createBatchRuntime } = await plan.loadRuntime());
         } catch (error) {
           if (started !== epoch || environment.projectId !== projectId) return;
           const total = plan.batchJobCount;
@@ -55,7 +58,7 @@ function createBatchHost(publish) {
         }
         if (started !== epoch || environment.projectId !== projectId) return;
         loadFailure = null;
-        runtime ??= createImageBatchRuntime(publish);
+        runtime ??= createBatchRuntime(publish);
         runtime.commit(environment.projectId, environment.jobs, environment.jobAction, environment.cancelJobs);
         runtime.attachProject();
         return await runtime.runBatch(plan);

@@ -186,7 +186,7 @@ import { allPossibleTiers, installedTiers, isBelowFloor, modelQualityFloor, nati
 import { useHostMemory } from "../hooks/useHostMemory.js";
 import { hostMemoryGbForBackend } from "../hostMemory.js";
 import { BATCH_EXPAND_MAX, H3_IMAGE_EXPAND_COPY } from "../minimaxH3ImageExpand.js";
-import { h3ImageExpanderAppliesTo, MAX_LISTED_JOBS, PROMPT_REFINE_MODEL_ID, qwenRewriterAppliesTo, QWEN_REWRITE_I2I_MODEL_ID, QWEN_REWRITE_T2I_MODEL_ID, VISION_CAPTION_MODEL_ID } from "../constants.js";
+import { BATCH_ACTIVE_JOB_LIMIT, BATCH_RENDER_CAP, h3ImageExpanderAppliesTo, PROMPT_REFINE_MODEL_ID, qwenRewriterAppliesTo, QWEN_REWRITE_I2I_MODEL_ID, QWEN_REWRITE_T2I_MODEL_ID, VISION_CAPTION_MODEL_ID } from "../constants.js";
 import { parseResolution, pickClosestResolution } from "../resolutionMatch.js";
 import { fitResolutionToEnvelope, resolutionEnvelope, resolutionFitsEnvelope } from "../aspectResolution.js";
 import { fitsResolutionOptions } from "../resolutionMemory.js";
@@ -245,20 +245,8 @@ const REFERENCE_TUNING_PRESET_KEYS = [
   "textStyleGain",
 ];
 
-// Above this many resolved images a batch run needs explicit confirmation, so a stray
-// value or an over-eager cross-product can't silently queue a huge job (sc-9957).
-// This is a CONFIRMATION threshold only: it never caps how many images a run may
-// resolve — an over-cap run just gets one "N images?" gate before it starts.
-const BATCH_RENDER_CAP = 100;
-// How many of a confirmed run's jobs may be in flight at once — the submit window
-// `waitForBatchSlot` holds the fan-out behind. Distinct from BATCH_RENDER_CAP: when the
-// two were one constant, confirming a 250-image run queued 100 jobs and then held the
-// remaining 150 until the first 100 finished, because the window could only refill as
-// jobs settled. The window only bounds the client's in-flight id set (the worker stays
-// serial either way), so it is the queue depth the app can hold and show — a run at or
-// under it queues in full the moment it is confirmed, and a larger run feeds in windows
-// of that size.
-const BATCH_ACTIVE_JOB_LIMIT = MAX_LISTED_JOBS;
+// The batch render cap and active-job limit are shared with Video and Character Studio
+// (constants.js, SW-7479).
 // How many resolved batch prompts the length note inspects (it is a note, not a gate).
 const BATCH_CLIP_SCAN_LIMIT = 5000;
 

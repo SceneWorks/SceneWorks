@@ -35,13 +35,21 @@ import { rollBuild } from "./roulette.js";
 // A studio tells a batch result from a single prompt by `batch` (or `mode`). The launch's `batch`
 // says whether Generate is on:
 //
-// - `true`: the studio runs this payload. Only Image Studio sets it, so the builder reads whether
-//   it can start one now (the app's background image batch, the open project) from the app context;
-// - `false`: the studio has a batch mode, but not in its current mode;
+// - `true`: the studio runs this payload. The builder reads whether it can start one now (the app's
+//   background batch for the launch's `studio`, the open project) from the app context. Image,
+//   Video and Character Studio set it, in both shells where they exist (SW-7479 added all but
+//   Advanced Image Studio);
+// - `false`: the studio has a batch mode, but cannot run one now. `batchReason` says why (SW-7479:
+//   the studio's option check refuses its settings, or Simple Image Studio is in MOSS edit); with no
+//   reason the builder describes Advanced Image Studio's Edit mode;
 // - absent: the studio has no batch mode.
 //
 // A launch that runs batches also carries `batchText`, the studio's current batch list, so the
 // builder can tell whether Generate would replace unsaved changes (`hasUnsavedBatchList`).
+//
+// SW-7479: a launch with `batchList: false` is a studio with no prompt-batch list (Video and
+// Character Studio). Generate neither saves a prompt batch nor mentions a list it replaces, so the
+// result has no `batch`; such a studio tells a batch result by `mode`.
 export const PROMPT_BUILDER_BATCH = "batch";
 
 // The most prompts one batch rolls. Matches Image Studio's BATCH_RENDER_CAP (100): a batch at the

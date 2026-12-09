@@ -41,7 +41,7 @@ async function renderBuilder({ seed = 1, studioLabel = "Image Studio", promptBat
   await act(async () => {
     root.render(
       <AppStaticContext.Provider value={value}>
-        <PromptBuilderScreen launch={{ studio, shell: "advanced", studioLabel, model, onReturn, batch, batchText }} onClose={onClose} rng={createRng(seed)} />
+        <PromptBuilderScreen launch={{ studio, shell: options.shell ?? "advanced", studioLabel, model, onReturn, batch, batchText, batchList: options.batchList, batchReason: options.batchReason }} onClose={onClose} rng={createRng(seed)} />
       </AppStaticContext.Provider>,
     );
   });
@@ -339,5 +339,48 @@ describe("Batch Roulette in the Prompt Builder (SW-7478)", () => {
     await click(buttonByText("Roll batch"));
     expect(generateButton().disabled).toBe(true);
     expect(builder().querySelector("#prompt-builder-batch-generate-note").textContent).toBe("Image Studio has no project open. Open a project to generate.");
+  });
+
+  it("SW-7479: a studio with no prompt-batch list gets the list without a saved batch or a list note", async () => {
+    await renderBuilder({ studio: "video", studioLabel: "Video Studio", batchList: false, batchText: "unsaved list" });
+    await click(buttonByText("Batch Roulette"));
+    await click(buttonByText("Roll batch"));
+    const prompts = listed();
+    expect(builder().querySelector("#prompt-builder-batch-replaces-note")).toBeNull();
+    await click(generateButton());
+    expect(appConfirm).not.toHaveBeenCalled();
+    expect(createPromptBatch).not.toHaveBeenCalled();
+    expect(onReturn).toHaveBeenCalledWith({
+      mode: PROMPT_BUILDER_BATCH,
+      prompts: prompts.map((prompt) => ({ prompt, negativePrompt: "" })),
+      negative: "",
+    });
+  });
+
+  it("SW-7479: Generate reads the running batch of the launch's own studio", async () => {
+    const running = { batchRun: { submitting: true } };
+    await renderBuilder({ studio: "video", studioLabel: "Video Studio", batchList: false, app: { backgroundImageBatch: running } });
+    await click(buttonByText("Batch Roulette"));
+    await click(buttonByText("Roll batch"));
+    expect(generateButton().disabled).toBe(false);
+    for (const [studio, studioLabel, key, shell] of [["video", "Video Studio", "backgroundVideoBatch"], ["character", "Character Studio", "backgroundCharacterBatch"], ["image", "Image Studio", "backgroundSimpleImageBatch", "simple"]]) {
+      await act(async () => unmountRoot(root, container));
+      ({ root, container } = mountRoot());
+      await renderBuilder({ studio, studioLabel, shell, batchList: false, app: { [key]: running } });
+      await click(buttonByText("Batch Roulette"));
+      await click(buttonByText("Roll batch"));
+      expect(generateButton().disabled).toBe(true);
+      expect(builder().querySelector("#prompt-builder-batch-generate-note").textContent).toMatch(new RegExp(`^${studioLabel} is still running a batch\\.`));
+    }
+  });
+
+  it("SW-7479: a studio that cannot run a batch now says why, without describing Advanced Image Studio", async () => {
+    await renderBuilder({ studio: "image", shell: "simple", batch: false, batchList: false, batchReason: "MOSS edit runs its own prompt list." });
+    await click(buttonByText("Batch Roulette"));
+    await click(buttonByText("Roll batch"));
+    expect(generateButton().disabled).toBe(true);
+    const note = builder().querySelector("#prompt-builder-batch-generate-note").textContent;
+    expect(note).toBe("Image Studio cannot run a prompt batch now: MOSS edit runs its own prompt list.");
+    expect(note).not.toMatch(/Edit batch|dataset/);
   });
 });

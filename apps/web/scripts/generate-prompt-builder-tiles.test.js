@@ -1,8 +1,9 @@
 // SW-7481 — unit coverage for the Prompt Builder tile generator's pure logic and its resumable
 // loop. Nothing here renders: the API is never contacted and `render` is a stub.
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -473,6 +474,20 @@ describe("parseArgs", () => {
     expect(() => parseArgs(["--quality", "101"], {})).toThrow(/--quality/);
     expect(() => parseArgs(["--projected-tiles-by-step", "subject"], {})).toThrow(/<step>=<count>/);
     expect(() => parseArgs(["--projected-tiles-by-step", "subject=0"], {})).toThrow(/subject/);
+  });
+});
+
+// SW-7479: Vite and Vitest load a JSON import without `with { type: "json" }`; plain Node, which
+// runs this CLI, refuses it (ERR_IMPORT_ATTRIBUTE_MISSING). Load the script's whole module graph
+// (catalog.js, styleCatalog.js and their JSON) in a real Node child process so that cannot hide.
+describe("the generator under plain Node", () => {
+  it("loads its module graph and prints --help", () => {
+    // Vitest runs from apps/web, and under jsdom import.meta.url is not a file: URL.
+    const script = resolve(process.cwd(), "scripts/generate-prompt-builder-tiles.mjs");
+    const result = spawnSync(process.execPath, [script, "--help"], { encoding: "utf8", timeout: 30_000 });
+    expect(result.stderr).not.toMatch(/ERR_IMPORT_ATTRIBUTE_MISSING/);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toMatch(/^generate-prompt-builder-tiles/);
   });
 });
 

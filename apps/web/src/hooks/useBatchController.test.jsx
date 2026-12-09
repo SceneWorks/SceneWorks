@@ -1,6 +1,6 @@
 import React, { act } from "react";
 import { expect, it, vi } from "vitest";
-import { useImageBatchController } from "./useImageBatchController.js";
+import { useBatchController } from "./useBatchController.js";
 import { mountRoot, unmountRoot } from "../testUtils/dom.js";
 
 vi.mock("../screens/imageStudio/imageBatchRuntime.js", () => { throw new Error("batch chunk unavailable"); });
@@ -10,7 +10,7 @@ it("reports a failed runtime load without queuing work or retaining page callbac
   const { root, container } = mountRoot();
   let current;
   function Owner() {
-    current = useImageBatchController({ activeProject: { id: "project" }, jobs: [], jobAction: vi.fn() });
+    current = useBatchController({ activeProject: { id: "project" }, jobs: [], jobAction: vi.fn() });
     return null;
   }
   try {

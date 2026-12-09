@@ -58,10 +58,10 @@ import {
 // public surface (and its unit test) is unchanged.
 export { buildJobPayload, parsePort, resolveBaseUrl, shouldSkip };
 
-// styleCatalog.js is the canonical accessor (STYLE_GROUPS + styleTextForId), but it loads
-// styles.json via a bare `import ... from "./styles.json"` with no `with { type: "json" }`
-// attribute — Vite/Vitest resolve that, but plain Node (which runs this CLI) rejects it. So the
-// script loads the SAME styles.json through createRequire (require() reads JSON natively) and
+// styleCatalog.js is the canonical accessor (STYLE_GROUPS + styleTextForId). It loaded styles.json
+// with no `with { type: "json" }` attribute, which plain Node (which runs this CLI) rejects; SW-7479
+// added the attribute (the Prompt Builder tile generator imports it under Node). This script still
+// loads the SAME styles.json through createRequire (require() reads JSON natively) and
 // reconstructs the two accessors with byte-identical semantics: a sub-style id → its `prompt`, a
 // group id → that group's `description` (sc-13171). The unit test imports the REAL styleTextForId
 // from styleCatalog.js and asserts this reconstruction matches, so any drift fails CI.

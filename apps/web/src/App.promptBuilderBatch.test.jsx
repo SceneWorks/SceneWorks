@@ -195,15 +195,5 @@ describe("Batch Roulette end to end (SW-7478)", () => {
     expect(savedBatches).toEqual([]);
     release();
   });
-
-  it("from Video Studio: Generate is off with its reason, and nothing is saved", async () => {
-    await act(async () => root.render(<App />));
-    await settle();
-    await navigate("Video");
-    await openBuilder(container.querySelector('.video-studio button[data-tool="promptBuilder"]'));
-    await rollFour();
-    expect(generateButton().disabled).toBe(true);
-    expect(builder().querySelector(".prompt-builder-batch-note").textContent).toMatch(/^Video Studio has no batch mode yet/);
-    expect(savedBatches).toEqual([]);
-  });
+  // SW-7479 gave Video and Character Studio a batch mode: App.promptBuilderBatch.studios.test.jsx.
 });
