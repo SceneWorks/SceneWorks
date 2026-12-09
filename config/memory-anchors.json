@@ -22597,6 +22597,75 @@
       }
     },
     {
+      "id": "regime:kolors:candle:q8:base:base:resident:kolors-candle-kolors-q8-staged-chatglm-unet-f32-vae-v1:imc-a014bc08887781f21677",
+      "modelQuantId": "kolors:candle:q8",
+      "modelId": "kolors",
+      "modelFamily": "kolors",
+      "route": "kolors",
+      "provider": "kolors",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/kolors-q8-candle-resident-evidence.json",
+        "sha256": "43f64ec72f0ab367c27f532517d8660f47a8680e5b61760c0c0b87e69898463d",
+        "recordId": "imc-a014bc08887781f21677",
+        "calibrationFingerprint": "kolors-candle-kolors-q8-staged-chatglm-unet-f32-vae-v1",
+        "loaderClosureDigest": "4222fefcc0d49c655157297deb3b5e45d2e1262b0bf54ab7e206cf2dcac31361"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 20429406208,
+        "denoise": 20437794816,
+        "decode": 25222447104
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 20429406208,
+        "denoise": 20437794816,
+        "decode": 25222447104
+      },
+      "overallAllocatorEnvelopeBytes": 25222447104,
+      "componentBytes": {
+        "conditioning": 5607825203,
+        "transformer": 4588220621,
+        "decoder": 167772160
+      },
+      "modeComponentBytes": {
+        "character_image": 167772160,
+        "edit_image": 167772160
+      },
+      "architectureFacts": {
+        "headDim": 64,
+        "latentChannels": 4,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
       "id": "regime:krea_2_raw:candle:bf16:base:base:resident:krea-2-raw-bf16-cuda-staged-residency-v1:imc-596fc324bcdc2c01d6e0",
       "modelQuantId": "krea_2_raw:candle:bf16",
       "modelId": "krea_2_raw",
