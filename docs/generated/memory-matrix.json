@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:fa69b48723d31d250bf78108605f3d4208d1886af388872424f02d0427d447be",
+    "sceneWorksRevision": "source-tree:290d344d13f3455dfae2b552262e5c71006c5aa405c3e17e0afc0b97f40b9aa7",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "e724a15130ae38a198961447b412a1f6504648e116dd9efa4aea9357f71f02ad"
+        "sha256": "5c5f09c59cffcf516e0e6518c976864d8fb620256992d91f7ad821e5d64d4c33"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "68a860a53490c9357f839e4e928a6a2403f5c50d0456d611ecb7e58ae890fb49"
+        "sha256": "90d71c5a122fea8c2cb19b240e3684392cfba4a1a4cfd0f06be5a98c83952e51"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -154,10 +154,10 @@
       "video": 11
     },
     "cells": 10660,
-    "publishedCells": 4084,
-    "elidedCells": 6576,
+    "publishedCells": 4099,
+    "elidedCells": 6561,
     "elidedByState": {
-      "Implemented": 1227,
+      "Implemented": 1212,
       "Missing": 5349
     },
     "publicationPredicate": "A coordinate is published when it carries a claim a per-lane census cannot: a measured memory anchor covers its (model, tier, backend lane), or it is structurally exempt. A bare `Implemented` or `Missing` state is a property of the whole lane, replicated across every tier x mode x overlay, and is counted in `summary.elidedByState` and the per-(entry, backend, rung) `coverage` census instead of restated thousands of times.",
@@ -190,9 +190,9 @@
         "reason": "a utility-modality entry with its own engine memory-strategy contract (a composed, resident-only route registered by mlx-gen-iris and candle-gen-iris): outside the image/video matrix universe by modality, and anchored — planned, armed and closed over on both lanes"
       }
     ],
-    "anchors": 230,
-    "analyticOnlyCells": 101,
-    "anchoredCells": 4084,
+    "anchors": 231,
+    "analyticOnlyCells": 100,
+    "anchoredCells": 4099,
     "staleAnchors": 94,
     "attestedAnchors": 0,
     "fullModels": 0
@@ -5957,6 +5957,24 @@
         "fps": null
       },
       "source": "docs/calibration/sw-f398/kolors-bf16-candle-evidence.json",
+      "current": true,
+      "currencyAttestation": null,
+      "cells": 15
+    },
+    {
+      "id": "kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78",
+      "modelId": "kolors",
+      "backend": "candle",
+      "tier": "q4",
+      "provider": "kolors",
+      "mode": "text_to_image",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "source": "docs/calibration/sw-f398/kolors-q4-candle-evidence.json",
       "current": true,
       "currencyAttestation": null,
       "cells": 15
@@ -12550,12 +12568,12 @@
       "backend": "candle",
       "rung": "resident",
       "coordinates": 36,
-      "published": 12,
-      "elided": 24,
+      "published": 24,
+      "elided": 12,
       "implemented": 36,
       "states": {
-        "Anchored": 12,
-        "Implemented": 24
+        "Anchored": 24,
+        "Implemented": 12
       }
     },
     {
@@ -12563,12 +12581,12 @@
       "backend": "candle",
       "rung": "staged_residency",
       "coordinates": 36,
-      "published": 3,
-      "elided": 33,
+      "published": 6,
+      "elided": 30,
       "implemented": 9,
       "states": {
-        "Anchored": 3,
-        "Implemented": 6,
+        "Anchored": 6,
+        "Implemented": 3,
         "Missing": 27
       },
       "implementedBy": {
@@ -98515,6 +98533,729 @@
         "anchor": [
           {
             "source": "config/memory-anchors.json#kolors:candle:bf16:base:base:kolors-candle-kolors-bf16-staged-chatglm-unet-f32-vae-v1:imc-3a5f3a5b311067c778c3"
+          }
+        ]
+      }
+    },
+    {
+      "id": "kolors:kolors:candle:q4:character_image:control:resident",
+      "modelId": "kolors",
+      "resolvedRoute": "kolors",
+      "provider": "kolors",
+      "backend": "candle",
+      "tier": "q4",
+      "mode": "character_image",
+      "overlay": "control",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "768x768",
+          "1024x1024",
+          "1280x768",
+          "768x1280"
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": true
+      },
+      "derivationDefined": true,
+      "state": "Anchored",
+      "owningFamilyStory": 16169,
+      "owningModelStory": 16171,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#MODEL_TABLE"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78"
+          }
+        ]
+      }
+    },
+    {
+      "id": "kolors:kolors:candle:q4:character_image:control:staged_residency",
+      "modelId": "kolors",
+      "resolvedRoute": "kolors",
+      "provider": "kolors",
+      "backend": "candle",
+      "tier": "q4",
+      "mode": "character_image",
+      "overlay": "control",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "768x768",
+          "1024x1024",
+          "1280x768",
+          "768x1280"
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": true
+      },
+      "derivationDefined": true,
+      "state": "Anchored",
+      "owningFamilyStory": 16169,
+      "owningModelStory": 16171,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "config/manifests/registry/evidence.json#kolors/candle"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78"
+          }
+        ]
+      }
+    },
+    {
+      "id": "kolors:kolors:candle:q4:character_image:identity:resident",
+      "modelId": "kolors",
+      "resolvedRoute": "kolors",
+      "provider": "kolors",
+      "backend": "candle",
+      "tier": "q4",
+      "mode": "character_image",
+      "overlay": "identity",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "768x768",
+          "1024x1024",
+          "1280x768",
+          "768x1280"
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": true
+      },
+      "derivationDefined": true,
+      "state": "Anchored",
+      "owningFamilyStory": 16169,
+      "owningModelStory": 16171,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#MODEL_TABLE"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78"
+          }
+        ]
+      }
+    },
+    {
+      "id": "kolors:kolors:candle:q4:character_image:identity:staged_residency",
+      "modelId": "kolors",
+      "resolvedRoute": "kolors",
+      "provider": "kolors",
+      "backend": "candle",
+      "tier": "q4",
+      "mode": "character_image",
+      "overlay": "identity",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "768x768",
+          "1024x1024",
+          "1280x768",
+          "768x1280"
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": true
+      },
+      "derivationDefined": true,
+      "state": "Anchored",
+      "owningFamilyStory": 16169,
+      "owningModelStory": 16171,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "config/manifests/registry/evidence.json#kolors/candle"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78"
+          }
+        ]
+      }
+    },
+    {
+      "id": "kolors:kolors:candle:q4:character_image:lora:resident",
+      "modelId": "kolors",
+      "resolvedRoute": "kolors",
+      "provider": "kolors",
+      "backend": "candle",
+      "tier": "q4",
+      "mode": "character_image",
+      "overlay": "lora",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "768x768",
+          "1024x1024",
+          "1280x768",
+          "768x1280"
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": true
+      },
+      "derivationDefined": true,
+      "state": "Anchored",
+      "owningFamilyStory": 16169,
+      "owningModelStory": 16171,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#MODEL_TABLE"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78"
+          }
+        ]
+      }
+    },
+    {
+      "id": "kolors:kolors:candle:q4:character_image:none:resident",
+      "modelId": "kolors",
+      "resolvedRoute": "kolors",
+      "provider": "kolors",
+      "backend": "candle",
+      "tier": "q4",
+      "mode": "character_image",
+      "overlay": "none",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "768x768",
+          "1024x1024",
+          "1280x768",
+          "768x1280"
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": true
+      },
+      "derivationDefined": true,
+      "state": "Anchored",
+      "owningFamilyStory": 16169,
+      "owningModelStory": 16171,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#MODEL_TABLE"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78"
+          }
+        ]
+      }
+    },
+    {
+      "id": "kolors:kolors:candle:q4:edit_image:control:resident",
+      "modelId": "kolors",
+      "resolvedRoute": "kolors",
+      "provider": "kolors",
+      "backend": "candle",
+      "tier": "q4",
+      "mode": "edit_image",
+      "overlay": "control",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "768x768",
+          "1024x1024",
+          "1280x768",
+          "768x1280"
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": true
+      },
+      "derivationDefined": true,
+      "state": "Anchored",
+      "owningFamilyStory": 16169,
+      "owningModelStory": 16171,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#MODEL_TABLE"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78"
+          }
+        ]
+      }
+    },
+    {
+      "id": "kolors:kolors:candle:q4:edit_image:identity:resident",
+      "modelId": "kolors",
+      "resolvedRoute": "kolors",
+      "provider": "kolors",
+      "backend": "candle",
+      "tier": "q4",
+      "mode": "edit_image",
+      "overlay": "identity",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "768x768",
+          "1024x1024",
+          "1280x768",
+          "768x1280"
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": true
+      },
+      "derivationDefined": true,
+      "state": "Anchored",
+      "owningFamilyStory": 16169,
+      "owningModelStory": 16171,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#MODEL_TABLE"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78"
+          }
+        ]
+      }
+    },
+    {
+      "id": "kolors:kolors:candle:q4:edit_image:lora:resident",
+      "modelId": "kolors",
+      "resolvedRoute": "kolors",
+      "provider": "kolors",
+      "backend": "candle",
+      "tier": "q4",
+      "mode": "edit_image",
+      "overlay": "lora",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "768x768",
+          "1024x1024",
+          "1280x768",
+          "768x1280"
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": true
+      },
+      "derivationDefined": true,
+      "state": "Anchored",
+      "owningFamilyStory": 16169,
+      "owningModelStory": 16171,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#MODEL_TABLE"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78"
+          }
+        ]
+      }
+    },
+    {
+      "id": "kolors:kolors:candle:q4:edit_image:none:resident",
+      "modelId": "kolors",
+      "resolvedRoute": "kolors",
+      "provider": "kolors",
+      "backend": "candle",
+      "tier": "q4",
+      "mode": "edit_image",
+      "overlay": "none",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "768x768",
+          "1024x1024",
+          "1280x768",
+          "768x1280"
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": true
+      },
+      "derivationDefined": true,
+      "state": "Anchored",
+      "owningFamilyStory": 16169,
+      "owningModelStory": 16171,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#MODEL_TABLE"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78"
+          }
+        ]
+      }
+    },
+    {
+      "id": "kolors:kolors:candle:q4:text_to_image:control:resident",
+      "modelId": "kolors",
+      "resolvedRoute": "kolors",
+      "provider": "kolors",
+      "backend": "candle",
+      "tier": "q4",
+      "mode": "text_to_image",
+      "overlay": "control",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "768x768",
+          "1024x1024",
+          "1280x768",
+          "768x1280"
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": true
+      },
+      "derivationDefined": true,
+      "state": "Anchored",
+      "owningFamilyStory": 16169,
+      "owningModelStory": 16171,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#MODEL_TABLE"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78"
+          }
+        ]
+      }
+    },
+    {
+      "id": "kolors:kolors:candle:q4:text_to_image:control:staged_residency",
+      "modelId": "kolors",
+      "resolvedRoute": "kolors",
+      "provider": "kolors",
+      "backend": "candle",
+      "tier": "q4",
+      "mode": "text_to_image",
+      "overlay": "control",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "768x768",
+          "1024x1024",
+          "1280x768",
+          "768x1280"
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": true
+      },
+      "derivationDefined": true,
+      "state": "Anchored",
+      "owningFamilyStory": 16169,
+      "owningModelStory": 16171,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "config/manifests/registry/evidence.json#kolors/candle"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78"
+          }
+        ]
+      }
+    },
+    {
+      "id": "kolors:kolors:candle:q4:text_to_image:identity:resident",
+      "modelId": "kolors",
+      "resolvedRoute": "kolors",
+      "provider": "kolors",
+      "backend": "candle",
+      "tier": "q4",
+      "mode": "text_to_image",
+      "overlay": "identity",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "768x768",
+          "1024x1024",
+          "1280x768",
+          "768x1280"
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": true
+      },
+      "derivationDefined": true,
+      "state": "Anchored",
+      "owningFamilyStory": 16169,
+      "owningModelStory": 16171,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#MODEL_TABLE"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78"
+          }
+        ]
+      }
+    },
+    {
+      "id": "kolors:kolors:candle:q4:text_to_image:lora:resident",
+      "modelId": "kolors",
+      "resolvedRoute": "kolors",
+      "provider": "kolors",
+      "backend": "candle",
+      "tier": "q4",
+      "mode": "text_to_image",
+      "overlay": "lora",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "768x768",
+          "1024x1024",
+          "1280x768",
+          "768x1280"
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": true
+      },
+      "derivationDefined": true,
+      "state": "Anchored",
+      "owningFamilyStory": 16169,
+      "owningModelStory": 16171,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#MODEL_TABLE"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78"
+          }
+        ]
+      }
+    },
+    {
+      "id": "kolors:kolors:candle:q4:text_to_image:none:resident",
+      "modelId": "kolors",
+      "resolvedRoute": "kolors",
+      "provider": "kolors",
+      "backend": "candle",
+      "tier": "q4",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "768x768",
+          "1024x1024",
+          "1280x768",
+          "768x1280"
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": true
+      },
+      "derivationDefined": true,
+      "state": "Anchored",
+      "owningFamilyStory": 16169,
+      "owningModelStory": 16171,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#MODEL_TABLE"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78"
           }
         ]
       }
@@ -252235,6 +252976,21 @@
       "kolors:kolors:candle:bf16:text_to_image:identity:resident",
       "kolors:kolors:candle:bf16:text_to_image:lora:resident",
       "kolors:kolors:candle:bf16:text_to_image:none:resident",
+      "kolors:kolors:candle:q4:character_image:control:resident",
+      "kolors:kolors:candle:q4:character_image:control:staged_residency",
+      "kolors:kolors:candle:q4:character_image:identity:resident",
+      "kolors:kolors:candle:q4:character_image:identity:staged_residency",
+      "kolors:kolors:candle:q4:character_image:lora:resident",
+      "kolors:kolors:candle:q4:character_image:none:resident",
+      "kolors:kolors:candle:q4:edit_image:control:resident",
+      "kolors:kolors:candle:q4:edit_image:identity:resident",
+      "kolors:kolors:candle:q4:edit_image:lora:resident",
+      "kolors:kolors:candle:q4:edit_image:none:resident",
+      "kolors:kolors:candle:q4:text_to_image:control:resident",
+      "kolors:kolors:candle:q4:text_to_image:control:staged_residency",
+      "kolors:kolors:candle:q4:text_to_image:identity:resident",
+      "kolors:kolors:candle:q4:text_to_image:lora:resident",
+      "kolors:kolors:candle:q4:text_to_image:none:resident",
       "kolors:kolors:mlx:bf16:character_image:control:resident",
       "kolors:kolors:mlx:bf16:character_image:control:staged_residency",
       "kolors:kolors:mlx:bf16:character_image:identity:bounded_transformer_residency",
@@ -257178,11 +257934,11 @@
       "decoder": null,
       "residentAnchorId": null,
       "residentPeakBytes": null,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": null,
-      "minimumBasis": "none",
-      "minimumSource": null,
+      "optimizedAnchorId": "kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78",
+      "optimizedPeakBytes": 15060697088,
+      "minimumBytes": 15060697088,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#kolors:candle:q4:base:base:kolors-candle-kolors-q4-staged-chatglm-unet-f32-vae-v1:imc-f4c723f5fc77c3ae2b78",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
