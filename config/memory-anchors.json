@@ -22840,6 +22840,81 @@
       }
     },
     {
+      "id": "regime:ltx_2_5:mlx:q8:dev:conv:optimized:sc-18797-ltx-2-5-mlx-ladder-v1:imc-0460585b5d3dce4280c1",
+      "modelQuantId": "ltx_2_5:mlx:q8:dev:conv",
+      "modelId": "ltx_2_5",
+      "modelFamily": "ltx-video",
+      "route": "ltx_2_5",
+      "provider": "ltx_2_5",
+      "backend": "mlx",
+      "tier": "q8",
+      "transformerVariant": "dev",
+      "decoder": "conv",
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_video",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/ltx-2-5-q8-mlx-optimized-evidence.json",
+        "sha256": "c81bf1a3188e18ce4a696406d9e0681f92d1436ea0cd93bb17ccc5ceba9e3919",
+        "recordId": "imc-0460585b5d3dce4280c1",
+        "calibrationFingerprint": "sc-18797-ltx-2-5-mlx-ladder-v1",
+        "loaderClosureDigest": "6f8eee4bf4e493869cefc096bdeb6abceee474fc3a906837b7ce670fba560d52"
+      },
+      "geometry": {
+        "width": 512,
+        "height": 768,
+        "frames": 145,
+        "fps": 24
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 33745146414,
+        "denoise": 34424655116,
+        "decode": 7866871462
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 36242446698,
+        "denoise": 34424655116,
+        "decode": 7866871462
+      },
+      "overallAllocatorEnvelopeBytes": 36921955400,
+      "componentBytes": {
+        "conditioning": 17106426829,
+        "transformer": 29512062004,
+        "decoder": 814384925
+      },
+      "modeComponentBytes": {
+        "image_to_video": 637919624,
+        "first_last_frame": 637919624,
+        "video_to_video": 637919624,
+        "extend_clip": 637919624,
+        "video_bridge": 637919624
+      },
+      "architectureFacts": {
+        "attentionHeads": 32,
+        "headDim": 128,
+        "transformerBlocks": 48,
+        "latentChannels": 128,
+        "vaeSpatialScale": 32,
+        "vaeTemporalScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:minimax_h3_image:candle:bf16:base:base:optimized:minimax-h3-image-candle-estimated-ladder-2026-11-10-v2:imc-ee36de7651c9ca8dd41a",
       "modelQuantId": "minimax_h3_image:candle:bf16",
       "modelId": "minimax_h3_image",
