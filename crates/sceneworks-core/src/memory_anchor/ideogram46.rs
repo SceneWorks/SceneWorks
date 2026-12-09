@@ -74,6 +74,7 @@ impl Estimate {
 /// Exact geometry, settings and load peak retained beside each existing campaign capture.
 /// These facts must be authenticated against the executed request before calling `derive`.
 pub struct EndpointFacts<'a> {
+    pub record_id: &'a str,
     pub geometry: Geometry<'a>,
     pub regime: RequestRegime,
     pub load_peak_bytes: u64,
@@ -345,10 +346,17 @@ fn endpoint<'a>(
             && row.backend == backend
             && row.tier == tier
             && row.regime == regime
+            && row.source.record_id == facts.record_id
             && row.overlay.is_none()
             && row.geometry.frames == 1
             && (row.geometry.width, row.geometry.height) == facts.geometry.canvas
             && row.reference_count as usize == facts.geometry.references.len()
+            && row.mode
+                == if facts.geometry.references.is_empty() {
+                    "text_to_image"
+                } else {
+                    "edit_image"
+                }
             && facts.geometry.images == 1
             && facts.load_peak_bytes > 0
             && row.measured_regime.staged == facts.regime.staged
