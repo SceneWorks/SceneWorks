@@ -2508,7 +2508,11 @@ fn detect_metadata_family(header: &Value) -> Option<MetadataFamily> {
     ];
     // Diffusers may carry the exact base in component metadata. Its default trainer leaves this
     // unset, so structurally identical 4.0/4.6 files still require explicit family selection.
-    if metadata_ideogram_46_peft_base(metadata) {
+    if ideogram_46_peft_metadata(metadata).is_some_and(|peft| {
+        peft_adapter_bases(&peft)
+            .filter_map(crate::model_family::exact_identity)
+            .any(|base| base == crate::model_family::IDEOGRAM_4_6_DEV)
+    }) {
         return Some(MetadataFamily::exact(
             crate::model_family::IDEOGRAM_4_6_DEV.to_owned(),
         ));
@@ -2528,18 +2532,17 @@ fn detect_metadata_family(header: &Value) -> Option<MetadataFamily> {
     None
 }
 
-fn metadata_ideogram_46_peft_base(metadata: &Map<String, Value>) -> bool {
-    metadata
-        .get("lora_adapter_metadata")
-        .and_then(Value::as_str)
-        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
-        .and_then(|raw| {
-            raw.get("transformer.base_model_name_or_path")
-                .or_else(|| raw.get("base_model_name_or_path"))
-                .and_then(Value::as_str)
-                .and_then(crate::model_family::exact_identity)
-        })
-        == Some(crate::model_family::IDEOGRAM_4_6_DEV)
+fn ideogram_46_peft_metadata(metadata: &Map<String, Value>) -> Option<Value> {
+    serde_json::from_str(metadata.get("lora_adapter_metadata")?.as_str()?).ok()
+}
+
+fn peft_adapter_bases(peft: &Value) -> impl Iterator<Item = &str> {
+    [
+        "transformer.base_model_name_or_path",
+        "base_model_name_or_path",
+    ]
+    .into_iter()
+    .filter_map(|key| peft.get(key).and_then(Value::as_str))
 }
 
 /// Rejects evidence that contradicts an explicit Ideogram 4.6 Dev import or attachment.
@@ -2555,15 +2558,18 @@ pub fn validate_ideogram_46_adapter_header(header: &Value) -> Result<(), String>
         return Err("The adapter identifies a different family from Ideogram 4.6 Dev.".to_owned());
     }
     if let Some(metadata) = tensors.get("__metadata__").and_then(Value::as_object) {
+        let peft = ideogram_46_peft_metadata(metadata);
         if [
             "family",
             "baseModel",
             "base_model",
             "ss_base_model_version",
             "modelspec.architecture",
+            "modelspec.implementation",
         ]
         .into_iter()
         .filter_map(|key| metadata.get(key).and_then(Value::as_str))
+        .chain(peft.iter().flat_map(peft_adapter_bases))
         .filter_map(metadata_value_to_family)
         .any(|family| family != crate::model_family::IDEOGRAM_4_6_DEV)
         {
@@ -6339,6 +6345,32 @@ mod tests {
         assert_eq!(meta.network_type.as_deref(), Some("lokr"));
         assert_eq!(meta.rank, Some(16));
         assert_eq!(meta.alpha, Some(32.0));
+    }
+
+    #[test]
+    fn ideogram_46_refuses_conflicting_packed_peft_base_provenance() {
+        let header = |packed: Value| {
+            json!({
+                "__metadata__": {
+                    "family": "ideogram-4-6-dev",
+                    "lora_adapter_metadata": packed.to_string()
+                },
+                "transformer.layers.0.attention.to_q.lora_A.weight": {"shape": [4, 4608]},
+                "transformer.layers.0.attention.to_q.lora_B.weight": {"shape": [4608, 4]}
+            })
+        };
+        let exact = "ideogram-ai/Ideogram-4.6-dev";
+        assert!(validate_ideogram_46_adapter_header(&header(json!({
+            "transformer.base_model_name_or_path": exact
+        })))
+        .is_ok());
+        for provenance in [
+            json!({"transformer.base_model_name_or_path": "ideogram"}),
+            json!({"base_model_name_or_path": "Qwen/Qwen-Image"}),
+            json!({"transformer.base_model_name_or_path": exact, "base_model_name_or_path": "ideogram"}),
+        ] {
+            assert!(validate_ideogram_46_adapter_header(&header(provenance)).is_err());
+        }
     }
 
     #[test]
