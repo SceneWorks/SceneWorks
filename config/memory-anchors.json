@@ -14621,7 +14621,7 @@
       "stagedResidencyStructurallyNotApplicable": true
     },
     {
-      "id": "supra2_img:mlx:bf16:base:base:supra2-img-mlx-resident-v1:imc-130e60e9f989be2191bc",
+      "id": "supra2_img:mlx:bf16:base:base:supra2-mlx-v1:imc-f8e3f9c5666071a6afaf",
       "modelQuantId": "supra2_img:mlx:bf16",
       "modelId": "supra2_img",
       "modelFamily": "supra2",
@@ -14649,11 +14649,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-24217/supra2-img-bf16-mlx-evidence.json",
-        "sha256": "4e5dbb30ad68ed201e6c84cfd0b8348df7ba819dc97d8f6623729fd76b0f95a3",
-        "recordId": "imc-130e60e9f989be2191bc",
-        "calibrationFingerprint": "supra2-img-mlx-resident-v1",
-        "loaderClosureDigest": "0c2903abebfc8451c94b1d4a72f011ac7e14941117582f2886328220bb096952"
+        "path": "docs/calibration/sw-f398/supra2-img-bf16-mlx-evidence.json",
+        "sha256": "d98173b38c607b1685be0ad840b95cb37691120de2a06c250672bae529286441",
+        "recordId": "imc-f8e3f9c5666071a6afaf",
+        "calibrationFingerprint": "supra2-mlx-v1",
+        "loaderClosureDigest": "30fb805ebca3b74d56df037ce4f3074f843f78e459b4936bb85c5fa59bca3a3c"
       },
       "geometry": {
         "width": 256,
@@ -14662,16 +14662,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 1606876808,
+        "conditioning": 1557296684,
         "denoise": 1606893192,
         "decode": 4276945936
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 2121002352,
-        "denoise": 2121039732,
-        "decode": 9324071164
+        "conditioning": 2045567768,
+        "denoise": 2133619572,
+        "decode": 9336651004
       },
-      "overallAllocatorEnvelopeBytes": 9324071164,
+      "overallAllocatorEnvelopeBytes": 9336651004,
       "componentBytes": {
         "conditioning": 992770529,
         "transformer": 416651529,

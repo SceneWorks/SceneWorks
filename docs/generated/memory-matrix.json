@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:c140d6c0475d576a6cd71875d42bccba5f34c72db0e0c4c1872d4e3818e6f43e",
+    "sceneWorksRevision": "source-tree:a04d73458ee39f4eedaca4c48d81791d47516d0ef5093b2d9f416049bff7cc34",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "0a58ea328982082dd72f17decea61371fd20f8b5173dbcb86042331da6756394"
+        "sha256": "e3add4af7ce909db8941018ff775c3346f61cb5c2a404271e04819f411a557d3"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "75e9614fea5e8b82c322d7b305ace14c7bd9ab539b2ee4cd98cb13680d421dc4"
+        "sha256": "44f37fc50b68216fcf980423212b48dcbcd040c20ef42a017a0a75abe0f64a53"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -193,7 +193,7 @@
     "anchors": 229,
     "analyticOnlyCells": 102,
     "anchoredCells": 4069,
-    "staleAnchors": 118,
+    "staleAnchors": 117,
     "attestedAnchors": 0,
     "fullModels": 0
   },
@@ -8302,7 +8302,7 @@
       "cells": 18
     },
     {
-      "id": "supra2_img:mlx:bf16:base:base:supra2-img-mlx-resident-v1:imc-130e60e9f989be2191bc",
+      "id": "supra2_img:mlx:bf16:base:base:supra2-mlx-v1:imc-f8e3f9c5666071a6afaf",
       "modelId": "supra2_img",
       "backend": "mlx",
       "tier": "bf16",
@@ -8314,8 +8314,8 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-24217/supra2-img-bf16-mlx-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/supra2-img-bf16-mlx-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 2
     },
@@ -229693,10 +229693,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "supra2_img:mlx:bf16:base:base:supra2-img-mlx-resident-v1:imc-130e60e9f989be2191bc",
+        "id": "supra2_img:mlx:bf16:base:base:supra2-mlx-v1:imc-f8e3f9c5666071a6afaf",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#supra2_img:mlx:bf16:base:base:supra2-img-mlx-resident-v1:imc-130e60e9f989be2191bc",
-        "current": false,
+        "source": "config/memory-anchors.json#supra2_img:mlx:bf16:base:base:supra2-mlx-v1:imc-f8e3f9c5666071a6afaf",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -229713,7 +229713,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#supra2_img:mlx:bf16:base:base:supra2-img-mlx-resident-v1:imc-130e60e9f989be2191bc"
+            "source": "config/memory-anchors.json#supra2_img:mlx:bf16:base:base:supra2-mlx-v1:imc-f8e3f9c5666071a6afaf"
           }
         ]
       }
@@ -229737,10 +229737,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "supra2_img:mlx:bf16:base:base:supra2-img-mlx-resident-v1:imc-130e60e9f989be2191bc",
+        "id": "supra2_img:mlx:bf16:base:base:supra2-mlx-v1:imc-f8e3f9c5666071a6afaf",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#supra2_img:mlx:bf16:base:base:supra2-img-mlx-resident-v1:imc-130e60e9f989be2191bc",
-        "current": false,
+        "source": "config/memory-anchors.json#supra2_img:mlx:bf16:base:base:supra2-mlx-v1:imc-f8e3f9c5666071a6afaf",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -229757,7 +229757,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#supra2_img:mlx:bf16:base:base:supra2-img-mlx-resident-v1:imc-130e60e9f989be2191bc"
+            "source": "config/memory-anchors.json#supra2_img:mlx:bf16:base:base:supra2-mlx-v1:imc-f8e3f9c5666071a6afaf"
           }
         ]
       }
@@ -259496,13 +259496,13 @@
       "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": "supra2_img:mlx:bf16:base:base:supra2-img-mlx-resident-v1:imc-130e60e9f989be2191bc",
+      "residentAnchorId": "supra2_img:mlx:bf16:base:base:supra2-mlx-v1:imc-f8e3f9c5666071a6afaf",
       "residentPeakBytes": 4276945936,
-      "optimizedAnchorId": "supra2_img:mlx:bf16:base:base:supra2-img-mlx-resident-v1:imc-130e60e9f989be2191bc",
+      "optimizedAnchorId": "supra2_img:mlx:bf16:base:base:supra2-mlx-v1:imc-f8e3f9c5666071a6afaf",
       "optimizedPeakBytes": 4276945936,
       "minimumBytes": 4276945936,
       "minimumBasis": "measured",
-      "minimumSource": "config/memory-anchors.json#supra2_img:mlx:bf16:base:base:supra2-img-mlx-resident-v1:imc-130e60e9f989be2191bc",
+      "minimumSource": "config/memory-anchors.json#supra2_img:mlx:bf16:base:base:supra2-mlx-v1:imc-f8e3f9c5666071a6afaf",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
