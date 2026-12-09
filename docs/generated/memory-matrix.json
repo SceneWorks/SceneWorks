@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:799d58d37d52e2808054caeb86180c0e50f1bb3e5e6c43d2ab516c4add909e9e",
+    "sceneWorksRevision": "source-tree:25f04010ae0a958c628d18543e3da358adb097cd11dbf7b997270bca290dd611",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "e0298c3e9ae6b9b5ea31c82ed004f24d63a89de4942fc7eb1be8070f1687432a"
+        "sha256": "d63b8135db53ce883129b29df1502290caf03739544416d3ec994dcb76d126b0"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "aa252e85f212f5b15db59c1e12603463b198ba8bad12c602c6313caf77a89e56"
+        "sha256": "daec184e6782c8e07954a9ca9717450528a0e141198bd9287f8631efe1013273"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -256654,11 +256654,11 @@
       "decoder": null,
       "residentAnchorId": null,
       "residentPeakBytes": null,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 5731483648,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#krea_2_turbo:candle:q8:base:base:krea-2-turbo-q8-cuda-phase-curves-v1:imc-74bc147e1735bcb0696a",
+      "optimizedAnchorId": "regime:krea_2_turbo:candle:q8:base:base:optimized:krea-2-turbo-q8-cuda-phase-curves-v1:imc-c5ac016bda956bbf36ba",
+      "optimizedPeakBytes": 5357174784,
+      "minimumBytes": 5357174784,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:krea_2_turbo:candle:q8:base:base:optimized:krea-2-turbo-q8-cuda-phase-curves-v1:imc-c5ac016bda956bbf36ba",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },

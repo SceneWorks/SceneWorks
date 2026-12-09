@@ -22605,6 +22605,77 @@
       }
     },
     {
+      "id": "regime:krea_2_turbo:candle:q8:base:base:optimized:krea-2-turbo-q8-cuda-phase-curves-v1:imc-c5ac016bda956bbf36ba",
+      "modelQuantId": "krea_2_turbo:candle:q8",
+      "modelId": "krea_2_turbo",
+      "modelFamily": "krea_2",
+      "route": "krea_2_turbo",
+      "provider": "krea_2_turbo",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/krea-2-turbo-q8-candle-optimized-evidence.json",
+        "sha256": "fe15a82793f57d7a5be3ec70a1ba894529dd415f45a353ba4a6229bb00a1c1fa",
+        "recordId": "imc-c5ac016bda956bbf36ba",
+        "calibrationFingerprint": "krea-2-turbo-q8-cuda-phase-curves-v1",
+        "loaderClosureDigest": "298ad4fe70803d37ca4b3f49f4e959e47d8739d82e18ee2a00b7e72b67cae63c"
+      },
+      "geometry": {
+        "width": 768,
+        "height": 768,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 5357174784,
+        "denoise": 5256511488,
+        "decode": 4553965568
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 5357174784,
+        "denoise": 5256511488,
+        "decode": 4553965568
+      },
+      "overallAllocatorEnvelopeBytes": 5357174784,
+      "componentBytes": {
+        "conditioning": 4281212473,
+        "transformer": 16105513590,
+        "decoder": 167772160
+      },
+      "modeComponentBytes": {
+        "edit_image": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 48,
+        "headDim": 128,
+        "transformerBlocks": 28,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:ltx_2_3:mlx:q8:base:base:optimized:sc-18808-ltx-2-3-mlx-t2v-staged-capture-v1:imc-5aff3e74b46b30fb797c",
       "modelQuantId": "ltx_2_3:mlx:q8",
       "modelId": "ltx_2_3",
