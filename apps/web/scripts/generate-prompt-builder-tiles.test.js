@@ -1,8 +1,12 @@
 // SW-7481 — unit coverage for the Prompt Builder tile generator's pure logic and its resumable
 // loop. Nothing here renders: the API is never contacted and `render` is a stub.
-import { describe, expect, it } from "vitest";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-import { PROMPT_BUILDER_CATALOG } from "../src/screens/promptBuilder/catalog.js";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { PROMPT_BUILDER_CATALOG, resolvePromptBuilderCatalog } from "../src/screens/promptBuilder/catalog.js";
 import schema from "../../../packages/schemas/prompt-builder.schema.json";
 
 import {
@@ -10,29 +14,62 @@ import {
   countByStep,
   enumerateTiles,
   formatMarkdown,
+  OUTFIT_CATEGORY,
   parseArgs,
+  removeStaleTemps,
   runTiles,
   selectTiles,
   summarize,
   tilePrompt,
   tilePublicPath,
   tileRelativePath,
+  tileTempPath,
+  writeTileAtomically,
 } from "./generate-prompt-builder-tiles.mjs";
 
-const IMAGE_PATTERN = new RegExp(schema.$defs.option.properties.image.pattern);
+const IMAGE_PATTERN = new RegExp(schema.$defs.imagePath.pattern);
 const quiet = { log() {}, warn() {}, error() {} };
 
 describe("enumerateTiles on the shipped catalog", () => {
   const tiles = enumerateTiles(PROMPT_BUILDER_CATALOG);
 
-  it("covers every non-style option exactly once and no style option", () => {
-    const expected = PROMPT_BUILDER_CATALOG.steps
-      .flatMap((step) => step.categories.flatMap((category) => category.options))
-      .filter((option) => option.source.catalog !== "styles")
-      .map((option) => option.id);
-    expect(tiles.map((tile) => tile.optionId).sort()).toEqual([...expected].sort());
+  it("covers every non-style option in every variant it exists in, and no style option", () => {
+    const expected = PROMPT_BUILDER_CATALOG.steps.flatMap((step) =>
+      step.categories.flatMap((category) =>
+        category.options
+          .filter((option) => option.source.catalog !== "styles")
+          .flatMap((option) =>
+            category.subjectVariants
+              ? Object.keys(option.variants).map((variant) => `${option.id}@${variant}`)
+              : [`${option.id}@-`],
+          ),
+      ),
+    );
+    expect(tiles.map((tile) => `${tile.optionId}@${tile.variant ?? "-"}`).sort()).toEqual([...expected].sort());
     expect(new Set(tiles.map((tile) => tile.path)).size).toBe(tiles.length);
     expect(tiles.some((tile) => tile.stepId === "style")).toBe(false);
+  });
+
+  it("shows every person tile fully clothed unless its category is the outfit itself", () => {
+    const person = tiles.filter((tile) => ["subject", "pose", "clothing"].includes(tile.stepId));
+    expect(person.length).toBeGreaterThan(0);
+    for (const tile of person) {
+      expect(tile.prompt.includes("Fully clothed")).toBe(!OUTFIT_CATEGORY.test(tile.categoryId));
+    }
+  });
+
+  it("renders each variant of a variant category with that variant's own phrase", () => {
+    const facialHair = tiles.filter((tile) => tile.optionId === "subject-facial-hair-stubble");
+    expect(facialHair.map((tile) => tile.path)).toEqual([
+      "subject/man/subject-facial-hair-stubble.webp",
+      "subject/person/subject-facial-hair-stubble.webp",
+    ]);
+    const option = PROMPT_BUILDER_CATALOG.categoryById
+      .get("subject-facial-hair")
+      .options.find((item) => item.id === "subject-facial-hair-stubble");
+    expect(facialHair[0].phrase).toBe(option.variants.man.phrase);
+    expect(facialHair[0].prompt).toContain(`of a man, ${option.variants.man.phrase}`);
+    expect(facialHair[1].prompt).toContain(`of an adult person, ${option.variants.person.phrase}`);
   });
 
   it("gives every appearance entry a tile keyed by its existing id", () => {
@@ -68,26 +105,83 @@ describe("tile path scheme and variants", () => {
     );
   });
 
-  it("renders one tile per variant an option declares, on that variant's subject", () => {
-    const catalog = {
+  // A manifest in the shipped shape (SW-7475), resolved by the real resolver.
+  const form = (phrase, image) => ({ phrase, tag: phrase, ...(image ? { image } : {}) });
+  const resolved = resolvePromptBuilderCatalog(
+    {
+      schemaVersion: 1,
+      steps: [
+        {
+          id: "subject",
+          title: "Subject",
+          categories: [
+            {
+              id: "subject-facial-hair",
+              title: "Facial hair",
+              subjectVariants: true,
+              options: [
+                { id: "subject-facial-hair-beard", title: "Beard", variants: { man: form("a full beard"), person: form("a full beard") } },
+                {
+                  id: "subject-age-thirties",
+                  title: "Thirties",
+                  variants: {
+                    man: form("a man in his thirties"),
+                    woman: form("a woman in her thirties", "/prompt-builder/custom/thirties-woman.png"),
+                    person: form("an adult in their thirties", "/prompt-builder/subject/person/subject-age-thirties.webp"),
+                  },
+                },
+              ],
+            },
+            {
+              id: "subject-hair-colour",
+              title: "Hair colour",
+              options: [{ id: "subject-hair-colour-red", title: "Red", phrase: "copper-red hair", tag: "red hair", image: "/prompt-builder/custom/red.png" }],
+            },
+          ],
+        },
+      ],
+    },
+    { styleGroups: [], appearanceEntries: [] },
+  );
+
+  it("renders one tile per variant an option lists, from that variant's own phrase", () => {
+    expect(resolved.problems).toEqual([]);
+    const tiles = enumerateTiles(resolved);
+    expect(tiles.map((tile) => tile.path)).toEqual([
+      "subject/man/subject-facial-hair-beard.webp",
+      "subject/person/subject-facial-hair-beard.webp",
+      "subject/man/subject-age-thirties.webp",
+      "subject/person/subject-age-thirties.webp",
+    ]);
+    expect(tiles[2].prompt).toContain("of a man, a man in his thirties");
+    expect(tiles[3].prompt).toContain("of an adult person, an adult in their thirties");
+  });
+
+  it("skips a variant tile only when that variant's own image names another file", () => {
+    // woman points at a custom file → skipped; person points at its own tile path → kept; the
+    // variant-free hair colour option points elsewhere → skipped.
+    const keys = enumerateTiles(resolved).map((tile) => tile.key);
+    expect(keys).not.toContain("subject/woman/subject-age-thirties");
+    expect(keys).toContain("subject/person/subject-age-thirties");
+    expect(keys.some((key) => key.includes("hair-colour"))).toBe(false);
+  });
+
+  it("never lets an option-level image suppress the man and woman tiles", () => {
+    const category = resolved.categoryById.get("subject-facial-hair");
+    const option = category.options.find((item) => item.id === "subject-age-thirties");
+    // An option-level image naming one file (here the person tile) must not skip man or woman.
+    const withOptionImage = {
       steps: [
         {
           id: "subject",
           categories: [
             {
-              id: "subject-facial-hair",
+              ...category,
               options: [
                 {
-                  id: "subject-facial-hair-beard",
-                  phrase: "a full beard",
-                  source: { catalog: "authored" },
-                  variants: { man: { phrase: "a full, neatly trimmed beard" } },
-                },
-                {
-                  id: "subject-age-thirties",
-                  phrase: "in their thirties",
-                  source: { catalog: "authored" },
-                  variants: { man: { phrase: "a man in his thirties" }, woman: {}, person: {} },
+                  ...option,
+                  image: "/prompt-builder/subject/person/subject-age-thirties.webp",
+                  variants: { ...option.variants, woman: { ...option.variants.woman, image: null } },
                 },
               ],
             },
@@ -95,47 +189,60 @@ describe("tile path scheme and variants", () => {
         },
       ],
     };
-    const tiles = enumerateTiles(catalog);
-    expect(tiles.map((tile) => tile.path)).toEqual([
-      "subject/man/subject-facial-hair-beard.webp",
-      "subject/man/subject-age-thirties.webp",
-      "subject/woman/subject-age-thirties.webp",
-      "subject/person/subject-age-thirties.webp",
+    expect(enumerateTiles(withOptionImage).map((tile) => tile.key)).toEqual([
+      "subject/man/subject-age-thirties",
+      "subject/woman/subject-age-thirties",
+      "subject/person/subject-age-thirties",
     ]);
-    expect(tiles[0].prompt).toContain("of a man, a full, neatly trimmed beard");
-    expect(tiles[2].prompt).toContain("of a woman, in their thirties");
-    expect(tiles[3].prompt).toContain("of an adult person, in their thirties");
-  });
-
-  it("leaves an option alone when its image names another file, and keeps one already at its tile path", () => {
-    const catalog = {
-      steps: [
-        {
-          id: "pose",
-          categories: [
-            {
-              id: "pose-body",
-              options: [
-                { id: "a", phrase: "standing", source: { catalog: "authored" }, image: "/prompt-builder/custom/a.png" },
-                { id: "b", phrase: "sitting", source: { catalog: "authored" }, image: "/prompt-builder/pose/b.webp" },
-              ],
-            },
-          ],
-        },
-      ],
-    };
-    expect(enumerateTiles(catalog).map((tile) => tile.optionId)).toEqual(["b"]);
   });
 });
 
 describe("tilePrompt", () => {
+  const NEUTRAL_OUTFIT = "Fully clothed in a plain grey crew-neck t-shirt and dark full-length trousers.";
+
   it("frames people by category and keeps the setup fixed", () => {
     const hair = tilePrompt({ stepId: "subject", categoryId: "subject-hair", phrase: "full, springy curls" });
     expect(hair).toMatch(/^Head-and-shoulders portrait photograph of an adult person, full, springy curls\./);
-    expect(hair).toContain("plain grey t-shirt");
     const outfit = tilePrompt({ stepId: "clothing", categoryId: "clothing-outfit", phrase: "wearing a yellow raincoat" });
-    expect(outfit).toMatch(/^Full-body photograph/);
-    expect(outfit).not.toContain("plain grey t-shirt");
+    expect(outfit).toMatch(/^Full-body photograph of an adult person, wearing a yellow raincoat\./);
+  });
+
+  it("dresses every Subject and Pose person fully clothed, in every variant", () => {
+    for (const [stepId, categoryId] of [
+      ["subject", "subject-build"],
+      ["subject", "subject-age"],
+      ["pose", "pose-body"],
+      ["pose", "pose-expression"],
+    ]) {
+      for (const variant of ["man", "woman", "person"]) {
+        expect(tilePrompt({ stepId, categoryId, phrase: "a lean frame", variant })).toContain(NEUTRAL_OUTFIT);
+      }
+    }
+  });
+
+  it("keeps the neutral full outfit on footwear and headwear tiles", () => {
+    const footwear = tilePrompt({ stepId: "clothing", categoryId: "clothing-footwear", phrase: "white canvas sneakers", variant: "woman" });
+    expect(footwear).toBe(
+      `Full-body photograph of a woman, wearing white canvas sneakers. ${NEUTRAL_OUTFIT} ` +
+        "Plain light-grey studio backdrop, soft even lighting, photorealistic, sharp focus.",
+    );
+    const headwear = tilePrompt({ stepId: "clothing", categoryId: "clothing-headwear", phrase: "a wide-brimmed straw hat", variant: "man" });
+    expect(headwear).toMatch(/^Head-and-shoulders portrait photograph of a man, wearing a wide-brimmed straw hat\./);
+    expect(headwear).toContain(NEUTRAL_OUTFIT);
+  });
+
+  it("drops the neutral outfit only where the option is the outfit (swimwear)", () => {
+    const swimwear = tilePrompt({
+      stepId: "clothing",
+      categoryId: "clothing-swimwear",
+      phrase: "wearing a navy one-piece swimsuit",
+      variant: "woman",
+    });
+    expect(swimwear).toBe(
+      "Full-body photograph of a woman, wearing a navy one-piece swimsuit. " +
+        "Plain light-grey studio backdrop, soft even lighting, photorealistic, sharp focus.",
+    );
+    expect(swimwear).not.toContain("t-shirt");
   });
 
   it("renders environments empty and camera/light options on one reference scene", () => {
@@ -166,10 +273,13 @@ describe("selectTiles", () => {
 
   it("filters by step and by option id or tile key, then limits", () => {
     expect(selectTiles(tiles, { steps: ["environment"] }).every((tile) => tile.stepId === "environment")).toBe(true);
-    expect(selectTiles(tiles, { ids: ["pose-body-seated", "appearance/film-kodak-portra-400"] }).map((t) => t.key)).toEqual([
-      "pose/pose-body-seated",
-      "appearance/film-kodak-portra-400",
-    ]);
+    expect(
+      selectTiles(tiles, {
+        ids: ["pose-expression-laughing", "subject/woman/subject-age-young-adult", "appearance/film-kodak-portra-400"],
+      }).map((t) => t.key),
+    ).toEqual(["subject/woman/subject-age-young-adult", "pose/pose-expression-laughing", "appearance/film-kodak-portra-400"]);
+    // An option id selects the tile of every variant the option exists in.
+    expect(selectTiles(tiles, { ids: ["subject-facial-hair-stubble"] }).map((t) => t.variant)).toEqual(["man", "person"]);
     expect(selectTiles(tiles, { limit: 3 })).toEqual(tiles.slice(0, 3));
   });
 });
@@ -215,6 +325,35 @@ describe("runTiles (resumable loop, API stubbed)", () => {
   });
 });
 
+describe("temp tiles (interrupted runs)", () => {
+  let out;
+  afterEach(() => {
+    if (out) rmSync(out, { recursive: true, force: true });
+  });
+
+  it("writes through a hidden .tmp name that never matches *.webp", () => {
+    out = mkdtempSync(join(tmpdir(), `pb-tiles-${process.pid}-`));
+    const tile = join(out, "subject", "man", "subject-age-thirties.webp");
+    expect(tileTempPath(tile)).toBe(join(out, "subject", "man", ".subject-age-thirties.webp.tmp"));
+    expect(tileTempPath(tile).endsWith(".webp")).toBe(false);
+    writeTileAtomically(tile, Buffer.from("RIFF"));
+    expect(readdirSync(join(out, "subject", "man"))).toEqual(["subject-age-thirties.webp"]);
+  });
+
+  it("removes stale temp tiles under --out at startup and nothing else", () => {
+    out = mkdtempSync(join(tmpdir(), `pb-tiles-${process.pid}-`));
+    mkdirSync(join(out, "pose", "woman"), { recursive: true });
+    mkdirSync(join(out, "appearance"), { recursive: true });
+    const stale = [join(out, "pose", "woman", ".pose-body-seated.webp.tmp"), join(out, "appearance", ".film-x.webp.tmp")];
+    const kept = [join(out, "pose", "woman", "pose-body-standing.webp"), join(out, "appearance", "notes.tmp")];
+    for (const path of [...stale, ...kept]) writeFileSync(path, "x");
+    expect(removeStaleTemps(out).sort()).toEqual([join("appearance", ".film-x.webp.tmp"), join("pose", "woman", ".pose-body-seated.webp.tmp")]);
+    for (const path of stale) expect(existsSync(path)).toBe(false);
+    for (const path of kept) expect(existsSync(path)).toBe(true);
+    expect(removeStaleTemps(join(out, "missing"))).toEqual([]);
+  });
+});
+
 describe("summarize and formatMarkdown", () => {
   const records = [
     { key: "subject/a", stepId: "subject", status: "rendered", kb: 20, seconds: 40 },
@@ -238,10 +377,27 @@ describe("summarize and formatMarkdown", () => {
     expect(s.projection.projectedTiles).toBeNull();
   });
 
-  it("projects to --projected-tiles against the E24 threshold", () => {
+  it("projects to --projected-tiles at the unweighted overall means, against the E24 threshold", () => {
     const s = summarize(records, { projectedTiles: 2500 });
     expect(s.projection.projectedTiles.totalMB).toBe(Number(((20 * 2500) / 1024).toFixed(2)));
     expect(s.projection.projectedTiles.withinBundleThreshold).toBe((20 * 2500) / 1024 <= BUNDLE_THRESHOLD_MB);
+    expect(s.projection.projectedByStep).toBeNull();
+  });
+
+  it("weights --projected-tiles-by-step by each step's measured means", () => {
+    const byStep = { subject: 700, pose: 600, environment: 250 };
+    const s = summarize(records, { projectedTilesByStep: byStep, projectedTiles: 1550 });
+    // subject 15 KB / 4 s, environment 30 KB / 6 s, pose unsampled → overall 20 KB / 5 s.
+    const kb = 700 * 15 + 600 * 20 + 250 * 30;
+    expect(s.projection.projectedByStep).toEqual({
+      tiles: 1550,
+      totalMB: Number((kb / 1024).toFixed(2)),
+      hours: Number(((700 * 4 + 600 * 5 + 250 * 6) / 3600).toFixed(2)),
+      withinBundleThreshold: kb / 1024 <= BUNDLE_THRESHOLD_MB,
+    });
+    // Same total tile count, different answer: the unweighted line ignores the step mix.
+    expect(s.projection.projectedTiles.totalMB).toBe(Number(((1550 * 20) / 1024).toFixed(2)));
+    expect(s.projection.projectedByStep.totalMB).not.toBe(s.projection.projectedTiles.totalMB);
   });
 
   it("writes the per-tile numbers and the projection into the markdown", () => {
@@ -252,23 +408,29 @@ describe("summarize and formatMarkdown", () => {
       seed: 1,
       size: 1024,
       tile: 256,
-      encoder: { quality: 80, version: "1.6.0" },
+      encoder: { name: "@jsquash/webp", quality: 80, version: "1.5.0" },
       catalogTileCount: 160,
       catalogStepCounts: { subject: 100, environment: 10, pose: 50 },
       selection: { selectedTiles: 5 },
       tiles: records,
-      summary: summarize(records, { catalogStepCounts: { subject: 100, environment: 10, pose: 50 }, projectedTiles: 2500 }),
+      summary: summarize(records, {
+        catalogStepCounts: { subject: 100, environment: 10, pose: 50 },
+        projectedTiles: 2500,
+        projectedTilesByStep: { subject: 700, pose: 600 },
+      }),
     };
     const md = formatMarkdown(report);
     expect(md).toContain("| 1 | subject/a | rendered | 20 | 40 |");
-    expect(md).toContain("Projection (whole current catalog, per-step means): 160 tiles");
-    expect(md).toContain("Projection (--projected-tiles): 2500 tiles");
+    expect(md).toContain("tile 256px WebP (@jsquash/webp 1.5.0, q80)");
+    expect(md).toContain("Projection (whole current catalog, weighted by step): 160 tiles");
+    expect(md).toContain("Projection (--projected-tiles-by-step, weighted by step): 1300 tiles");
+    expect(md).toContain("Projection (--projected-tiles, unweighted overall means): 2500 tiles");
   });
 });
 
 describe("parseArgs", () => {
-  it("applies defaults and resolves the API base and encoder from env", () => {
-    const opts = parseArgs([], { SCENEWORKS_API_PORT: "9100", CWEBP: "/opt/bin/cwebp" });
+  it("applies defaults and resolves the API base from env", () => {
+    const opts = parseArgs([], { SCENEWORKS_API_PORT: "9100" });
     expect(opts).toMatchObject({
       model: "z_image_turbo",
       seed: 20240719,
@@ -276,7 +438,7 @@ describe("parseArgs", () => {
       tile: 256,
       quality: 80,
       base: "http://127.0.0.1:9100",
-      cwebp: "/opt/bin/cwebp",
+      projectedTilesByStep: null,
       dryRun: false,
       force: false,
     });
@@ -285,7 +447,10 @@ describe("parseArgs", () => {
 
   it("parses selection, output and projection flags", () => {
     const opts = parseArgs(
-      ["--steps", "subject, pose", "--ids", "a,b", "--sample", "20", "--limit", "5", "--projected-tiles", "2500", "--base", "http://h:1/", "--dry-run", "--force"],
+      [
+        "--steps", "subject, pose", "--ids", "a,b", "--sample", "20", "--limit", "5", "--projected-tiles", "2500",
+        "--projected-tiles-by-step", "subject=700, camera-light=150", "--base", "http://h:1/", "--dry-run", "--force",
+      ],
       {},
     );
     expect(opts).toMatchObject({
@@ -294,17 +459,20 @@ describe("parseArgs", () => {
       sample: 20,
       limit: 5,
       projectedTiles: 2500,
+      projectedTilesByStep: { subject: 700, "camera-light": 150 },
       base: "http://h:1",
-      cwebp: "cwebp",
       dryRun: true,
       force: true,
     });
   });
 
-  it("rejects unknown flags and bad numbers", () => {
+  it("rejects unknown flags, the retired --cwebp, and bad numbers", () => {
     expect(() => parseArgs(["--nope"], {})).toThrow(/Unknown flag/);
+    expect(() => parseArgs(["--cwebp", "/opt/bin/cwebp"], {})).toThrow(/Unknown flag/);
     expect(() => parseArgs(["--sample", "0"], {})).toThrow(/--sample/);
     expect(() => parseArgs(["--quality", "101"], {})).toThrow(/--quality/);
+    expect(() => parseArgs(["--projected-tiles-by-step", "subject"], {})).toThrow(/<step>=<count>/);
+    expect(() => parseArgs(["--projected-tiles-by-step", "subject=0"], {})).toThrow(/subject/);
   });
 });
 

@@ -23,6 +23,9 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
+    "@jsquash/png": "3.1.1",
+    "@jsquash/resize": "2.1.1",
+    "@jsquash/webp": "1.5.0",
     "@vitejs/plugin-react": "6.3.0",
     "eslint": "^9.39.5",
     "eslint-plugin-react": "^7.37.5",

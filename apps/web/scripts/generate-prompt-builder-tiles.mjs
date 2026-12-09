@@ -6,52 +6,59 @@
 // config/manifests/builtin.prompt-builder.json resolved by
 // apps/web/src/screens/promptBuilder/catalog.js — except Style options, which already have
 // thumbnails in apps/web/public/style-thumbs. Appearance entries (builtin.appearance.json, the
-// Camera and light step's camera/film/look/lighting references) get a tile here too. An option
-// whose catalog `image` already points somewhere other than its tile path below is left alone.
-// The script reads whatever the manifest declares, so the full catalog (SW-7480) needs no change
-// here.
+// Camera and light step's camera/film/look/lighting references) get a tile here too. A tile whose
+// catalog `image` already points somewhere other than its tile path below is left alone. The
+// script reads whatever the manifest declares, so the full catalog (SW-7480) needs no change here.
 //
 // TILE PATH SCHEME (relative to --out, default apps/web/public/prompt-builder; the app serves it
 // as /prompt-builder/..., which is what an option's `image` field holds — see the schema pattern
 // in packages/schemas/prompt-builder.schema.json, which allows no dots in the stem):
 //
-//   <step>/<option-id>.webp            an authored option that does not depend on the variant
-//   <step>/<variant>/<option-id>.webp  one tile per subject variant (man | woman | person) of an
-//                                      authored Subject/Pose/Clothing option that declares
-//                                      `variants` (E7, SW-7475/SW-7480)
+//   <step>/<option-id>.webp            an option that does not depend on the subject variant
+//   <step>/<variant>/<option-id>.webp  one tile per subject variant (man | woman | person) an
+//                                      option of a `subjectVariants` category exists in (E7)
 //   appearance/<entry-id>.webp         a builtin.appearance.json entry, keyed by its existing id
 //                                      whatever step references it (E21)
 //
-// VARIANTS. A resolved option may carry `variants: { <variant-id>: { phrase } }` listing only the
-// variants it exists in (E7). Each one renders its own tile from its own phrase, on that variant's
-// subject (SUBJECT_NOUNS). An option without `variants` renders once, on the gender-neutral
-// "person" subject. If SW-7475 resolves variants in another shape, adapt `optionVariants` only.
+// VARIANTS. In a category with `subjectVariants`, the resolver keeps each option as
+// `{ id, title, variants: { man|woman|person: { phrase, tag, negative, image } } }` listing only
+// the variants it exists in (SW-7475). Each listed variant renders its own tile from its own
+// phrase on that variant's subject (SUBJECT_NOUNS); the tile is skipped only when that variant's
+// own `image` names another file — never because of an option-level image. Options of other
+// categories render once, on the gender-neutral "person" subject.
 //
 // SUBJECT PROMPTS. Each tile's prompt makes the option the visible subject on a fixed setup, so
 // the option is the only thing that changes between tiles of a category (tilePrompt):
-//   - Subject / Pose / Clothing: the option on a neutral person in a plain grey studio, framed by
-//     category (portrait for hair/face/expression/eyewear..., waist-up for hand accessories,
-//     full body for build/body pose/outfits/footwear);
+//   - Subject / Pose / Clothing: the option on a person in a plain grey studio, framed by
+//     category (portrait for hair/face/expression/headwear..., waist-up for hand accessories,
+//     full body for build/body pose/outfits/footwear). Every Subject and Pose tile, and every
+//     Clothing tile outside the outfit categories (footwear, headwear, accessories...), says
+//     "fully clothed" and dresses the person in one neutral full outfit; only an outfit
+//     category's tile (OUTFIT_CATEGORY: there the option is the outfit) leaves it out.
 //   - Environment: the setting as an empty scene, or time-of-day / weather on a fixed empty square;
 //   - Camera and light (shot size, angle, camera, film, look, lighting): the option applied to
 //     one fixed reference scene.
 // Every tile uses the same --seed and z_image_turbo's own defaults (steps, guidance) at --size.
+// No negative prompt is sent: z_image_turbo honours one only with classifier-free guidance on, and
+// at its default guidance 0 the worker refuses a non-empty negative (image_jobs/lane_controls.rs),
+// so content safety rests on the positive wording above.
 //
-// ENCODER. Tiles are 256 px WebP written by `cwebp` (libwebp), the only WebP encoder available on
-// the render hosts without a new dependency: macOS `sips` reads WebP but cannot write it, the
-// Homebrew ffmpeg on the Macs is built without libwebp, and the web package has no image library.
-// Pass --cwebp <path> (or CWEBP=<path>) for a non-PATH binary; a missing encoder fails before any
-// render. Each tile is written to a temporary name and renamed, so an interrupted run never leaves
-// a partial tile that the resume rule would then skip.
+// ENCODER. Tiles are 256 px WebP. The PNG the API returns is decoded, resized (lanczos3) and
+// encoded in-process by WebAssembly codecs (lib/webp-tile-encoder.mjs: @jsquash/png, /resize and
+// /webp, apps/web devDependencies), so every host takes the same code path and needs no image
+// tool; an encoder that cannot load fails before any render. Each tile is written to a hidden
+// `.<name>.webp.tmp` beside it and renamed, so an interrupted run never leaves a partial `*.webp`
+// that the resume rule would skip; leftover temp files under --out are removed at start.
 //
 // RESUMABLE. An existing tile is skipped unless --force. Each tile retries 3 times and a failure
 // is recorded and skipped; the run continues and exits 1 at the end if anything failed.
 //
 // MEASUREMENT REPORT (--report <file.json>, plus <file>.md beside it). Rewritten after every tile:
 // per-tile KB and seconds (submit to tile written, plus the job's own started→completed time),
-// model, seed, source SHA and host, and a projection of the total size and render time to the
-// whole catalog (and to --projected-tiles, e.g. the requirements doc's ~2,500 estimate) against
-// the 50 MB bundle threshold of E24.
+// model, seed, source SHA and host, and projections of the total size and render time against the
+// 50 MB bundle threshold of E24: to the whole current catalog and to --projected-tiles-by-step
+// (e.g. subject=700,pose=600), both weighting each step's measured means by its tile count, and
+// to --projected-tiles (one total at the unweighted overall means).
 //
 // Usage (from apps/web):
 //   npm run gen:prompt-builder-tiles -- --dry-run                    # list every tile + payload
@@ -62,13 +69,13 @@
 // The rust-api base URL resolves exactly like generate-style-thumbnails.mjs: --base, else
 // http://{--host|SCENEWORKS_API_HOST|127.0.0.1}:{--port|SCENEWORKS_API_PORT|8000}.
 
-import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import * as nodeModule from "node:module";
-import { cpus, hostname, totalmem, tmpdir } from "node:os";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpus, totalmem } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { PROMPT_BUILDER_CATALOG, SUBJECT_VARIANTS, VARIANT_STEP_IDS } from "../src/screens/promptBuilder/catalog.js";
 import {
   assertApiReachable,
   buildJobPayload,
@@ -79,6 +86,7 @@ import {
   shouldSkip,
   withRetries,
 } from "./lib/rust-api-image-client.mjs";
+import { loadTileEncoder, WEBP_METHOD, webpSize } from "./lib/webp-tile-encoder.mjs";
 
 // Repo root (this file lives at apps/web/scripts/). Under Vitest import.meta.url is not a file:
 // URL, so fall back to the CWD (apps/web) → repo root; tests never use the default paths.
@@ -90,8 +98,8 @@ const REPO_ROOT = (() => {
   }
 })();
 
-/** Steps whose authored options depend on the subject variant (E7). */
-export const VARIANT_STEPS = new Set(["subject", "pose", "clothing"]);
+/** Steps whose categories may depend on the subject variant (E7); their tiles show a person. */
+export const VARIANT_STEPS = new Set(VARIANT_STEP_IDS);
 
 /** Subject wording per variant; `person` is the gender-neutral default for variant-free options. */
 export const SUBJECT_NOUNS = Object.freeze({
@@ -106,15 +114,21 @@ const WAIST_UP = "waist-up photograph";
 const FULL_BODY = "full-body photograph";
 
 // Framing by category id (first match wins), then by step. Category ids follow `<step>-<name>`.
+// Clothing categories whose options ARE the whole outfit (the requirements' "outfits by type":
+// casual, formal, traditional, uniform, partywear, sleepwear, swimwear). Their tiles carry no
+// neutral outfit; every other person tile does.
+export const OUTFIT_CATEGORY = /-(?:outfits?|casual|formal|traditional|uniforms?|partywear|sleepwear|swimwear)\b/;
+
 const CATEGORY_FRAMING = [
-  [/-(?:build|body|legs|outfit|footwear)\b/, FULL_BODY],
+  [OUTFIT_CATEGORY, FULL_BODY],
+  [/-(?:build|body|legs|footwear)\b/, FULL_BODY],
   [/-(?:hands|accessories|bags|gloves|belts|watches)\b/, WAIST_UP],
   [/-(?:age|skin|hair|facial-hair|eyes|lips|ethnicity|expression|gaze|orientation|headwear|eyewear|jewelry|scarves)\b/, PORTRAIT],
 ];
 const STEP_FRAMING = { subject: PORTRAIT, pose: FULL_BODY, clothing: FULL_BODY };
 
 const STUDIO = "Plain light-grey studio backdrop, soft even lighting, photorealistic, sharp focus.";
-const NEUTRAL_WARDROBE = "Wearing a plain grey t-shirt and dark trousers.";
+const NEUTRAL_OUTFIT = "Fully clothed in a plain grey crew-neck t-shirt and dark full-length trousers.";
 const EMPTY_SQUARE =
   "Wide photograph of an empty village square with a stone fountain and leafy trees, no people";
 const REFERENCE_SCENE =
@@ -144,8 +158,10 @@ export function tilePrompt({ stepId, categoryId, phrase, variant }) {
   const text = String(phrase ?? "").trim().replace(/[.!?]+$/, "");
   if (VARIANT_STEPS.has(stepId)) {
     const framing = framingFor(stepId, categoryId);
-    const wardrobe = stepId === "clothing" ? "" : ` ${NEUTRAL_WARDROBE}`;
-    return `${sentence(`${framing} of ${noun}, ${text}`)}${wardrobe} ${STUDIO}`;
+    const outfit = stepId === "clothing" && OUTFIT_CATEGORY.test(categoryId) ? "" : ` ${NEUTRAL_OUTFIT}`;
+    // Clothing phrases name the item ("white canvas sneakers"); outfit phrases already say "wearing".
+    const shown = stepId === "clothing" && !/^wearing\b/i.test(text) ? `wearing ${text}` : text;
+    return `${sentence(`${framing} of ${noun}, ${shown}`)}${outfit} ${STUDIO}`;
   }
   if (stepId === "environment") {
     if (/-(?:time|weather|season)\b/.test(categoryId)) {
@@ -159,14 +175,19 @@ export function tilePrompt({ stepId, categoryId, phrase, variant }) {
   return `${sentence(text)} Photorealistic.`;
 }
 
-/** Variants an option exists in, as `[{ variant, phrase }]`, or null when it is variant-free. */
-function optionVariants(option) {
-  const variants = option.variants;
-  if (!variants || typeof variants !== "object" || Array.isArray(variants)) return null;
-  const list = Object.entries(variants)
-    .filter(([id]) => Object.hasOwn(SUBJECT_NOUNS, id))
-    .map(([variant, value]) => ({ variant, phrase: value?.phrase?.trim() || option.phrase }));
-  return list.length ? list : null;
+/**
+ * The tiles one resolved option needs, as `[{ variant, phrase, image }]`: one per variant it exists
+ * in (SUBJECT_VARIANTS order) when its category depends on the subject variant, else one with
+ * `variant: null`. A variant tile's `image` is that variant's own only: an option-level image (the
+ * schema allows none on a variant option, and the resolver drops one) would name a single file for
+ * all variants, so falling back to it would suppress the other variants' tiles.
+ */
+function optionForms(category, option) {
+  if (!category.subjectVariants) return [{ variant: null, phrase: option.phrase, image: option.image ?? null }];
+  return SUBJECT_VARIANTS.filter((variant) => option.variants?.[variant]).map((variant) => {
+    const form = option.variants[variant];
+    return { variant, phrase: form.phrase, image: form.image ?? null };
+  });
 }
 
 /** Tile path relative to --out (see TILE PATH SCHEME). */
@@ -195,12 +216,9 @@ export function enumerateTiles(catalog) {
         const sourceCatalog = option.source?.catalog ?? "authored";
         if (sourceCatalog === "styles") continue;
         const appearance = sourceCatalog === "appearance";
-        const variants = (!appearance && VARIANT_STEPS.has(step.id) && optionVariants(option)) || [
-          { variant: null, phrase: option.phrase },
-        ];
-        for (const { variant, phrase } of variants) {
+        for (const { variant, phrase, image } of optionForms(category, option)) {
           const path = tileRelativePath({ stepId: step.id, optionId: option.id, variant, appearance });
-          if (option.image && option.image !== tilePublicPath(path)) continue;
+          if (image && image !== tilePublicPath(path)) continue;
           if (seen.has(path)) continue;
           seen.add(path);
           tiles.push({
@@ -281,8 +299,8 @@ const DEFAULTS = Object.freeze({
   sample: null,
   limit: null,
   projectedTiles: null,
+  projectedTilesByStep: null,
   sourceSha: null,
-  cwebp: undefined,
   dryRun: false,
   force: false,
 });
@@ -295,7 +313,7 @@ const list = (raw) =>
 
 /**
  * Parse argv into options (DEFAULTS overlaid). Unknown flags throw. `env` is injected so the
- * base-URL and encoder resolution are testable without mutating process.env.
+ * base-URL resolution is testable without mutating process.env.
  */
 export function parseArgs(argv, env = process.env) {
   const opts = { ...DEFAULTS };
@@ -366,11 +384,19 @@ export function parseArgs(argv, env = process.env) {
       case "--projected-tiles":
         opts.projectedTiles = toInt(arg, next(), 1);
         break;
+      case "--projected-tiles-by-step":
+        opts.projectedTilesByStep = Object.fromEntries(
+          list(next()).map((pair) => {
+            const [stepId, count, extra] = pair.split("=").map((part) => part.trim());
+            if (!stepId || count === undefined || extra !== undefined) {
+              throw new Error(`${arg} expects <step>=<count>[,...], got "${pair}"`);
+            }
+            return [stepId, toInt(`${arg} ${stepId}`, count, 1)];
+          }),
+        );
+        break;
       case "--source-sha":
         opts.sourceSha = next();
-        break;
-      case "--cwebp":
-        opts.cwebp = next();
         break;
       case "--dry-run":
         opts.dryRun = true;
@@ -387,7 +413,6 @@ export function parseArgs(argv, env = process.env) {
     }
   }
   opts.base = resolveBaseUrl({ base: opts.base, host: opts.host, port: opts.port }, env);
-  opts.cwebp = opts.cwebp ?? env.CWEBP ?? "cwebp";
   return opts;
 }
 
@@ -418,10 +443,14 @@ export function countByStep(tiles) {
  * RENDERED (skipped tiles have no timing), the first tile's time separately (it includes the model
  * load), per-step means, and projections. The catalog projection weights each step's mean by that
  * step's tile count in `catalogStepCounts` (a step with no rendered sample uses the overall mean),
- * because a studio portrait and a busy street scene compress differently. `projectedTiles` (e.g.
- * the ~2,500 full-catalog estimate) uses the overall means.
+ * because a studio portrait and a busy street scene compress differently. `projectedTilesByStep`
+ * (e.g. `{ subject: 700, pose: 600 }`, the full catalog's estimated tiles per step) is weighted the
+ * same way. `projectedTiles` (one total) uses the unweighted overall means.
  */
-export function summarize(records, { catalogStepCounts = {}, projectedTiles = null } = {}) {
+export function summarize(
+  records,
+  { catalogStepCounts = {}, projectedTiles = null, projectedTilesByStep = null } = {},
+) {
   const rendered = records.filter((r) => r.status === "rendered");
   const kb = rendered.map((r) => r.kb);
   const seconds = rendered.map((r) => r.seconds);
@@ -444,17 +473,18 @@ export function summarize(records, { catalogStepCounts = {}, projectedTiles = nu
     hours: totalSeconds == null ? null : round(totalSeconds / 3600),
     withinBundleThreshold: totalKB / 1024 <= BUNDLE_THRESHOLD_MB,
   });
-  let catalog = null;
-  const catalogTiles = Object.values(catalogStepCounts).reduce((a, b) => a + b, 0);
-  if (catalogTiles > 0 && meanKB != null) {
+  // Each step's count times that step's means; a step with no rendered sample uses the overall ones.
+  const weighted = (stepCounts) => {
+    const tiles = Object.values(stepCounts ?? {}).reduce((a, b) => a + b, 0);
+    if (tiles === 0 || meanKB == null) return null;
     let totalKB = 0;
     let totalSeconds = 0;
-    for (const [stepId, count] of Object.entries(catalogStepCounts)) {
+    for (const [stepId, count] of Object.entries(stepCounts)) {
       totalKB += count * (byStep[stepId]?.meanKB ?? meanKB);
       totalSeconds += count * (byStep[stepId]?.warmMeanSeconds ?? warmMeanSeconds);
     }
-    catalog = projection(catalogTiles, totalKB, totalSeconds);
-  }
+    return projection(tiles, totalKB, totalSeconds);
+  };
   const projected =
     projectedTiles == null || meanKB == null
       ? null
@@ -474,7 +504,11 @@ export function summarize(records, { catalogStepCounts = {}, projectedTiles = nu
     warmMeanSeconds: round(warmMeanSeconds),
     byStep,
     bundleThresholdMB: BUNDLE_THRESHOLD_MB,
-    projection: { catalog, projectedTiles: projected },
+    projection: {
+      catalog: weighted(catalogStepCounts),
+      projectedByStep: weighted(projectedTilesByStep),
+      projectedTiles: projected,
+    },
   };
 }
 
@@ -485,8 +519,8 @@ export function formatMarkdown(report) {
     `# Prompt Builder tile measurement`,
     "",
     `- source SHA: \`${report.sourceSha ?? "unknown"}\``,
-    `- host: ${report.host.runnerName ?? report.host.hostname} (${report.host.platform}/${report.host.arch}, ${report.host.cpu}, ${report.host.memoryGiB} GiB)`,
-    `- model: \`${report.model}\`, seed ${report.seed}, render ${report.size}px, tile ${report.tile}px WebP (cwebp q${report.encoder.quality}, ${report.encoder.version})`,
+    `- host: ${report.host.runnerName ?? "local"} (${report.host.platform}/${report.host.arch}, ${report.host.cpu}, ${report.host.memoryGiB} GiB)`,
+    `- model: \`${report.model}\`, seed ${report.seed}, render ${report.size}px, tile ${report.tile}px WebP (${report.encoder.name} ${report.encoder.version}, q${report.encoder.quality})`,
     `- selected ${report.selection.selectedTiles} of ${report.catalogTileCount} catalog tiles`,
     "",
     "| # | tile | status | KB | seconds | job seconds | backend |",
@@ -509,12 +543,13 @@ export function formatMarkdown(report) {
     "",
   ];
   for (const [label, p] of [
-    ["whole current catalog, per-step means", s.projection.catalog],
-    ["--projected-tiles", s.projection.projectedTiles],
+    ["whole current catalog, weighted by step", s.projection.catalog],
+    ["--projected-tiles-by-step, weighted by step", s.projection.projectedByStep],
+    ["--projected-tiles, unweighted overall means", s.projection.projectedTiles],
   ]) {
     if (p) {
       lines.push(
-        `Projection (${label}): ${p.tiles} tiles ≈ ${p.totalMB} MB, ≈ ${p.hours} h at the warm mean; ` +
+        `Projection (${label}): ${p.tiles} tiles ≈ ${p.totalMB} MB, ≈ ${p.hours} h at the warm means; ` +
           `${p.withinBundleThreshold ? "within" : "OVER"} the ${s.bundleThresholdMB} MB bundle threshold.`,
       );
     }
@@ -526,56 +561,34 @@ export function formatMarkdown(report) {
 // I/O (only reached by main()).
 // ---------------------------------------------------------------------------
 
-/**
- * Load the shipped catalog under plain Node. catalog.js imports its JSON without an import
- * attribute (Vite resolves that, Node refuses it), so add `type: "json"` to .json imports through
- * a module resolve hook before importing it. Needs Node >= 22.15 (module.registerHooks).
- */
-async function loadCatalog() {
-  if (typeof nodeModule.registerHooks !== "function") {
-    throw new Error(`Node ${process.version} lacks module.registerHooks; use Node 22.15 or newer.`);
-  }
-  nodeModule.registerHooks({
-    resolve(specifier, context, nextResolve) {
-      const resolved = nextResolve(specifier, context);
-      if (resolved.url.startsWith("file:") && resolved.url.endsWith(".json")) {
-        return { ...resolved, importAttributes: { ...context.importAttributes, type: "json" } };
-      }
-      return resolved;
-    },
-  });
-  const { PROMPT_BUILDER_CATALOG } = await import("../src/screens/promptBuilder/catalog.js");
-  if (PROMPT_BUILDER_CATALOG.problems.length) {
-    throw new Error(`Prompt Builder catalog has problems:\n  ${PROMPT_BUILDER_CATALOG.problems.join("\n  ")}`);
-  }
-  return PROMPT_BUILDER_CATALOG;
+/** The hidden name a tile is written under before its rename: `.<name>.webp.tmp` beside it. */
+export function tileTempPath(outPath) {
+  return join(dirname(outPath), `.${basename(outPath)}.tmp`);
 }
 
-/** Resolve the cwebp encoder and its version, or fail with how to install it. */
-function requireCwebp(bin) {
-  const probe = spawnSync(bin, ["-version"], { encoding: "utf8" });
-  if (probe.error || probe.status !== 0) {
-    throw new Error(
-      `WebP encoder \`${bin}\` not found or not runnable (${probe.error?.message ?? `exit ${probe.status}`}). ` +
-        "Tiles are encoded with libwebp's cwebp: install it (macOS: `brew install webp`) or pass " +
-        "--cwebp <path> / CWEBP=<path>.",
-    );
-  }
-  return probe.stdout.split("\n")[0].trim();
-}
+const TEMP_TILE = /^\.[^/\\]+\.webp\.tmp$/;
 
-function encodeWebp(bin, pngPath, outPath, { tile, quality }) {
-  const tmp = `${outPath}.partial.webp`;
-  const result = spawnSync(
-    bin,
-    ["-quiet", "-q", String(quality), "-m", "6", "-resize", String(tile), String(tile), pngPath, "-o", tmp],
-    { encoding: "utf8" },
-  );
-  if (result.status !== 0) {
+/** Write a tile through its temp name and a rename, so no partial `*.webp` is ever visible. */
+export function writeTileAtomically(outPath, bytes) {
+  mkdirSync(dirname(outPath), { recursive: true });
+  const tmp = tileTempPath(outPath);
+  try {
+    writeFileSync(tmp, bytes);
+    renameSync(tmp, outPath);
+  } catch (error) {
     rmSync(tmp, { force: true });
-    throw new Error(`cwebp failed: ${result.stderr || result.stdout || `exit ${result.status}`}`);
+    throw error;
   }
-  renameSync(tmp, outPath);
+}
+
+/** Delete the temp tiles an interrupted run left under `out`; returns their paths relative to it. */
+export function removeStaleTemps(out) {
+  if (!existsSync(out)) return [];
+  const stale = readdirSync(out, { recursive: true })
+    .map(String)
+    .filter((rel) => TEMP_TILE.test(basename(rel)));
+  for (const rel of stale) rmSync(join(out, rel), { force: true });
+  return stale;
 }
 
 function sourceSha(opts) {
@@ -587,10 +600,10 @@ function sourceSha(opts) {
   }
 }
 
+// No host name, home path or user name in the report: a runner is identified by its runner name.
 function hostFacts(env) {
   return {
     runnerName: env.RUNNER_NAME ?? null,
-    hostname: hostname(),
     platform: process.platform,
     arch: process.arch,
     cpu: cpus()[0]?.model ?? "unknown",
@@ -604,7 +617,7 @@ const seconds = (fromIso, toIso) => {
   return Number.isFinite(ms) ? round(ms / 1000) : null;
 };
 
-async function renderTile(opts, tile, scratchDir) {
+async function renderTile(opts, encoder, tile) {
   const started = Date.now();
   const payload = buildJobPayload({
     prompt: tile.prompt,
@@ -614,17 +627,14 @@ async function renderTile(opts, tile, scratchDir) {
     projectId: opts.project,
   });
   const { png, job } = await renderImage(opts.base, payload);
-  const pngPath = join(scratchDir, `${tile.key.replaceAll("/", "__")}.png`);
-  writeFileSync(pngPath, png);
-  const outPath = join(opts.out, tile.path);
-  mkdirSync(dirname(outPath), { recursive: true });
-  try {
-    encodeWebp(opts.cwebp, pngPath, outPath, opts);
-  } finally {
-    rmSync(pngPath, { force: true });
+  const webp = await encoder.encodePng(png, opts);
+  const size = webpSize(webp);
+  if (size?.width !== opts.tile || size?.height !== opts.tile) {
+    throw new Error(`encoded tile is ${size ? `${size.width}x${size.height}` : "not WebP"}, expected ${opts.tile}x${opts.tile}`);
   }
+  writeTileAtomically(join(opts.out, tile.path), webp);
   return {
-    kb: round(statSync(outPath).size / 1024),
+    kb: round(webp.byteLength / 1024),
     seconds: round((Date.now() - started) / 1000),
     jobSeconds: seconds(job.startedAt, job.completedAt),
     jobId: job.id,
@@ -694,14 +704,15 @@ function printHelp() {
       "  --seed <int>          fixed seed for every tile (default 20240719)",
       "  --size <px>           native render size, width = height (default 1024)",
       "  --tile <px>           tile size (default 256)",
-      "  --quality <0-100>     cwebp quality (default 80)",
-      "  --cwebp <path>        cwebp binary (default $CWEBP or cwebp on PATH)",
+      "  --quality <0-100>     WebP quality (default 80)",
       "  --project <id>        target project (omit → auto-create a scratch project)",
       "  --base <url> | --host <h> --port <n>   rust-api (default http://127.0.0.1:8000 or env)",
       "Output:",
       "  --out <dir>           tile root (default apps/web/public/prompt-builder)",
       "  --report <file.json>  write the measurement report (+ .md) after every tile",
-      "  --projected-tiles <n> also project size/time to n tiles (e.g. 2500 for the full catalog)",
+      "  --projected-tiles-by-step <step=n,...>  project size/time to these per-step tile counts,",
+      "                        weighted by each step's measured means (e.g. subject=700,pose=600)",
+      "  --projected-tiles <n> also project to n tiles at the unweighted overall means",
       "  --source-sha <sha>    recorded in the report (default: git rev-parse HEAD)",
       "  --dry-run             print tiles, prompts and payloads; no network, no files",
       "  --force               re-render tiles that already exist (default: skip them)",
@@ -716,13 +727,25 @@ async function main() {
     return;
   }
 
-  const catalog = await loadCatalog();
+  const catalog = PROMPT_BUILDER_CATALOG;
+  if (catalog.problems.length) {
+    throw new Error(`Prompt Builder catalog has problems:\n  ${catalog.problems.join("\n  ")}`);
+  }
   const allTiles = enumerateTiles(catalog);
+  const catalogStepCounts = countByStep(allTiles);
+  const unknownSteps = Object.keys(opts.projectedTilesByStep ?? {}).filter((stepId) => !(stepId in catalogStepCounts));
+  if (unknownSteps.length) {
+    throw new Error(
+      `--projected-tiles-by-step names step(s) with no tiles: ${unknownSteps.join(", ")} (tile steps: ${Object.keys(catalogStepCounts).join(", ")})`,
+    );
+  }
   const tiles = selectTiles(allTiles, opts);
+  // Load the codecs first, so a broken encoder stops the run before any render.
+  const encoder = await loadTileEncoder();
 
   if (opts.dryRun) {
     console.log(`DRY RUN — ${tiles.length} of ${allTiles.length} catalog tile(s); no network calls, no files written.`);
-    console.log(`target base: ${opts.base}\nout: ${opts.out}\n`);
+    console.log(`target base: ${opts.base}\nout: ${opts.out}\nencoder: ${encoder.name} ${encoder.version} (loaded)\n`);
     tiles.forEach((tile, i) => {
       const payload = buildJobPayload({
         prompt: tile.prompt,
@@ -737,14 +760,13 @@ async function main() {
     return;
   }
 
-  const encoderVersion = requireCwebp(opts.cwebp);
   await assertApiReachable(opts.base);
   if (!opts.project) {
     opts.project = await createScratchProject(opts.base, "Prompt Builder Tiles");
     console.log(`Auto-created scratch project: ${opts.project}`);
   }
   mkdirSync(opts.out, { recursive: true });
-  const scratchDir = mkdtempSync(join(tmpdir(), "prompt-builder-tiles-"));
+  for (const rel of removeStaleTemps(opts.out)) console.log(`removed stale temp tile ${rel}`);
 
   const report = {
     schemaVersion: 1,
@@ -756,9 +778,11 @@ async function main() {
     seed: opts.seed,
     size: opts.size,
     tile: opts.tile,
-    encoder: { name: "cwebp", version: encoderVersion, quality: opts.quality, method: 6 },
+    encoder: { name: encoder.name, version: encoder.version, quality: opts.quality, method: WEBP_METHOD },
     catalogTileCount: allTiles.length,
-    catalogStepCounts: countByStep(allTiles),
+    catalogStepCounts,
+    projectedTilesByStep: opts.projectedTilesByStep,
+    projectedTiles: opts.projectedTiles,
     selection: {
       steps: opts.steps,
       ids: opts.ids,
@@ -769,37 +793,33 @@ async function main() {
     tiles: [],
     summary: null,
   };
+  const summaryOf = (records) =>
+    summarize(records, {
+      catalogStepCounts,
+      projectedTiles: opts.projectedTiles,
+      projectedTilesByStep: opts.projectedTilesByStep,
+    });
   const saveReport = () => {
     if (!opts.report) return;
-    report.summary = summarize(report.tiles, {
-      catalogStepCounts: report.catalogStepCounts,
-      projectedTiles: opts.projectedTiles,
-    });
+    report.summary = summaryOf(report.tiles);
     mkdirSync(dirname(opts.report), { recursive: true });
     writeFileSync(opts.report, `${JSON.stringify(report, null, 2)}\n`);
     writeFileSync(opts.report.replace(/\.json$/, "") + ".md", formatMarkdown(report));
   };
 
-  try {
-    await runTiles(tiles, {
-      out: opts.out,
-      force: opts.force,
-      render: (tile) => renderTile(opts, tile, scratchDir),
-      onRecord: (record) => {
-        report.tiles.push(record);
-        saveReport();
-      },
-    });
-  } finally {
-    rmSync(scratchDir, { recursive: true, force: true });
-  }
+  await runTiles(tiles, {
+    out: opts.out,
+    force: opts.force,
+    render: (tile) => renderTile(opts, encoder, tile),
+    onRecord: (record) => {
+      report.tiles.push(record);
+      saveReport();
+    },
+  });
 
   report.finishedAt = new Date().toISOString();
   saveReport();
-  const summary = summarize(report.tiles, {
-    catalogStepCounts: report.catalogStepCounts,
-    projectedTiles: opts.projectedTiles,
-  });
+  const summary = summaryOf(report.tiles);
   console.log("\n─── Summary ───");
   console.log(formatMarkdown({ ...report, summary }));
   console.log(`tiles: ${opts.out}${opts.report ? `\nreport: ${opts.report}` : ""}`);

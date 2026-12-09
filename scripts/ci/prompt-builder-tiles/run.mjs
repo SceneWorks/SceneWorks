@@ -3,8 +3,9 @@
 // only: dispatch-only, gates nothing, never part of ordinary CI.
 //
 // What one run does, in order:
-//   1. refuses anything but an Apple-silicon Mac, a runner other than the requested one or a
-//      missing cwebp encoder — before the build, so a wrong host costs seconds;
+//   1. refuses anything but an Apple-silicon Mac, any runner but nax-macos-2, or a tile script
+//      that cannot load the catalog and its WebAssembly WebP encoder (a dry run of one tile) —
+//      before the build, so a wrong host or a missing `npm ci` costs seconds;
 //   2. builds the release sceneworks-rust-api from this exact checkout;
 //   3. takes the host's cooperative Metal execution lease (scripts/lib/apple-metal-execution-lock.mjs;
 //      the run re-executes under it, so the already-built step 2 is a no-op the second time),
@@ -20,10 +21,10 @@
 //   6. stops the worker and the API and records the worker's peak memory.
 //
 // Env: PB_TILES_OUTPUT (required, under RUNNER_TEMP), PB_TILES_OPTIONS (JSON, see tileArgs),
-// PB_TILES_RUNNER_TARGET (any | secondary | primary), PB_TILES_HF_HOME (model library root; unset
+// PB_TILES_RUNNER_TARGET (secondary, the only target), PB_TILES_HF_HOME (model library root; unset
 // keeps the runner's own HF cache settings, i.e. the app's default ~/.cache/huggingface unless the
 // runner exports HF_HOME/HF_HUB_CACHE), PB_TILES_WORKER_CAP_GIB
-// (default 40), CARGO_TARGET_DIR (default ~/sceneworks-prompt-builder-tiles-target), CWEBP.
+// (default 40), CARGO_TARGET_DIR (default ~/sceneworks-prompt-builder-tiles-target).
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -33,15 +34,18 @@ import { fileURLToPath } from "node:url";
 import { enterMacMetalExecution, metalChildOptions } from "../../lib/apple-metal-execution-lock.mjs";
 
 export const MODEL_ID = "z_image_turbo";
-export const RUNNER_NAMES = Object.freeze({ secondary: "nax-macos-2", primary: "nax-macos" });
+// The only host this job may run on. The dev Mac (nax-macos) is never a target.
+export const RUNNER_NAMES = Object.freeze({ secondary: "nax-macos-2" });
 
 const INT_OPTIONS = { sample: "--sample", limit: "--limit", projected_tiles: "--projected-tiles" };
 const LIST_OPTIONS = { steps: "--steps", ids: "--ids" };
+const ID = /^[a-z0-9][a-z0-9/-]*$/;
 
 /**
  * Translate the dispatch options JSON into tile-script flags. Accepted keys: sample, limit,
- * projected_tiles (positive integers), steps, ids (comma string or string array), force (boolean).
- * `{}` selects every catalog tile. Unknown keys and wrong types are refused.
+ * projected_tiles (positive integers), projected_tiles_by_step (object of step id → positive
+ * integer), steps, ids (comma string or string array), force (boolean). `{}` selects every
+ * catalog tile. Unknown keys and wrong types are refused.
  */
 export function tileArgs(optionsJson) {
   let options;
@@ -60,10 +64,16 @@ export function tileArgs(optionsJson) {
       args.push(INT_OPTIONS[key], String(value));
     } else if (Object.hasOwn(LIST_OPTIONS, key)) {
       const items = Array.isArray(value) ? value : typeof value === "string" ? value.split(",") : null;
-      if (!items || items.some((item) => typeof item !== "string" || !/^[a-z0-9][a-z0-9/-]*$/.test(item.trim()))) {
+      if (!items || items.some((item) => typeof item !== "string" || !ID.test(item.trim()))) {
         throw new Error(`${key} must be a comma list of ids`);
       }
       args.push(LIST_OPTIONS[key], items.map((item) => item.trim()).join(","));
+    } else if (key === "projected_tiles_by_step") {
+      const entries = value !== null && typeof value === "object" && !Array.isArray(value) ? Object.entries(value) : [];
+      if (!entries.length || entries.some(([step, count]) => !ID.test(step) || !Number.isInteger(count) || count < 1)) {
+        throw new Error("projected_tiles_by_step must map step ids to positive integers");
+      }
+      args.push("--projected-tiles-by-step", entries.map(([step, count]) => `${step}=${count}`).join(","));
     } else if (key === "force") {
       if (typeof value !== "boolean") throw new Error("force must be a boolean");
       if (value) args.push("--force");
@@ -74,13 +84,21 @@ export function tileArgs(optionsJson) {
   return args;
 }
 
-/** Refuse a runner other than the one a `secondary`/`primary` target names (`any` accepts all). */
+/** Refuse every target but `secondary`, and every runner but the one it names. */
 export function assertRunnerTarget(target, runnerName) {
-  if (target === "any") return;
-  if (!Object.hasOwn(RUNNER_NAMES, target)) throw new Error(`runner target must be any, secondary or primary, got "${target}"`);
+  if (!Object.hasOwn(RUNNER_NAMES, target)) throw new Error(`runner target must be secondary, got "${target}"`);
   if (runnerName !== RUNNER_NAMES[target]) {
     throw new Error(`runner target ${target} requires ${RUNNER_NAMES[target]}, landed on ${runnerName ?? "unknown"}`);
   }
+}
+
+/**
+ * Which setting chose the model library (hf_home.rs order), named rather than as a path so the
+ * host record carries no home directory or user name.
+ */
+export function hfCacheSource(env) {
+  if (env.PB_TILES_HF_HOME) return "PB_TILES_HF_HOME";
+  return ["HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE", "HF_HOME"].find((key) => env[key]) ?? "default ~/.cache/huggingface";
 }
 
 /** The API's own `api_listening` announcement (SCENEWORKS_LOG_FORMAT=json) → its base URL. */
@@ -174,33 +192,37 @@ async function main(env = process.env) {
   if (!env.PB_TILES_OUTPUT || !env.RUNNER_TEMP || path.relative(path.resolve(env.RUNNER_TEMP), output).startsWith("..")) {
     throw new Error("PB_TILES_OUTPUT must be set and lie under RUNNER_TEMP");
   }
-  const target = env.PB_TILES_RUNNER_TARGET || "any";
+  const target = env.PB_TILES_RUNNER_TARGET || "secondary";
   const args = tileArgs(env.PB_TILES_OPTIONS);
   const capGiB = Number(env.PB_TILES_WORKER_CAP_GIB || 40);
   const hfHome = env.PB_TILES_HF_HOME ? path.resolve(env.PB_TILES_HF_HOME) : null;
-  const cwebp = env.CWEBP || "cwebp";
+  const tileScript = path.join(root, "apps/web/scripts/generate-prompt-builder-tiles.mjs");
   mkdirSync(output, { recursive: true });
 
   // 1. Host refusals, before the build.
   if (process.platform !== "darwin" || process.arch !== "arm64") throw new Error("Apple-silicon macOS required (MLX worker)");
   assertRunnerTarget(target, env.RUNNER_NAME);
-  const encoder = spawnSync(cwebp, ["-version"], { encoding: "utf8" });
-  if (encoder.status !== 0) {
-    throw new Error(`cwebp not found on ${env.RUNNER_NAME ?? os.hostname()}; install libwebp (brew install webp) or set CWEBP`);
+  // A one-tile dry run loads the catalog and the WebAssembly encoder and checks the tile options.
+  const probe = spawnSync(process.execPath, [tileScript, "--dry-run", ...args, "--limit", "1"], {
+    cwd: path.join(root, "apps/web"),
+    encoding: "utf8",
+  });
+  if (probe.status !== 0) {
+    throw new Error(`tile script dry run failed (run npm ci in apps/web?): ${(probe.stderr || probe.stdout).trim()}`);
   }
   const memGiB = Math.round(os.totalmem() / 2 ** 30);
   const sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+  // No host name, home path or user name: the runner name identifies the host.
   const host = {
     runner: env.RUNNER_NAME ?? null,
     runnerTarget: target,
-    hostname: os.hostname(),
     model: execFileSync("sysctl", ["-n", "hw.model"], { encoding: "utf8" }).trim(),
     cpu: os.cpus()[0]?.model ?? "unknown",
     macos: execFileSync("sw_vers", ["-productVersion"], { encoding: "utf8" }).trim(),
     unifiedMemoryGiB: memGiB,
     workerCapGiB: capGiB,
-    hfCache: hfHome ?? env.HF_HUB_CACHE ?? env.HF_HOME ?? path.join(os.homedir(), ".cache", "huggingface"),
-    cwebp: encoder.stdout.split("\n")[0].trim(),
+    hfCacheFrom: hfCacheSource(env),
+    encoder: /^encoder: (.+) \(loaded\)$/m.exec(probe.stdout)?.[1] ?? null,
     sourceSha: sha,
     tileArgs: args,
   };
@@ -309,7 +331,7 @@ async function main(env = process.env) {
     const run = spawnSync(
       process.execPath,
       [
-        path.join(root, "apps/web/scripts/generate-prompt-builder-tiles.mjs"),
+        tileScript,
         "--base",
         url,
         "--model",
@@ -320,8 +342,6 @@ async function main(env = process.env) {
         path.join(output, "report.json"),
         "--source-sha",
         sha,
-        "--cwebp",
-        cwebp,
         ...args,
       ],
       { cwd: path.join(root, "apps/web"), env, stdio: "inherit" },

@@ -5,11 +5,18 @@
 # trigger, so it can never become a required check (FEATURE_DEVELOPMENT.md "Gate teardown").
 # A workflow_dispatch file is dispatchable only once it is on the default branch, so before that
 # the registered dispatcher memory-catalog-campaign.yml calls this file at the dispatched commit
-# (profile prompt-builder-tiles, tile options in moss_options_json, Mac in flux3_app_runner_target).
+# (profile prompt-builder-tiles, tile options in moss_options_json).
+#
+# Host: nax-macos-2 only (rw-mage + cv-validation labels, and run.mjs checks the runner name).
+# The dev Mac nax-macos is never selectable: `secondary` is the only runner target.
 #
 # options_json keys (all optional; {} renders every catalog tile):
 #   sample (n tiles shared equally between steps), steps ("subject,pose"), ids (option ids or tile
-#   keys), limit, projected_tiles (extra size/time projection, e.g. 2500), force (re-render).
+#   keys), limit, projected_tiles_by_step ({"subject":700,...}: projection weighted by each step's
+#   measured means), projected_tiles (one total at the unweighted overall means), force (re-render).
+#
+# Tiles are encoded by the WebAssembly WebP codecs in apps/web's devDependencies (npm ci below), so
+# the host needs no image tool.
 #
 # Output artifact prompt-builder-tiles-<run>-<attempt>: tiles/<step>/[<variant>/]<id>.webp and
 # tiles/appearance/<id>.webp, report.json + report.md (per-tile KB and seconds, per-step means,
@@ -30,13 +37,13 @@ on:
         required: true
         type: string
       runner_target:
-        description: "secondary = nax-macos-2, primary = nax-macos (Michael's dev Mac), any = either rw-mage Mac"
+        description: "secondary = nax-macos-2 (the only host this job runs on)"
         required: false
         type: choice
-        options: [secondary, primary, any]
+        options: [secondary]
         default: secondary
       options_json:
-        description: 'Tile selection, e.g. {"sample":20,"projected_tiles":2500}; {} renders every tile'
+        description: 'Tile selection, e.g. {"sample":20,"projected_tiles_by_step":{"subject":700}}; {} renders every tile'
         required: false
         type: string
         default: "{}"
@@ -59,10 +66,12 @@ permissions:
 
 jobs:
   tiles:
-    runs-on: ${{ inputs.runner_target == 'primary' && fromJSON('["self-hosted","macOS","ARM64","rw-mage","signing"]') || inputs.runner_target == 'any' && fromJSON('["self-hosted","macOS","ARM64","rw-mage"]') || fromJSON('["self-hosted","macOS","ARM64","rw-mage","cv-validation"]') }}
+    runs-on: [self-hosted, macOS, ARM64, rw-mage, cv-validation]
     timeout-minutes: 600
+    # One group per run, so a queued dispatch is never replaced by a later one; the host Metal
+    # lease taken in run.mjs serializes the GPU work itself.
     concurrency:
-      group: prompt-builder-tiles-${{ inputs.runner_target }}
+      group: prompt-builder-tiles-${{ github.run_id }}-${{ github.run_attempt }}
       cancel-in-progress: false
     defaults:
       run:
@@ -73,11 +82,12 @@ jobs:
       # Preserve unstripped Mach-O proc-macro dylibs on the pinned toolchain (as the app-lifecycle lanes).
       CARGO_PROFILE_RELEASE_STRIP: "none"
     steps:
-      - name: Require the exact source commit
+      - name: Require the exact source commit and the secondary Mac
         env:
           SOURCE_SHA: ${{ inputs.source_sha }}
         run: |
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::source_sha must be 40 lowercase hex"; exit 1; }
+          [ "$PB_TILES_RUNNER_TARGET" = secondary ] || { echo "::error::runner_target must be secondary (nax-macos-2)"; exit 1; }
           echo "PB_TILES_OUTPUT=$RUNNER_TEMP/prompt-builder-tiles-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -87,6 +97,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Install web dependencies (the WebAssembly WebP encoder)
+        run: npm ci --prefix apps/web --no-audit --no-fund
       - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable branch
         with:
           toolchain: "1.98.0"
