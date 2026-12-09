@@ -239,7 +239,7 @@ async fn request_credential_with_timeout(
     if config.token.is_empty() {
         return None;
     }
-    let request = format!("{} {}\\n", config.token, host);
+    let request = format!("{} {}\n", config.token, host);
     tokio::time::timeout(timeout, async {
         match &config.endpoint {
             #[cfg(unix)]
