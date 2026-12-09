@@ -22539,6 +22539,82 @@
       }
     },
     {
+      "id": "regime:ltx_2_3:mlx:q4:base:base:optimized:sc-20772-ltx-2-3-q4-mlx-memory-ladder-v2:imc-74444220492a9a1fc9cf",
+      "modelQuantId": "ltx_2_3:mlx:q4",
+      "modelId": "ltx_2_3",
+      "modelFamily": "ltx-video",
+      "route": "ltx_2_3",
+      "provider": "ltx_2_3",
+      "backend": "mlx",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "text_to_video",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/ltx-2-3-q4-mlx-optimized-evidence.json",
+        "sha256": "b226a7ef62d66869027f8390c5bb9421175f2bea2c5d16d4d86257d9c0ab575d",
+        "recordId": "imc-74444220492a9a1fc9cf",
+        "calibrationFingerprint": "sc-20772-ltx-2-3-q4-mlx-memory-ladder-v2",
+        "loaderClosureDigest": "8a94d02d661e17735e78ebf149533c5d3c2e705b0b31333377a6d5ecc101bec6"
+      },
+      "geometry": {
+        "width": 768,
+        "height": 512,
+        "frames": 121,
+        "fps": 30
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 38260579432,
+        "denoise": 15799677320,
+        "decode": 6893678664
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 39175035148,
+        "denoise": 15799677320,
+        "decode": 6893678664
+      },
+      "overallAllocatorEnvelopeBytes": 39175035148,
+      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 26427894918,
+        "transformer": 19267690460,
+        "decoder": 1200000000
+      },
+      "modeComponentBytes": {
+        "extend_clip": 520000000,
+        "first_last_frame": 520000000,
+        "image_to_video": 520000000,
+        "replace_person": 520000000,
+        "video_bridge": 520000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 32,
+        "headDim": 128,
+        "transformerBlocks": 48,
+        "latentChannels": 128,
+        "vaeSpatialScale": 32,
+        "vaeTemporalScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:ltx_2_5:candle:q4:distilled:conv:resident:sc-18797-ltx-2-5-candle-ladder-v1:imc-678bd109176ee11ed563",
       "modelQuantId": "ltx_2_5:candle:q4:distilled:conv",
       "modelId": "ltx_2_5",

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:154196e048301ddc591b7608d2d14c24d49c0e825ab3d6e1f0fd9cabe2b177a3",
+    "sceneWorksRevision": "source-tree:0cbdf2d5260daf16894cc7427de789ace8b52765d71fd20612fee97fcf7d17c8",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "329b55093b3c3bd8dec02ef5a716e14814a53f9836579fc7e9784a4b7679a744"
+        "sha256": "9421135f44cb2ff2a56bc0d4b71714738eab820f32a50808e48a89a291124cb2"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "f003df05e718e096d3b0b9feca48993e7d603a744e5c217456cbb7a1940f42e2"
+        "sha256": "d04b9fc9cc24dd87c5b610bb9cf676d62f65b48a63982fd8ce85a5b758cbe273"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -256870,11 +256870,11 @@
       "decoder": null,
       "residentAnchorId": "ltx_2_3:mlx:q4:base:base:sc-20772-ltx-2-3-q4-mlx-memory-ladder-v2:imc-fd55c097d2cebb6e16ea",
       "residentPeakBytes": 38260579432,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": null,
-      "minimumBasis": "none",
-      "minimumSource": null,
+      "optimizedAnchorId": "regime:ltx_2_3:mlx:q4:base:base:optimized:sc-20772-ltx-2-3-q4-mlx-memory-ladder-v2:imc-74444220492a9a1fc9cf",
+      "optimizedPeakBytes": 38260579432,
+      "minimumBytes": 38260579432,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:ltx_2_3:mlx:q4:base:base:optimized:sc-20772-ltx-2-3-q4-mlx-memory-ladder-v2:imc-74444220492a9a1fc9cf",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
