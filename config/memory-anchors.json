@@ -11156,7 +11156,7 @@
       }
     },
     {
-      "id": "sd3_5_large_turbo:candle:q4:base:base:sd35-large-turbo-candle-resident-staged-v1:imc-fab59cd0f092b65c2893",
+      "id": "sd3_5_large_turbo:candle:q4:base:base:sd35-large-turbo-candle-resident-staged-v1:imc-bce68aaa6725a9d31e0d",
       "modelQuantId": "sd3_5_large_turbo:candle:q4",
       "modelId": "sd3_5_large_turbo",
       "modelFamily": "sd3",
@@ -11184,11 +11184,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/sd3-5-large-turbo-q4-candle-evidence.json",
-        "sha256": "ee7a48c3050fe7f64e416eb7ee674046ae4a46b4d8f76b32c76e8529d88f1d2c",
-        "recordId": "imc-fab59cd0f092b65c2893",
+        "path": "docs/calibration/sw-f398/sd3-5-large-turbo-q4-candle-evidence.json",
+        "sha256": "ff0f711d2df2f9181ff4ae6d32ad7a89afceff5804a8508cc5e3ba058276d6f2",
+        "recordId": "imc-bce68aaa6725a9d31e0d",
         "calibrationFingerprint": "sd35-large-turbo-candle-resident-staged-v1",
-        "loaderClosureDigest": "024e342a35816f2b042775d23d92d0a10918e252471fc27641e1b2b3c718c402"
+        "loaderClosureDigest": "8db5f0efcc2fb5e45aba68915882b97bcc2df67d0a87cbdd3c98dbec0dd45a27"
       },
       "geometry": {
         "width": 1024,
@@ -11197,16 +11197,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 13552844800,
-        "denoise": 19426967552,
-        "decode": 11810111488
+        "conditioning": 13578010624,
+        "denoise": 13546553344,
+        "decode": 11868831744
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 13552844800,
-        "denoise": 19426967552,
-        "decode": 11810111488
+        "conditioning": 13578010624,
+        "denoise": 13546553344,
+        "decode": 11868831744
       },
-      "overallAllocatorEnvelopeBytes": 19426967552,
+      "overallAllocatorEnvelopeBytes": 13578010624,
       "componentBytes": {
         "conditioning": 15977807857,
         "transformer": 11570136724,
