@@ -1101,10 +1101,6 @@ describe("a replayed recipe reaches every allow-listed control", () => {
       studioLaunch: launch({ model: base.id, mode: "edit_image", prompt: "change the jacket to green",
         normalizedSettings: { width: 1024, height: 1024, sourceAssetId: FLUX3_REFERENCE.id },
         rawAdapterSettings: { mlxQuantize: 0 } }) }));
-    await act(async () => {
-      await import("../portableValidation.js");
-      await import("../portableValidationServer.js");
-    });
     expect(buttonByText("Generate").disabled).toBe(false);
     await openSettingsTab("Model");
     await act(async () => {
