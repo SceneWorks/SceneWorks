@@ -785,7 +785,20 @@ impl ProjectStore {
         // staging folder (same volume, about a millisecond each) and recycles that
         // single folder. A lone asset is recycled directly, as before.
         let staging = if targets.len() > 1 {
-            Some(PurgeStaging::create(project_path)?)
+            match PurgeStaging::create(project_path) {
+                Ok(staging) => Some(staging),
+                Err(error) => {
+                    // A linked or unusable staging root: recycle the assets where
+                    // they lie (slower, never outside the project).
+                    tracing::warn!(
+                        event = "asset_purge_staging_unavailable",
+                        project_id,
+                        error = %error,
+                        "Cannot stage the purge batch; recycling its assets one by one"
+                    );
+                    None
+                }
+            }
         } else {
             None
         };
@@ -1057,7 +1070,11 @@ struct PurgeStaging {
 
 impl PurgeStaging {
     fn create(project_path: &Path) -> ProjectStoreResult<Self> {
-        let root = project_path.join(ASSET_PURGE_STAGING_DIR);
+        // The staging root is project state anything can replace. A symlink or
+        // junction there would make the batch stage into, and the stale sweep
+        // recycle, a directory outside the project: never follow one.
+        let root =
+            confined_deletion_target(project_path, ASSET_PURGE_STAGING_DIR, "Asset purge staging")?;
         // The name the batch carries in the OS trash.
         let dir = root.join(format!(
             "sceneworks-emptied-trash-{}",
@@ -1081,6 +1098,12 @@ impl PurgeStaging {
             .filter_map(Result::ok)
             .map(|entry| entry.path())
             .filter(|path| !in_flight.contains(path))
+            // Only real folders a batch made: never recycle through a link.
+            .filter(|path| {
+                fs::symlink_metadata(path).is_ok_and(|metadata| {
+                    metadata.is_dir() && !crate::safe_path::is_link_or_reparse_point(&metadata)
+                })
+            })
             .collect()
     }
 

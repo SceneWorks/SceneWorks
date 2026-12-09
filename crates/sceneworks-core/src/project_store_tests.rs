@@ -8036,8 +8036,109 @@ fn purge_assets_recycles_a_staging_folder_an_interrupted_batch_left_behind() {
         2,
         "this batch's folder and the leftover one"
     );
-    assert!(calls[0].contains(&leftover));
+    assert!(calls[0]
+        .iter()
+        .any(|target| target.file_name() == leftover.file_name()));
+    assert!(!leftover.exists());
     assert!(!project_path.join(ASSET_PURGE_STAGING_DIR).exists());
+}
+
+/// A directory link that needs no privilege: a junction on Windows, a symlink elsewhere.
+fn link_dir_for_test(target: &Path, link: &Path) {
+    #[cfg(windows)]
+    assert!(std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(link)
+        .arg(target)
+        .status()
+        .expect("mklink runs")
+        .success());
+    #[cfg(not(windows))]
+    std::os::unix::fs::symlink(target, link).expect("symlink creates");
+}
+
+fn unlink_dir_for_test(link: &Path) {
+    #[cfg(windows)]
+    std::fs::remove_dir(link).expect("junction removes");
+    #[cfg(not(windows))]
+    std::fs::remove_file(link).expect("symlink removes");
+}
+
+#[test]
+fn purge_assets_never_stages_into_or_sweeps_a_linked_staging_root() {
+    // A staging root linked outside the project must neither receive the batch nor
+    // have its (external) children recycled as interrupted batches.
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let store = ProjectStore::new(temp_dir.path().join("data"), "test-version");
+    let project = store
+        .create_project("Linked staging root")
+        .expect("project creates");
+    let project_path = std::path::PathBuf::from(&project.path);
+    let external = temp_dir.path().join("external");
+    std::fs::create_dir_all(external.join("unrelated")).unwrap();
+    std::fs::write(external.join("unrelated").join("keep.txt"), b"keep").unwrap();
+    let staging_root = project_path.join(ASSET_PURGE_STAGING_DIR);
+    link_dir_for_test(&external, &staging_root);
+    for id in ["one", "two"] {
+        persist_discarded_image(&store, &project.id, id);
+    }
+    let calls = Arc::new(std::sync::Mutex::new(Vec::<Vec<std::path::PathBuf>>::new()));
+    let recorded = calls.clone();
+    let _hook = set_asset_trash_hook(&project_path, move |targets| {
+        recorded.lock().unwrap().push(targets.to_vec());
+        remove_trash_targets(targets)
+    });
+
+    let outcomes = store
+        .purge_assets(&project.id, &asset_ids(&["one", "two"]), false)
+        .expect("batch purges");
+    assert_eq!(
+        purge_outcome_statuses(&outcomes),
+        [("one", "purged"), ("two", "purged")]
+    );
+    let calls = calls.lock().unwrap();
+    assert_eq!(calls.len(), 1, "the assets are recycled directly instead");
+    assert_eq!(calls[0].len(), 2);
+    assert!(calls[0].iter().all(|target| !is_staging_folder(target)));
+    assert!(external.join("unrelated").join("keep.txt").exists());
+    assert_eq!(std::fs::read_dir(&external).unwrap().count(), 1);
+    unlink_dir_for_test(&staging_root);
+}
+
+#[test]
+fn purge_assets_never_sweeps_a_link_inside_the_staging_root() {
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let store = ProjectStore::new(temp_dir.path().join("data"), "test-version");
+    let project = store
+        .create_project("Linked leftover")
+        .expect("project creates");
+    let project_path = std::path::PathBuf::from(&project.path);
+    let external = temp_dir.path().join("external");
+    std::fs::create_dir_all(&external).unwrap();
+    std::fs::write(external.join("keep.txt"), b"keep").unwrap();
+    let staging_root = project_path.join(ASSET_PURGE_STAGING_DIR);
+    std::fs::create_dir_all(&staging_root).unwrap();
+    let link = staging_root.join("sceneworks-emptied-trash-linked");
+    link_dir_for_test(&external, &link);
+    for id in ["one", "two"] {
+        persist_discarded_image(&store, &project.id, id);
+    }
+    let calls = Arc::new(std::sync::Mutex::new(Vec::<Vec<std::path::PathBuf>>::new()));
+    let recorded = calls.clone();
+    let _hook = set_asset_trash_hook(&project_path, move |targets| {
+        recorded.lock().unwrap().push(targets.to_vec());
+        remove_trash_targets(targets)
+    });
+
+    store
+        .purge_assets(&project.id, &asset_ids(&["one", "two"]), false)
+        .expect("batch purges");
+    let calls = calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].len(), 1, "only this batch's own staging folder");
+    assert!(calls[0][0].file_name() != link.file_name());
+    assert!(external.join("keep.txt").exists());
+    unlink_dir_for_test(&link);
 }
 
 #[test]
