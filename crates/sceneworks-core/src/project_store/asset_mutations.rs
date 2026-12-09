@@ -654,10 +654,14 @@ impl ProjectStore {
             // process dies after the trash call but before the record is dropped,
             // the next read sees a stale intent and rebuilds the index from disk.
             let intent = AssetPurgeIntent::record(&project_path, asset_id)?;
+            // Every path the trash call may remove, directory contents included: the
+            // shell can empty part of a `trash/<id>` directory and then fail, leaving
+            // the directory itself in place.
+            let footprint = asset_footprint_paths(&targets);
             drop(_project_guard);
             if !targets.is_empty() {
                 if let Err(error) = move_asset_footprint_to_os_trash(&targets) {
-                    if targets.iter().any(|path| path.exists()) {
+                    if footprint.iter().any(|path| path.exists()) {
                         tracing::warn!(
                             event = "asset_purge_trash_failed",
                             project_id,
@@ -666,11 +670,11 @@ impl ProjectStore {
                             "Failed to move the purged asset to the OS trash; awaiting permanent-delete confirmation"
                         );
                         let _project_guard = lock_project_files(&project_path);
-                        if targets.iter().any(|path| !path.exists()) {
-                            // The trash API does not guarantee an atomic multi-target
-                            // operation. Leave the dirty marker (begin without commit)
-                            // so the next read repairs the partial deletion before
-                            // serving indexed rows.
+                        if footprint.iter().any(|path| !path.exists()) {
+                            // The trash API does not guarantee an atomic operation,
+                            // across targets or within a directory. Leave the dirty
+                            // marker (begin without commit) so the next read repairs
+                            // the partial deletion before serving indexed rows.
                             drop(AssetIndexMutation::begin(&project_path)?);
                         }
                         intent.resolve();
@@ -731,6 +735,23 @@ impl ProjectStore {
             status: "purged".to_owned(),
         })
     }
+}
+
+/// The targets plus every file and directory beneath them, without following
+/// symlinks. Captured with the project lock held, before the OS trash call.
+fn asset_footprint_paths(targets: &[PathBuf]) -> Vec<PathBuf> {
+    let mut footprint = Vec::new();
+    let mut pending = targets.to_vec();
+    while let Some(path) = pending.pop() {
+        let is_dir = fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_dir());
+        if is_dir {
+            if let Ok(entries) = fs::read_dir(&path) {
+                pending.extend(entries.filter_map(Result::ok).map(|entry| entry.path()));
+            }
+        }
+        footprint.push(path);
+    }
+    footprint
 }
 
 /// Move a purged asset's footprint to the operating-system trash. Called with the

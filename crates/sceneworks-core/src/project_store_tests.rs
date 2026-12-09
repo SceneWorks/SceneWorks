@@ -7701,6 +7701,45 @@ fn overlapping_purges_keep_independent_recovery_intents() {
 }
 
 #[test]
+fn trash_failure_inside_a_trashed_directory_keeps_recovery_state() {
+    // A discarded asset's footprint is the single `trash/<id>` directory. The shell
+    // can delete part of its contents and then fail, so the directory still exists.
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let store = ProjectStore::new(temp_dir.path().join("data"), "test-version");
+    let project = store
+        .create_project("Partial dir trash")
+        .expect("project creates");
+    let project_path = std::path::PathBuf::from(&project.path);
+    persist_discarded_image(&store, &project.id, "partial");
+    let media = project_path.join(
+        store.get_asset(&project.id, "partial").unwrap()["file"]["path"]
+            .as_str()
+            .unwrap(),
+    );
+    assert!(media.starts_with(project_path.join("trash").join("partial")));
+    let removed = media.clone();
+    let _hook = set_asset_trash_hook(&project_path, move |targets| {
+        assert_eq!(targets.len(), 1, "the trash directory is the single target");
+        std::fs::remove_file(&removed).map_err(|error| error.to_string())?;
+        Err("the operation was cancelled".to_owned())
+    });
+
+    let result = store
+        .purge_asset(&project.id, "partial", false)
+        .expect("purge reports");
+    assert_eq!(result.status, "trash_unavailable");
+    assert!(
+        project_path.join("trash/partial").is_dir(),
+        "directory remains"
+    );
+    assert!(!media.exists(), "media went");
+    assert!(
+        project_path.join(ASSET_INDEX_DIRTY_MARKER).exists(),
+        "the partial deletion leaves the dirty marker for the next read"
+    );
+}
+
+#[test]
 fn purge_asset_finishes_when_a_racing_purge_already_trashed_the_files() {
     let temp_dir = tempfile::tempdir().expect("temp dir");
     let store = ProjectStore::new(temp_dir.path().join("data"), "test-version");
