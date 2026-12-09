@@ -10257,7 +10257,7 @@
       }
     },
     {
-      "id": "sana_1600m:mlx:bf16:base:base:sana-base-bf16-mlx-full-ladder-v1-resident:imc-a4e0c62f15d4334a8a35",
+      "id": "sana_1600m:mlx:bf16:base:base:sana-base-bf16-mlx-full-ladder-v1-resident:imc-53c3dede048040e2eed8",
       "modelQuantId": "sana_1600m:mlx:bf16",
       "modelId": "sana_1600m",
       "modelFamily": "sana",
@@ -10269,10 +10269,10 @@
       "decoder": null,
       "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -10285,11 +10285,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/sana-1600m-bf16-mlx-evidence.json",
-        "sha256": "74c1a0457b5dc197778459f2036d29bb7d9bba79a91280589679652eea46a8a7",
-        "recordId": "imc-a4e0c62f15d4334a8a35",
+        "path": "docs/calibration/sw-f398/sana-1600m-bf16-mlx-evidence.json",
+        "sha256": "61ad1d1bb909ef79cd1716e1d0d336540cbd26bf50e1f698918b10645f544dd3",
+        "recordId": "imc-53c3dede048040e2eed8",
         "calibrationFingerprint": "sana-base-bf16-mlx-full-ladder-v1-resident",
-        "loaderClosureDigest": "0b8d808ed4f970880ae03bef4b47b26fdeac4f1374f5f74add451f9727eb7e84"
+        "loaderClosureDigest": "ff8f778db31f5083fd77a044096a7c31b4aa7874f75f9c5d11380ba5bd9665cb"
       },
       "geometry": {
         "width": 1024,
@@ -10298,16 +10298,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 4175528,
-        "denoise": 9904316596,
-        "decode": 23338967012
+        "conditioning": 9822106346,
+        "denoise": 11146887472,
+        "decode": 23953064852
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 4175528,
-        "denoise": 12609330976,
-        "decode": 55993349400
+        "conditioning": 9952592596,
+        "denoise": 13276147086,
+        "decode": 56578461682
       },
-      "overallAllocatorEnvelopeBytes": 55993349400,
+      "overallAllocatorEnvelopeBytes": 56578461682,
       "componentBytes": {
         "conditioning": 4734214601,
         "transformer": 4370044248,
@@ -10327,7 +10327,7 @@
       }
     },
     {
-      "id": "sana_1600m:mlx:q4:base:base:sana-mlx-full-ladder-2026-08-06-v1-resident:imc-37ec1feff2e2ec823d7f",
+      "id": "sana_1600m:mlx:q4:base:base:sana-mlx-full-ladder-2026-08-06-v1-resident:imc-1fe3926f7bb286b8f524",
       "modelQuantId": "sana_1600m:mlx:q4",
       "modelId": "sana_1600m",
       "modelFamily": "sana",
@@ -10339,10 +10339,10 @@
       "decoder": null,
       "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -10355,11 +10355,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/sana-1600m-q4-mlx-evidence.json",
-        "sha256": "1cb7b1c2bde961c096f23bd4830e401414dd897c23cd71b772741f592bbd8342",
-        "recordId": "imc-37ec1feff2e2ec823d7f",
+        "path": "docs/calibration/sw-f398/sana-1600m-q4-mlx-evidence.json",
+        "sha256": "58f04d7012c1bf00f933dbc632e9a354417e9d6a6ea3fb9920289e7816e862e4",
+        "recordId": "imc-1fe3926f7bb286b8f524",
         "calibrationFingerprint": "sana-mlx-full-ladder-2026-08-06-v1-resident",
-        "loaderClosureDigest": "0b8d808ed4f970880ae03bef4b47b26fdeac4f1374f5f74add451f9727eb7e84"
+        "loaderClosureDigest": "ff8f778db31f5083fd77a044096a7c31b4aa7874f75f9c5d11380ba5bd9665cb"
       },
       "geometry": {
         "width": 1024,
@@ -10368,16 +10368,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 4175528,
-        "denoise": 5775171224,
-        "decode": 19214464964
+        "conditioning": 5675320426,
+        "denoise": 7021305360,
+        "decode": 19828561172
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 4175528,
-        "denoise": 8758346914,
-        "decode": 52598843702
+        "conditioning": 5783524436,
+        "denoise": 9064374222,
+        "decode": 52367750866
       },
-      "overallAllocatorEnvelopeBytes": 52598843702,
+      "overallAllocatorEnvelopeBytes": 52367750866,
       "componentBytes": {
         "conditioning": 2586658548,
         "transformer": 2387684814,
@@ -10397,7 +10397,7 @@
       }
     },
     {
-      "id": "sana_1600m:mlx:q8:base:base:sana-base-q8-mlx-full-ladder-v1-resident:imc-72d8be0139fb6a8b37d8",
+      "id": "sana_1600m:mlx:q8:base:base:sana-base-q8-mlx-full-ladder-v1-resident:imc-654f73bae11d3b22329e",
       "modelQuantId": "sana_1600m:mlx:q8",
       "modelId": "sana_1600m",
       "modelFamily": "sana",
@@ -10409,10 +10409,10 @@
       "decoder": null,
       "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -10425,11 +10425,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/sana-1600m-q8-mlx-evidence.json",
-        "sha256": "cca5ed1b8e9a1473981890dfafe91d16662c3d387331478fac60b6666c3f5f69",
-        "recordId": "imc-72d8be0139fb6a8b37d8",
+        "path": "docs/calibration/sw-f398/sana-1600m-q8-mlx-evidence.json",
+        "sha256": "a6e67e2acbf2ba9dfd1015b4a3f9be4b4d3ec7934f24c76a8c03725139406511",
+        "recordId": "imc-654f73bae11d3b22329e",
         "calibrationFingerprint": "sana-base-q8-mlx-full-ladder-v1-resident",
-        "loaderClosureDigest": "0b8d808ed4f970880ae03bef4b47b26fdeac4f1374f5f74add451f9727eb7e84"
+        "loaderClosureDigest": "ff8f778db31f5083fd77a044096a7c31b4aa7874f75f9c5d11380ba5bd9665cb"
       },
       "geometry": {
         "width": 1024,
@@ -10438,16 +10438,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 4175528,
-        "denoise": 7211557272,
-        "decode": 20650883012
+        "conditioning": 7111492714,
+        "denoise": 8457477648,
+        "decode": 21264733460
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 4175528,
-        "denoise": 9810281080,
-        "decode": 53650711564
+        "conditioning": 7219696724,
+        "denoise": 10500546510,
+        "decode": 53803923154
       },
-      "overallAllocatorEnvelopeBytes": 53650711564,
+      "overallAllocatorEnvelopeBytes": 53803923154,
       "componentBytes": {
         "conditioning": 3333649125,
         "transformer": 3077214577,
@@ -10537,7 +10537,7 @@
       }
     },
     {
-      "id": "sana_sprint_1600m:mlx:bf16:base:base:sana-sprint-bf16-mlx-full-ladder-v1-resident:imc-f76a266949c32dc069a0",
+      "id": "sana_sprint_1600m:mlx:bf16:base:base:sana-sprint-bf16-mlx-full-ladder-v1-resident:imc-e5879b9b79c334574c61",
       "modelQuantId": "sana_sprint_1600m:mlx:bf16",
       "modelId": "sana_sprint_1600m",
       "modelFamily": "sana",
@@ -10549,10 +10549,10 @@
       "decoder": null,
       "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -10565,11 +10565,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/sana-sprint-1600m-bf16-mlx-evidence.json",
-        "sha256": "5bc9324b3257b089de85b87c6d93b492ae40e6900e050cec7c5ece83068e5cc2",
-        "recordId": "imc-f76a266949c32dc069a0",
+        "path": "docs/calibration/sw-f398/sana-sprint-1600m-bf16-mlx-evidence.json",
+        "sha256": "b40a9be40d7b26109dca35646e97349101688b97c8ba49f41248fe2ef5417fe3",
+        "recordId": "imc-e5879b9b79c334574c61",
         "calibrationFingerprint": "sana-sprint-bf16-mlx-full-ladder-v1-resident",
-        "loaderClosureDigest": "31d555ee73abde0217d8863990dded5d52ef97c39e69cb2c822ed76afd7252ab"
+        "loaderClosureDigest": "395c0ce0175549e0f587fa31fbde6dcc6d1a6743e8e5d8c3cf26849ce253639f"
       },
       "geometry": {
         "width": 1024,
@@ -10578,16 +10578,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 2350144,
-        "denoise": 10011345684,
-        "decode": 23350489972
+        "conditioning": 9831317018,
+        "denoise": 11260081404,
+        "decode": 23964622484
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 2350144,
-        "denoise": 12440533948,
-        "decode": 55840305620
+        "conditioning": 9961803244,
+        "denoise": 13347506158,
+        "decode": 56548159878
       },
-      "overallAllocatorEnvelopeBytes": 55840305620,
+      "overallAllocatorEnvelopeBytes": 56548159878,
       "componentBytes": {
         "conditioning": 4740225485,
         "transformer": 4375592756,
@@ -10607,7 +10607,7 @@
       }
     },
     {
-      "id": "sana_sprint_1600m:mlx:q4:base:base:sana-sprint-q4-mlx-full-ladder-v1-resident:imc-7db865c056c36c361b03",
+      "id": "sana_sprint_1600m:mlx:q4:base:base:sana-sprint-q4-mlx-full-ladder-v1-resident:imc-d6d0156ca9f802caa2f7",
       "modelQuantId": "sana_sprint_1600m:mlx:q4",
       "modelId": "sana_sprint_1600m",
       "modelFamily": "sana",
@@ -10619,10 +10619,10 @@
       "decoder": null,
       "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -10635,11 +10635,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/sana-sprint-1600m-q4-mlx-evidence.json",
-        "sha256": "e9ee2e3fa071abc4e028836b04e83bc0e0157303ad716ce801bc8f7ad59b3319",
-        "recordId": "imc-7db865c056c36c361b03",
+        "path": "docs/calibration/sw-f398/sana-sprint-1600m-q4-mlx-evidence.json",
+        "sha256": "e17b4e53334ab2e222a471be7e35fbb970718a64d2e819fc50715f735156e42c",
+        "recordId": "imc-d6d0156ca9f802caa2f7",
         "calibrationFingerprint": "sana-sprint-q4-mlx-full-ladder-v1-resident",
-        "loaderClosureDigest": "31d555ee73abde0217d8863990dded5d52ef97c39e69cb2c822ed76afd7252ab"
+        "loaderClosureDigest": "395c0ce0175549e0f587fa31fbde6dcc6d1a6743e8e5d8c3cf26849ce253639f"
       },
       "geometry": {
         "width": 1024,
@@ -10648,16 +10648,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 2350144,
-        "denoise": 6201949456,
-        "decode": 19218208156
+        "conditioning": 5676552090,
+        "denoise": 7225898240,
+        "decode": 19832139796
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 2350144,
-        "denoise": 9606603082,
-        "decode": 52681468262
+        "conditioning": 5784756076,
+        "denoise": 9013033298,
+        "decode": 52115387494
       },
-      "overallAllocatorEnvelopeBytes": 52681468262,
+      "overallAllocatorEnvelopeBytes": 52115387494,
       "componentBytes": {
         "conditioning": 2588490577,
         "transformer": 2389375918,
@@ -10677,7 +10677,7 @@
       }
     },
     {
-      "id": "sana_sprint_1600m:mlx:q8:base:base:sana-sprint-q8-mlx-full-ladder-v1-resident:imc-a7c979b0875e3f2ac96c",
+      "id": "sana_sprint_1600m:mlx:q8:base:base:sana-sprint-q8-mlx-full-ladder-v1-resident:imc-64b3449d33eadea400ec",
       "modelQuantId": "sana_sprint_1600m:mlx:q8",
       "modelId": "sana_sprint_1600m",
       "modelFamily": "sana",
@@ -10689,10 +10689,10 @@
       "decoder": null,
       "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -10705,11 +10705,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/sana-sprint-1600m-q8-mlx-evidence.json",
-        "sha256": "ec7cdbd1b3943389b6d4d86fbf15fa6734c4fc9aa33fcf2feb713a3dcb1d0f43",
-        "recordId": "imc-a7c979b0875e3f2ac96c",
+        "path": "docs/calibration/sw-f398/sana-sprint-1600m-q8-mlx-evidence.json",
+        "sha256": "8556a2f00130d7d04f5f248947c8077118908c0d8a554c75a5e9767533c0be3a",
+        "recordId": "imc-64b3449d33eadea400ec",
         "calibrationFingerprint": "sana-sprint-q8-mlx-full-ladder-v1-resident",
-        "loaderClosureDigest": "31d555ee73abde0217d8863990dded5d52ef97c39e69cb2c822ed76afd7252ab"
+        "loaderClosureDigest": "395c0ce0175549e0f587fa31fbde6dcc6d1a6743e8e5d8c3cf26849ce253639f"
       },
       "geometry": {
         "width": 1024,
@@ -10718,16 +10718,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 2350144,
-        "denoise": 7546886416,
-        "decode": 20657117220
+        "conditioning": 7115509658,
+        "denoise": 8572646656,
+        "decode": 21271097364
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 2350144,
-        "denoise": 10577599396,
-        "decode": 53746387904
+        "conditioning": 7223713644,
+        "denoise": 10313906514,
+        "decode": 53508469862
       },
-      "overallAllocatorEnvelopeBytes": 53746387904,
+      "overallAllocatorEnvelopeBytes": 53508469862,
       "componentBytes": {
         "conditioning": 3336934775,
         "transformer": 3080247484,
@@ -15457,7 +15457,7 @@
       }
     },
     {
-      "id": "z_image:mlx:bf16:base:base:z-image-mlx-independent-materialization-v4:imc-68608ccc1b400583f721",
+      "id": "z_image:mlx:bf16:base:base:z-image-mlx-independent-materialization-v4:imc-8420ac3786b1da520da9",
       "modelQuantId": "z_image:mlx:bf16",
       "modelId": "z_image",
       "modelFamily": "z-image",
@@ -15485,11 +15485,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/z-image-bf16-mlx-evidence.json",
-        "sha256": "d6cb8918631aa9e7a53abe0c973765182938a1de12c077d683fc3fdc7fd3b38e",
-        "recordId": "imc-68608ccc1b400583f721",
+        "path": "docs/calibration/sw-f398/z-image-bf16-mlx-evidence.json",
+        "sha256": "0a0f05cc6bc9576baf474cdcc2e82fd935d8428dab7076596cf00a556cc8e4b6",
+        "recordId": "imc-8420ac3786b1da520da9",
         "calibrationFingerprint": "z-image-mlx-independent-materialization-v4",
-        "loaderClosureDigest": "135474622b326b40c853d2077ca2d8979bbfa536dc35e9d660ad588f35d82a1b"
+        "loaderClosureDigest": "a0a565dec38cb636368cb3942c8b3333d5df01331771bda5f190bb2ee57b8dec"
       },
       "geometry": {
         "width": 768,
@@ -15498,16 +15498,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 20455965880,
-        "denoise": 22874467240,
-        "decode": 29083410392
+        "conditioning": 20889110470,
+        "denoise": 22741463526,
+        "decode": 28950399510
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 20455999064,
-        "denoise": 29749722826,
-        "decode": 29083410392
+        "conditioning": 21456556678,
+        "denoise": 28617780338,
+        "decode": 28950399510
       },
-      "overallAllocatorEnvelopeBytes": 35958665978,
+      "overallAllocatorEnvelopeBytes": 34826716322,
       "componentBytes": {
         "conditioning": 7947581012,
         "transformer": 12430831840,
@@ -15524,7 +15524,7 @@
       }
     },
     {
-      "id": "z_image:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-800990e244049dbde8bf",
+      "id": "z_image:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-3fc2314a9c03eb7609a6",
       "modelQuantId": "z_image:mlx:q4",
       "modelId": "z_image",
       "modelFamily": "z-image",
@@ -15552,11 +15552,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/z-image-q4-mlx-evidence.json",
-        "sha256": "93a2a6dc57dda1e0c42e7b5a0e31eaec54aa01f79ab74c8b563d901afb749cb0",
-        "recordId": "imc-800990e244049dbde8bf",
+        "path": "docs/calibration/sw-f398/z-image-q4-mlx-evidence.json",
+        "sha256": "3b3831a69e95770d1b5fc9968eebe9030b504637642639062debc0c8900314da",
+        "recordId": "imc-3fc2314a9c03eb7609a6",
         "calibrationFingerprint": "z-image-mlx-independent-materialization-v4",
-        "loaderClosureDigest": "135474622b326b40c853d2077ca2d8979bbfa536dc35e9d660ad588f35d82a1b"
+        "loaderClosureDigest": "a0a565dec38cb636368cb3942c8b3333d5df01331771bda5f190bb2ee57b8dec"
       },
       "geometry": {
         "width": 768,
@@ -15565,16 +15565,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 5833051064,
-        "denoise": 7728659728,
-        "decode": 14460495576
+        "conditioning": 5993955270,
+        "denoise": 7487198694,
+        "decode": 14470447638
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 5833084248,
-        "denoise": 13366664536,
-        "decode": 14460495576
+        "conditioning": 6146739718,
+        "denoise": 11501770482,
+        "decode": 14470447638
       },
-      "overallAllocatorEnvelopeBytes": 20098500384,
+      "overallAllocatorEnvelopeBytes": 18485019426,
       "componentBytes": {
         "conditioning": 2241455454,
         "transformer": 3505866223,
@@ -15591,7 +15591,7 @@
       }
     },
     {
-      "id": "z_image:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-6781d57075b7948bc4b3",
+      "id": "z_image:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-30cb308dfb5b70b4167d",
       "modelQuantId": "z_image:mlx:q8",
       "modelId": "z_image",
       "modelFamily": "z-image",
@@ -15619,11 +15619,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/z-image-q8-mlx-evidence.json",
-        "sha256": "7a0b58e8948f91af3fdd8b62a59c58d1d550529724b1f3869f719537741e18da",
-        "recordId": "imc-6781d57075b7948bc4b3",
+        "path": "docs/calibration/sw-f398/z-image-q8-mlx-evidence.json",
+        "sha256": "c5c6263cad4b47b8aa790c1e2f9846a30ba20fd45ec4c44abf5f6261012e399b",
+        "recordId": "imc-30cb308dfb5b70b4167d",
         "calibrationFingerprint": "z-image-mlx-independent-materialization-v4",
-        "loaderClosureDigest": "135474622b326b40c853d2077ca2d8979bbfa536dc35e9d660ad588f35d82a1b"
+        "loaderClosureDigest": "a0a565dec38cb636368cb3942c8b3333d5df01331771bda5f190bb2ee57b8dec"
       },
       "geometry": {
         "width": 768,
@@ -15632,16 +15632,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 10921626552,
-        "denoise": 12503367336,
-        "decode": 19549071064
+        "conditioning": 11032592326,
+        "denoise": 12463582694,
+        "decode": 19509084694
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 10921659736,
-        "denoise": 17428345948,
-        "decode": 19549071064
+        "conditioning": 11186064902,
+        "denoise": 16146279154,
+        "decode": 19509084694
       },
-      "overallAllocatorEnvelopeBytes": 24474049676,
+      "overallAllocatorEnvelopeBytes": 23191781154,
       "componentBytes": {
         "conditioning": 4226211031,
         "transformer": 6610227509,
@@ -16008,7 +16008,7 @@
       }
     },
     {
-      "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-0eb1a48bbe76202de0c1",
+      "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
       "modelQuantId": "z_image_edit:mlx:q8",
       "modelId": "z_image_edit",
       "modelFamily": "z-image",
@@ -16036,11 +16036,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/z-image-edit-q8-mlx-evidence.json",
-        "sha256": "c494f4bcd67d3ed151855057dc922249b72464a17bc21d50dd9d69593ba19cd3",
-        "recordId": "imc-0eb1a48bbe76202de0c1",
+        "path": "docs/calibration/sw-f398/z-image-edit-q8-mlx-evidence.json",
+        "sha256": "0d17b8b996fdb4a31e678bb596051e7ea01c2af3d5b8ee8a65f6e67cf6fe63f6",
+        "recordId": "imc-298079716b9b05fe950b",
         "calibrationFingerprint": "z-image-mlx-independent-materialization-v4",
-        "loaderClosureDigest": "c6410b8db2d2e8b2490f359a2836e77cbd16dbaa737a75e798b56e113b203bd3"
+        "loaderClosureDigest": "26fe43b4d9b4265d4159e4ea68b2e71afee618c10185cbc21bcb191e3190b06a"
       },
       "geometry": {
         "width": 768,
@@ -16049,16 +16049,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 10997906504,
-        "denoise": 16172106952,
-        "decode": 19618558360
+        "conditioning": 11034743878,
+        "denoise": 16068846026,
+        "decode": 19511236246
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 10997941704,
-        "denoise": 34270563400,
-        "decode": 19618558360
+        "conditioning": 11186400710,
+        "denoise": 32920916818,
+        "decode": 19511236246
       },
-      "overallAllocatorEnvelopeBytes": 37717014808,
+      "overallAllocatorEnvelopeBytes": 36363307038,
       "componentBytes": {
         "conditioning": 4227024230,
         "transformer": 6611499436,
@@ -16401,1184 +16401,6 @@
         "conditioning": 2242268530,
         "transformer": 3507137957,
         "decoder": 160000000
-      },
-      "architectureFacts": {
-        "attentionHeads": 30,
-        "headDim": 128,
-        "transformerBlocks": 30,
-        "patchSize": 2,
-        "latentChannels": 16,
-        "vaeSpatialScale": 8,
-        "activationDtypeWidth": 2
-      }
-    },
-    {
-      "id": "z_image_turbo:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-39155e037db1a566f017",
-      "modelQuantId": "z_image_turbo:mlx:q8",
-      "modelId": "z_image_turbo",
-      "modelFamily": "z-image",
-      "route": "z_image_turbo",
-      "provider": "z_image_turbo",
-      "backend": "mlx",
-      "tier": "q8",
-      "transformerVariant": null,
-      "decoder": null,
-      "anchorRole": "resident",
-      "implementedMeasures": {
-        "decodeTiled": true,
-        "transformerWindowed": true,
-        "staged": true,
-        "attentionChunked": true
-      },
-      "mode": "text_to_image",
-      "overlay": null,
-      "referenceCount": 0,
-      "loadShape": "eager_materialization",
-      "measuredRegime": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
-      },
-      "source": {
-        "path": "docs/calibration/sc-22738/z-image-turbo-q8-mlx-evidence.json",
-        "sha256": "1963b5f96f2482fd9995890951fd1d5827e8d4a6535935bf4a3e78c341a292e5",
-        "recordId": "imc-39155e037db1a566f017",
-        "calibrationFingerprint": "z-image-mlx-independent-materialization-v4",
-        "loaderClosureDigest": "dca26897a1c16f2ad36924a0aa3366e8c9908db8b815c581d323a62281e17edd"
-      },
-      "geometry": {
-        "width": 768,
-        "height": 768,
-        "frames": 1,
-        "fps": null
-      },
-      "phaseActivePeakBytes": {
-        "conditioning": 10923257848,
-        "denoise": 12503886104,
-        "decode": 19551004248
-      },
-      "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 10923293048,
-        "denoise": 16979261444,
-        "decode": 19551004248
-      },
-      "overallAllocatorEnvelopeBytes": 24026379588,
-      "componentBytes": {
-        "conditioning": 4227024230,
-        "transformer": 6611499436,
-        "decoder": 160000000
-      },
-      "architectureFacts": {
-        "attentionHeads": 30,
-        "headDim": 128,
-        "transformerBlocks": 30,
-        "patchSize": 2,
-        "latentChannels": 16,
-        "vaeSpatialScale": 8,
-        "activationDtypeWidth": 2
-      }
-    },
-    {
-      "id": "illustrious_xl_v1:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev1-staged-decode-attention-v1:imc-d857e44d98a4191596ca",
-      "modelQuantId": "illustrious_xl_v1:candle:bf16",
-      "modelId": "illustrious_xl_v1",
-      "modelFamily": "sdxl",
-      "route": "sdxl",
-      "provider": "sdxl",
-      "backend": "candle",
-      "tier": "bf16",
-      "transformerVariant": null,
-      "decoder": null,
-      "anchorRole": "interim",
-      "implementedMeasures": {
-        "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": true,
-        "attentionChunked": true
-      },
-      "mode": "text_to_image",
-      "overlay": null,
-      "referenceCount": 0,
-      "loadShape": "deferred_materialization",
-      "measuredRegime": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": true,
-        "attentionChunked": false
-      },
-      "source": {
-        "path": "docs/calibration/sc-22738/illustrious-xl-v1-bf16-candle-evidence.json",
-        "sha256": "b2704207e06f647b119e55f5405611edc8fbdc153a3ce414e670eb2cea6cddd2",
-        "recordId": "imc-d857e44d98a4191596ca",
-        "calibrationFingerprint": "sdxl-candle-illustrious-xl-rev1-staged-decode-attention-v1",
-        "loaderClosureDigest": "4f95b6c78d17d9e94bedea9fe29a03a2b84a6672dc9d75f9de200a262b6cdfe8"
-      },
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "frames": 1,
-        "fps": null
-      },
-      "phaseActivePeakBytes": {
-        "conditioning": 6177161216,
-        "denoise": 13192134656,
-        "decode": 17923309568
-      },
-      "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 6177161216,
-        "denoise": 13192134656,
-        "decode": 17923309568
-      },
-      "overallAllocatorEnvelopeBytes": 17923309568,
-      "componentBytes": {
-        "conditioning": 1596367013,
-        "transformer": 5344359132,
-        "decoder": 167772160
-      },
-      "modeComponentBytes": {
-        "character_image": 167772160,
-        "edit_image": 167772160,
-        "image_detail": 167772160,
-        "image_inpaint": 167772160
-      },
-      "architectureFacts": {
-        "headDim": 64,
-        "latentChannels": 4,
-        "vaeSpatialScale": 8,
-        "activationDtypeWidth": 2
-      }
-    },
-    {
-      "id": "illustrious_xl_v1:candle:q4:base:base:sdxl-candle-illustrious-xl-rev1-staged-decode-attention-v1:imc-e20f537076bb310986c9",
-      "modelQuantId": "illustrious_xl_v1:candle:q4",
-      "modelId": "illustrious_xl_v1",
-      "modelFamily": "sdxl",
-      "route": "sdxl",
-      "provider": "sdxl",
-      "backend": "candle",
-      "tier": "q4",
-      "transformerVariant": null,
-      "decoder": null,
-      "anchorRole": "interim",
-      "implementedMeasures": {
-        "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": true,
-        "attentionChunked": true
-      },
-      "mode": "text_to_image",
-      "overlay": null,
-      "referenceCount": 0,
-      "loadShape": "deferred_materialization",
-      "measuredRegime": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": true,
-        "attentionChunked": false
-      },
-      "source": {
-        "path": "docs/calibration/sc-22738/illustrious-xl-v1-q4-candle-evidence.json",
-        "sha256": "4be295c4b72b6e5bf1b2e9a2491cde9a2c8861f07d6b51e390f1a83e4df00531",
-        "recordId": "imc-e20f537076bb310986c9",
-        "calibrationFingerprint": "sdxl-candle-illustrious-xl-rev1-staged-decode-attention-v1",
-        "loaderClosureDigest": "4f95b6c78d17d9e94bedea9fe29a03a2b84a6672dc9d75f9de200a262b6cdfe8"
-      },
-      "geometry": {
-        "width": 768,
-        "height": 768,
-        "frames": 1,
-        "fps": null
-      },
-      "phaseActivePeakBytes": {
-        "conditioning": 2855272448,
-        "denoise": 4904189952,
-        "decode": 8964276224
-      },
-      "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 2855272448,
-        "denoise": 4904189952,
-        "decode": 8964276224
-      },
-      "overallAllocatorEnvelopeBytes": 8964276224,
-      "componentBytes": {
-        "conditioning": 861048668,
-        "transformer": 2882641192,
-        "decoder": 167772160
-      },
-      "modeComponentBytes": {
-        "character_image": 167772160,
-        "edit_image": 167772160,
-        "image_detail": 167772160,
-        "image_inpaint": 167772160
-      },
-      "architectureFacts": {
-        "headDim": 64,
-        "latentChannels": 4,
-        "vaeSpatialScale": 8,
-        "activationDtypeWidth": 2
-      }
-    },
-    {
-      "id": "illustrious_xl_v1:candle:q8:base:base:sdxl-candle-illustrious-xl-rev1-staged-decode-attention-v1:imc-a7fd72a2b1a51734974d",
-      "modelQuantId": "illustrious_xl_v1:candle:q8",
-      "modelId": "illustrious_xl_v1",
-      "modelFamily": "sdxl",
-      "route": "sdxl",
-      "provider": "sdxl",
-      "backend": "candle",
-      "tier": "q8",
-      "transformerVariant": null,
-      "decoder": null,
-      "anchorRole": "interim",
-      "implementedMeasures": {
-        "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": true,
-        "attentionChunked": true
-      },
-      "mode": "text_to_image",
-      "overlay": null,
-      "referenceCount": 0,
-      "loadShape": "deferred_materialization",
-      "measuredRegime": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": true,
-        "attentionChunked": false
-      },
-      "source": {
-        "path": "docs/calibration/sc-22738/illustrious-xl-v1-q8-candle-evidence.json",
-        "sha256": "0b1fab18c80b3bdd75d717e895009790d5a3bbb48e7e725efe5518ce3a72516b",
-        "recordId": "imc-a7fd72a2b1a51734974d",
-        "calibrationFingerprint": "sdxl-candle-illustrious-xl-rev1-staged-decode-attention-v1",
-        "loaderClosureDigest": "4f95b6c78d17d9e94bedea9fe29a03a2b84a6672dc9d75f9de200a262b6cdfe8"
-      },
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "frames": 1,
-        "fps": null
-      },
-      "phaseActivePeakBytes": {
-        "conditioning": 4096786432,
-        "denoise": 10071572480,
-        "decode": 19701694464
-      },
-      "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 4096786432,
-        "denoise": 10071572480,
-        "decode": 19701694464
-      },
-      "overallAllocatorEnvelopeBytes": 19701694464,
-      "componentBytes": {
-        "conditioning": 1200111124,
-        "transformer": 4017763328,
-        "decoder": 167772160
-      },
-      "modeComponentBytes": {
-        "character_image": 167772160,
-        "edit_image": 167772160,
-        "image_detail": 167772160,
-        "image_inpaint": 167772160
-      },
-      "architectureFacts": {
-        "headDim": 64,
-        "latentChannels": 4,
-        "vaeSpatialScale": 8,
-        "activationDtypeWidth": 2
-      }
-    },
-    {
-      "id": "illustrious_xl_v2:candle:bf16:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-8958081a4b8e5ce60301",
-      "modelQuantId": "illustrious_xl_v2:candle:bf16",
-      "modelId": "illustrious_xl_v2",
-      "modelFamily": "sdxl",
-      "route": "sdxl",
-      "provider": "sdxl",
-      "backend": "candle",
-      "tier": "bf16",
-      "transformerVariant": null,
-      "decoder": null,
-      "anchorRole": "interim",
-      "implementedMeasures": {
-        "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": true,
-        "attentionChunked": true
-      },
-      "mode": "text_to_image",
-      "overlay": null,
-      "referenceCount": 0,
-      "loadShape": "deferred_materialization",
-      "measuredRegime": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": true,
-        "attentionChunked": false
-      },
-      "source": {
-        "path": "docs/calibration/sc-22738/illustrious-xl-v2-bf16-candle-evidence.json",
-        "sha256": "ab16d08c7fa01918efd3e5deb0e3ac20971e3e66d88adcda6718cffb3da07ce3",
-        "recordId": "imc-8958081a4b8e5ce60301",
-        "calibrationFingerprint": "sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1",
-        "loaderClosureDigest": "9e7134cf5a6ea30b6909938a63ca97690be0870a1eaf65eb25a136cabf7968d2"
-      },
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "frames": 1,
-        "fps": null
-      },
-      "phaseActivePeakBytes": {
-        "conditioning": 6177161216,
-        "denoise": 13192134656,
-        "decode": 17923309568
-      },
-      "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 6177161216,
-        "denoise": 13192134656,
-        "decode": 17923309568
-      },
-      "overallAllocatorEnvelopeBytes": 17923309568,
-      "componentBytes": {
-        "conditioning": 1596366984,
-        "transformer": 5344359033,
-        "decoder": 167772160
-      },
-      "modeComponentBytes": {
-        "character_image": 167772160,
-        "edit_image": 167772160,
-        "image_detail": 167772160,
-        "image_inpaint": 167772160
-      },
-      "architectureFacts": {
-        "headDim": 64,
-        "latentChannels": 4,
-        "vaeSpatialScale": 8,
-        "activationDtypeWidth": 2
-      }
-    },
-    {
-      "id": "illustrious_xl_v2:candle:q4:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-c2031094222aeded7e8d",
-      "modelQuantId": "illustrious_xl_v2:candle:q4",
-      "modelId": "illustrious_xl_v2",
-      "modelFamily": "sdxl",
-      "route": "sdxl",
-      "provider": "sdxl",
-      "backend": "candle",
-      "tier": "q4",
-      "transformerVariant": null,
-      "decoder": null,
-      "anchorRole": "interim",
-      "implementedMeasures": {
-        "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": true,
-        "attentionChunked": true
-      },
-      "mode": "text_to_image",
-      "overlay": null,
-      "referenceCount": 0,
-      "loadShape": "deferred_materialization",
-      "measuredRegime": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": true,
-        "attentionChunked": false
-      },
-      "source": {
-        "path": "docs/calibration/sc-22738/illustrious-xl-v2-q4-candle-evidence.json",
-        "sha256": "bc6486c1fd5d3fab11f876af21fdb04407b80fe5ad901ef397b805f5160afd1f",
-        "recordId": "imc-c2031094222aeded7e8d",
-        "calibrationFingerprint": "sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1",
-        "loaderClosureDigest": "9e7134cf5a6ea30b6909938a63ca97690be0870a1eaf65eb25a136cabf7968d2"
-      },
-      "geometry": {
-        "width": 768,
-        "height": 768,
-        "frames": 1,
-        "fps": null
-      },
-      "phaseActivePeakBytes": {
-        "conditioning": 2855272448,
-        "denoise": 4904189952,
-        "decode": 11682185216
-      },
-      "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 2855272448,
-        "denoise": 4904189952,
-        "decode": 11682185216
-      },
-      "overallAllocatorEnvelopeBytes": 11682185216,
-      "componentBytes": {
-        "conditioning": 861048593,
-        "transformer": 2882640943,
-        "decoder": 167772160
-      },
-      "modeComponentBytes": {
-        "character_image": 167772160,
-        "edit_image": 167772160,
-        "image_detail": 167772160,
-        "image_inpaint": 167772160
-      },
-      "architectureFacts": {
-        "headDim": 64,
-        "latentChannels": 4,
-        "vaeSpatialScale": 8,
-        "activationDtypeWidth": 2
-      }
-    },
-    {
-      "id": "illustrious_xl_v2:candle:q8:base:base:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1:imc-e74ad31cbf883327fa1f",
-      "modelQuantId": "illustrious_xl_v2:candle:q8",
-      "modelId": "illustrious_xl_v2",
-      "modelFamily": "sdxl",
-      "route": "sdxl",
-      "provider": "sdxl",
-      "backend": "candle",
-      "tier": "q8",
-      "transformerVariant": null,
-      "decoder": null,
-      "anchorRole": "interim",
-      "implementedMeasures": {
-        "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": true,
-        "attentionChunked": true
-      },
-      "mode": "text_to_image",
-      "overlay": null,
-      "referenceCount": 0,
-      "loadShape": "deferred_materialization",
-      "measuredRegime": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": true,
-        "attentionChunked": false
-      },
-      "source": {
-        "path": "docs/calibration/sc-22738/illustrious-xl-v2-q8-candle-evidence.json",
-        "sha256": "885c375502fa3f344fce1f6475e790bbfad6e981b0017ae91d38a734fb279cc6",
-        "recordId": "imc-e74ad31cbf883327fa1f",
-        "calibrationFingerprint": "sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v1",
-        "loaderClosureDigest": "9e7134cf5a6ea30b6909938a63ca97690be0870a1eaf65eb25a136cabf7968d2"
-      },
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "frames": 1,
-        "fps": null
-      },
-      "phaseActivePeakBytes": {
-        "conditioning": 4096786432,
-        "denoise": 10071572480,
-        "decode": 14903410688
-      },
-      "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 4096786432,
-        "denoise": 10071572480,
-        "decode": 14903410688
-      },
-      "overallAllocatorEnvelopeBytes": 14903410688,
-      "componentBytes": {
-        "conditioning": 1200111060,
-        "transformer": 4017763112,
-        "decoder": 167772160
-      },
-      "modeComponentBytes": {
-        "character_image": 167772160,
-        "edit_image": 167772160,
-        "image_detail": 167772160,
-        "image_inpaint": 167772160
-      },
-      "architectureFacts": {
-        "headDim": 64,
-        "latentChannels": 4,
-        "vaeSpatialScale": 8,
-        "activationDtypeWidth": 2
-      }
-    },
-    {
-      "id": "sana_1600m:mlx:bf16:base:base:sana-base-bf16-mlx-full-ladder-v1-resident:imc-53c3dede048040e2eed8",
-      "modelQuantId": "sana_1600m:mlx:bf16",
-      "modelId": "sana_1600m",
-      "modelFamily": "sana",
-      "route": "sana_1600m",
-      "provider": "sana_1600m",
-      "backend": "mlx",
-      "tier": "bf16",
-      "transformerVariant": null,
-      "decoder": null,
-      "anchorRole": "resident",
-      "implementedMeasures": {
-        "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": true,
-        "attentionChunked": true
-      },
-      "mode": "text_to_image",
-      "overlay": null,
-      "referenceCount": 0,
-      "loadShape": "eager_materialization",
-      "measuredRegime": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
-      },
-      "source": {
-        "path": "docs/calibration/sw-f398/sana-1600m-bf16-mlx-evidence.json",
-        "sha256": "61ad1d1bb909ef79cd1716e1d0d336540cbd26bf50e1f698918b10645f544dd3",
-        "recordId": "imc-53c3dede048040e2eed8",
-        "calibrationFingerprint": "sana-base-bf16-mlx-full-ladder-v1-resident",
-        "loaderClosureDigest": "ff8f778db31f5083fd77a044096a7c31b4aa7874f75f9c5d11380ba5bd9665cb"
-      },
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "frames": 1,
-        "fps": null
-      },
-      "phaseActivePeakBytes": {
-        "conditioning": 9822106346,
-        "denoise": 11146887472,
-        "decode": 23953064852
-      },
-      "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 9952592596,
-        "denoise": 13276147086,
-        "decode": 56578461682
-      },
-      "overallAllocatorEnvelopeBytes": 56578461682,
-      "componentBytes": {
-        "conditioning": 4734214601,
-        "transformer": 4370044248,
-        "decoder": 600000000
-      },
-      "modeComponentBytes": {
-        "image_to_image": 300000000
-      },
-      "architectureFacts": {
-        "attentionHeads": 70,
-        "headDim": 32,
-        "transformerBlocks": 20,
-        "patchSize": 1,
-        "latentChannels": 32,
-        "vaeSpatialScale": 32,
-        "activationDtypeWidth": 4
-      }
-    },
-    {
-      "id": "sana_1600m:mlx:q4:base:base:sana-mlx-full-ladder-2026-08-06-v1-resident:imc-1fe3926f7bb286b8f524",
-      "modelQuantId": "sana_1600m:mlx:q4",
-      "modelId": "sana_1600m",
-      "modelFamily": "sana",
-      "route": "sana_1600m",
-      "provider": "sana_1600m",
-      "backend": "mlx",
-      "tier": "q4",
-      "transformerVariant": null,
-      "decoder": null,
-      "anchorRole": "resident",
-      "implementedMeasures": {
-        "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": true,
-        "attentionChunked": true
-      },
-      "mode": "text_to_image",
-      "overlay": null,
-      "referenceCount": 0,
-      "loadShape": "eager_materialization",
-      "measuredRegime": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
-      },
-      "source": {
-        "path": "docs/calibration/sw-f398/sana-1600m-q4-mlx-evidence.json",
-        "sha256": "58f04d7012c1bf00f933dbc632e9a354417e9d6a6ea3fb9920289e7816e862e4",
-        "recordId": "imc-1fe3926f7bb286b8f524",
-        "calibrationFingerprint": "sana-mlx-full-ladder-2026-08-06-v1-resident",
-        "loaderClosureDigest": "ff8f778db31f5083fd77a044096a7c31b4aa7874f75f9c5d11380ba5bd9665cb"
-      },
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "frames": 1,
-        "fps": null
-      },
-      "phaseActivePeakBytes": {
-        "conditioning": 5675320426,
-        "denoise": 7021305360,
-        "decode": 19828561172
-      },
-      "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 5783524436,
-        "denoise": 9064374222,
-        "decode": 52367750866
-      },
-      "overallAllocatorEnvelopeBytes": 52367750866,
-      "componentBytes": {
-        "conditioning": 2586658548,
-        "transformer": 2387684814,
-        "decoder": 600000000
-      },
-      "modeComponentBytes": {
-        "image_to_image": 300000000
-      },
-      "architectureFacts": {
-        "attentionHeads": 70,
-        "headDim": 32,
-        "transformerBlocks": 20,
-        "patchSize": 1,
-        "latentChannels": 32,
-        "vaeSpatialScale": 32,
-        "activationDtypeWidth": 4
-      }
-    },
-    {
-      "id": "sana_1600m:mlx:q8:base:base:sana-base-q8-mlx-full-ladder-v1-resident:imc-654f73bae11d3b22329e",
-      "modelQuantId": "sana_1600m:mlx:q8",
-      "modelId": "sana_1600m",
-      "modelFamily": "sana",
-      "route": "sana_1600m",
-      "provider": "sana_1600m",
-      "backend": "mlx",
-      "tier": "q8",
-      "transformerVariant": null,
-      "decoder": null,
-      "anchorRole": "resident",
-      "implementedMeasures": {
-        "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": true,
-        "attentionChunked": true
-      },
-      "mode": "text_to_image",
-      "overlay": null,
-      "referenceCount": 0,
-      "loadShape": "eager_materialization",
-      "measuredRegime": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
-      },
-      "source": {
-        "path": "docs/calibration/sw-f398/sana-1600m-q8-mlx-evidence.json",
-        "sha256": "a6e67e2acbf2ba9dfd1015b4a3f9be4b4d3ec7934f24c76a8c03725139406511",
-        "recordId": "imc-654f73bae11d3b22329e",
-        "calibrationFingerprint": "sana-base-q8-mlx-full-ladder-v1-resident",
-        "loaderClosureDigest": "ff8f778db31f5083fd77a044096a7c31b4aa7874f75f9c5d11380ba5bd9665cb"
-      },
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "frames": 1,
-        "fps": null
-      },
-      "phaseActivePeakBytes": {
-        "conditioning": 7111492714,
-        "denoise": 8457477648,
-        "decode": 21264733460
-      },
-      "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 7219696724,
-        "denoise": 10500546510,
-        "decode": 53803923154
-      },
-      "overallAllocatorEnvelopeBytes": 53803923154,
-      "componentBytes": {
-        "conditioning": 3333649125,
-        "transformer": 3077214577,
-        "decoder": 600000000
-      },
-      "modeComponentBytes": {
-        "image_to_image": 300000000
-      },
-      "architectureFacts": {
-        "attentionHeads": 70,
-        "headDim": 32,
-        "transformerBlocks": 20,
-        "patchSize": 1,
-        "latentChannels": 32,
-        "vaeSpatialScale": 32,
-        "activationDtypeWidth": 4
-      }
-    },
-    {
-      "id": "sana_sprint_1600m:mlx:bf16:base:base:sana-sprint-bf16-mlx-full-ladder-v1-resident:imc-e5879b9b79c334574c61",
-      "modelQuantId": "sana_sprint_1600m:mlx:bf16",
-      "modelId": "sana_sprint_1600m",
-      "modelFamily": "sana",
-      "route": "sana_sprint_1600m",
-      "provider": "sana_sprint_1600m",
-      "backend": "mlx",
-      "tier": "bf16",
-      "transformerVariant": null,
-      "decoder": null,
-      "anchorRole": "resident",
-      "implementedMeasures": {
-        "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": true,
-        "attentionChunked": true
-      },
-      "mode": "text_to_image",
-      "overlay": null,
-      "referenceCount": 0,
-      "loadShape": "eager_materialization",
-      "measuredRegime": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
-      },
-      "source": {
-        "path": "docs/calibration/sw-f398/sana-sprint-1600m-bf16-mlx-evidence.json",
-        "sha256": "b40a9be40d7b26109dca35646e97349101688b97c8ba49f41248fe2ef5417fe3",
-        "recordId": "imc-e5879b9b79c334574c61",
-        "calibrationFingerprint": "sana-sprint-bf16-mlx-full-ladder-v1-resident",
-        "loaderClosureDigest": "395c0ce0175549e0f587fa31fbde6dcc6d1a6743e8e5d8c3cf26849ce253639f"
-      },
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "frames": 1,
-        "fps": null
-      },
-      "phaseActivePeakBytes": {
-        "conditioning": 9831317018,
-        "denoise": 11260081404,
-        "decode": 23964622484
-      },
-      "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 9961803244,
-        "denoise": 13347506158,
-        "decode": 56548159878
-      },
-      "overallAllocatorEnvelopeBytes": 56548159878,
-      "componentBytes": {
-        "conditioning": 4740225485,
-        "transformer": 4375592756,
-        "decoder": 600000000
-      },
-      "modeComponentBytes": {
-        "image_to_image": 300000000
-      },
-      "architectureFacts": {
-        "attentionHeads": 70,
-        "headDim": 32,
-        "transformerBlocks": 20,
-        "patchSize": 1,
-        "latentChannels": 32,
-        "vaeSpatialScale": 32,
-        "activationDtypeWidth": 4
-      }
-    },
-    {
-      "id": "sana_sprint_1600m:mlx:q4:base:base:sana-sprint-q4-mlx-full-ladder-v1-resident:imc-d6d0156ca9f802caa2f7",
-      "modelQuantId": "sana_sprint_1600m:mlx:q4",
-      "modelId": "sana_sprint_1600m",
-      "modelFamily": "sana",
-      "route": "sana_sprint_1600m",
-      "provider": "sana_sprint_1600m",
-      "backend": "mlx",
-      "tier": "q4",
-      "transformerVariant": null,
-      "decoder": null,
-      "anchorRole": "resident",
-      "implementedMeasures": {
-        "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": true,
-        "attentionChunked": true
-      },
-      "mode": "text_to_image",
-      "overlay": null,
-      "referenceCount": 0,
-      "loadShape": "eager_materialization",
-      "measuredRegime": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
-      },
-      "source": {
-        "path": "docs/calibration/sw-f398/sana-sprint-1600m-q4-mlx-evidence.json",
-        "sha256": "e17b4e53334ab2e222a471be7e35fbb970718a64d2e819fc50715f735156e42c",
-        "recordId": "imc-d6d0156ca9f802caa2f7",
-        "calibrationFingerprint": "sana-sprint-q4-mlx-full-ladder-v1-resident",
-        "loaderClosureDigest": "395c0ce0175549e0f587fa31fbde6dcc6d1a6743e8e5d8c3cf26849ce253639f"
-      },
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "frames": 1,
-        "fps": null
-      },
-      "phaseActivePeakBytes": {
-        "conditioning": 5676552090,
-        "denoise": 7225898240,
-        "decode": 19832139796
-      },
-      "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 5784756076,
-        "denoise": 9013033298,
-        "decode": 52115387494
-      },
-      "overallAllocatorEnvelopeBytes": 52115387494,
-      "componentBytes": {
-        "conditioning": 2588490577,
-        "transformer": 2389375918,
-        "decoder": 600000000
-      },
-      "modeComponentBytes": {
-        "image_to_image": 300000000
-      },
-      "architectureFacts": {
-        "attentionHeads": 70,
-        "headDim": 32,
-        "transformerBlocks": 20,
-        "patchSize": 1,
-        "latentChannels": 32,
-        "vaeSpatialScale": 32,
-        "activationDtypeWidth": 4
-      }
-    },
-    {
-      "id": "sana_sprint_1600m:mlx:q8:base:base:sana-sprint-q8-mlx-full-ladder-v1-resident:imc-64b3449d33eadea400ec",
-      "modelQuantId": "sana_sprint_1600m:mlx:q8",
-      "modelId": "sana_sprint_1600m",
-      "modelFamily": "sana",
-      "route": "sana_sprint_1600m",
-      "provider": "sana_sprint_1600m",
-      "backend": "mlx",
-      "tier": "q8",
-      "transformerVariant": null,
-      "decoder": null,
-      "anchorRole": "resident",
-      "implementedMeasures": {
-        "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": true,
-        "attentionChunked": true
-      },
-      "mode": "text_to_image",
-      "overlay": null,
-      "referenceCount": 0,
-      "loadShape": "eager_materialization",
-      "measuredRegime": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
-      },
-      "source": {
-        "path": "docs/calibration/sw-f398/sana-sprint-1600m-q8-mlx-evidence.json",
-        "sha256": "8556a2f00130d7d04f5f248947c8077118908c0d8a554c75a5e9767533c0be3a",
-        "recordId": "imc-64b3449d33eadea400ec",
-        "calibrationFingerprint": "sana-sprint-q8-mlx-full-ladder-v1-resident",
-        "loaderClosureDigest": "395c0ce0175549e0f587fa31fbde6dcc6d1a6743e8e5d8c3cf26849ce253639f"
-      },
-      "geometry": {
-        "width": 1024,
-        "height": 1024,
-        "frames": 1,
-        "fps": null
-      },
-      "phaseActivePeakBytes": {
-        "conditioning": 7115509658,
-        "denoise": 8572646656,
-        "decode": 21271097364
-      },
-      "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 7223713644,
-        "denoise": 10313906514,
-        "decode": 53508469862
-      },
-      "overallAllocatorEnvelopeBytes": 53508469862,
-      "componentBytes": {
-        "conditioning": 3336934775,
-        "transformer": 3080247484,
-        "decoder": 600000000
-      },
-      "modeComponentBytes": {
-        "image_to_image": 300000000
-      },
-      "architectureFacts": {
-        "attentionHeads": 70,
-        "headDim": 32,
-        "transformerBlocks": 20,
-        "patchSize": 1,
-        "latentChannels": 32,
-        "vaeSpatialScale": 32,
-        "activationDtypeWidth": 4
-      }
-    },
-    {
-      "id": "z_image:mlx:bf16:base:base:z-image-mlx-independent-materialization-v4:imc-8420ac3786b1da520da9",
-      "modelQuantId": "z_image:mlx:bf16",
-      "modelId": "z_image",
-      "modelFamily": "z-image",
-      "route": "z_image",
-      "provider": "z_image",
-      "backend": "mlx",
-      "tier": "bf16",
-      "transformerVariant": null,
-      "decoder": null,
-      "anchorRole": "resident",
-      "implementedMeasures": {
-        "decodeTiled": true,
-        "transformerWindowed": true,
-        "staged": true,
-        "attentionChunked": true
-      },
-      "mode": "text_to_image",
-      "overlay": null,
-      "referenceCount": 0,
-      "loadShape": "eager_materialization",
-      "measuredRegime": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
-      },
-      "source": {
-        "path": "docs/calibration/sw-f398/z-image-bf16-mlx-evidence.json",
-        "sha256": "0a0f05cc6bc9576baf474cdcc2e82fd935d8428dab7076596cf00a556cc8e4b6",
-        "recordId": "imc-8420ac3786b1da520da9",
-        "calibrationFingerprint": "z-image-mlx-independent-materialization-v4",
-        "loaderClosureDigest": "a0a565dec38cb636368cb3942c8b3333d5df01331771bda5f190bb2ee57b8dec"
-      },
-      "geometry": {
-        "width": 768,
-        "height": 768,
-        "frames": 1,
-        "fps": null
-      },
-      "phaseActivePeakBytes": {
-        "conditioning": 20889110470,
-        "denoise": 22741463526,
-        "decode": 28950399510
-      },
-      "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 21456556678,
-        "denoise": 28617780338,
-        "decode": 28950399510
-      },
-      "overallAllocatorEnvelopeBytes": 34826716322,
-      "componentBytes": {
-        "conditioning": 7947581012,
-        "transformer": 12430831840,
-        "decoder": 160000000
-      },
-      "architectureFacts": {
-        "attentionHeads": 30,
-        "headDim": 128,
-        "transformerBlocks": 30,
-        "patchSize": 2,
-        "latentChannels": 16,
-        "vaeSpatialScale": 8,
-        "activationDtypeWidth": 2
-      }
-    },
-    {
-      "id": "z_image:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-3fc2314a9c03eb7609a6",
-      "modelQuantId": "z_image:mlx:q4",
-      "modelId": "z_image",
-      "modelFamily": "z-image",
-      "route": "z_image",
-      "provider": "z_image",
-      "backend": "mlx",
-      "tier": "q4",
-      "transformerVariant": null,
-      "decoder": null,
-      "anchorRole": "resident",
-      "implementedMeasures": {
-        "decodeTiled": true,
-        "transformerWindowed": true,
-        "staged": true,
-        "attentionChunked": true
-      },
-      "mode": "text_to_image",
-      "overlay": null,
-      "referenceCount": 0,
-      "loadShape": "eager_materialization",
-      "measuredRegime": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
-      },
-      "source": {
-        "path": "docs/calibration/sw-f398/z-image-q4-mlx-evidence.json",
-        "sha256": "3b3831a69e95770d1b5fc9968eebe9030b504637642639062debc0c8900314da",
-        "recordId": "imc-3fc2314a9c03eb7609a6",
-        "calibrationFingerprint": "z-image-mlx-independent-materialization-v4",
-        "loaderClosureDigest": "a0a565dec38cb636368cb3942c8b3333d5df01331771bda5f190bb2ee57b8dec"
-      },
-      "geometry": {
-        "width": 768,
-        "height": 768,
-        "frames": 1,
-        "fps": null
-      },
-      "phaseActivePeakBytes": {
-        "conditioning": 5993955270,
-        "denoise": 7487198694,
-        "decode": 14470447638
-      },
-      "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 6146739718,
-        "denoise": 11501770482,
-        "decode": 14470447638
-      },
-      "overallAllocatorEnvelopeBytes": 18485019426,
-      "componentBytes": {
-        "conditioning": 2241455454,
-        "transformer": 3505866223,
-        "decoder": 160000000
-      },
-      "architectureFacts": {
-        "attentionHeads": 30,
-        "headDim": 128,
-        "transformerBlocks": 30,
-        "patchSize": 2,
-        "latentChannels": 16,
-        "vaeSpatialScale": 8,
-        "activationDtypeWidth": 2
-      }
-    },
-    {
-      "id": "z_image:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-30cb308dfb5b70b4167d",
-      "modelQuantId": "z_image:mlx:q8",
-      "modelId": "z_image",
-      "modelFamily": "z-image",
-      "route": "z_image",
-      "provider": "z_image",
-      "backend": "mlx",
-      "tier": "q8",
-      "transformerVariant": null,
-      "decoder": null,
-      "anchorRole": "resident",
-      "implementedMeasures": {
-        "decodeTiled": true,
-        "transformerWindowed": true,
-        "staged": true,
-        "attentionChunked": true
-      },
-      "mode": "text_to_image",
-      "overlay": null,
-      "referenceCount": 0,
-      "loadShape": "eager_materialization",
-      "measuredRegime": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
-      },
-      "source": {
-        "path": "docs/calibration/sw-f398/z-image-q8-mlx-evidence.json",
-        "sha256": "c5c6263cad4b47b8aa790c1e2f9846a30ba20fd45ec4c44abf5f6261012e399b",
-        "recordId": "imc-30cb308dfb5b70b4167d",
-        "calibrationFingerprint": "z-image-mlx-independent-materialization-v4",
-        "loaderClosureDigest": "a0a565dec38cb636368cb3942c8b3333d5df01331771bda5f190bb2ee57b8dec"
-      },
-      "geometry": {
-        "width": 768,
-        "height": 768,
-        "frames": 1,
-        "fps": null
-      },
-      "phaseActivePeakBytes": {
-        "conditioning": 11032592326,
-        "denoise": 12463582694,
-        "decode": 19509084694
-      },
-      "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 11186064902,
-        "denoise": 16146279154,
-        "decode": 19509084694
-      },
-      "overallAllocatorEnvelopeBytes": 23191781154,
-      "componentBytes": {
-        "conditioning": 4226211031,
-        "transformer": 6610227509,
-        "decoder": 160000000
-      },
-      "architectureFacts": {
-        "attentionHeads": 30,
-        "headDim": 128,
-        "transformerBlocks": 30,
-        "patchSize": 2,
-        "latentChannels": 16,
-        "vaeSpatialScale": 8,
-        "activationDtypeWidth": 2
-      }
-    },
-    {
-      "id": "z_image_edit:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-298079716b9b05fe950b",
-      "modelQuantId": "z_image_edit:mlx:q8",
-      "modelId": "z_image_edit",
-      "modelFamily": "z-image",
-      "route": "z_image_turbo",
-      "provider": "z_image_turbo",
-      "backend": "mlx",
-      "tier": "q8",
-      "transformerVariant": null,
-      "decoder": null,
-      "anchorRole": "resident",
-      "implementedMeasures": {
-        "decodeTiled": true,
-        "transformerWindowed": true,
-        "staged": true,
-        "attentionChunked": true
-      },
-      "mode": "edit_image",
-      "overlay": null,
-      "referenceCount": 0,
-      "loadShape": "eager_materialization",
-      "measuredRegime": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
-      },
-      "source": {
-        "path": "docs/calibration/sw-f398/z-image-edit-q8-mlx-evidence.json",
-        "sha256": "0d17b8b996fdb4a31e678bb596051e7ea01c2af3d5b8ee8a65f6e67cf6fe63f6",
-        "recordId": "imc-298079716b9b05fe950b",
-        "calibrationFingerprint": "z-image-mlx-independent-materialization-v4",
-        "loaderClosureDigest": "26fe43b4d9b4265d4159e4ea68b2e71afee618c10185cbc21bcb191e3190b06a"
-      },
-      "geometry": {
-        "width": 768,
-        "height": 768,
-        "frames": 1,
-        "fps": null
-      },
-      "phaseActivePeakBytes": {
-        "conditioning": 11034743878,
-        "denoise": 16068846026,
-        "decode": 19511236246
-      },
-      "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 11186400710,
-        "denoise": 32920916818,
-        "decode": 19511236246
-      },
-      "overallAllocatorEnvelopeBytes": 36363307038,
-      "componentBytes": {
-        "conditioning": 4227024230,
-        "transformer": 6611499436,
-        "decoder": 160000000
-      },
-      "modeComponentBytes": {
-        "image_to_image": 160000000
       },
       "architectureFacts": {
         "attentionHeads": 30,
@@ -27165,6 +25987,438 @@
         "latentChannels": 4,
         "vaeSpatialScale": 8,
         "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:sana_1600m:mlx:bf16:base:base:optimized:sana-base-bf16-mlx-full-ladder-v1-resident:imc-384542fcae6d847718f3",
+      "modelQuantId": "sana_1600m:mlx:bf16",
+      "modelId": "sana_1600m",
+      "modelFamily": "sana",
+      "route": "sana_1600m",
+      "provider": "sana_1600m",
+      "backend": "mlx",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/sana-1600m-bf16-mlx-optimized-evidence.json",
+        "sha256": "cef3dadbd9e600d685ac9dfaa4f133f1d3f9e7afa60a5d2b70a2be6739c0e912",
+        "recordId": "imc-384542fcae6d847718f3",
+        "calibrationFingerprint": "sana-base-bf16-mlx-full-ladder-v1-resident",
+        "loaderClosureDigest": "ff8f778db31f5083fd77a044096a7c31b4aa7874f75f9c5d11380ba5bd9665cb"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 9822106346,
+        "denoise": 11151574044,
+        "decode": 23953064852
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 9952592596,
+        "denoise": 13280836058,
+        "decode": 56578464082
+      },
+      "overallAllocatorEnvelopeBytes": 56578464082,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 4734214601,
+        "transformer": 4370044248,
+        "decoder": 600000000
+      },
+      "modeComponentBytes": {
+        "image_to_image": 300000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 70,
+        "headDim": 32,
+        "transformerBlocks": 20,
+        "patchSize": 1,
+        "latentChannels": 32,
+        "vaeSpatialScale": 32,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
+      "id": "regime:sana_1600m:mlx:q4:base:base:optimized:sana-mlx-full-ladder-2026-08-06-v1-resident:imc-15aaf2cc2eaf26731199",
+      "modelQuantId": "sana_1600m:mlx:q4",
+      "modelId": "sana_1600m",
+      "modelFamily": "sana",
+      "route": "sana_1600m",
+      "provider": "sana_1600m",
+      "backend": "mlx",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/sana-1600m-q4-mlx-optimized-evidence.json",
+        "sha256": "f516a7548e24ba9621d512ed942681399b9e30e3be0a130432548df57ab79d2a",
+        "recordId": "imc-15aaf2cc2eaf26731199",
+        "calibrationFingerprint": "sana-mlx-full-ladder-2026-08-06-v1-resident",
+        "loaderClosureDigest": "ff8f778db31f5083fd77a044096a7c31b4aa7874f75f9c5d11380ba5bd9665cb"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 5675320426,
+        "denoise": 7021305360,
+        "decode": 19828561172
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 5783524436,
+        "denoise": 9064374222,
+        "decode": 52367750866
+      },
+      "overallAllocatorEnvelopeBytes": 52367750866,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 2586658548,
+        "transformer": 2387684814,
+        "decoder": 600000000
+      },
+      "modeComponentBytes": {
+        "image_to_image": 300000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 70,
+        "headDim": 32,
+        "transformerBlocks": 20,
+        "patchSize": 1,
+        "latentChannels": 32,
+        "vaeSpatialScale": 32,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
+      "id": "regime:sana_1600m:mlx:q8:base:base:optimized:sana-base-q8-mlx-full-ladder-v1-resident:imc-d2c558bf68779d11f520",
+      "modelQuantId": "sana_1600m:mlx:q8",
+      "modelId": "sana_1600m",
+      "modelFamily": "sana",
+      "route": "sana_1600m",
+      "provider": "sana_1600m",
+      "backend": "mlx",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/sana-1600m-q8-mlx-optimized-evidence.json",
+        "sha256": "63bca3fd4d6d1a00e4c83f09ea722e7027deaf8c83510418c4c069f10919ddf9",
+        "recordId": "imc-d2c558bf68779d11f520",
+        "calibrationFingerprint": "sana-base-q8-mlx-full-ladder-v1-resident",
+        "loaderClosureDigest": "ff8f778db31f5083fd77a044096a7c31b4aa7874f75f9c5d11380ba5bd9665cb"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 7111492714,
+        "denoise": 8457477648,
+        "decode": 21264733460
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 7219696724,
+        "denoise": 10500546510,
+        "decode": 53803923154
+      },
+      "overallAllocatorEnvelopeBytes": 53803923154,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 3333649125,
+        "transformer": 3077214577,
+        "decoder": 600000000
+      },
+      "modeComponentBytes": {
+        "image_to_image": 300000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 70,
+        "headDim": 32,
+        "transformerBlocks": 20,
+        "patchSize": 1,
+        "latentChannels": 32,
+        "vaeSpatialScale": 32,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
+      "id": "regime:sana_sprint_1600m:mlx:bf16:base:base:optimized:sana-sprint-bf16-mlx-full-ladder-v1-resident:imc-d7bcb7bb995137c8172c",
+      "modelQuantId": "sana_sprint_1600m:mlx:bf16",
+      "modelId": "sana_sprint_1600m",
+      "modelFamily": "sana",
+      "route": "sana_sprint_1600m",
+      "provider": "sana_sprint_1600m",
+      "backend": "mlx",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/sana-sprint-1600m-bf16-mlx-optimized-evidence.json",
+        "sha256": "ef1180639dd36f630c4b3d5e3789e6bd146e7c8913f060a8647931685b8c118b",
+        "recordId": "imc-d7bcb7bb995137c8172c",
+        "calibrationFingerprint": "sana-sprint-bf16-mlx-full-ladder-v1-resident",
+        "loaderClosureDigest": "395c0ce0175549e0f587fa31fbde6dcc6d1a6743e8e5d8c3cf26849ce253639f"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 9831317018,
+        "denoise": 11260081476,
+        "decode": 23964622484
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 9961803244,
+        "denoise": 13347506230,
+        "decode": 56548159878
+      },
+      "overallAllocatorEnvelopeBytes": 56548159878,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 4740225485,
+        "transformer": 4375592756,
+        "decoder": 600000000
+      },
+      "modeComponentBytes": {
+        "image_to_image": 300000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 70,
+        "headDim": 32,
+        "transformerBlocks": 20,
+        "patchSize": 1,
+        "latentChannels": 32,
+        "vaeSpatialScale": 32,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
+      "id": "regime:sana_sprint_1600m:mlx:q4:base:base:optimized:sana-sprint-q4-mlx-full-ladder-v1-resident:imc-58657cb1d690ce4e0ff4",
+      "modelQuantId": "sana_sprint_1600m:mlx:q4",
+      "modelId": "sana_sprint_1600m",
+      "modelFamily": "sana",
+      "route": "sana_sprint_1600m",
+      "provider": "sana_sprint_1600m",
+      "backend": "mlx",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/sana-sprint-1600m-q4-mlx-optimized-evidence.json",
+        "sha256": "6da90b1be77d6bd084172e8b246a25ba9ebc6cdbc00a8790dd54632abd896f47",
+        "recordId": "imc-58657cb1d690ce4e0ff4",
+        "calibrationFingerprint": "sana-sprint-q4-mlx-full-ladder-v1-resident",
+        "loaderClosureDigest": "395c0ce0175549e0f587fa31fbde6dcc6d1a6743e8e5d8c3cf26849ce253639f"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 5676552090,
+        "denoise": 7225898240,
+        "decode": 19832139796
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 5784756076,
+        "denoise": 9013033298,
+        "decode": 52115387494
+      },
+      "overallAllocatorEnvelopeBytes": 52115387494,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 2588490577,
+        "transformer": 2389375918,
+        "decoder": 600000000
+      },
+      "modeComponentBytes": {
+        "image_to_image": 300000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 70,
+        "headDim": 32,
+        "transformerBlocks": 20,
+        "patchSize": 1,
+        "latentChannels": 32,
+        "vaeSpatialScale": 32,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
+      "id": "regime:sana_sprint_1600m:mlx:q8:base:base:optimized:sana-sprint-q8-mlx-full-ladder-v1-resident:imc-35112e74446f12016c44",
+      "modelQuantId": "sana_sprint_1600m:mlx:q8",
+      "modelId": "sana_sprint_1600m",
+      "modelFamily": "sana",
+      "route": "sana_sprint_1600m",
+      "provider": "sana_sprint_1600m",
+      "backend": "mlx",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/sana-sprint-1600m-q8-mlx-optimized-evidence.json",
+        "sha256": "f346bc4fb19bc191dbf843463ec9d170769cb9e26e265fc2024d71eae670231a",
+        "recordId": "imc-35112e74446f12016c44",
+        "calibrationFingerprint": "sana-sprint-q8-mlx-full-ladder-v1-resident",
+        "loaderClosureDigest": "395c0ce0175549e0f587fa31fbde6dcc6d1a6743e8e5d8c3cf26849ce253639f"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 7115509658,
+        "denoise": 8572646656,
+        "decode": 21271097364
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 7223713644,
+        "denoise": 10313906514,
+        "decode": 53508469862
+      },
+      "overallAllocatorEnvelopeBytes": 53508469862,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 3336934775,
+        "transformer": 3080247484,
+        "decoder": 600000000
+      },
+      "modeComponentBytes": {
+        "image_to_image": 300000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 70,
+        "headDim": 32,
+        "transformerBlocks": 20,
+        "patchSize": 1,
+        "latentChannels": 32,
+        "vaeSpatialScale": 32,
+        "activationDtypeWidth": 4
       }
     },
     {
