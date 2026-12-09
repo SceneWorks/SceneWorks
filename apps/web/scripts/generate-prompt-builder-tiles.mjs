@@ -299,6 +299,11 @@ export function tileRelativePath({ stepId, optionId, variant, appearance }) {
   return variant ? `${stepId}/${variant}/${optionId}.webp` : `${stepId}/${optionId}.webp`;
 }
 
+/** A tile's lossless master, relative to --masters: the tile path with .png for .webp. */
+export function masterRelativePath(tilePath) {
+  return tilePath.replace(/\.webp$/, ".png");
+}
+
 /** The URL path the app serves a tile at — the value an option's catalog `image` holds. */
 export function tilePublicPath(relativePath) {
   return `/prompt-builder/${relativePath}`;
@@ -495,6 +500,9 @@ export function parseArgs(argv, env = process.env) {
         break;
       case "--report":
         opts.report = resolve(next());
+        break;
+      case "--masters":
+        opts.masters = resolve(next());
         break;
       case "--steps":
         opts.steps = list(next());
@@ -775,11 +783,15 @@ async function renderTile(opts, encoder, tile, { timeoutMs, onProgress } = {}) {
     stallMs: opts.stallTimeout * 1000,
     onProgress,
   });
-  const webp = await encoder.encodePng(png, opts);
+  const { webp, master } = opts.masters
+    ? await encoder.encodePngWithMaster(png, opts)
+    : { webp: await encoder.encodePng(png, opts), master: null };
   const size = webpSize(webp);
   if (size?.width !== opts.tile || size?.height !== opts.tile) {
     throw new Error(`encoded tile is ${size ? `${size.width}x${size.height}` : "not WebP"}, expected ${opts.tile}x${opts.tile}`);
   }
+  // The master first: a tile on disk is skipped on resume, so it must never exist without its master.
+  if (master) writeTileAtomically(join(opts.masters, masterRelativePath(tile.path)), master);
   writeTileAtomically(join(opts.out, tile.path), webp);
   return {
     kb: round(webp.byteLength / 1024),
@@ -876,6 +888,7 @@ function printHelp() {
       "Output:",
       "  --out <dir>           tile root (default apps/web/public/prompt-builder)",
       "  --report <file.json>  write the measurement report (+ .md) after every tile",
+      "  --masters <dir>       also write each rendered tile's lossless PNG master (same pixels, same path)",
       "  --projected-tiles-by-step <step=n,...>  project size/time to these per-step tile counts,",
       "                        weighted by each step's measured means (e.g. subject=700,pose=600)",
       "  --projected-tiles <n> also project to n tiles at the unweighted overall means",

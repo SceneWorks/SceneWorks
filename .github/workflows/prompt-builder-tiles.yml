@@ -184,6 +184,7 @@ jobs:
           name: prompt-builder-tiles-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ${{ env.PB_TILES_OUTPUT }}/tiles/
+            ${{ env.PB_TILES_OUTPUT }}/masters/
             ${{ env.PB_TILES_OUTPUT }}/report.json
             ${{ env.PB_TILES_OUTPUT }}/report.md
             ${{ env.PB_TILES_OUTPUT }}/host.json

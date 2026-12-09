@@ -594,6 +594,10 @@ async function main(env = process.env) {
         MODEL_ID,
         "--out",
         path.join(output, "tiles"),
+        // Lossless 256 px masters of every rendered tile, kept in the artifact so a codec or
+        // quality change can re-encode without a GPU (SW-7482).
+        "--masters",
+        path.join(output, "masters"),
         "--report",
         path.join(output, "report.json"),
         "--source-sha",

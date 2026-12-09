@@ -61,6 +61,13 @@ test("tile options JSON becomes tile-script flags and refuses anything else", ()
   assert.throws(() => tileArgs('{"resume_from_run":0}'), /resume_from_run/);
 });
 
+test("every run writes and uploads a lossless master next to each tile", async () => {
+  const script = await read("scripts/ci/prompt-builder-tiles/run.mjs");
+  assert.match(script, /"--masters",\n\s+path\.join\(output, "masters"\),/);
+  const workflow = await read(".github/workflows/prompt-builder-tiles.yml");
+  assert.match(workflow, /\$\{\{ env\.PB_TILES_OUTPUT \}\}\/tiles\/\n\s+\$\{\{ env\.PB_TILES_OUTPUT \}\}\/masters\/\n/);
+});
+
 test("resume_from_run seeds the output with that run's kept tiles before the run, which skips them", async () => {
   const workflow = await read(".github/workflows/prompt-builder-tiles.yml");
   const at = (name) => workflow.indexOf(`- name: ${name}`);

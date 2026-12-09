@@ -32,6 +32,18 @@ describe("loadTileEncoder", () => {
     const webp = await encoder.encodeRgba(gradient(256, 256), { tile: 256, quality: 80 });
     expect(webpSize(webp)).toEqual({ width: 256, height: 256 });
   });
+
+  it("returns the tile with a lossless master of the same resized pixels (SW-7482)", async () => {
+    const encoder = await loadTileEncoder();
+    const source = await import("@jsquash/png/encode.js").then((png) => png.default(gradient(64, 64)));
+    const { webp, master } = await encoder.encodePngWithMaster(source, { tile: 32, quality: 80 });
+    expect(webpSize(webp)).toEqual({ width: 32, height: 32 });
+    const decoded = await import("@jsquash/png/decode.js").then((png) => png.decode(master));
+    expect([decoded.width, decoded.height]).toEqual([32, 32]);
+    // Lossless: decoding the master gives back exactly the pixels a direct resize produces.
+    const again = await encoder.encodePngWithMaster(master, { tile: 32, quality: 80 });
+    expect(Buffer.from(again.master).equals(Buffer.from(master))).toBe(true);
+  });
 });
 
 describe("webpSize", () => {

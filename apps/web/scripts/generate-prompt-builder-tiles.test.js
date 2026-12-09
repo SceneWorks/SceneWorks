@@ -16,6 +16,7 @@ import {
   enumerateTiles,
   formatMarkdown,
   FRAMINGS,
+  masterRelativePath,
   parseArgs,
   personFraming,
   progressLogger,
@@ -568,6 +569,12 @@ describe("parseArgs", () => {
       force: false,
     });
     expect(opts.out.endsWith("apps/web/public/prompt-builder")).toBe(true);
+    expect(opts.masters).toBeUndefined();
+  });
+
+  it("takes a masters folder, whose files share the tile paths with .png", () => {
+    expect(parseArgs(["--masters", "m"], {}).masters).toBe(resolve("m"));
+    expect(masterRelativePath("subject/woman/subject-build-stocky.webp")).toBe("subject/woman/subject-build-stocky.png");
   });
 
   it("parses selection, output and projection flags", () => {
