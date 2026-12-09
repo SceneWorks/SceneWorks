@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { emptyBuild, switchVariant, toggleOption } from "./buildState.js";
-import { PROMPT_BUILDER_CATALOG, resolvePromptBuilderCatalog } from "./catalog.js";
+import { catalogView, PROMPT_BUILDER_CATALOG, resolvePromptBuilderCatalog, SUBJECT_VARIANTS } from "./catalog.js";
 import { activeConflicts, candidateConflicts, describeConflict, exclusionsFor } from "./exclusions.js";
+import { createRng } from "./roulette.js";
 
 const option = (id, title) => ({ id, title, phrase: title.toLowerCase(), tag: id });
 const catalog = resolvePromptBuilderCatalog({
@@ -123,5 +124,89 @@ describe("Prompt Builder exclusions (SW-7475)", () => {
       expect(conflicts.map((conflict) => conflict.exclusion)).toEqual([exclusion]);
       expect(describeConflict(conflicts[0], PROMPT_BUILDER_CATALOG, build.variant)).toMatch(/^".+" and .*".+" exclude each other\.$/);
     }
+  });
+});
+
+// The straightforward computation the indexed checks replaced (SW-7476): every pick of the build
+// against every exclusion. Kept here as the reference the indexed version must agree with.
+function referencePicks(build, catalog) {
+  const view = catalogView(catalog, build.variant);
+  const picks = [];
+  for (const step of view.steps) {
+    for (const category of step.categories) {
+      const ids = build.selections?.[category.id] ?? [];
+      for (const option of category.options) {
+        if (ids.includes(option.id)) picks.push({ stepId: step.id, categoryId: category.id, optionId: option.id });
+      }
+    }
+  }
+  return picks;
+}
+
+function referenceConflictsAmong(picks, catalog) {
+  const byOption = new Map(picks.map((pick) => [pick.optionId, pick]));
+  const conflicts = [];
+  for (const exclusion of catalog.exclusions ?? []) {
+    if (exclusion.type === "options") {
+      const [first, second] = exclusion.options.map((id) => byOption.get(id));
+      if (first && second) conflicts.push({ exclusion, option: first, others: [second] });
+      continue;
+    }
+    const option = byOption.get(exclusion.option);
+    const others = option ? picks.filter((pick) => pick.categoryId === exclusion.category) : [];
+    if (others.length) conflicts.push({ exclusion, option, others });
+  }
+  return conflicts;
+}
+
+function referenceCandidateConflicts(build, catalog, categoryId, optionId) {
+  const view = catalogView(catalog, build.variant);
+  const category = view.categoryById.get(categoryId);
+  if (!category?.options.some((option) => option.id === optionId)) return [];
+  const candidate = { stepId: category.stepId, categoryId, optionId };
+  const others = referencePicks(build, catalog).filter(
+    (pick) => pick.categoryId !== categoryId || (category.selection === "multiple" && pick.optionId !== optionId),
+  );
+  return referenceConflictsAmong([...others, candidate], catalog).filter(
+    (conflict) => conflict.option === candidate || conflict.others.includes(candidate),
+  );
+}
+
+describe("Indexed exclusion checks (SW-7476)", () => {
+  it("agree with checking every pick against every exclusion, across many random builds on the shipped catalog", () => {
+    const catalog = PROMPT_BUILDER_CATALOG;
+    const categories = [...catalog.categoryById.values()];
+    const named = [...new Set(catalog.exclusions.flatMap((exclusion) => (exclusion.type === "options" ? exclusion.options : [exclusion.option])))];
+    let conflictsSeen = 0;
+    let candidateConflictsSeen = 0;
+    for (let seed = 1; seed <= 100; seed += 1) {
+      const rng = createRng(seed);
+      const choose = (items) => items[Math.floor(rng() * items.length)];
+      // Raw picks straight from the master catalog: excluded pairs, options the variant lacks,
+      // several picks in a single-select category and repeats are all fair game here.
+      const selections = {};
+      for (const category of categories) {
+        if (rng() < 0.45) selections[category.id] = Array.from({ length: 1 + Math.floor(rng() * 3) }, () => choose(category.options).id);
+      }
+      for (let extra = 0; extra < 6; extra += 1) {
+        const optionId = choose(named);
+        const categoryId = catalog.categoryIdByOption.get(optionId);
+        selections[categoryId] = [...(selections[categoryId] ?? []), optionId];
+      }
+      const build = { ...emptyBuild(choose(SUBJECT_VARIANTS)), selections };
+      const conflicts = activeConflicts(build, catalog);
+      expect(conflicts).toEqual(referenceConflictsAmong(referencePicks(build, catalog), catalog));
+      conflictsSeen += conflicts.length;
+      for (let check = 0; check < 16; check += 1) {
+        const optionId = check % 2 ? choose(named) : choose(choose(categories).options).id;
+        const categoryId = catalog.categoryIdByOption.get(optionId);
+        const indexed = candidateConflicts(build, catalog, categoryId, optionId);
+        expect(indexed).toEqual(referenceCandidateConflicts(build, catalog, categoryId, optionId));
+        candidateConflictsSeen += indexed.length;
+      }
+    }
+    // The builds really did break exclusions, so the agreement covers non-empty results.
+    expect(conflictsSeen).toBeGreaterThan(100);
+    expect(candidateConflictsSeen).toBeGreaterThan(100);
   });
 });

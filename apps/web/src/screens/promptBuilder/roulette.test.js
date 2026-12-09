@@ -249,7 +249,9 @@ describe("rollBuild (SW-7476)", () => {
     // The variant itself was rolled (it was not pinned everywhere).
     expect(variantsSeen.size).toBe(SUBJECT_VARIANTS.length);
     expect(oneStepRolls).toBeGreaterThan(0);
-  });
+    // About 0.5 s unloaded since the exclusion checks were indexed; the timeout is a backstop for a
+    // loaded machine or a slow CI runner, not the fix.
+  }, 20_000);
 
   it("AC2: never places a pick the kept picks exclude, and reports a Roll category it had to leave empty", () => {
     let build = pick(emptyBuild("man"), small, ["hair", "bald"]);
