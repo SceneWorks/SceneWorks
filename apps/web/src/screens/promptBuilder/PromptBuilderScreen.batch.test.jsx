@@ -41,7 +41,7 @@ async function renderBuilder({ seed = 1, studioLabel = "Image Studio", promptBat
   await act(async () => {
     root.render(
       <AppStaticContext.Provider value={value}>
-        <PromptBuilderScreen launch={{ studio, shell: "advanced", studioLabel, model, onReturn, batch, batchText, batchList: options.batchList }} onClose={onClose} rng={createRng(seed)} />
+        <PromptBuilderScreen launch={{ studio, shell: options.shell ?? "advanced", studioLabel, model, onReturn, batch, batchText, batchList: options.batchList }} onClose={onClose} rng={createRng(seed)} />
       </AppStaticContext.Provider>,
     );
   });
@@ -363,10 +363,10 @@ describe("Batch Roulette in the Prompt Builder (SW-7478)", () => {
     await click(buttonByText("Batch Roulette"));
     await click(buttonByText("Roll batch"));
     expect(generateButton().disabled).toBe(false);
-    for (const [studio, studioLabel, key] of [["video", "Video Studio", "backgroundVideoBatch"], ["character", "Character Studio", "backgroundCharacterBatch"]]) {
+    for (const [studio, studioLabel, key, shell] of [["video", "Video Studio", "backgroundVideoBatch"], ["character", "Character Studio", "backgroundCharacterBatch"], ["image", "Image Studio", "backgroundSimpleImageBatch", "simple"]]) {
       await act(async () => unmountRoot(root, container));
       ({ root, container } = mountRoot());
-      await renderBuilder({ studio, studioLabel, batchList: false, app: { [key]: running } });
+      await renderBuilder({ studio, studioLabel, shell, batchList: false, app: { [key]: running } });
       await click(buttonByText("Batch Roulette"));
       await click(buttonByText("Roll batch"));
       expect(generateButton().disabled).toBe(true);

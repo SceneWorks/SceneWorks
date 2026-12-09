@@ -19,6 +19,8 @@ import {
   usePromptBuilderStudioLaunch,
 } from "../screens/promptBuilder/usePromptBuilderLaunch.js";
 import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
+import { isPromptBatchResult, usePromptBatchRun } from "../hooks/usePromptBatchRun.js";
+import { PromptBatchStatus } from "../components/PromptBatchStatus.jsx";
 import { portableFeedbackBlocks, portableFeedbackStatus } from "../portableFeedbackState.js";
 import { imageModelServesMode, servedBackend } from "../modelEligibility.js";
 import { findModelEditLora, loraIsInstalled } from "../presetUtils.js";
@@ -136,6 +138,7 @@ export function SimpleImageStudio() {
     h3ImageExpandPrompt,
     downloadConditionalComponents,
     activeProject,
+    backgroundSimpleImageBatch,
     characters = [],
     importAsset,
     token,
@@ -227,8 +230,12 @@ export function SimpleImageStudio() {
   // studio stays mounted underneath; unmounting it closes the builder it opened.
   const launchPromptBuilder = usePromptBuilderLaunch({ openPromptBuilder, releasePromptBuilder });
   // SW-7474: negative phrases are added to the negative box (sent only where the model takes one) in
-  // Replace and Append alike; Replace replaces the positive prompt only.
-  const applyPromptBuilderResult = ({ prompt: built, negative, format, mode: returnMode }) => {
+  // Replace and Append alike; Replace replaces the positive prompt only. SW-7479: a Batch Roulette
+  // list runs as a batch (`promptBatch`, below); this studio has no prompt-batch list, so Generate
+  // saves none.
+  const applyPromptBuilderResult = (result) => {
+    if (isPromptBatchResult(result)) return promptBatch.queue(result);
+    const { prompt: built, negative, format, mode: returnMode } = result;
     setPrompt((current) => applyBuiltPrompt(current, built, returnMode, format));
     if (negative) setNegativePrompt((current) => mergeNegativePhrases(current, negative));
   };
@@ -238,6 +245,8 @@ export function SimpleImageStudio() {
       studioLabel: "Image Studio",
       model: selectedModel,
       onReturn: applyPromptBuilderResult,
+      batch: true,
+      batchList: false,
     })
     : null;
   // The main-navigation entry's return, with the model picked alongside this studio.
@@ -547,9 +556,12 @@ export function SimpleImageStudio() {
     // worker reject it — the job would fail with an error the studio never surfaces.
     !editLoraMissing && mossComponents.ready && !mossEditError;
 
-  let portableDraft = null;
-  try { portableDraft = buildSimpleImageRequest({
-    prompt: mossEdit ? prompt : prompt.trim(),
+  // The negative box is sent only where the model takes one (SW-7479: a batch merges each prompt's
+  // own negative phrases into it under the same rule).
+  const sendsNegative = nativeControls && supportsNegativePrompt && !negativePromptCfgOff;
+  // Everything a request carries from this studio's settings except its prompt and negative prompt,
+  // shared by Generate and a Batch Roulette run.
+  const requestSettings = {
     mode,
     model,
     resolution,
@@ -572,8 +584,6 @@ export function SimpleImageStudio() {
     // Sent only for a model that shows the fold, so a sticky value never leaks elsewhere.
     steps: nativeControls && fixedStepsForModel(selectedModel) == null ? steps : "",
     seed: nativeControls ? seed : "",
-    negativePrompt:
-      nativeControls && supportsNegativePrompt && !negativePromptCfgOff ? negativePrompt : "",
     guidance: nativeControls && supportsGuidance ? guidance : "",
     width: dimensionEval.width,
     height: dimensionEval.height,
@@ -588,10 +598,47 @@ export function SimpleImageStudio() {
     selectedModel,
     transparentBackground,
     ...tier,
+  };
+  let portableDraft = null;
+  try { portableDraft = buildSimpleImageRequest({
+    ...requestSettings,
+    prompt: mossEdit ? prompt : prompt.trim(),
+    negativePrompt: sendsNegative ? negativePrompt : "",
   }); } catch { /* Draft syntax errors are already shown by the form; submit rechecks. */ }
   // Pure option feedback still belongs beside its fields when another input is incomplete.
   const portableFeedback = usePortableFeedback("image", portableDraft, selectedModel, Boolean(prompt.trim() || (mossEdit && mossImageAdvanced.positive)));
   const portableRefusal = portableFeedback?.state === "invalid" ? portableFeedback.refusal : null;
+  // SW-7479 (E18): one image job per Batch Roulette prompt, with this studio's model, size, count,
+  // style, references, LoRAs and advanced knobs, under the same gates as Generate short of the prompt
+  // box. MOSS edit runs its own ordered prompt list (the edit controls' prompt batch), so it refuses.
+  const promptBatch = usePromptBatchRun({
+    controller: backgroundSimpleImageBatch,
+    activeProject,
+    settledKey: model,
+    prepare: ({ prompts }) => {
+      if (!model || !resolution) return { error: "choose a model and a size first." };
+      if (mossEdit) return { error: "MOSS edit runs its own prompt list. Use the edit controls' prompt batch." };
+      if (needsSource) return { error: "pick the image you want to edit first." };
+      if (dimensionEval.invalid) return { error: "the size isn’t valid for this model." };
+      if (editLoraMissing) return { error: `${selectedModel?.name ?? "this model"} needs its image-edit LoRA. Download it first.` };
+      const requests = [];
+      try {
+        for (const entry of prompts) {
+          const request = buildSimpleImageRequest({
+            ...requestSettings,
+            prompt: entry.prompt.trim(),
+            negativePrompt: sendsNegative ? mergeNegativePhrases(negativePrompt, entry.negativePrompt) : "",
+          });
+          if (!request) return { error: "that resolution isn’t valid." };
+          requests.push(request);
+        }
+      } catch (error) {
+        return { error: error.message };
+      }
+      const renders = requests.reduce((sum, request) => sum + Math.max(1, Number(request.count) || 1), 0);
+      return { requests, renders, createJob: createImageJob, fallbackError: "Could not enqueue image job." };
+    },
+  });
 
   async function generate() {
     if (!canGenerate) {
@@ -1210,6 +1257,7 @@ export function SimpleImageStudio() {
       </button>
       {dimensionAdvice || portableRefusal ? <p className="su-error" role="alert">{dimensionAdvice ?? portableRefusal.detail}</p> : null}
       {portableFeedbackStatus(portableFeedback) ? <p role="status">{portableFeedbackStatus(portableFeedback)}</p> : null}
+      <PromptBatchStatus batch={promptBatch} noun="images" />
       {needsSource ? (
         <p className="su-empty">Pick the image you want to edit to start a run.</p>
       ) : null}

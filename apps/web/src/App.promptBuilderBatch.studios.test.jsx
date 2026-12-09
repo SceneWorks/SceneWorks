@@ -41,13 +41,27 @@ const LTX = {
   limits: { durations: [5, 10], fps: [24, 25, 30], resolutions: ["960x544"] },
   defaults: { duration: 10, resolution: "960x544", fps: 25 },
 };
-const ANGLE_MODEL = { id: "instantid", name: "InstantID", type: "image", family: "sdxl", ui: { viewAngles: ["front", "left", "right"] } };
+const ANGLE_MODEL = {
+  id: "instantid", name: "InstantID", type: "image", family: "sdxl", ui: { viewAngles: ["front", "left", "right"], poseLibrary: true },
+};
+// An image model with one wide size Z-Image does not offer, and the native controls (minDimension)
+// that give Simple Image Studio its negative prompt box.
+const WIDE = { id: "wide_image", name: "Wide", type: "image", family: "sdxl", limits: { resolutions: ["1344x768"], minDimension: 256 } };
 const MODELS = [
   { id: "z_image_turbo", name: "Z-Image", type: "image", family: "z-image" },
   ANGLE_MODEL,
+  WIDE,
   WAN,
   LTX,
 ];
+const keypoints = Array.from({ length: 18 }, (_, index) => [0.5, index / 18]);
+const POSE_LIBRARY = {
+  version: 1,
+  categories: ["standing"],
+  poses: ["standing_01", "standing_02"].map((id, index) => ({
+    id, category: "standing", label: `Standing 0${index + 1}`, preview: `poses/${id}.png`, keypoints,
+  })),
+};
 const CHARACTER = {
   id: "character-1", name: "Mira", type: "person", description: "", looks: [], loras: [],
   references: [{ assetId: "ref-1", approved: true }], approvedReferences: [{ assetId: "ref-1" }],
@@ -77,7 +91,8 @@ beforeEach(() => {
   created = [];
   renderCap.override = null;
   vi.stubGlobal("fetch", vi.fn(async (url, options = {}) => {
-    const path = new URL(url).pathname;
+    const path = new URL(url, "http://localhost").pathname;
+    if (path.endsWith("/poses/index.json")) return response(POSE_LIBRARY);
     if (path.endsWith("/health")) return response({ status: "ok" });
     if (path.endsWith("/access")) return response({ authRequired: false });
     if (path.endsWith("/projects")) return response([{ id: "project-1", name: "Noir" }]);
@@ -122,8 +137,14 @@ async function renderApp() {
 }
 
 async function navigate(label) {
-  await click([...container.querySelectorAll(".nav-item")].find((button) => button.textContent === label));
+  await click([...container.querySelectorAll(".nav-item, .su-nav-item")].find((button) => button.textContent.trim() === label));
   await settle({ lazy: true });
+}
+
+async function switchToSimple() {
+  await click(buttonByText(container.querySelector(".sidebar-footer"), "Simple"));
+  await settle({ lazy: true });
+  expect(container.querySelector(".su-root")).not.toBeNull();
 }
 
 async function openBuilder(button) {
@@ -324,10 +345,125 @@ describe("Batch Roulette from Character Studio (SW-7479 AC2)", () => {
     expect(jobs.map((job) => job.prompt)).toEqual(prompts);
     for (const job of jobs) expect(job.model).toBe("instantid");
   });
+
+  it("Poses tab: with no pose picked, the batch does not start and says to pick a pose", async () => {
+    await renderApp();
+    await navigate("Characters");
+    await click(container.querySelector("#character-tab-poses"));
+    const panel = () => container.querySelector("#character-panel-poses");
+    await openBuilder(panel().querySelector('button[data-tool="promptBuilder"]'));
+    await rollFour();
+    await generate();
+    await vi.waitFor(() => expect(panel().querySelector('.prompt-batch-status [role="alert"]').textContent)
+      .toBe("Batch Roulette did not start: pick at least one pose first."));
+    expect(posted("/image/jobs")).toEqual([]);
+  });
+
+  it("Poses tab: N = 4 prompts × 2 picked poses count 8 renders against the cap; each job is its own prompt with both poses", async () => {
+    renderCap.override = 7;
+    await renderApp();
+    await navigate("Characters");
+    await click(container.querySelector("#character-tab-poses"));
+    const panel = () => container.querySelector("#character-panel-poses");
+    for (const label of ["Standing 01", "Standing 02"]) {
+      await vi.waitFor(() => expect(panel().querySelector(`button[aria-label*="pose ${label}"]`)).not.toBeNull());
+      await click(panel().querySelector(`button[aria-label*="pose ${label}"]`));
+    }
+    await openBuilder(panel().querySelector('button[data-tool="promptBuilder"]'));
+    const prompts = await rollFour();
+    await generate();
+    const confirmation = () => panel().querySelector('.prompt-batch-status [role="alertdialog"]');
+    await vi.waitFor(() => expect(confirmation()).not.toBeNull());
+    expect(confirmation().textContent).toContain("Queue 8 images? That’s a large batch.");
+    expect(posted("/image/jobs")).toEqual([]);
+    await click(buttonByText(confirmation(), "Queue 8"));
+
+    await vi.waitFor(() => expect(posted("/image/jobs")).toHaveLength(4));
+    const jobs = posted("/image/jobs");
+    expect(jobs.map((job) => job.prompt)).toEqual(prompts);
+    for (const job of jobs) {
+      expect(job).toMatchObject({ mode: "character_image", model: "instantid", characterId: "character-1", referenceAssetId: "ref-1", count: 1 });
+      expect(job.advanced.poses.map((pose) => pose.id)).toEqual(["standing_01", "standing_02"]);
+    }
+  });
+});
+
+describe("Batch Roulette from Simple Image Studio (SW-7479, E18)", () => {
+  const studio = () => container.querySelector(".su-root");
+
+  it("N = 4 queues 4 image jobs with the studio's settings, each its own prompt, shows progress and cancels the rest", async () => {
+    await renderApp();
+    await switchToSimple();
+    const promptBox = () => container.querySelector("#su-image-prompt");
+    const typed = promptBox().value;
+    await openBuilder(container.querySelector('button[data-tool="promptBuilder"]'));
+    const prompts = await rollFour();
+    await generate();
+
+    await vi.waitFor(() => expect(posted("/image/jobs")).toHaveLength(4));
+    const jobs = posted("/image/jobs");
+    expect(jobs.map((job) => job.prompt)).toEqual(prompts);
+    // Every job carries the same studio settings; only the prompt differs.
+    const settings = jobs.map(({ prompt: _prompt, ...rest }) => rest);
+    expect(settings[0]).toMatchObject({ model: "z_image_turbo", count: 1 });
+    for (const entry of settings) expect(entry).toEqual(settings[0]);
+    expect(savedBatchPosts()).toEqual([]);
+    expect(promptBox().value).toBe(typed);
+    await expectProgressAndCancel(studio, createdJobs("image"));
+  });
+
+  it("from the main navigation with another model: the batch uses that model's size, and the negative box rides on every job", async () => {
+    await renderApp();
+    await switchToSimple();
+    await navigate("Prompt Builder");
+    await click([...picker().querySelectorAll('input[type="radio"]')].find((input) => input.parentElement.textContent.trim() === "Image Studio"));
+    const select = picker().querySelector("select");
+    await changeField(select, "wide_image");
+    await click(buttonByText(picker(), "Open Prompt Builder"));
+    await settle({ lazy: true });
+    const prompts = await rollFour();
+    await generate();
+
+    // Z-Image's square size is not one Wide offers, so Wide's own size applies.
+    await vi.waitFor(() => expect(posted("/image/jobs")).toHaveLength(4));
+    expect(posted("/image/jobs").map((job) => job.prompt)).toEqual(prompts);
+    for (const job of posted("/image/jobs")) expect(job).toMatchObject({ model: "wide_image", width: 1344, height: 768 });
+
+    // Wide shows the negative prompt box: a second batch sends it with every prompt.
+    const negative = container.querySelector("#su-image-negative");
+    await changeField(negative, "blurry, watermark");
+    await vi.waitFor(() => expect(studio().querySelector(".prompt-batch-status").textContent).toContain("0/4 done"));
+    await openBuilder(container.querySelector('button[data-tool="promptBuilder"]'));
+    await click(buttonByText(builder(), "Batch Roulette"));
+    await click(buttonByText(builder(), "Roll batch"));
+    await generate();
+    await vi.waitFor(() => expect(posted("/image/jobs")).toHaveLength(8));
+    // Each job's negative is the box merged with that prompt's own negative phrases (the subject
+    // picks add some), box phrases first.
+    for (const job of posted("/image/jobs").slice(4)) {
+      expect(job.model).toBe("wide_image");
+      expect(job.negativePrompt).toMatch(/^blurry, watermark(, |$)/);
+    }
+  });
 });
 
 describe("Batch Roulette render-cap confirmation (SW-7479)", () => {
   const confirmation = (scope) => scope.querySelector('.prompt-batch-status [role="alertdialog"]');
+
+  it("Simple Image Studio: a batch over the render cap waits for Queue N", async () => {
+    renderCap.override = 3;
+    await renderApp();
+    await switchToSimple();
+    const studio = () => container.querySelector(".su-root");
+    await openBuilder(container.querySelector('button[data-tool="promptBuilder"]'));
+    await rollFour();
+    await generate();
+    await vi.waitFor(() => expect(confirmation(studio())).not.toBeNull());
+    expect(confirmation(studio()).textContent).toContain("Queue 4 images? That’s a large batch.");
+    expect(posted("/image/jobs")).toEqual([]);
+    await click(buttonByText(confirmation(studio()), "Queue 4"));
+    await vi.waitFor(() => expect(posted("/image/jobs")).toHaveLength(4));
+  });
 
   it("Video Studio: a batch over the render cap waits for Queue N; Cancel queues nothing", async () => {
     renderCap.override = 3;

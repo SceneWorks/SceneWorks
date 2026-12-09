@@ -37,7 +37,8 @@ import { rollBuild } from "./roulette.js";
 //
 // - `true`: the studio runs this payload. The builder reads whether it can start one now (the app's
 //   background batch for the launch's `studio`, the open project) from the app context. Image,
-//   Video and Character Studio set it (SW-7479 added the last two);
+//   Video and Character Studio set it, in both shells where they exist (SW-7479 added all but
+//   Advanced Image Studio);
 // - `false`: the studio has a batch mode, but not in its current mode;
 // - absent: the studio has no batch mode.
 //

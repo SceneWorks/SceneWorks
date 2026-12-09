@@ -1007,10 +1007,12 @@ export function App() {
 
   const { jobAction, cancelJobs, context: jobActionsContext } = useJobActions({ token, setJobs, setError });
   const backgroundImageBatch = useBatchController({ activeProject, jobs, jobAction, cancelJobs });
-  // SW-7479: Video and Character Studio's Batch Roulette runs, owned here like Image Studio's so a
-  // run keeps queueing and reporting progress when its studio is closed.
+  // SW-7479: Video, Character and Simple Image Studio's Batch Roulette runs, owned here like Image
+  // Studio's so a run keeps queueing and reporting progress when its studio is closed. Simple Image
+  // has its own: a controller keeps the runtime it first loaded, and Image Studio's is its own.
   const backgroundVideoBatch = useBatchController({ activeProject, jobs, jobAction, cancelJobs });
   const backgroundCharacterBatch = useBatchController({ activeProject, jobs, jobAction, cancelJobs });
+  const backgroundSimpleImageBatch = useBatchController({ activeProject, jobs, jobAction, cancelJobs });
 
   const { createVideoJob, context: jobCreatorsContext } = useJobCreators({
     token, activeProject, requestedGpu, setJobs, setError, setActiveView, activeViewRef, confirmWorkflowEmbeddingBeforeGeneration
@@ -1860,6 +1862,7 @@ export function App() {
     backgroundImageBatch,
     backgroundVideoBatch,
     backgroundCharacterBatch,
+    backgroundSimpleImageBatch,
     // Jobs / queue (high-churn — new identity per SSE tick)
     jobs,
     filteredJobs,

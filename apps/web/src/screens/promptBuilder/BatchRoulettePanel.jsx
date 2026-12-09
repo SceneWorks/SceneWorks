@@ -119,9 +119,10 @@ export const REPLACE_UNSAVED_BATCH_CONFIRM = Object.freeze({
 // a batch now.
 //
 // SW-7479: each studio that runs Batch Roulette has its own background batch in the app, found by
-// the launch's `studio` (an Image Studio launch may leave it out).
+// the launch's `studio` (an Image Studio launch may leave it out) and, for Image Studio, its `shell`.
 const BACKGROUND_BATCH = { video: "backgroundVideoBatch", character: "backgroundCharacterBatch" };
-const backgroundBatch = (app, studio) => app?.[BACKGROUND_BATCH[studio] ?? "backgroundImageBatch"];
+const backgroundBatch = (app, { studio, shell } = {}) => app?.[BACKGROUND_BATCH[studio]
+  ?? (shell === "simple" ? "backgroundSimpleImageBatch" : "backgroundImageBatch")];
 function generateBlocker({ entries, batch, studio, running, noProject }) {
   if (batch === false) {
     return `${studio} cannot run a prompt batch in its current mode. Image Studio runs them in Text to image and Character mode; its Edit batch runs one prompt over a dataset.`;
@@ -147,7 +148,7 @@ export function BatchRoulettePanel({ id, state, launch, onGenerate }) {
   // A studio's batch runs on in the app with the studio closed (useBatchController), so its state
   // and the open project come from the app, live: Generate turns on when a batch finishes.
   const app = useAppContextOptional();
-  const running = Boolean(backgroundBatch(app, launch?.studio)?.batchRun?.submitting);
+  const running = Boolean(backgroundBatch(app, launch ?? undefined)?.batchRun?.submitting);
   const noProject = Boolean(app) && !app.activeProject;
   const countProblem = batchCountProblem(countText);
   const count = batchCount(countText);

@@ -6,7 +6,7 @@ import { terminalStatuses } from "./constants.js";
 // imageBatchRuntime.js): one run at a time per studio, its progress, the active-job limit that
 // holds the fan-out back, Stop and Cancel remaining, and teardown when the project changes or the
 // owner goes away. A studio's runtime decides only what each job is: Image Studio resolves,
-// expands and validates its prompts (imageBatchRuntime.js); Video and Character Studio hand over
+// expands and validates its prompts (imageBatchRuntime.js); Video, Character and Simple Image Studio hand over
 // requests they already built (`createBatchRuntime` below).
 //
 // Loaded only with a studio's batch runtime, never with a studio route: useBatchController (in the

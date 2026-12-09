@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { BATCH_ACTIVE_JOB_LIMIT, BATCH_RENDER_CAP } from "../constants.js";
 
-// SW-7479 (feature SW-F401 E18): a Batch Roulette run started from Video Studio or Character Studio.
+// SW-7479 (feature SW-F401 E18): a Batch Roulette run started from Video Studio, Character Studio or
+// Simple Image Studio.
 // The studio builds one request per returned prompt from its current settings; the run itself
 // (render-cap confirmation, active-job limit, progress, Stop and Cancel remaining) is the same
 // fan-out Image Studio's batch uses: the app's background batch controller for the studio
