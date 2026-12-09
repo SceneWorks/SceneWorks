@@ -302,12 +302,14 @@ pub(super) fn run(request: &Value) -> Result<Value, String> {
 
     // The product maximum: one request at the job cap on the same loaded model.
     let product_count = protocol::SUPRA2_IMG_PRODUCT_MAX_COUNT;
+    let mut batch_scoped = scoped.clone();
+    batch_scoped.geometry.batch = product_count;
     let batch_sample = vram.phase();
     let batch_started = Instant::now();
     let batch_rendered = render(
         generator.as_ref(),
         &capture_request(product_count),
-        &scoped,
+        &batch_scoped,
         &mut |_| {},
     );
     let batch_millis = millis(batch_started);
