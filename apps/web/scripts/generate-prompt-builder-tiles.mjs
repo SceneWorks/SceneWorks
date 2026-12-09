@@ -50,6 +50,17 @@
 // `.<name>.webp.tmp` beside it and renamed, so an interrupted run never leaves a partial `*.webp`
 // that the resume rule would skip; leftover temp files under --out are removed at start.
 //
+// TIME LIMITS. The first attempt at the first tile to render may take up to --first-tile-timeout
+// (default 2700 s): it pays for the worker's first load of the model, including verifying its files
+// on a host that has not yet verified them. Every other attempt gets --tile-timeout (default 600 s).
+// A job whose status, progress, stage and message stop changing for --stall-timeout (default 600 s)
+// fails early. A job that fails, runs out of time or stalls is cancelled through the API and
+// reported with its whole snapshot. If the first tile still fails after its retries, the run stops:
+// the model never rendered, so the remaining tiles would only repeat the same wait.
+//
+// PROGRESS. Every 60 s while a job runs, and at each tile's start and end, a timestamped line goes
+// to stdout and, with --progress-log <file>, is appended to that file.
+//
 // RESUMABLE. An existing tile is skipped unless --force. Each tile retries 3 times and a failure
 // is recorded and skipped; the run continues and exits 1 at the end if anything failed.
 //
@@ -70,7 +81,7 @@
 // http://{--host|SCENEWORKS_API_HOST|127.0.0.1}:{--port|SCENEWORKS_API_PORT|8000}.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { cpus, totalmem } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -79,6 +90,7 @@ import { PROMPT_BUILDER_CATALOG, SUBJECT_VARIANTS, VARIANT_STEP_IDS } from "../s
 import {
   assertApiReachable,
   buildJobPayload,
+  jobProgressLine,
   createScratchProject,
   parsePort,
   renderImage,
@@ -288,6 +300,12 @@ const DEFAULTS = Object.freeze({
   size: 1024,
   tile: 256,
   quality: 80,
+  // Seconds a job may take before it counts as failed: the first rendered tile of a run includes
+  // the model's first load (and file verification on a fresh host); later tiles are warm.
+  firstTileTimeout: 2700,
+  tileTimeout: 600,
+  stallTimeout: 600,
+  progressLog: null,
   base: undefined,
   host: undefined,
   port: undefined,
@@ -350,6 +368,18 @@ export function parseArgs(argv, env = process.env) {
       case "--quality":
         opts.quality = toInt(arg, next());
         if (opts.quality > 100) throw new Error(`--quality expects 0-100, got ${opts.quality}`);
+        break;
+      case "--first-tile-timeout":
+        opts.firstTileTimeout = toInt(arg, next(), 1);
+        break;
+      case "--tile-timeout":
+        opts.tileTimeout = toInt(arg, next(), 1);
+        break;
+      case "--stall-timeout":
+        opts.stallTimeout = toInt(arg, next(), 1);
+        break;
+      case "--progress-log":
+        opts.progressLog = resolve(next());
         break;
       case "--project":
         opts.project = next();
@@ -617,7 +647,24 @@ const seconds = (fromIso, toIso) => {
   return Number.isFinite(ms) ? round(ms / 1000) : null;
 };
 
-async function renderTile(opts, encoder, tile) {
+/**
+ * How long one job may take: the first-tile limit for the first attempt until a tile has rendered,
+ * the per-tile limit for every other attempt (a retry finds the model already loading or loaded).
+ */
+export function renderTimeoutMs(opts, warm, attempt = 1) {
+  return (!warm && attempt === 1 ? opts.firstTileTimeout : opts.tileTimeout) * 1000;
+}
+
+/** A timestamped progress line to stdout and, when given, appended to `file`. */
+export function progressLogger(file, { write = (line) => console.log(line), append = appendFileSync, now = () => new Date() } = {}) {
+  return (message) => {
+    const line = `[${now().toISOString().slice(11, 19)}Z] ${message}`;
+    write(line);
+    if (file) append(file, `${line}\n`);
+  };
+}
+
+async function renderTile(opts, encoder, tile, { timeoutMs, onProgress } = {}) {
   const started = Date.now();
   const payload = buildJobPayload({
     prompt: tile.prompt,
@@ -626,7 +673,11 @@ async function renderTile(opts, encoder, tile) {
     size: opts.size,
     projectId: opts.project,
   });
-  const { png, job } = await renderImage(opts.base, payload);
+  const { png, job } = await renderImage(opts.base, payload, {
+    timeoutMs,
+    stallMs: opts.stallTimeout * 1000,
+    onProgress,
+  });
   const webp = await encoder.encodePng(png, opts);
   const size = webpSize(webp);
   if (size?.width !== opts.tile || size?.height !== opts.tile) {
@@ -645,7 +696,9 @@ async function renderTile(opts, encoder, tile) {
 
 /**
  * The resumable batch loop. For each tile: skip it when its file exists (unless `force`), else
- * `render` it with retries; a tile that still fails is recorded as failed and the loop goes on.
+ * `render(tile, attempt)` it with retries; a tile that still fails is recorded as failed and the
+ * loop goes on — except that with `stopIfFirstRenderFails`, a failure before any tile has rendered
+ * ends the loop (the model never rendered, so the rest would repeat the same wait).
  * `onRecord` receives each record as it lands (the caller rewrites the report). `render`, `exists`
  * and `sizeKB` are injected so the loop is unit-testable without an API or files.
  */
@@ -660,10 +713,12 @@ export async function runTiles(
     sizeKB = (path) => round(statSync(path).size / 1024),
     attempts = 3,
     backoffMs = 1000,
+    stopIfFirstRenderFails = false,
     log = console,
   },
 ) {
   const records = [];
+  let rendered = false;
   for (let i = 0; i < tiles.length; i += 1) {
     const tile = tiles[i];
     const label = `[${i + 1}/${tiles.length}] ${tile.key}`;
@@ -674,8 +729,14 @@ export async function runTiles(
       record = { ...base, status: "skipped", kb: sizeKB(outPath) };
       log.log(`${label} SKIP (exists)`);
     } else {
-      const { ok, value, error } = await withRetries(() => render(tile), { attempts, backoffMs, label, log: log.warn });
+      const { ok, value, error } = await withRetries((attempt) => render(tile, attempt), {
+        attempts,
+        backoffMs,
+        label,
+        log: log.warn,
+      });
       if (ok) {
+        rendered = true;
         record = { ...base, status: "rendered", ...value };
         log.log(`${label} ✓ ${value.kb} KB, ${value.seconds} s`);
       } else {
@@ -685,6 +746,10 @@ export async function runTiles(
     }
     records.push(record);
     onRecord(record);
+    if (stopIfFirstRenderFails && record.status === "failed" && !rendered) {
+      log.error(`stopping: the first tile to render failed after ${attempts} attempts; ${tiles.length - i - 1} tile(s) not attempted`);
+      break;
+    }
   }
   return records;
 }
@@ -707,6 +772,10 @@ function printHelp() {
       "  --quality <0-100>     WebP quality (default 80)",
       "  --project <id>        target project (omit → auto-create a scratch project)",
       "  --base <url> | --host <h> --port <n>   rust-api (default http://127.0.0.1:8000 or env)",
+      "  --first-tile-timeout <s>  first attempt at the first tile: model load (default 2700)",
+      "  --tile-timeout <s>    job time limit for every other attempt (default 600)",
+      "  --stall-timeout <s>   fail a job whose status/progress/message stop changing (default 600)",
+      "  --progress-log <file> append timestamped progress lines here as well as stdout",
       "Output:",
       "  --out <dir>           tile root (default apps/web/public/prompt-builder)",
       "  --report <file.json>  write the measurement report (+ .md) after every tile",
@@ -807,10 +876,28 @@ async function main() {
     writeFileSync(opts.report.replace(/\.json$/, "") + ".md", formatMarkdown(report));
   };
 
+  // The first job that renders loads the model: its first attempt gets the long limit.
+  const progress = progressLogger(opts.progressLog);
+  let warm = false;
+  progress(
+    `job time limits: first attempt at the first tile ${opts.firstTileTimeout}s, every other attempt ` +
+      `${opts.tileTimeout}s, stall ${opts.stallTimeout}s; ${tiles.length} tile(s)`,
+  );
   await runTiles(tiles, {
     out: opts.out,
     force: opts.force,
-    render: (tile) => renderTile(opts, encoder, tile),
+    stopIfFirstRenderFails: true,
+    render: async (tile, attempt) => {
+      const timeoutMs = renderTimeoutMs(opts, warm, attempt);
+      progress(`${tile.key}: submit (attempt ${attempt}, limit ${timeoutMs / 1000}s)`);
+      const record = await renderTile(opts, encoder, tile, {
+        timeoutMs,
+        onProgress: (snap, elapsedMs) => progress(`${tile.key}: ${Math.round(elapsedMs / 1000)}s ${jobProgressLine(snap)}`),
+      });
+      warm = true;
+      progress(`${tile.key}: done ${record.kb} KB in ${record.seconds}s (job ${record.jobSeconds}s)`);
+      return record;
+    },
     onRecord: (record) => {
       report.tiles.push(record);
       saveReport();

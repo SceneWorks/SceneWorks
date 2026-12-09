@@ -941,9 +941,33 @@ pub(crate) async fn get_job(
     State(state): State<AppState>,
     Path(job_id): Path<String>,
 ) -> Result<Json<JobSnapshot>, ApiError> {
-    Ok(Json(public_job_snapshot(
-        store_call(state, move |store, _timeout| store.get_job(&job_id)).await?,
-    )))
+    let (job, side_effects_pending) = store_call(state, move |store, _timeout| {
+        store.get_job_with_side_effects_pending(&job_id)
+    })
+    .await?;
+    Ok(Json(public_job_snapshot(present_pending_side_effects(
+        job,
+        side_effects_pending,
+    ))))
+}
+
+/// Terminal acceptance commits `completed` before the terminal-commit tail promotes and indexes
+/// the job's assets into its result, so for that window the row is `completed` with no assets.
+/// The SSE completion event is already deferred to the end of that tail (SW-7059 §4.4); this does
+/// the same for a poller of `GET /api/v1/jobs/:id`, which reports the job as still `running` at
+/// stage `saving` until its result carries its outputs (SW-7481: a tile generator read a
+/// `completed` snapshot with no result asset). Failed and canceled jobs publish no assets and are
+/// reported as they are.
+pub(crate) fn present_pending_side_effects(
+    mut job: JobSnapshot,
+    side_effects_pending: bool,
+) -> JobSnapshot {
+    if side_effects_pending && matches!(job.status, JobStatus::Completed) {
+        job.status = JobStatus::Running;
+        job.stage = sceneworks_core::contracts::ProgressStage::Saving;
+        job.completed_at = None;
+    }
+    job
 }
 
 /// Public execution facts omit the private source route and the claim secret.

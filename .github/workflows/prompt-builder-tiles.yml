@@ -21,12 +21,14 @@
 # Output artifact prompt-builder-tiles-<run>-<attempt>: tiles/<step>/[<variant>/]<id>.webp and
 # tiles/appearance/<id>.webp, report.json + report.md (per-tile KB and seconds, per-step means,
 # projection against the 50 MB bundle threshold, model, seed, source SHA, host), host.json and
-# worker-guard.txt (the worker's peak phys_footprint). report.md is also the job summary.
+# worker-guard.txt (the worker's peak phys_footprint), progress.log (timestamped progress: lease,
+# catalog read, download, each tile's job status every 60 s) and logs/ (API and worker logs).
+# report.md is also the job summary.
 #
 # CI_IMPACT: none on ordinary CI. One manual job per dispatch on one Mac: release API build
 # (incremental in ~/sceneworks-prompt-builder-tiles-target), a ~5.9 GB q4 model download only if
-# the model library lacks it, then the selected renders under the host Metal lease and a 40 GiB
-# worker footprint cap.
+# the model library lacks it, then the selected renders under the host Metal lease and an 80 GiB
+# worker footprint cap (the worker peaked at 49.8 GiB in run 48348776406).
 name: Prompt Builder preview tiles
 
 on:
@@ -118,6 +120,17 @@ jobs:
           fi
       - name: Build, start the app and render the selected tiles
         run: node scripts/ci/prompt-builder-tiles/run.mjs
+      # A cancel or job timeout never reaches run.mjs (the Metal lease supervisor runs it in its own
+      # session), and the runner's orphan cleanup at job end SIGKILLs every survivor, the MLX worker
+      # mid-render included. So stop the app here first: the worker by SIGTERM only (up to 600 s),
+      # then the API, then wait for the lease supervisor, which exits once all of it has. See
+      # scripts/ci/prompt-builder-tiles/stop.sh; a normal finish has already stopped everything.
+      - name: Stop the worker and the API gracefully
+        if: always()
+        timeout-minutes: 15
+        run: |
+          [ -f "$PB_TILES_OUTPUT/pids.json" ] || exit 0
+          bash scripts/ci/prompt-builder-tiles/stop.sh "$PB_TILES_OUTPUT"
       - name: Publish the measurement as the job summary
         if: always()
         run: |
@@ -125,9 +138,10 @@ jobs:
           if [ -f "$PB_TILES_OUTPUT/worker-guard.txt" ]; then
             { echo; echo "Worker guard: $(tail -n 1 "$PB_TILES_OUTPUT/worker-guard.txt")"; } >> "$GITHUB_STEP_SUMMARY"
           fi
-      - name: Show the app logs on failure
-        if: failure()
+      - name: Show the progress and app logs on failure or cancel
+        if: failure() || cancelled()
         run: |
+          if [ -f "$PB_TILES_OUTPUT/progress.log" ]; then echo "--- progress.log"; cat "$PB_TILES_OUTPUT/progress.log"; fi
           for log in api worker; do
             f="$PB_TILES_OUTPUT/logs/$log.log"
             if [ -f "$f" ]; then echo "--- $log.log (last 80 lines)"; tail -n 80 "$f"; fi
@@ -143,5 +157,7 @@ jobs:
             ${{ env.PB_TILES_OUTPUT }}/report.md
             ${{ env.PB_TILES_OUTPUT }}/host.json
             ${{ env.PB_TILES_OUTPUT }}/worker-guard.txt
+            ${{ env.PB_TILES_OUTPUT }}/progress.log
+            ${{ env.PB_TILES_OUTPUT }}/logs/
           if-no-files-found: warn
           retention-days: 30

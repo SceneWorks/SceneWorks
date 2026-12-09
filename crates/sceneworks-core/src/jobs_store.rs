@@ -5117,6 +5117,21 @@ impl JobsStore {
         Ok(snapshot)
     }
 
+    /// The job and whether its terminal side effects (asset promotion and indexing into the
+    /// result) are still pending. The tail clears the flag in the same update that writes the
+    /// result, and both are read in one read transaction, so `false` means the result is final.
+    pub fn get_job_with_side_effects_pending(
+        &self,
+        job_id: &str,
+    ) -> JobsStoreResult<(JobSnapshot, bool)> {
+        let mut connection = self.open_connection()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+        let job = self.get_job_on_connection(&transaction, job_id)?;
+        let pending = self.progress_side_effects_pending_on_connection(&transaction, job_id)?;
+        transaction.commit()?;
+        Ok((job, pending))
+    }
+
     /// Check whether `job_id` currently has a pending completion notification in the outbox.
     pub fn completion_event_pending(&self, job_id: &str) -> JobsStoreResult<bool> {
         let connection = self.open_connection()?;

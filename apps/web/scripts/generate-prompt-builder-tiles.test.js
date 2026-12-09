@@ -17,7 +17,9 @@ import {
   formatMarkdown,
   OUTFIT_CATEGORY,
   parseArgs,
+  progressLogger,
   removeStaleTemps,
+  renderTimeoutMs,
   runTiles,
   selectTiles,
   summarize,
@@ -324,6 +326,43 @@ describe("runTiles (resumable loop, API stubbed)", () => {
     });
     expect(records[0].status).toBe("rendered");
   });
+
+  it("stops when the first tile to render still fails after its retries, passing each attempt number", async () => {
+    const attempts = [];
+    const records = await runTiles(tiles, {
+      out: "/out",
+      exists: (path) => path === `/out/${tiles[0].path}`,
+      sizeKB: () => 12.5,
+      backoffMs: 0,
+      log: quiet,
+      stopIfFirstRenderFails: true,
+      render: async (tile, attempt) => {
+        attempts.push([tile.key, attempt]);
+        throw new Error("model never loaded");
+      },
+    });
+    expect(records.map((r) => r.status)).toEqual(["skipped", "failed"]);
+    expect(attempts).toEqual([
+      [tiles[1].key, 1],
+      [tiles[1].key, 2],
+      [tiles[1].key, 3],
+    ]);
+  });
+
+  it("keeps going past a failed tile once a tile has rendered", async () => {
+    const records = await runTiles(tiles, {
+      out: "/out",
+      exists: () => false,
+      backoffMs: 0,
+      log: quiet,
+      stopIfFirstRenderFails: true,
+      render: async (tile) => {
+        if (tile.key === tiles[1].key) throw new Error("one bad prompt");
+        return { kb: 20, seconds: 3 };
+      },
+    });
+    expect(records.map((r) => r.status)).toEqual(["rendered", "failed", "rendered", "rendered"]);
+  });
 });
 
 describe("temp tiles (interrupted runs)", () => {
@@ -474,6 +513,41 @@ describe("parseArgs", () => {
     expect(() => parseArgs(["--quality", "101"], {})).toThrow(/--quality/);
     expect(() => parseArgs(["--projected-tiles-by-step", "subject"], {})).toThrow(/<step>=<count>/);
     expect(() => parseArgs(["--projected-tiles-by-step", "subject=0"], {})).toThrow(/subject/);
+    expect(() => parseArgs(["--first-tile-timeout", "0"], {})).toThrow(/--first-tile-timeout/);
+    expect(() => parseArgs(["--tile-timeout", "ten"], {})).toThrow(/--tile-timeout/);
+  });
+
+  it("gives only the first attempt at the first tile (model load) the longer job time limit", () => {
+    const defaults = parseArgs([], {});
+    expect(defaults).toMatchObject({ firstTileTimeout: 2700, tileTimeout: 600, stallTimeout: 600, progressLog: null });
+    expect(renderTimeoutMs(defaults, false)).toBe(2_700_000);
+    expect(renderTimeoutMs(defaults, false, 1)).toBe(2_700_000);
+    expect(renderTimeoutMs(defaults, false, 2)).toBe(600_000);
+    expect(renderTimeoutMs(defaults, true, 1)).toBe(600_000);
+    const custom = parseArgs(
+      ["--first-tile-timeout", "3600", "--tile-timeout", "120", "--stall-timeout", "90", "--progress-log", "p.log"],
+      {},
+    );
+    expect(renderTimeoutMs(custom, false)).toBe(3_600_000);
+    expect(renderTimeoutMs(custom, true)).toBe(120_000);
+    expect(custom.stallTimeout).toBe(90);
+    expect(custom.progressLog.endsWith("p.log")).toBe(true);
+  });
+
+  it("writes timestamped progress lines to stdout and the progress log", () => {
+    const written = [];
+    const appended = [];
+    const progress = progressLogger("/x/progress.log", {
+      write: (line) => written.push(line),
+      append: (file, text) => appended.push([file, text]),
+      now: () => new Date("2026-12-09T17:40:05Z"),
+    });
+    progress("subject/man: submit");
+    expect(written).toEqual(["[17:40:05Z] subject/man: submit"]);
+    expect(appended).toEqual([["/x/progress.log", "[17:40:05Z] subject/man: submit\n"]]);
+    const stdoutOnly = [];
+    progressLogger(null, { write: (line) => stdoutOnly.push(line), append: () => expect.fail("no file") })("x");
+    expect(stdoutOnly).toHaveLength(1);
   });
 });
 

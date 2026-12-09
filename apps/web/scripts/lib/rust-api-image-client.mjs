@@ -108,7 +108,7 @@ export async function submitJob(base, payload) {
     body: JSON.stringify(payload),
   });
   if (res.status !== 201) {
-    throw new Error(`submit → HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
+    throw new Error(`submit → HTTP ${res.status}: ${(await res.text()).slice(0, 2000)}`);
   }
   const snap = await res.json();
   if (!snap?.id) {
@@ -117,19 +117,92 @@ export async function submitJob(base, payload) {
   return snap.id;
 }
 
-export async function pollJob(base, jobId, { intervalMs = 1500, timeoutMs = 10 * 60 * 1000 } = {}) {
-  const deadline = Date.now() + timeoutMs;
+/**
+ * A job snapshot for an error message, bounded. The payload is reduced to the request's own fields:
+ * its embedded model manifest entry runs to tens of KB and pushed status, worker and message out
+ * of the bound in run 48348776406.
+ */
+export function describeJob(snap) {
+  const payload = snap?.payload;
+  const brief =
+    payload && typeof payload === "object"
+      ? {
+          ...snap,
+          payload: Object.fromEntries(
+            ["model", "mode", "width", "height", "count", "seed", "tier", "quantization", "advanced"]
+              .filter((key) => key in payload)
+              .map((key) => [key, payload[key]]),
+          ),
+        }
+      : (snap ?? null);
+  const text = JSON.stringify(brief);
+  return text.length > 2000 ? `${text.slice(0, 2000)}… (${text.length} chars)` : text;
+}
+
+/** What counts as a job moving: its status, progress, stage, message or worker changing. */
+export function jobSignature(snap) {
+  return JSON.stringify([snap?.status, snap?.progress, snap?.stage, snap?.message, snap?.workerId]);
+}
+
+/** One progress line for a job snapshot. */
+export function jobProgressLine(snap) {
+  const pct = typeof snap?.progress === "number" ? ` ${Math.round(snap.progress * 100) / 100}` : "";
+  const stage = snap?.stage ? ` stage=${typeof snap.stage === "string" ? snap.stage : JSON.stringify(snap.stage)}` : "";
+  return `${snap?.status ?? "unknown"}${pct}${stage}${snap?.message ? ` "${snap.message}"` : ""}`;
+}
+
+/** Ask the API to cancel a job through the engine's own cancel path. Never throws. */
+export async function cancelJob(base, jobId) {
+  try {
+    const res = await fetch(`${base}/api/v1/jobs/${jobId}/cancel`, { method: "POST" });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Poll a job to a terminal state. It fails, after asking the API to cancel the job, when it has
+ * run `timeoutMs` in all or its status, progress, stage, message and worker have not changed for
+ * `stallMs`. `onProgress(snap, elapsedMs)` is called every `progressEveryMs`.
+ */
+export async function pollJob(
+  base,
+  jobId,
+  { intervalMs = 1500, timeoutMs = 10 * 60 * 1000, stallMs = null, onProgress = null, progressEveryMs = 60_000, now = Date.now } = {},
+) {
+  const started = now();
+  let signature = null;
+  let changedAt = started;
+  let reportedAt = started;
   for (;;) {
     const res = await fetch(`${base}/api/v1/jobs/${jobId}`, { method: "GET" });
     if (!res.ok) {
-      throw new Error(`poll → HTTP ${res.status}`);
+      throw new Error(`poll → HTTP ${res.status}: ${(await res.text()).slice(0, 2000)}`);
     }
     const snap = await res.json();
     if (TERMINAL.has(snap.status)) {
       return snap;
     }
-    if (Date.now() > deadline) {
-      throw new Error(`timed out after ${Math.round(timeoutMs / 1000)}s (last status: ${snap.status})`);
+    const at = now();
+    const next = jobSignature(snap);
+    if (next !== signature) {
+      signature = next;
+      changedAt = at;
+    }
+    if (onProgress && at - reportedAt >= progressEveryMs) {
+      reportedAt = at;
+      onProgress(snap, at - started);
+    }
+    let reason = null;
+    if (at - started > timeoutMs) {
+      reason = `timed out after ${Math.round(timeoutMs / 1000)}s`;
+    } else if (stallMs != null && at - changedAt > stallMs) {
+      reason = `stalled: no change in status, progress, stage or message for ${Math.round(stallMs / 1000)}s`;
+    }
+    if (reason) {
+      const canceled = await cancelJob(base, jobId);
+      throw new Error(`job ${jobId} ${reason} (cancel ${canceled ? "requested" : "refused"}); last snapshot: ${describeJob(snap)}`);
     }
     await sleep(intervalMs);
   }
@@ -150,21 +223,55 @@ export async function downloadImage(base, projectId, relativePath) {
 }
 
 /**
- * Submit one image job, wait for it and download its single PNG. Returns `{ png, job }` where `job`
- * is the terminal snapshot (its startedAt/completedAt/backend feed the tile report).
+ * Submit one image job, wait for it (pollJob's `timeoutMs`, `stallMs` and `onProgress`) and
+ * download its single PNG. Returns `{ png, job }` where `job` is the terminal snapshot (its
+ * startedAt/completedAt/backend feed the tile report). A job that ends any other way throws with
+ * its whole snapshot in the message.
  */
-export async function renderImage(base, payload) {
+const resultAssetPath = (job) => job.result?.assets?.[0]?.file?.path;
+
+/**
+ * Re-read a completed job until its result names its asset file, for up to `waitMs`. The API now
+ * reports a job completed only with its assets, but an API from before that change could answer
+ * `completed` while it was still saving them (SW-7481: run 48367985202's first attempt at one tile
+ * failed this way and its retry rendered the tile again), so a short wait here keeps the client
+ * working against either.
+ */
+export async function awaitResultAsset(base, jobId, job, { waitMs = 30_000, intervalMs = 500, now = Date.now } = {}) {
+  const until = now() + waitMs;
+  let snap = job;
+  while (!resultAssetPath(snap) && now() < until) {
+    await sleep(intervalMs);
+    const res = await fetch(`${base}/api/v1/jobs/${jobId}`, { method: "GET" });
+    if (!res.ok) {
+      throw new Error(`poll → HTTP ${res.status}: ${(await res.text()).slice(0, 2000)}`);
+    }
+    snap = await res.json();
+  }
+  if (!resultAssetPath(snap)) {
+    throw new Error(
+      `completed job had no result asset file path after ${Math.round(waitMs / 1000)}s; snapshot: ${describeJob(snap)}`,
+    );
+  }
+  return snap;
+}
+
+export async function renderImage(base, payload, poll = {}) {
+  const { assetWaitMs, ...pollOptions } = poll;
   const jobId = await submitJob(base, payload);
-  const job = await pollJob(base, jobId);
+  let job = await pollJob(
+    base,
+    jobId,
+    Object.fromEntries(Object.entries(pollOptions).filter(([, value]) => value != null)),
+  );
   if (job.status !== "completed") {
     const reason = job.error || job.result?.error || job.status;
-    throw new Error(`job ${job.status}: ${typeof reason === "string" ? reason : JSON.stringify(reason)}`);
+    throw new Error(
+      `job ${job.status}: ${typeof reason === "string" ? reason : JSON.stringify(reason)}; snapshot: ${describeJob(job)}`,
+    );
   }
-  const rel = job.result?.assets?.[0]?.file?.path;
-  if (!rel) {
-    throw new Error("completed job had no result asset file path");
-  }
-  const png = await downloadImage(base, payload.projectId, rel);
+  job = await awaitResultAsset(base, jobId, job, assetWaitMs == null ? {} : { waitMs: assetWaitMs });
+  const png = await downloadImage(base, payload.projectId, resultAssetPath(job));
   return { png, job };
 }
 
