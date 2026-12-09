@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:0cbdf2d5260daf16894cc7427de789ace8b52765d71fd20612fee97fcf7d17c8",
+    "sceneWorksRevision": "source-tree:bc9bc55707d1f515b45e992943ebc221d72b59f016ea664cdf56dc3dfbb125b7",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "9421135f44cb2ff2a56bc0d4b71714738eab820f32a50808e48a89a291124cb2"
+        "sha256": "79ca90d503cc71da8d939501ae1453bec33256a96d1be4d5b27e74066b77a46b"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "d04b9fc9cc24dd87c5b610bb9cf676d62f65b48a63982fd8ce85a5b758cbe273"
+        "sha256": "4803d5c7670036865631457dfdeefafd68c3256e31fae147b5e3e0f6263787a7"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -256960,13 +256960,13 @@
       "decoder": "conv",
       "residentAnchorId": "ltx_2_5:mlx:bf16:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-7d4a7639c5c332c6b45b",
       "residentPeakBytes": 52463267402,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 14525636726,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#ltx_2_5:mlx:bf16:dev:conv:sc-18797-ltx-2-5-mlx-ladder-v1:imc-7d4a7639c5c332c6b45b",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "optimizedAnchorId": "regime:ltx_2_5:mlx:bf16:dev:conv:optimized:sc-18797-ltx-2-5-mlx-ladder-v1:imc-cc020b3319a57110760e",
+      "optimizedPeakBytes": 51789073676,
+      "minimumBytes": 51789073676,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:ltx_2_5:mlx:bf16:dev:conv:optimized:sc-18797-ltx-2-5-mlx-ladder-v1:imc-cc020b3319a57110760e",
+      "residentDerivedOptimizedBytes": 14525636726,
+      "residentDerivedGapBytes": -37263436950
     },
     {
       "modelQuantId": "ltx_2_5:mlx:bf16:dev:diffvae",
