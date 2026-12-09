@@ -6074,7 +6074,7 @@ fn gpu_pair_parsing_and_selection_supports_explicit_pairs_and_single_fallback() 
     use crate::admission::budget::apply_vram_cap_to_pair;
     use crate::fit_gate::VramBudget;
     use crate::gpu::{
-        explicit_tp2_gpu_pair, parse_gpu_id_list, primary_gpu_id, select_tp2_pair_budgets,
+        explicit_tp2_gpu_pair, parse_gpu_id_list, primary_gpu_id,
         select_tp2_pair_budgets_for_visible,
     };
     use crate::refine_model_cache::cached_refiner_gpu_credits_gb;
@@ -6103,12 +6103,14 @@ fn gpu_pair_parsing_and_selection_supports_explicit_pairs_and_single_fallback() 
         make_gpu("1", 30_720, 32_768),
         make_gpu("2", 47_104, 49_152),
     ];
-    let pair = select_tp2_pair_budgets("0,1", &gpus[..2]).expect("explicit pair resolves");
+    let pair = select_tp2_pair_budgets_for_visible("0,1", &gpus[..2], None)
+        .expect("explicit pair resolves");
     assert!((pair[0].0 - 31.0).abs() < 1e-6);
     assert!((pair[1].0 - 30.0).abs() < 1e-6);
 
     // Unset CUDA_VISIBLE_DEVICES: logical ordinals [0, 1] are physical GPUs 0 and 1.
-    let auto_pair = select_tp2_pair_budgets("0", &gpus[..2]).expect("peer discovered");
+    let auto_pair =
+        select_tp2_pair_budgets_for_visible("0", &gpus[..2], None).expect("peer discovered");
     assert!((auto_pair[0].0 - 31.0).abs() < 1e-6);
     assert!((auto_pair[1].0 - 30.0).abs() < 1e-6);
 
@@ -6117,6 +6119,34 @@ fn gpu_pair_parsing_and_selection_supports_explicit_pairs_and_single_fallback() 
     assert!(select_tp2_pair_budgets_for_visible("0", &gpus[..2], Some("0")).is_none());
     assert!(select_tp2_pair_budgets_for_visible("0", &gpus[..2], Some("")).is_none());
     assert!(select_tp2_pair_budgets_for_visible("0", &gpus[..2], Some("-1")).is_none());
+
+    // CUDA_VISIBLE_DEVICES="1,0" with selector "0,1" must keep logical CUDA ordinal order [gpu1, gpu0]
+    // so a resident TP=1 refiner on logical GPU 0 (physical GPU 1) credits physical GPU 1, not GPU 0.
+    let reordered_gpus = vec![
+        make_gpu("0", 31_744, 32_768), // physical 0 = logical 1 (free 31 GB)
+        make_gpu("1", 12_288, 32_768), // physical 1 = logical 0 (free 12 GB, holds 20 GB TP=1 refiner)
+    ];
+    let reordered = select_tp2_pair_budgets_for_visible("0,1", &reordered_gpus, Some("1,0"))
+        .expect("reordered visibility keeps logical order");
+    assert!((reordered[0].0 - 12.0).abs() < 1e-6);
+    assert!((reordered[1].0 - 31.0).abs() < 1e-6);
+    let (credit_g0, credit_g1) = cached_refiner_gpu_credits_gb(20.0, 1);
+    let credited_0 = crate::fit_gate::with_reclaimable(
+        VramBudget {
+            free_gb: reordered[0].0,
+            total_gb: reordered[0].1,
+        },
+        credit_g0,
+    );
+    let credited_1 = crate::fit_gate::with_reclaimable(
+        VramBudget {
+            free_gb: reordered[1].0,
+            total_gb: reordered[1].1,
+        },
+        credit_g1,
+    );
+    assert!((credited_0.free_gb - 32.0).abs() < 1e-6);
+    assert!((credited_1.free_gb - 31.0).abs() < 1e-6);
 
     // CUDA_VISIBLE_DEVICES="1,2" on a 3-GPU host maps logical ordinals [0, 1] to physical [1, 2].
     let mapped = select_tp2_pair_budgets_for_visible("1,2", &gpus, Some("1,2"))
@@ -6133,7 +6163,7 @@ fn gpu_pair_parsing_and_selection_supports_explicit_pairs_and_single_fallback() 
     assert!(select_tp2_pair_budgets_for_visible("1,2", &gpus, None).is_none());
 
     // Single-GPU host returns None so single-GPU fallback stays intact.
-    assert!(select_tp2_pair_budgets("0", &gpus[..1]).is_none());
+    assert!(select_tp2_pair_budgets_for_visible("0", &gpus[..1], None).is_none());
 
     // SCENEWORKS_CUDA_VRAM_CAP_GB caps both cards and never fabricates a second card from None.
     let capped = apply_vram_cap_to_pair(

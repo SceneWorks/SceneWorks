@@ -992,20 +992,11 @@ pub(crate) fn select_tp2_pair_budgets_for_visible(
         if !matches_physical && !matches_logical {
             return None;
         }
-        if g0.id == b && g1.id == a {
-            return Some([budget_of(g1)?, budget_of(g0)?]);
-        }
     }
+    // Always preserve logical CUDA ordinal order `[0, 1]` so callers crediting a resident TP=1
+    // refiner on logical GPU 0 (and matching `candle-llm::device::select_cuda_devices(2)`) credit
+    // the exact card holding that model even when `CUDA_VISIBLE_DEVICES` reorders physical indices.
     Some([budget_of(g0)?, budget_of(g1)?])
-}
-
-/// Convenience wrapper reading no ambient `CUDA_VISIBLE_DEVICES` (or all GPUs visible) for tests.
-#[cfg(test)]
-pub(crate) fn select_tp2_pair_budgets(
-    gpu_id: &str,
-    gpus: &[DiscoveredGpu],
-) -> Option<[(f64, f64); 2]> {
-    select_tp2_pair_budgets_for_visible(gpu_id, gpus, None)
 }
 
 /// Apple-Silicon unified-memory + GPU-load snapshot for the `mlx` worker, shaped
