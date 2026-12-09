@@ -109,9 +109,9 @@ async function openBuilderFrom(button) {
   expect(builder()).not.toBeNull();
 }
 
+const subjectTile = () => [...builder().querySelectorAll(".prompt-builder-tile")].find((button) => button.textContent.trim() === subjectOption.title);
 async function pickSubjectTile() {
-  const tile = [...builder().querySelectorAll(".prompt-builder-tile")].find((button) => button.textContent.trim() === subjectOption.title);
-  await click(tile);
+  await click(subjectTile());
 }
 
 async function returnWith(action) {
@@ -129,6 +129,8 @@ async function exitDiscarding() {
 
 // The E1/E3 contract every launch point must meet: the builder names this studio and its model,
 // Replace and Append write this studio's prompt box and close, and Exit leaves the box alone.
+// Reopening for the same studio restores the last build (SW-7477, E19), so the second open starts
+// with the subject already picked.
 async function expectLaunchPointWritesItsPromptBox({ promptBox, openButton, target }) {
   await typeInto(promptBox(), "A quiet harbour");
   await openBuilderFrom(openButton());
@@ -139,13 +141,15 @@ async function expectLaunchPointWritesItsPromptBox({ promptBox, openButton, targ
   expect(promptBox().value).toBe(`A quiet harbour, ${subjectPhrase}`);
 
   await openBuilderFrom(openButton());
-  await pickSubjectTile();
+  expect(subjectTile().getAttribute("aria-pressed")).toBe("true");
   await returnWith("Replace prompt");
   expect(builder()).toBeNull();
   expect(promptBox().value).toBe(subjectPhrase);
 
   await typeInto(promptBox(), "Kept as typed");
   await openBuilderFrom(openButton());
+  // Unpick and pick again: a change since the restore, so Exit asks.
+  await pickSubjectTile();
   await pickSubjectTile();
   await exitDiscarding();
   expect(promptBox().value).toBe("Kept as typed");

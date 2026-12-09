@@ -545,7 +545,9 @@ describe("Prompt Builder lifetime behind the access gate (SW-7472)", () => {
     expect(builder()).toBeNull();
     await typeInto(studioPrompt(), "After unlock");
     await openBuilder();
-    await pickTile(subject.title);
+    // The lock closed the builder without asking, so its session kept the pick (SW-7477, E19).
+    const tile = [...builder().querySelectorAll(".prompt-builder-tile")].find((button) => button.textContent.trim() === subject.title);
+    expect(tile.getAttribute("aria-pressed")).toBe("true");
     await click(buttonByText(builder(), "Append to prompt"));
     await settle();
     expect(studioPrompt().value).toBe(`After unlock, ${joinablePhrase(subject.phrase)}`);

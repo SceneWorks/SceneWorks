@@ -128,4 +128,15 @@ pub(super) fn routes() -> Router<AppState> {
             "/api/v1/prompt-batches/:batch_id/duplicate",
             post(duplicate_prompt_batch),
         )
+        // SW-7477: saved Prompt Builder builds, listed in the Preset Manager.
+        .route(
+            "/api/v1/prompt-builds",
+            get(list_prompt_builds).post(create_prompt_build),
+        )
+        .route(
+            "/api/v1/prompt-builds/:build_id",
+            get(get_prompt_build)
+                .patch(update_prompt_build)
+                .delete(delete_prompt_build),
+        )
 }

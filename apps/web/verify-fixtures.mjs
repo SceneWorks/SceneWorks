@@ -366,6 +366,7 @@ export function verifyMiddleware() {
     if (path === "/api/v1/workers") return json(200, []);
     if (path === "/api/v1/recipe-presets") return json(200, []);
     if (path === "/api/v1/prompt-batches") return json(200, []);
+    if (path === "/api/v1/prompt-builds") return json(200, []);
     if (path === "/api/v1/projects/project-1/characters") return json(200, []);
     if (/^\/api\/v1\/projects\/[^/]+\/person-tracks$/.test(path)) return json(200, []);
     if (path === "/api/v1/model-cache") {

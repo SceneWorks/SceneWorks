@@ -20,6 +20,8 @@ let onClose;
 
 beforeEach(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  // Each test starts without a stored session (SW-7477 restores the last build per studio).
+  localStorage.clear();
   ({ root, container } = mountRoot());
   onClose = vi.fn();
   appConfirm.mockReset();

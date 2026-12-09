@@ -141,6 +141,18 @@ pub(crate) struct UiPreferences {
     /// expansion request names no model, so every client runs the saved choice.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     h3_image_expander_model: Option<String>,
+    /// The Prompt Builder's last build per target studio (SW-7477, E19): reopening the builder
+    /// for the same studio restores its selections, step text, subject variant, pins and states.
+    /// Keyed by `<shell>-<studio>` (`advanced-image`, `simple-video`, …); each value is the web's
+    /// build object, stored verbatim (the web reads it back through its own normalizer, which
+    /// reports anything the catalog no longer has). Roll history is never part of it.
+    ///
+    /// Unlike the studio-settings maps this MERGES per key: a PUT names only the studio whose
+    /// builder changed, so two clients (desktop and a LAN browser) building for different studios
+    /// cannot overwrite each other. A `null` value removes that studio's entry. See
+    /// `merge_prompt_builder_sessions` for the bounds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    prompt_builder_sessions: Option<BTreeMap<String, serde_json::Value>>,
 }
 
 /// The saved MiniMax-H3-Image expander model (SW-7208), when one is stored and still valid.
@@ -196,6 +208,51 @@ fn normalize_studio_settings(
                     .unwrap_or(false)
         })
         .take(MAX_STUDIO_WORKSPACES)
+        .collect()
+}
+
+/// Retained Prompt Builder sessions (SW-7477). The web writes at most one per (shell, studio) —
+/// five today — so this is a backstop against a client that invents keys, not a working limit.
+const MAX_PROMPT_BUILDER_SESSIONS: usize = 16;
+
+/// Serialized bytes allowed for one Prompt Builder session. A build is a few hundred bytes of ids
+/// plus whatever step text the user typed; an entry past this is dropped rather than truncated,
+/// because a half-kept build would restore picks the user never made.
+const MAX_PROMPT_BUILDER_SESSION_BYTES: usize = 64 * 1024;
+
+/// Longest session key (`<shell>-<studio>`).
+const MAX_PROMPT_BUILDER_SESSION_KEY_LEN: usize = 48;
+
+/// Merge a PUT's Prompt Builder sessions into the stored map (SW-7477).
+///
+/// Per key: `null` removes the entry, a JSON object within `MAX_PROMPT_BUILDER_SESSION_BYTES`
+/// replaces it, and anything else (a non-object, an oversized object) removes it too, so a stale
+/// session is never restored in place of the one that failed to store. Keys that are not safe ids
+/// are ignored. Past `MAX_PROMPT_BUILDER_SESSIONS` the first N by key order are kept — arbitrary
+/// but stable, like `normalize_studio_settings`.
+fn merge_prompt_builder_sessions(
+    stored: Option<BTreeMap<String, serde_json::Value>>,
+    patch: BTreeMap<String, serde_json::Value>,
+) -> BTreeMap<String, serde_json::Value> {
+    let mut sessions = stored.unwrap_or_default();
+    for (key, session) in patch {
+        let key = key.trim().to_owned();
+        if !sceneworks_core::ids::is_safe_id_with_max(&key, MAX_PROMPT_BUILDER_SESSION_KEY_LEN) {
+            continue;
+        }
+        let fits = session.is_object()
+            && serde_json::to_string(&session)
+                .map(|body| body.len() <= MAX_PROMPT_BUILDER_SESSION_BYTES)
+                .unwrap_or(false);
+        if fits {
+            sessions.insert(key, session);
+        } else {
+            sessions.remove(&key);
+        }
+    }
+    sessions
+        .into_iter()
+        .take(MAX_PROMPT_BUILDER_SESSIONS)
         .collect()
 }
 
@@ -391,6 +448,12 @@ pub(crate) async fn set_ui_preferences(
         if payload.workflow_embed_notice_seen == Some(true) {
             prefs.workflow_embed_notice_seen = Some(true);
         }
+        // Merged per studio key, so a PUT for one studio's builder leaves the others alone.
+        if let Some(sessions) = payload.prompt_builder_sessions {
+            let merged =
+                merge_prompt_builder_sessions(prefs.prompt_builder_sessions.take(), sessions);
+            prefs.prompt_builder_sessions = (!merged.is_empty()).then_some(merged);
+        }
         // An unknown model leaves the stored choice untouched, like an unknown theme.
         if let Some(model) =
             normalize_h3_image_expander_model(payload.h3_image_expander_model.as_deref())
@@ -427,11 +490,88 @@ pub(crate) async fn set_ui_preferences(
 #[cfg(test)]
 mod tests {
     use super::{
-        migrate_quality_to_auto, normalize_accent, normalize_generation_quality,
-        normalize_h3_image_expander_model, normalize_studio_settings, normalize_theme,
-        UiPreferences, MAX_STUDIO_ENTRY_BYTES, MAX_STUDIO_WORKSPACES,
+        merge_prompt_builder_sessions, migrate_quality_to_auto, normalize_accent,
+        normalize_generation_quality, normalize_h3_image_expander_model, normalize_studio_settings,
+        normalize_theme, UiPreferences, MAX_PROMPT_BUILDER_SESSIONS,
+        MAX_PROMPT_BUILDER_SESSION_BYTES, MAX_STUDIO_ENTRY_BYTES, MAX_STUDIO_WORKSPACES,
     };
     use std::collections::BTreeMap;
+
+    fn build(subject: &str) -> serde_json::Value {
+        serde_json::json!({
+            "version": 1,
+            "variant": "woman",
+            "selections": { "subject-age": [subject] },
+            "edits": { "lighting": "soft window light" },
+            "roulette": {
+                "variantPinned": true,
+                "categoryStates": { "subject-age": "pinned", "camera-lens": "off" },
+                "pinnedOptions": { "subject-age": [subject] }
+            }
+        })
+    }
+
+    /// SW-7477: a PUT names one studio's session; the others stay, `null` removes one, and the
+    /// stored file round-trips the build verbatim under the camelCase name the web reads.
+    #[test]
+    fn prompt_builder_sessions_merge_per_studio_and_round_trip() {
+        let mut stored = BTreeMap::new();
+        stored.insert("advanced-image".to_owned(), build("young-adult"));
+        stored.insert("simple-video".to_owned(), build("elderly"));
+        let mut patch = BTreeMap::new();
+        patch.insert("advanced-image".to_owned(), build("middle-aged"));
+        patch.insert("simple-video".to_owned(), serde_json::Value::Null);
+        patch.insert("advanced-character".to_owned(), build("teen"));
+        let merged = merge_prompt_builder_sessions(Some(stored), patch);
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged["advanced-image"], build("middle-aged"));
+        assert_eq!(merged["advanced-character"], build("teen"));
+        assert!(!merged.contains_key("simple-video"));
+
+        let prefs = UiPreferences {
+            prompt_builder_sessions: Some(merged.clone()),
+            ..UiPreferences::default()
+        };
+        let body = serde_json::to_value(&prefs).unwrap();
+        assert_eq!(
+            body["promptBuilderSessions"]["advanced-image"],
+            build("middle-aged")
+        );
+        let back: UiPreferences = serde_json::from_value(body).unwrap();
+        assert_eq!(back.prompt_builder_sessions, Some(merged));
+    }
+
+    /// SW-7477: unsafe keys are ignored; a non-object or oversized session removes the entry
+    /// rather than leaving a stale one to restore; the key count is bounded stably.
+    #[test]
+    fn prompt_builder_sessions_refuse_bad_keys_shapes_and_sizes() {
+        let mut stored = BTreeMap::new();
+        stored.insert("advanced-image".to_owned(), build("young-adult"));
+        stored.insert("advanced-video".to_owned(), build("young-adult"));
+        let mut patch = BTreeMap::new();
+        patch.insert("../escape".to_owned(), build("teen"));
+        patch.insert(
+            "advanced-image".to_owned(),
+            serde_json::json!(["not", "an", "object"]),
+        );
+        let huge = "x".repeat(MAX_PROMPT_BUILDER_SESSION_BYTES);
+        patch.insert(
+            "advanced-video".to_owned(),
+            serde_json::json!({ "version": 1, "edits": { "subject": huge } }),
+        );
+        let merged = merge_prompt_builder_sessions(Some(stored), patch);
+        assert!(merged.is_empty(), "{merged:?}");
+
+        let patch = (0..MAX_PROMPT_BUILDER_SESSIONS + 4)
+            .map(|index| (format!("studio-{index:02}"), build("teen")))
+            .collect::<BTreeMap<_, _>>();
+        let first = merge_prompt_builder_sessions(None, patch.clone());
+        assert_eq!(first.len(), MAX_PROMPT_BUILDER_SESSIONS);
+        assert_eq!(
+            merge_prompt_builder_sessions(Some(first.clone()), patch),
+            first
+        );
+    }
 
     /// SW-7208: only the two expander models are stored; anything else leaves the choice alone.
     #[test]

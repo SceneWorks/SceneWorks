@@ -1,0 +1,20 @@
+/* Saved Prompt Builder builds in the Preset Manager (SW-7477). Cards reuse .preset-card. */
+.saved-build-rename {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.saved-build-rename input {
+  flex: 1;
+  min-width: 140px;
+}
+
+.saved-builds-status {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 13px;
+}

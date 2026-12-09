@@ -64,6 +64,7 @@ import { writeDefaultGenerationQuality } from "./generationQuality.js";
 import { persistNavigationPreferences, putUiPreferences } from "./uiPreferences.js";
 import { seedLastTiersFromServer } from "./lastTierStore.js";
 import { seedH3ExpanderModelFromServer } from "./h3ExpanderModelStore.js";
+import { seedPromptBuilderSessionsFromServer } from "./promptBuilderSessionStore.js";
 import { seedSimpleStudiosFromServer } from "./simpleStudioStore.js";
 import { seedStudioSettingsFromServer } from "./hooks/useStudioSettings.js";
 import { UpgradeError } from "./requestUpgrade.js";
@@ -1359,6 +1360,8 @@ export function App() {
         }
         // SW-7208: the MiniMax-H3-Image expander's saved model, for the same reason.
         seedH3ExpanderModelFromServer(prefs?.h3ImageExpanderModel);
+        // SW-7477: the Prompt Builder's last build per target studio, for the same reason.
+        seedPromptBuilderSessionsFromServer(prefs?.promptBuilderSessions);
         // Re-prime the Simple studios' settings cache from the durable server copy, for exactly
         // the same reason as the tier sticky above: the desktop shell's per-launch origin wipes
         // localStorage, so the model/prompt/resolution a user left in a Simple studio would be

@@ -12,6 +12,7 @@ import { GeneralDefaultsSection } from "./presets/GeneralDefaultsSection.jsx";
 import { LorasSection } from "./presets/LorasSection.jsx";
 import { PresetAdvancedSection } from "./presets/PresetAdvancedSection.jsx";
 import { FooterSection } from "./presets/FooterSection.jsx";
+import { SAVED_BUILDS_TYPE, SavedBuildsSection } from "./presets/SavedBuildsSection.jsx";
 import { downloadSizeText } from "../formatting.js";
 import { slugifyPresetId } from "../presetUtils.js";
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -874,6 +875,7 @@ export function PresetManagerScreen() {
                 {segment.label}
               </option>
             ))}
+            <option value={SAVED_BUILDS_TYPE}>Saved builds</option>
           </select>
         </div>
       </WorkPanel>
@@ -900,7 +902,7 @@ export function PresetManagerScreen() {
           </select>
         </div>
 
-        {visiblePresets.length ? (
+        {typeFilter === SAVED_BUILDS_TYPE ? null : visiblePresets.length ? (
           <div className="preset-grid">{visiblePresets.map(renderPresetCard)}</div>
         ) : (
           <div className="empty-panel compact-panel">
@@ -911,6 +913,8 @@ export function PresetManagerScreen() {
           </div>
         )}
       </section>
+
+      <SavedBuildsSection scopeFilter={scopeFilter} search={search} sort={sort} typeFilter={typeFilter} />
     </section>
   );
 
