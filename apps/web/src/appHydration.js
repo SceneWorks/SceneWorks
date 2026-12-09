@@ -58,9 +58,10 @@ const ADVANCED_ROUTE_DOMAINS = Object.freeze({
 
 // Default Library startup remains assets-first so its first useful paint is not
 // blocked by secondary catalogs. Once assets settle, the selected detail panel
-// needs these domains for character linking, image VQA, and audio model labels.
+// needs these domains for character linking, image VQA, and audio model labels,
+// and the selection toolbar's Move picker lists the project's training datasets.
 const DEFERRED_ROUTE_DOMAINS = Object.freeze({
-  Library: ["characters", "models"],
+  Library: ["characters", "models", "trainingDatasets"],
 });
 
 const SIMPLE_ROUTE_DOMAINS = Object.freeze({

@@ -115,6 +115,27 @@ pub struct TrainingDatasetUpdateInput {
     pub preserve_caption_item_ids: Vec<String>,
 }
 
+/// Items to add AFTER an image dataset's current items (the Asset Library's "add to dataset"
+/// action). Unlike [`TrainingDatasetUpdateInput::items`] this is not a replacement: the items the
+/// dataset already holds are never re-sent, re-materialized or reordered. The store assigns every
+/// new item id; an `id` on an input is ignored.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrainingDatasetAppendItemsInput {
+    pub items: Vec<TrainingDatasetItemInput>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrainingDatasetAppendItemsResult {
+    pub dataset: TrainingDataset,
+    /// Ids of the items this append created, in input order.
+    pub added_item_ids: Vec<String>,
+    /// Library assets that were not added because the dataset already held them (or the request
+    /// named them twice).
+    pub skipped_asset_ids: Vec<String>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TrainingDatasetBatchRenameInput {
@@ -629,6 +650,106 @@ impl TrainingDatasetStore {
         dataset.updated_at = utc_now();
         self.save_dataset(&dataset)?;
         Ok(dataset)
+    }
+
+    /// Add items after an image dataset's current ones without touching them: only the new images
+    /// are copied, so the dataset's stored images, captions and quality records stay exactly as
+    /// they are. A library asset the dataset already holds is skipped rather than added twice.
+    ///
+    /// The new media is staged in a scratch folder first and moved in file by file once every item
+    /// materialized, so a failed append leaves the dataset's images folder unchanged. The caller
+    /// holds the project lock (as for [`Self::update_dataset`]), so an editor save cannot
+    /// interleave with this read-modify-write.
+    pub fn append_dataset_items(
+        &self,
+        project_id: &str,
+        dataset_id: &str,
+        input: TrainingDatasetAppendItemsInput,
+    ) -> ProjectStoreResult<TrainingDatasetAppendItemsResult> {
+        if input.items.is_empty() {
+            return Err(ProjectStoreError::BadRequest(
+                "Choose at least one image to add to the dataset".to_owned(),
+            ));
+        }
+        let mut dataset = self.read_dataset_by_id(dataset_id)?;
+        ensure_dataset_project(project_id, &dataset)?;
+        validate_supported_modality(&dataset.modality)?;
+
+        let mut held: HashSet<String> = dataset
+            .items
+            .iter()
+            .filter_map(|item| item.asset_id.clone())
+            .collect();
+        let mut additions = Vec::with_capacity(input.items.len());
+        let mut skipped_asset_ids = Vec::new();
+        for mut item in input.items {
+            if let Some(asset_id) = item.asset_id.as_deref() {
+                if !held.insert(asset_id.to_owned()) {
+                    skipped_asset_ids.push(asset_id.to_owned());
+                    continue;
+                }
+            }
+            item.id = None;
+            additions.push(item);
+        }
+        let manifest_path = dataset_manifest_path(&self.project_path, &dataset.id);
+        if additions.is_empty() {
+            // Nothing new to copy, but still bring the index in line with the manifest: an
+            // identical retry after an append whose index write failed repairs the list count.
+            index_dataset(&self.project_path, &dataset, &manifest_path)?;
+            return Ok(TrainingDatasetAppendItemsResult {
+                dataset,
+                added_item_ids: Vec::new(),
+                skipped_asset_ids,
+            });
+        }
+
+        let dataset_root = dataset_root(&self.project_path, &dataset.id);
+        remove_abandoned_media_copies(&dataset_root);
+        let media_dir = dataset_root.join("images");
+        fs::create_dir_all(&media_dir)?;
+        let item_ids = appended_item_ids(&dataset.items, &media_dir, additions.len());
+        for (item, id) in additions.iter_mut().zip(&item_ids) {
+            item.id = Some(id.clone());
+        }
+        let staging_dir = dataset_root.join(format!("{TEMP_MEDIA_PREFIX}{}", random_hex(8)?));
+        fs::create_dir_all(&staging_dir)?;
+        let now = utc_now();
+        let staged = materialize_items(
+            &self.project_path,
+            &staging_dir,
+            &dataset.modality,
+            project_id,
+            additions,
+            &now,
+        )
+        .and_then(|items| move_staged_media(&staging_dir, &media_dir).map(|moved| (items, moved)));
+        let _ = fs::remove_dir_all(&staging_dir);
+        let (new_items, moved) = staged?;
+
+        let original = dataset.clone();
+        dataset.items.extend(new_items);
+        dataset.version = dataset.version.saturating_add(1);
+        dataset.updated_at = utc_now();
+        if let Err(error) = write_json(&manifest_path, &dataset) {
+            remove_files(&moved);
+            return Err(error);
+        }
+        if let Err(error) = index_dataset(&self.project_path, &dataset, &manifest_path) {
+            // Report failure only for an append that did not happen: put the previous manifest
+            // back and drop the copies, so the detail, the list and the files still agree. If
+            // that restore fails too, the manifest keeps the new items and their files, and an
+            // identical retry finds them present and re-indexes (see the no-additions path).
+            if write_json(&manifest_path, &original).is_ok() {
+                remove_files(&moved);
+            }
+            return Err(error);
+        }
+        Ok(TrainingDatasetAppendItemsResult {
+            dataset,
+            added_item_ids: item_ids,
+            skipped_asset_ids,
+        })
     }
 
     /// Install one LTX-2.5 prepared example beside its owning dataset and stamp the item with a
@@ -2753,6 +2874,87 @@ fn assign_item_ids<'a>(
         .collect())
 }
 
+/// `count` fresh item ids for an append, continuing the positional `item_NNNN` numbering after the
+/// dataset's current items. An id is skipped when an item already holds it or when any file in the
+/// images folder (or its `refs/` folder) is already named after it — a renamed item's image, a
+/// caption sidecar or a reference image — so a new file can never land on an existing one.
+fn appended_item_ids(
+    existing: &[TrainingDatasetItem],
+    media_dir: &Path,
+    count: usize,
+) -> Vec<String> {
+    let mut taken: HashSet<String> = existing.iter().map(|item| item.id.clone()).collect();
+    let mut stems = Vec::new();
+    for dir in [media_dir.to_path_buf(), media_dir.join("refs")] {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) {
+                stems.push(stem.to_owned());
+            }
+        }
+    }
+    let file_named_after = |candidate: &str| {
+        let reference_prefix = format!("{candidate}_ref");
+        stems
+            .iter()
+            .any(|stem| stem == candidate || stem.starts_with(&reference_prefix))
+    };
+    let mut ids = Vec::with_capacity(count);
+    let mut ordinal = existing.len() + 1;
+    while ids.len() < count {
+        let candidate = format!("item_{ordinal:04}");
+        ordinal += 1;
+        if !file_named_after(&candidate) && taken.insert(candidate.clone()) {
+            ids.push(candidate);
+        }
+    }
+    ids
+}
+
+/// Move every file staged under `staging_dir` to the same relative place under `media_dir`,
+/// refusing to replace a file that is already there. On any failure the files moved so far are
+/// removed again, so the images folder is left as it was. Returns the moved destinations.
+fn move_staged_media(staging_dir: &Path, media_dir: &Path) -> ProjectStoreResult<Vec<PathBuf>> {
+    let mut moved = Vec::new();
+    let result = move_staged_dir(staging_dir, media_dir, &mut moved);
+    if result.is_err() {
+        remove_files(&moved);
+        moved.clear();
+    }
+    result.map(|()| moved)
+}
+
+fn move_staged_dir(from: &Path, to: &Path, moved: &mut Vec<PathBuf>) -> ProjectStoreResult<()> {
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let source = entry.path();
+        let destination = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            fs::create_dir_all(&destination)?;
+            move_staged_dir(&source, &destination, moved)?;
+            continue;
+        }
+        if destination.exists() {
+            return Err(ProjectStoreError::Conflict(format!(
+                "The dataset already has a file named '{}'",
+                entry.file_name().to_string_lossy()
+            )));
+        }
+        fs::rename(&source, &destination)?;
+        moved.push(destination);
+    }
+    Ok(())
+}
+
+fn remove_files(paths: &[PathBuf]) {
+    for path in paths {
+        let _ = fs::remove_file(path);
+    }
+}
+
 fn materialize_item(
     project_path: &Path,
     media_dir: &Path,
@@ -3285,11 +3487,28 @@ fn resolve_dataset_cover(
     .ok()
 }
 
+#[cfg(test)]
+thread_local! {
+    static FAIL_NEXT_DATASET_INDEX: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Make the next `index_dataset` call on this thread fail, as a locked or full SQLite would.
+#[cfg(test)]
+pub(crate) fn fail_next_training_dataset_index() {
+    FAIL_NEXT_DATASET_INDEX.with(|fail| fail.set(true));
+}
+
 fn index_dataset(
     project_path: &Path,
     dataset: &TrainingDataset,
     manifest_path: &Path,
 ) -> ProjectStoreResult<()> {
+    #[cfg(test)]
+    if FAIL_NEXT_DATASET_INDEX.with(|fail| fail.replace(false)) {
+        return Err(ProjectStoreError::Io(io::Error::other(
+            "injected training dataset index failure",
+        )));
+    }
     ensure_training_dataset_table(project_path)?;
     let rel_path = relative_string(project_path, manifest_path)?;
     let mut db = connect_project_db_migrated(project_path)?;

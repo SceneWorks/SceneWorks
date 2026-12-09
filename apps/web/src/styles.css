@@ -6360,10 +6360,18 @@ input.dataset-name-input.boxed:focus {
 .batch-move-picker {
   flex-basis: 100%;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--gap-2);
   padding-top: 8px;
   border-top: 1px solid var(--border);
+}
+
+.batch-move-outcome {
+  flex-basis: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--gap-2);
 }
 
 .batch-move-picker select {
@@ -6387,6 +6395,7 @@ input.dataset-name-input.boxed:focus {
 }
 
 .batch-tag-picker small,
+.batch-move-picker small,
 .batch-tag-outcome {
   flex-basis: 100%;
 }

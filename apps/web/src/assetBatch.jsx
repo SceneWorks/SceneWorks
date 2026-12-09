@@ -12,7 +12,7 @@ import {
 import { terminalStatuses } from "./constants.js";
 import { upscaledFromAssetId } from "./assetVariants.js";
 import { assetSupportsCharacterLink } from "./components/assetPanels.jsx";
-import { assetIsHdrSource, assetNativeSize, assetUrl } from "./components/assetMedia.jsx";
+import { assetCanRenderAsImage, assetIsHdrSource, assetNativeSize, assetUrl, isDepthAsset } from "./components/assetMedia.jsx";
 import { Modal } from "./components/Modal.jsx";
 import { lazyInteraction } from "./components/LazyScreen.jsx";
 import { useAppContextOptional } from "./context/AppContext.js";
@@ -31,6 +31,27 @@ const BatchOperationsPanel = lazyInteraction(
 // Library (a true move) instead of linking them to a character. Namespaced so it can't
 // collide with a real character id.
 export const LIBRARY_MOVE_TARGET = "__sceneworks_library__";
+
+// "Move" targets for a training dataset carry this prefix before the dataset id, so a dataset
+// can never be mistaken for a character (or the Library sentinel) with the same id.
+const DATASET_MOVE_TARGET_PREFIX = "__sceneworks_dataset__:";
+
+export function datasetMoveTarget(datasetId) {
+  return `${DATASET_MOVE_TARGET_PREFIX}${datasetId}`;
+}
+
+function datasetIdFromMoveTarget(target) {
+  return typeof target === "string" && target.startsWith(DATASET_MOVE_TARGET_PREFIX)
+    ? target.slice(DATASET_MOVE_TARGET_PREFIX.length)
+    : null;
+}
+
+// A library image a training dataset can take: the dataset stores its own copy of the image file,
+// so vectors (an SVG source), depth maps (a raw .npy) and a dataset's own images surfaced in the
+// catalog are not candidates.
+export function assetCanJoinDataset(asset) {
+  return assetCanRenderAsImage(asset) && !isDepthAsset(asset) && asset?.origin !== "dataset_source";
+}
 
 function moveFailureMessage(reason) {
   const message = reason && typeof reason === "object" ? reason.message : reason;
@@ -62,6 +83,8 @@ export function useAssetBatch({ selectionScope } = {}) {
     // `iris_3b_restore` task is installed (sc-25683).
     models = [],
     characters = [],
+    trainingDatasets = [],
+    appendTrainingDatasetItems,
     deleteAsset,
     moveAssetToCharacter,
     moveAssetToLibrary,
@@ -127,6 +150,12 @@ export function useAssetBatch({ selectionScope } = {}) {
   // curated reference set — so only move-capable media counts.
   const availableCharacters = characters.filter((character) => !character?.archived);
   const movableSelected = selectedAssetList.filter(assetSupportsCharacterLink);
+  // Image datasets are the other Move destination: the selected images are COPIED in (a dataset
+  // keeps its own files), so they stay in the library. Archived datasets are not offered.
+  const availableDatasets = appendTrainingDatasetItems
+    ? trainingDatasets.filter((dataset) => (dataset?.modality ?? "image") === "image" && dataset?.status !== "archived")
+    : [];
+  const datasetEligibleSelected = selectedAssetList.filter(assetCanJoinDataset);
   const availableTags = useMemo(() => [...new Set(assets.flatMap((asset) => Array.isArray(asset.tags) ? asset.tags : []))].sort(), [assets]);
 
   // Per-item + aggregate progress for an in-flight/just-finished batch, read off the jobs feed.
@@ -362,6 +391,11 @@ export function useAssetBatch({ selectionScope } = {}) {
   // leaves the Library and every other character; it is NOT added to the target's
   // curated "Approved set").
   async function moveSelectedToCharacter() {
+    const datasetId = datasetIdFromMoveTarget(moveCharacterId);
+    if (datasetId) {
+      await addSelectedToDataset(datasetId);
+      return;
+    }
     if (!moveCharacterId || !movableSelected.length || bulkAction) return;
     const toLibrary = moveCharacterId === LIBRARY_MOVE_TARGET;
     if (toLibrary ? !moveAssetToLibrary : !moveAssetToCharacter) return;
@@ -400,6 +434,53 @@ export function useAssetBatch({ selectionScope } = {}) {
     }
   }
 
+  // Copy the selected images into a training dataset in ONE request: the server appends them after
+  // the dataset's current items (all or nothing) and skips any image the dataset already holds.
+  async function addSelectedToDataset(datasetId) {
+    if (!datasetEligibleSelected.length || bulkAction || !appendTrainingDatasetItems) return;
+    const targets = datasetEligibleSelected;
+    const targetEpochs = new Map(targets.map((asset) => [asset.id, selectionEpochsRef.current.get(asset.id) ?? 0]));
+    const moveOutcomeEpoch = moveOutcomeEpochRef.current;
+    const datasetName = availableDatasets.find((dataset) => dataset.id === datasetId)?.name ?? "the dataset";
+    setBulkAction("move");
+    try {
+      let result;
+      try {
+        result = await appendTrainingDatasetItems(datasetId, targets.map((asset) => asset.id));
+      } catch (error) {
+        if (moveOutcomeEpochRef.current === moveOutcomeEpoch) {
+          setMoveOutcome({
+            kind: "dataset",
+            datasetName,
+            succeeded: 0,
+            skipped: 0,
+            failures: targets.map((asset) => ({ asset, message: moveFailureMessage(error) })),
+          });
+        }
+        return;
+      }
+      setSelectedAssetIds((current) => {
+        const next = new Set(current);
+        for (const asset of targets) {
+          if (selectionEpochsRef.current.get(asset.id) === targetEpochs.get(asset.id)) next.delete(asset.id);
+        }
+        return next;
+      });
+      setMoveOpen(false);
+      if (moveOutcomeEpochRef.current === moveOutcomeEpoch) {
+        setMoveOutcome({
+          kind: "dataset",
+          datasetName,
+          succeeded: result?.addedItemIds?.length ?? targets.length,
+          skipped: result?.skippedAssetIds?.length ?? 0,
+          failures: [],
+        });
+      }
+    } finally {
+      setBulkAction(null);
+    }
+  }
+
   return {
     selectedAssetIds,
     toggleSelect,
@@ -409,6 +490,8 @@ export function useAssetBatch({ selectionScope } = {}) {
     eligibleSelected,
     movableSelected,
     availableCharacters,
+    availableDatasets,
+    datasetEligibleSelected,
     batchOpen,
     setBatchOpen,
     batchInitialOp,
@@ -463,6 +546,8 @@ export function AssetSelectionBar({ batch, showDiscard = true, allowLibraryTarge
     eligibleSelected,
     movableSelected,
     availableCharacters,
+    availableDatasets = [],
+    datasetEligibleSelected = [],
     setBatchOpen,
     bulkAction,
     moveOutcome,
@@ -500,7 +585,20 @@ export function AssetSelectionBar({ batch, showDiscard = true, allowLibraryTarge
     />
   ) : null;
 
-  const moveOutcomeAlert = moveOutcome ? (
+  const moveOutcomeAlert = moveOutcome?.kind === "dataset" ? (
+    <div className="batch-move-outcome" role={moveOutcome.failures.length ? "alert" : "status"}>
+      <span>
+        {moveOutcome.failures.length
+          ? `Could not add ${moveOutcome.failures.length} image${moveOutcome.failures.length === 1 ? "" : "s"} to “${moveOutcome.datasetName}”. They remain selected. ${moveOutcome.failures[0].message}`
+          : `Added ${moveOutcome.succeeded} image${moveOutcome.succeeded === 1 ? "" : "s"} to “${moveOutcome.datasetName}”.${
+              moveOutcome.skipped ? ` ${moveOutcome.skipped} already in the dataset.` : ""
+            }`}
+      </span>
+      <button aria-label="Dismiss move result" onClick={dismissMoveOutcome} type="button">
+        Dismiss
+      </button>
+    </div>
+  ) : moveOutcome ? (
     <div className="batch-move-outcome" role="alert">
       <span>
         Moved {moveOutcome.succeeded}; {moveOutcome.failures.length} failed. Failed assets remain selected.
@@ -529,12 +627,20 @@ export function AssetSelectionBar({ batch, showDiscard = true, allowLibraryTarge
     );
   }
 
-  // Move destinations: the Main Library (optional) followed by every non-archived character.
-  const moveTargets = [
-    ...(allowLibraryTarget ? [{ id: LIBRARY_MOVE_TARGET, name: "Assets Library" }] : []),
-    ...availableCharacters,
-  ];
+  // Move destinations: the Main Library (optional), every non-archived character, then every
+  // image training dataset (a copy — see addSelectedToDataset).
+  const libraryTargets = allowLibraryTarget ? [{ id: LIBRARY_MOVE_TARGET, name: "Assets Library" }] : [];
+  const datasetTargets = availableDatasets.map((dataset) => ({ id: datasetMoveTarget(dataset.id), name: dataset.name }));
+  const moveTargets = [...libraryTargets, ...availableCharacters, ...datasetTargets];
   const toLibrary = moveCharacterId === LIBRARY_MOVE_TARGET;
+  const toDataset = Boolean(datasetIdFromMoveTarget(moveCharacterId));
+  const moveCount = toDataset ? datasetEligibleSelected.length : movableSelected.length;
+  const canOpenMove = movableSelected.length > 0 || (datasetTargets.length > 0 && datasetEligibleSelected.length > 0);
+  const targetOption = (target) => (
+    <option key={target.id} value={target.id}>
+      {target.name}
+    </option>
+  );
 
   return (
     <div className="batch-selection-bar">
@@ -557,17 +663,17 @@ export function AssetSelectionBar({ batch, showDiscard = true, allowLibraryTarge
       ) : null}
       {moveTargets.length ? (
         <button
-          disabled={!movableSelected.length || Boolean(bulkAction)}
+          disabled={!canOpenMove || Boolean(bulkAction)}
           onClick={() =>
             setMoveOpen((open) => {
               const next = !open;
-              if (next && !moveCharacterId) {
+              if (next && !moveTargets.some((target) => target.id === moveCharacterId)) {
                 setMoveCharacterId(moveTargets[0]?.id ?? "");
               }
               return next;
             })
           }
-          title={movableSelected.length ? undefined : "No movable media selected"}
+          title={canOpenMove ? undefined : "No movable media selected"}
           type="button"
         >
           Move
@@ -607,25 +713,37 @@ export function AssetSelectionBar({ batch, showDiscard = true, allowLibraryTarge
             onChange={(event) => setMoveCharacterId(event.target.value)}
             value={moveCharacterId}
           >
-            {moveTargets.map((target) => (
-              <option key={target.id} value={target.id}>
-                {target.name}
-              </option>
-            ))}
+            {datasetTargets.length ? (
+              <>
+                {libraryTargets.map(targetOption)}
+                {availableCharacters.length ? <optgroup label="Characters">{availableCharacters.map(targetOption)}</optgroup> : null}
+                <optgroup label="Datasets">{datasetTargets.map(targetOption)}</optgroup>
+              </>
+            ) : (
+              moveTargets.map(targetOption)
+            )}
           </select>
           <button
             className="primary"
-            disabled={!moveCharacterId || !movableSelected.length || Boolean(bulkAction)}
+            disabled={!moveCharacterId || !moveCount || Boolean(bulkAction)}
             onClick={moveSelectedToCharacter}
             type="button"
           >
             {bulkAction === "move"
-              ? "Moving…"
-              : `Move ${movableSelected.length} to ${toLibrary ? "library" : "assets"}`}
+              ? toDataset ? "Adding…" : "Moving…"
+              : toDataset
+                ? `Add ${moveCount} image${moveCount === 1 ? "" : "s"} to dataset`
+                : `Move ${moveCount} to ${toLibrary ? "library" : "assets"}`}
           </button>
           <button onClick={() => setMoveOpen(false)} type="button">
             Cancel
           </button>
+          {toDataset ? (
+            <small>
+              Copies the images into the dataset; they stay in your library.
+              {datasetEligibleSelected.length !== selectedAssetIds.size ? " Only images can be added." : ""}
+            </small>
+          ) : null}
         </div>
       ) : null}
       {discardDialog}

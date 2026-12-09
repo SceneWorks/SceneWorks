@@ -196,6 +196,26 @@ export function useTraining({ token, activeProject, activeProjectRef, setError, 
     [token, activeProject, isCurrentTrainingRequest, refreshTrainingDatasets],
   );
 
+  // Add library assets after a dataset's current items (the Asset Library's "add to dataset"
+  // action). Resolves { dataset, addedItemIds, skippedAssetIds }; assets the dataset already holds
+  // are skipped by the server rather than added twice.
+  const appendTrainingDatasetItems = useCallback(
+    async (datasetId, assetIds, projectId = activeProject?.id) => {
+      if (!projectId || !datasetId) {
+        throw new Error("Select a training dataset first.");
+      }
+      const result = await trainingApi.appendItems(projectId, datasetId, token, {
+        method: "POST",
+        body: JSON.stringify({ items: assetIds.map((assetId) => ({ assetId })) }),
+      });
+      if (isCurrentTrainingRequest(projectId)) {
+        await refreshTrainingDatasets(projectId);
+      }
+      return result;
+    },
+    [token, activeProject, isCurrentTrainingRequest, refreshTrainingDatasets],
+  );
+
   const batchRenameTrainingDataset = useCallback(
     async (datasetId, payload, projectId = activeProject?.id) => {
       if (!projectId || !datasetId) {
@@ -467,6 +487,7 @@ export function useTraining({ token, activeProject, activeProjectRef, setError, 
     uploadLtxPreparedBundle,
     removeLtxPreparedBundle,
     updateTrainingDataset,
+    appendTrainingDatasetItems,
     batchRenameTrainingDataset,
     moveTrainingDataset,
     deleteTrainingDataset,
