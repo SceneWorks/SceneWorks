@@ -650,6 +650,10 @@ impl ProjectStore {
             // poster read on the project (striped lock: sometimes others too) for as
             // long as the shell took. Only this asset's own files move, so release
             // the lock for the call and retake it to drop the record afterwards.
+            // The intent is the durable recovery record for that window: if the
+            // process dies after the trash call but before the record is dropped,
+            // the next read sees a stale intent and rebuilds the index from disk.
+            let intent = AssetPurgeIntent::record(&project_path, asset_id)?;
             drop(_project_guard);
             if !targets.is_empty() {
                 if let Err(error) = move_asset_footprint_to_os_trash(&targets) {
@@ -661,14 +665,15 @@ impl ProjectStore {
                             error = %error,
                             "Failed to move the purged asset to the OS trash; awaiting permanent-delete confirmation"
                         );
+                        let _project_guard = lock_project_files(&project_path);
                         if targets.iter().any(|path| !path.exists()) {
                             // The trash API does not guarantee an atomic multi-target
                             // operation. Leave the dirty marker (begin without commit)
                             // so the next read repairs the partial deletion before
                             // serving indexed rows.
-                            let _project_guard = lock_project_files(&project_path);
                             drop(AssetIndexMutation::begin(&project_path)?);
                         }
+                        intent.resolve();
                         return Ok(AssetMutationResult {
                             id: asset_id.to_owned(),
                             status: "trash_unavailable".to_owned(),
@@ -696,6 +701,7 @@ impl ProjectStore {
                 .remove_asset_references(asset_id)?;
             purge_asset_record(&project_path, asset_id)?;
             index_mutation.commit();
+            intent.resolve();
             return Ok(AssetMutationResult {
                 id: asset_id.to_owned(),
                 status: "purged".to_owned(),

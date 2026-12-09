@@ -288,6 +288,9 @@ pub(super) fn connect_project_db_ready_locked(
         // partial-purge resurrection window.
         let project_id = read_project_summary(project_path)?.id;
         reindex_project_path(&project_id, project_path, asset_index_dirty)?;
+        if asset_index_dirty {
+            clear_stale_asset_purge_intents(project_path);
+        }
         return connect_project_db(project_path);
     }
     Ok(connection)

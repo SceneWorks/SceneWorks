@@ -28,6 +28,7 @@ mod uploads;
 use asset_indexing::apply_upscale_variant_link;
 use asset_indexing::asset_index_is_dirty;
 use asset_indexing::backfill_upscale_variant_lineage;
+use asset_indexing::clear_stale_asset_purge_intents;
 use asset_indexing::current_thread_owns_asset_index_mutation;
 #[cfg(test)]
 use asset_indexing::fail_next_asset_index_db_mutation;
@@ -46,9 +47,12 @@ use asset_indexing::purge_asset_record;
 use asset_indexing::remove_asset_sidecar;
 use asset_indexing::upscale_lineage_group;
 pub(crate) use asset_indexing::AssetIndexMutation;
+use asset_indexing::AssetPurgeIntent;
 #[cfg(test)]
 use asset_indexing::ASSET_INDEX_DIRTY_MARKER;
 use asset_indexing::ASSET_INDEX_VERSION_KEY;
+#[cfg(test)]
+use asset_indexing::ASSET_PURGE_INTENTS_DIR;
 #[cfg(test)]
 use asset_indexing::UPSCALE_LINEAGE_QUERY;
 pub(crate) use asset_queries::record_asset_list_filesystem_operation;

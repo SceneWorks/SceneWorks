@@ -9,10 +9,10 @@ use super::{
     upscale_lineage_group, write_json, AssetIndexMutation, AssetScope, AssetStatusPatch,
     CharacterCreateInput, CharacterLookInput, CharacterReferenceInput, FilmReferenceInput,
     ProjectStore, ProjectStoreError, UploadAsset, WorkflowScan, ASSET_INDEX_DIRTY_MARKER,
-    ASSET_INDEX_VERSION, ASSET_INDEX_VERSION_KEY, GLOBAL_KEYPOINTS_PROJECT_ID,
-    GLOBAL_POSES_PROJECT_ID, IMPORTED_WORKFLOW_KEY, MAX_REGISTRY_BYTES, ORPHANED_SIDECAR_DIR,
-    PROJECT_FOLDERS, PROJECT_SCHEMA_VERSION, REFERENCE_PACK_SCHEMA_VERSION, SAFE_UPLOAD_EXTENSIONS,
-    UPSCALE_LINEAGE_QUERY,
+    ASSET_INDEX_VERSION, ASSET_INDEX_VERSION_KEY, ASSET_PURGE_INTENTS_DIR,
+    GLOBAL_KEYPOINTS_PROJECT_ID, GLOBAL_POSES_PROJECT_ID, IMPORTED_WORKFLOW_KEY,
+    MAX_REGISTRY_BYTES, ORPHANED_SIDECAR_DIR, PROJECT_FOLDERS, PROJECT_SCHEMA_VERSION,
+    REFERENCE_PACK_SCHEMA_VERSION, SAFE_UPLOAD_EXTENSIONS, UPSCALE_LINEAGE_QUERY,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
@@ -7505,6 +7505,10 @@ fn purge_asset_releases_the_project_lock_while_the_os_trash_runs() {
             done_tx.send((discarded, listed)).ok();
         });
         let concurrent = done_rx.recv_timeout(Duration::from_secs(10));
+        let intent_survived = std::path::PathBuf::from(&project.path)
+            .join(ASSET_PURGE_INTENTS_DIR)
+            .join("purging.json")
+            .exists();
         release_tx.send(()).expect("hook releases");
         let (discarded, listed) =
             concurrent.expect("discard and listing finish while the OS trash is pending");
@@ -7516,9 +7520,16 @@ fn purge_asset_releases_the_project_lock_while_the_os_trash_runs() {
             "the purging asset stays listed until its trash returns"
         );
 
+        assert!(
+            intent_survived,
+            "a concurrent mutation's index repair must not clear an in-flight purge intent"
+        );
         let result = purge.join().expect("purge thread").expect("purge succeeds");
         assert_eq!(result.status, "purged");
     });
+    assert!(!std::path::PathBuf::from(&project.path)
+        .join(ASSET_PURGE_INTENTS_DIR)
+        .exists());
 
     assert!(matches!(
         store.get_asset(&project.id, "purging"),
@@ -7564,6 +7575,53 @@ fn purge_asset_reports_trash_unavailable_and_keeps_the_asset_when_the_os_trash_f
     assert_eq!(result.status, "purged");
     assert!(matches!(
         store.get_asset(&project.id, "kept"),
+        Err(ProjectStoreError::NotFound(_))
+    ));
+}
+
+#[test]
+fn purge_interrupted_after_the_os_trash_is_repaired_on_the_next_read() {
+    // The lock is released for the trash call, so the dirty marker cannot cover that
+    // window: a concurrent mutation would repair and clear it. The per-asset intent
+    // must survive a process death between the trash call and the record removal.
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let store = ProjectStore::new(temp_dir.path().join("data"), "test-version");
+    let project = store
+        .create_project("Interrupted purge")
+        .expect("project creates");
+    let project_path = std::path::PathBuf::from(&project.path);
+    persist_discarded_image(&store, &project.id, "ghost");
+    persist_image(&store, &project.id, "kept");
+    let _hook = set_asset_trash_hook(&project_path, |targets| {
+        remove_trash_targets(targets)?;
+        panic!("process dies after the OS trash moved the files");
+    });
+
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        store.purge_asset(&project.id, "ghost", false)
+    }));
+    assert!(interrupted.is_err(), "the purge was interrupted");
+    let intent = project_path
+        .join(ASSET_PURGE_INTENTS_DIR)
+        .join("ghost.json");
+    assert!(intent.exists(), "the interrupted purge leaves its intent");
+    assert!(
+        !project_path.join("trash/ghost").exists(),
+        "the files are gone"
+    );
+
+    let listed = store
+        .list_assets(&project.id, true, true, AssetScope::All)
+        .expect("listing repairs the index");
+    let ids: Vec<&str> = listed
+        .iter()
+        .filter_map(|asset| asset["id"].as_str())
+        .collect();
+    assert_eq!(ids, ["kept"], "no ghost row survives the repair");
+    assert!(!project_path.join(ASSET_PURGE_INTENTS_DIR).exists());
+    assert!(!project_path.join(ASSET_INDEX_DIRTY_MARKER).exists());
+    assert!(matches!(
+        store.get_asset(&project.id, "ghost"),
         Err(ProjectStoreError::NotFound(_))
     ));
 }
