@@ -194,6 +194,17 @@ describe("looksLikeWorkflowCandidate", () => {
 });
 
 describe("recipeFromWorkflowShare", () => {
+  it("replays Ideogram 4.6 reference slots, first-reference sizing and local prompt settings", () => {
+    const model = "ideogram_4_6_dev";
+    const advanced = { ideogram46: { snapback: false }, enhancePrompt: true, enhanceMaxTokens: 180, enhanceTemperature: 0.5 };
+    const workflow = share({ mode: "edit_image", model, advanced, width: undefined, height: undefined,
+      inputs: [{ kind: "reference", count: 2 }] });
+    const recipe = recipeFromWorkflowShare(workflow, report({ model: { state: "resolved", catalogId: model } }),
+      { models: [{ id: model, family: "ideogram-4-6-dev" }], referenceAssetIds: ["local", "local"] });
+    expect(recipe.rawAdapterSettings).toMatchObject({ ...advanced, referenceAssetIds: ["local", "local"] });
+    expect(recipe.uiDimensionIntent).toEqual({ width: null, height: null });
+  });
+
   it("retains original layout JSON and attachment-instance order when binding replacement reference assets", () => {
     const layout = { version: 1, boxes: [
       { id: "label", desc: '猫 "vase"', bbox: [0, -0.123456789012345, 1, 1] },
@@ -716,8 +727,11 @@ describe("ADVANCED_PREFILL is the source of truth for both the prefill and the p
       "chainedDenoisePasses",
       "cnScale",
       "distilledVariant",
+      "enhanceMaxTokens",
+      "enhanceTemperature",
       "flux3_layout",
       "flux3_reference_ids",
+      "ideogram46",
       "imageGuidanceScale",
       "lightning",
       "lowResStart",

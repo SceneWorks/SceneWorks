@@ -84,6 +84,7 @@ pub(crate) enum CandleImageLane {
     /// same reason as [`Self::QwenImage21Edit`]: the generic txt2img gate refuses `edit_image` and
     /// every conditioning carrier, and the id is itself a candle txt2img id.
     MinimaxH3ImageEdit,
+    Ideogram46Reference,
     /// FLUX.3's ordered AE-only conditioning, served by the generic registered generator.
     Flux3Reference,
     KreaEdit,
@@ -260,6 +261,15 @@ const CANDLE_IMAGE_ROUTES: &[CandleImageRoute] = &[
                 context.options,
             ) && crate::jobs_store::routing::qwen_image_2_1_reference_ids(context.payload)
                 .is_some_and(|ids| !ids.is_empty())
+        },
+    },
+    CandleImageRoute {
+        lane: CandleImageLane::Ideogram46Reference,
+        models: ModelMatch::Any(&["ideogram_4_6_dev"]),
+        shape: |context| {
+            crate::image_request::ideogram46::validate(context.payload).is_ok()
+                && crate::image_request::ideogram46::reference_ids(context.payload)
+                    .is_ok_and(|ids| !ids.is_empty())
         },
     },
     // MiniMax-H3-Image edit (SW-7101): the Candle port registers the SAME engine id and the SAME

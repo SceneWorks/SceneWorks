@@ -281,39 +281,53 @@ pub(crate) async fn run_model_download_job(
         .contains_key(crate::local_derivation::PAYLOAD_KEY)
     {
         let original = repo_dir.join("snapshots").join(&snapshot_revision);
-        // sc-26241: a FLUX 3 conversion runs the image provider's own converter; every other
-        // derivation is the audio lane's preparer.
-        let flux3 = job
+        let conversion_id = job
             .payload
             .get(crate::local_derivation::PAYLOAD_KEY)
             .and_then(|block| block.get("conversion"))
             .and_then(Value::as_str)
-            .and_then(crate::local_derivation::Flux3Conversion::from_id);
-        match flux3 {
-            Some(conversion) => {
-                crate::local_derivation::derive_local_tier(
-                    api,
-                    settings,
-                    job,
-                    &original,
-                    crate::local_derivation::flux3_preparer(
-                        conversion,
-                        repo.to_owned(),
-                        snapshot_revision.clone(),
-                    ),
-                )
-                .await?;
-            }
-            None => {
-                crate::local_derivation::derive_local_tier(
-                    api,
-                    settings,
-                    job,
-                    &original,
-                    crate::inference_runtime::prepare_audio_snapshot,
-                )
-                .await?;
-            }
+            .unwrap_or_default();
+        if let Some(tier) =
+            sceneworks_core::image_request::ideogram46_affine_conversion(conversion_id)
+        {
+            let derivation = crate::local_derivation::ideogram46_catalog_derivation(
+                job,
+                repo,
+                &snapshot_revision,
+                tier,
+            )?;
+            crate::local_derivation::derive_local_tier(
+                api,
+                settings,
+                job,
+                &original,
+                move |spec| crate::local_derivation::prepare_ideogram46(spec, tier, &derivation),
+            )
+            .await?;
+        } else if let Some(conversion) =
+            crate::local_derivation::Flux3Conversion::from_id(conversion_id)
+        {
+            crate::local_derivation::derive_local_tier(
+                api,
+                settings,
+                job,
+                &original,
+                crate::local_derivation::flux3_preparer(
+                    conversion,
+                    repo.to_owned(),
+                    snapshot_revision.clone(),
+                ),
+            )
+            .await?;
+        } else {
+            crate::local_derivation::derive_local_tier(
+                api,
+                settings,
+                job,
+                &original,
+                crate::inference_runtime::prepare_audio_snapshot,
+            )
+            .await?;
         }
     }
 

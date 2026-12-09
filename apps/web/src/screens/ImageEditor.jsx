@@ -61,6 +61,8 @@ import { findModelEditLora, loraIsInstalled } from "../presetUtils.js";
 
 import { mossAdvancedDefaults } from "../mossImageAdvanced.js";
 import { mossAdvancedIssue } from "../mossImageAdvancedValidation.js";
+import { nativeTierEligibility, tierPickerOptions } from "../quantTier.js";
+import { isIdeogram46, ideogram46Defaults } from "../ideogram46.js";
 import { isMossImage, mossEditDefaults, mossEditGenerationDefaults, mossComponentState, mossEditWireOptions, mossEditControlsError } from "../mossImage.js";
 import { BLEND_MODES, activeLayerOf, drawLayerIntoCrop, identityTransform, layerById, replaceLayerBitmap, replaceLayerWithCroppedBitmap, singleLayerWorking, suppressedLayerIds } from "../imageLayers.js";
 
@@ -213,6 +215,7 @@ export function ImageEditor() {
     releaseEditorScratchOp,
     registerEditorScratchClaim,
     imageModels,
+    visibleWorkers = [],
     // Full catalog (all types incl. utility) + downloader — the Detail tool's tile ControlNet is a
     // `type:"utility"` entry, so it is absent from the image-only `imageModels`; we look it up here to
     // gate the run and offer a one-click install (sc-2437/sc-2438 provisioning gap).
@@ -378,10 +381,18 @@ export function ImageEditor() {
   // Guidance override (sc-10275): "" = use the edit model's default (shown as the
   // input placeholder); a finite value rides advanced.guidanceScale.
   const [editGuidance, setEditGuidance] = useState("");
+  const [devControls, setIdeogram46] = useState(ideogram46Defaults);
   const [mossImageEdit, setMossImageEdit] = useState(mossEditDefaults);
   const [mossEditSettings, setMossEditSettings] = useState(() => ({ ...mossEditGenerationDefaults(), max_sequence_length: 4096, training_shift: 1, negativePrompt: "", mossImageAdvanced: mossAdvancedDefaults() }));
   // The chosen edit model + whether it accepts an inpaint mask (gates the mask tool).
   const selectedEditModel = editModels.find((model) => model.id === editModel) ?? null;
+  const devTiers = useMemo(() => isIdeogram46(selectedEditModel)
+    ? tierPickerOptions(selectedEditModel, nativeTierEligibility(selectedEditModel, visibleWorkers)) : [], [selectedEditModel, visibleWorkers]);
+  const ideogram46 = useMemo(() => {
+    const enabled = devTiers.filter((row) => !row.disabled);
+    const tier = enabled.find((row) => row.tier === devControls.tier)?.tier ?? enabled.find((row) => row.tier === "bf16")?.tier ?? enabled[0]?.tier;
+    return { ...devControls, tier };
+  }, [devControls, devTiers]);
   const mossEdit = isMossImage(selectedEditModel ?? editModel);
   // Canvas-extend / outpaint (sc-2556): target output aspect (default "match" = the
   // working size) and how to fill it (crop trims, pad bars, outpaint generates).
@@ -520,7 +531,7 @@ export function ImageEditor() {
   //
   // `MAX_EDIT_REFERENCES` remains the fallback rather than being replaced, so every model that
   // declares nothing keeps exactly the cap it had and nothing about FLUX.2 / SenseNova / Krea moves.
-  const maxEditReferences = maxReferencesForModel(selectedEditModel, MAX_EDIT_REFERENCES);
+  const maxEditReferences = isIdeogram46(editModel) ? Infinity : maxReferencesForModel(selectedEditModel, MAX_EDIT_REFERENCES);
   // Drop any attached references when the model can't use them (switched away from a multiReference
   // model), so a stale selection never rides a job that would ignore it.
   useEffect(() => {
@@ -1599,7 +1610,8 @@ export function ImageEditor() {
           sourceAssetId: scratch.id,
           mossImageEdit,
           mossEditSettings,
-          referenceAssetIds: mossEdit ? [scratch.id, ...refAssetIds] : null,
+          ideogram46,
+          referenceAssetIds: mossEdit || isIdeogram46(editModel) ? [scratch.id, ...refAssetIds] : null,
           model: editModel,
           modelEntry: selectedEditModel,
           prompt,
@@ -1720,6 +1732,7 @@ export function ImageEditor() {
   detailModel,
   detailStrength,
   detailCnScale,
+  ideogram46,
   mossEdit,
   editPrompt,
   mossEditSettings,
@@ -2066,6 +2079,9 @@ export function ImageEditor() {
     setTool
   });
   const editPanel = useEditToolPanel({
+    ideogram46,
+    setIdeogram46,
+    devTiers,
     mossEdit,
     mossEditReady,
     mossEditError,
@@ -2138,6 +2154,9 @@ export function ImageEditor() {
     importTensorAsset: importAsset
   });
   const boxesPanel = useBoxesToolPanel({
+    ideogram46,
+    setIdeogram46,
+    devTiers,
     mossEdit,
     mossEditReady,
     mossEditError,

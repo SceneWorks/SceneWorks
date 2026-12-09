@@ -276,6 +276,14 @@
       "candleQuantLora": true
     },
     {
+      "id": "ideogram_4_6_dev",
+      "mlxRouted": true,
+      "candleRouted": true,
+      "candleQuant": false,
+      "candleLora": false,
+      "candleQuantLora": true
+    },
+    {
       "id": "ideogram_4",
       "mlxRouted": true,
       "candleRouted": true,

@@ -91,7 +91,9 @@ export function nativeTierEligibility(model, workers = []) {
     Array.isArray(worker?.capabilities) && worker.capabilities.includes(cap));
   const flux3 = isFlux3ImageModel(model);
   return {
-    convRotEligible: has("int8_convrot"),
+    convRotEligible: model?.id === "ideogram_4_6_dev" ? has("ideogram_4_6_convrot") : has("int8_convrot"),
+    ideogramFp8Eligible: has("ideogram_4_6_fp8"),
+    ideogramNf4Eligible: has("ideogram_4_6_nf4"),
     nvfp4Eligible: has(flux3 ? "flux3_nvfp4" : "nvfp4"),
     fp8rEligible: has("fp8r"),
     w4a8Eligible: has("w4a8"),
@@ -111,6 +113,8 @@ const TIER_LABELS = {
   bf16: "Full precision (bf16)",
   q8: "Q8 (balanced)",
   q4: "Q4 (smallest)",
+  fp8: "FP8 (row-scaled weights)",
+  nf4: "NF4",
   training: "LoRA training base (bf16 diffusers)",
   // Candle-only (Windows/Linux, sm_89+). Online-rotation int8 DiT — closer to bf16 than Q4 (sc-9300).
   [INT8_CONVROT_TIER]: "INT8-ConvRot (candle, sm_89+)",
@@ -171,6 +175,7 @@ const PRECISION_FLOOR_COMPONENT_LABELS = {
 /// A q4 Mage tier is mixed-width by design, so presenting it as plain Q4 would hide the same
 /// substitution the worker records in asset telemetry and memory evidence.
 export function effectiveTierLabel(tier, model) {
+  if (model?.id === "ideogram_4_6_dev" && tier === "int8-convrot") return "INT8 ConvRot";
   const floors = (model?.precisionFloors ?? []).filter(
     (floor) => floor?.selectedTier === tier && floor?.residentTier,
   );
@@ -193,7 +198,7 @@ export function effectiveTierLabel(tier, model) {
 // (which returns null for both non-bits tiers because they have no mlxQuantize value — they still
 // select, via `advanced.convRot` / `advanced.quantTier`).
 export function isSelectableTier(tier) {
-  return tierQuantize(tier) !== null || isConvRotTier(tier) || isNvfp4Tier(tier) || isFp8rTier(tier) ||
+  return tier === "fp8" || tier === "nf4" || tierQuantize(tier) !== null || isConvRotTier(tier) || isNvfp4Tier(tier) || isFp8rTier(tier) ||
     isW4a8Tier(tier);
 }
 
@@ -208,7 +213,8 @@ export function isSelectableTier(tier) {
 // cannot serve.
 export function tierHostEligible(tier, options = {}) {
   const { convRotEligible = true, nvfp4Eligible = true, fp8rEligible = false, w4a8Eligible = false } = options;
-  return (convRotEligible || !isConvRotTier(tier)) &&
+  return (tier !== "fp8" || options.ideogramFp8Eligible === true) && (tier !== "nf4" || options.ideogramNf4Eligible === true) &&
+    (convRotEligible || !isConvRotTier(tier)) &&
     (nvfp4Eligible || !isNvfp4Tier(tier)) && (fp8rEligible || !isFp8rTier(tier)) &&
     (w4a8Eligible || !isW4a8Tier(tier));
 }

@@ -8521,7 +8521,10 @@ fn required_capability(job: &JobSnapshot) -> &str {
                 .get("localDerivation")
                 .and_then(|block| block.get("conversion"))
                 .and_then(Value::as_str)
-                .is_some_and(|conversion| conversion.starts_with(FLUX3_CONVERSION_PREFIX)) =>
+                .is_some_and(|conversion| {
+                    conversion.starts_with(FLUX3_CONVERSION_PREFIX)
+                        || crate::image_request::ideogram46_affine_conversion(conversion).is_some()
+                }) =>
         {
             WorkerCapability::ImageGenerate.as_str()
         }
@@ -8574,6 +8577,11 @@ fn tier_required_worker_capability(job: &JobSnapshot) -> Option<&'static str> {
     }
     let admitted =
         crate::model_artifacts::artifact_selection::requested_runtime_variant(&job.payload);
+    if model == crate::image_request::ideogram46::ID {
+        return crate::image_request::ideogram46::CANDLE_FORMATS
+            .iter()
+            .find_map(|&(tier, marker, _)| (Some(tier) == admitted.as_deref()).then_some(marker));
+    }
     if model == crate::image_request::W4A8_TIER_MODEL_ID
         && admitted
             .as_deref()

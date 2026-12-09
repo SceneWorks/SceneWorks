@@ -34,6 +34,8 @@ import { useDatasetBatchState } from "./imageStudio/useDatasetBatchState.js";
 
 import { mossAdvancedIssue, mossPositivePromptIssue } from "../mossImageAdvancedValidation.js";
 import { isMossImage, mossDefaults, mossEightStep, mossFlowSampling, mossWireOptions, mossPresetWithOrdinarySettings, mossEditWireOptions, mossEditReferenceIds, mossEditControlsError } from "../mossImage.js";
+import { Ideogram46Controls } from "../components/Ideogram46Controls.jsx";
+import { isIdeogram46, ideogram46Defaults } from "../ideogram46.js";
 import { MossReferencePicker } from "../components/MossReferencePicker.jsx";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ImageEditSourcePickerField } from "../components/AssetPicker.jsx";
@@ -538,6 +540,7 @@ export function ImageStudio() {
   const [referenceAssetIds, setReferenceAssetIds] = useState(() =>
     Array.isArray(saved.referenceAssetIds) ? saved.referenceAssetIds : [],
   );
+  const [ideogram46, setIdeogram46] = useState(saved.ideogram46 ?? ideogram46Defaults);
   const [flux3Layout, setFlux3Layout] = useState(saved.flux3Layout ?? { version: 1, boxes: [] });
   const [flux3ReferenceSlots, setFlux3ReferenceSlots] = useState(saved.flux3ReferenceSlots ?? []);
   // Explicit ordered ownership survives 2 -> 1 -> 0; length never chooses the character carrier.
@@ -2138,6 +2141,7 @@ export function ImageStudio() {
   setSchedulerShift,
   setCfgInterval,
   setCaptionOverflow,
+  setIdeogram46,
   setH3ImageSampler,
   setPag,
   setNag,
@@ -2656,6 +2660,7 @@ export function ImageStudio() {
     referenceAssetId,
     flux3Layout,
     flux3ReferenceSlots,
+    ideogram46,
     ipAdapterScale,
     controlnetScale,
     trueCfgScale,
@@ -2869,6 +2874,7 @@ export function ImageStudio() {
   const { buildJobRequest, buildBatchJobRequest } = createImageRequestBuilder({
     settings: {
       flux3Layout,
+      ideogram46,
       flux3ReferenceIds: layoutReferences.map(({ id }) => id),
       // Shared studio settings (identical for both paths).
       mossImage,
@@ -3460,6 +3466,7 @@ export function ImageStudio() {
       ) : null}
       <form className="studio-shell" onSubmit={submit}>
         <WorkPanel className="studio-work-panel image-compose-panel">
+          {isIdeogram46(model) && <Ideogram46Controls options={ideogram46} onChange={setIdeogram46} edit={mode === "edit_image"} />}
           <ImagePromptComposer
             mode={mode}
             handleModeChange={handleModeChange}
@@ -3588,7 +3595,7 @@ export function ImageStudio() {
             <span className="eyebrow span-full studio-inputs-label">Inputs</span>
             {mode === "edit_image" || orderedCharacterActive ? (
               <>
-                {datasetBatchMode ? null : mossEdit ? <>
+                {datasetBatchMode ? null : isIdeogram46(model) ? <MossReferencePicker legend="Ordered reference images" max={Infinity} assets={editImageAssets} characters={characters} projectId={activeProject?.id} importAsset={importAsset} assetIds={referenceAssetIds} onChange={changeReferenceAssetIds} reuseDatasetSources /> : mossEdit ? <>
                   <div className="span-full"><MossReferencePicker assets={editImageAssets} characters={characters} projectId={activeProject?.id} importAsset={importAsset} assetIds={referenceAssetIds} onChange={changeReferenceAssetIds} onFirstImageSelected={requestEditAspectSnap} max={maxStudioReferences} reuseDatasetSources /></div>
                   <GeneratedOptionControl
                     binding={{
@@ -3638,7 +3645,7 @@ export function ImageStudio() {
                 {/* sc-24113: the ORDER of these references is part of the request for a model whose
                     template numbers them, so show it and let the user change it. Instance owners
                     keep removal available through the last reference and the explicit empty state. */}
-                {datasetBatchMode || mossEdit ? null : multiReference ? (
+                {datasetBatchMode || mossEdit || isIdeogram46(model) ? null : multiReference ? (
                   <div className="span-2 studio-input-cell"><OrderedReferenceList
                     assetIds={referenceAssetIds}
                     itemKeys={flux3LayoutAvailable ? layoutReferences.map(({ id }) => id) : undefined}

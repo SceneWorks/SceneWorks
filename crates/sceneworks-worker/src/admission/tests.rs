@@ -2703,6 +2703,7 @@ fn sw7054_adm6_every_candle_image_and_video_route_is_classified() {
         CandleImageRoute::SenseNovaEdit,
         CandleImageRoute::ZimageEdit,
         CandleImageRoute::QwenImage21Edit,
+        CandleImageRoute::Ideogram46Reference,
         CandleImageRoute::MinimaxH3ImageEdit,
         CandleImageRoute::Flux3Reference,
         CandleImageRoute::KreaEdit,

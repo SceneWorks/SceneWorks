@@ -4,6 +4,7 @@
 // editor is deliberately lazy-loaded to keep konva off the main/test path). ImageEditor.jsx
 // re-exports these so its public surface (and its tests) are unchanged.
 
+import { isIdeogram46, ideogram46Defaults, ideogram46Advanced, validateIdeogram46Prompt } from "./ideogram46.js";
 import { irisRestoreControls } from "./irisRestore.js";
 import { serializeLora } from "./presetUtils.js";
 import { modelSupportsAlphaOutput } from "./qwenAlpha.js";
@@ -46,6 +47,7 @@ export function buildEditJobBody({
   guidanceScale = null,
   transparentBackground = false,
   modelEntry = null,
+  ideogram46 = ideogram46Defaults,
   mossImageEdit,
   mossEditSettings = {},
 }) {
@@ -72,7 +74,9 @@ export function buildEditJobBody({
   // otherwise omitted so the worker's per-family model default stands. The worker
   // maps `advanced.guidanceScale` to `guidance` or, for true-CFG edit families
   // (qwen/sdxl/flux2), `true_cfg` (base.rs resolve_guidance/resolve_true_cfg).
-  const advanced = {};
+  const dev = isIdeogram46(modelEntry ?? model);
+  if (dev) validateIdeogram46Prompt(prompt, ideogram46);
+  const advanced = dev ? ideogram46Advanced(ideogram46) : {};
   if (Number.isFinite(Number(guidanceScale)) && guidanceScale !== "" && guidanceScale != null) {
     advanced.guidanceScale = Number(guidanceScale);
   }
@@ -87,12 +91,13 @@ export function buildEditJobBody({
     projectName: project.name ?? null,
     requestedGpu,
     mode: "edit_image",
-    sourceAssetId,
+    ...(dev ? { referenceAssetIds: referenceAssetIds ?? [sourceAssetId] } : { sourceAssetId }),
     model,
+    ...(dev && ideogram46.tier ? { variant: ideogram46.tier } : {}),
     prompt,
     negativePrompt: "",
-    width,
-    height,
+    width: dev && ideogram46.matchFirst ? 0 : width,
+    height: dev && ideogram46.matchFirst ? 0 : height,
     // How the source is fitted to width×height (epic 2551). For canvas-extend outpaint
     // the dims are the larger target aspect and the worker generates the new border.
     fitMode,

@@ -1090,6 +1090,7 @@ pub(crate) enum CandleImageRoute {
     /// candle txt2img id, so an edit diverts here first for the same reason as
     /// [`Self::QwenImage21Edit`]; it uses the same generic registry stream.
     MinimaxH3ImageEdit,
+    Ideogram46Reference,
     /// Ordered FLUX.3 reference conditioning through the ordinary registered generator.
     Flux3Reference,
     /// Krea 2 Kontext-style dual-conditioned image-edit — `krea_2_raw` + `edit_image` + a source, with
@@ -1224,6 +1225,7 @@ impl CandleImageRoute {
             // real-weight evidence run caught it).
             CandleImageRoute::CandleTxt2Img
             | CandleImageRoute::QwenImage21Edit
+            | CandleImageRoute::Ideogram46Reference
             | CandleImageRoute::MinimaxH3ImageEdit
             | CandleImageRoute::Flux3Reference => {
                 mlx_model(&request.model).is_some_and(|model| model.supports_adapters())
@@ -1341,6 +1343,7 @@ impl CandleImageRoute {
             CandleImageRoute::Bernini => CANDLE_BERNINI_IMAGE_ADAPTER,
             CandleImageRoute::MossImageEdit
             | CandleImageRoute::QwenImage21Edit
+            | CandleImageRoute::Ideogram46Reference
             | CandleImageRoute::MinimaxH3ImageEdit
             | CandleImageRoute::Flux3Reference
             | CandleImageRoute::CandleTxt2Img => candle_adapter_label(&request.model),
@@ -1388,6 +1391,7 @@ impl CandleImageRoute {
             | CandleImageRoute::ZimageEdit
             | CandleImageRoute::MossImageEdit
             | CandleImageRoute::QwenImage21Edit
+            | CandleImageRoute::Ideogram46Reference
             | CandleImageRoute::MinimaxH3ImageEdit
             | CandleImageRoute::KolorsEdit
             | CandleImageRoute::KreaEdit => (ImageRouteClass::Edit, None, None, true),
@@ -1652,6 +1656,13 @@ pub(super) fn resolve_candle_image_route_with_prepared_availability(
         // through would be rendered as plain T2I with every reference silently dropped. The core
         // router's `CandleImageLane::QwenImage21Edit` claims exactly these shapes.
         Some(CandleImageRoute::QwenImage21Edit)
+    } else if request.model == sceneworks_core::image_request::ideogram46::ID
+        && (request.mode == "edit_image"
+            || request.source_asset_id.is_some()
+            || request.reference_asset_id.is_some()
+            || !request.reference_asset_ids.is_empty())
+    {
+        Some(CandleImageRoute::Ideogram46Reference)
     } else if is_minimax_h3_image_edit(request) {
         // MiniMax-H3-Image edit (SW-7101): a conditioned request on a candle txt2img id, named so it
         // can never fall through as plain T2I with its references dropped. The core router's
@@ -2039,6 +2050,7 @@ pub(super) fn candle_adapter_label(model: &str) -> &'static str {
         // Supra2-IMG (sc-24214): the off-Mac sibling of the `mlx_supra2` MODEL_TABLE label.
         "supra2_img" => "candle_supra2",
         // MiniMax-H3-Image (SW-7100): the off-Mac sibling of the `mlx_minimax_h3_image` label.
+        "ideogram_4_6_dev" => "candle_ideogram_4_6_dev",
         "minimax_h3_image" => "candle_minimax_h3_image",
         "chroma1_hd" | "chroma1_base" | "chroma1_flash" => "candle_chroma",
         "kolors" => "candle_kolors",

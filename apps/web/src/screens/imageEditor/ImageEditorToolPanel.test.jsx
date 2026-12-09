@@ -1,4 +1,4 @@
-import { useMoveToolPanel } from "./useImageEditorPanels.js";
+import { useMoveToolPanel, useEditToolPanel } from "./useImageEditorPanels.js";
 import { useEditorPanelActions } from "./useEditorPanelActions.js";
 import React, { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -377,6 +377,22 @@ describe("ImageEditorEditPanel quick edit instructions", () => {
     });
     expect(setEditPrompt).toHaveBeenCalledWith("correct the colors of this photo");
   });
+  it("exposes the Dev raw bypass and preserves repeated slots through the editor panel hook", async () => {
+    const model = { id: "ideogram_4_6_dev", name: "Ideogram 4.6 Dev" };
+    const setIdeogram46 = vi.fn(), setRefAssetIds = vi.fn();
+    const options = { promptMode: "magic", matchFirst: true, snapback: true };
+    const scope = editScope({ editModel: model.id, editModels: [model], selectedEditModel: model,
+      ideogram46: options, setIdeogram46, setRefAssetIds, refAssetIds: ["a"],
+      imageAssets: [{ id: "a", displayName: "Portrait" }], multiRefCapable: true });
+    function Editor() { return <ImageEditorEditPanel {...useEditToolPanel(scope)} />; }
+    await act(async () => root.render(<Editor />));
+    const mode = [...container.querySelectorAll("select")].find((select) => select.value === "magic");
+    await act(async () => { mode.value = "raw"; mode.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(setIdeogram46).toHaveBeenCalledWith({ ...options, promptMode: "raw" });
+    await act(async () => [...container.querySelectorAll("button")].find((button) => button.textContent === "Repeat image 2").click());
+    expect(setRefAssetIds).toHaveBeenCalledWith(["a", "a"]);
+  });
+
   it("renders all MOSS edit controls and repeated ordinal slots while gating a missing adapter",async()=>{
     const model={id:"moss_image_sft",name:"MOSS SFT",conditionalPurposes:{moss_image_edit:{installState:"missing"}}};
     const setMossImageEdit=vi.fn(),setMossEditSettings=vi.fn(),setRefAssetIds=vi.fn();

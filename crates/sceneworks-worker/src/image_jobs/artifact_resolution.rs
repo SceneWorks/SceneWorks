@@ -360,6 +360,9 @@ pub(crate) fn resolve_weights_dir(
     // Canonical FLUX3 identities must be proved by the worker-owned exact-revision receipt.
     // Never let an arbitrary cache HEAD, a distilled snapshot, or a modelPath override impersonate
     // the training base an adapter declares. Other families retain their historical resolution.
+    if request.model == sceneworks_core::image_request::ideogram46::ID {
+        return Ok(Some(super::ideogram46::weights_dir(request, settings)?));
+    }
     let flux3_identity = match request.model.as_str() {
         "flux3_klein" => Some((
             "black-forest-labs/flux-3-image-klein",

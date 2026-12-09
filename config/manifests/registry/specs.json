@@ -50478,6 +50478,340 @@
       "mlx_routed": true
     }
   },
+  "ideogram_4_6_dev": {
+    "evidence": {},
+    "product": {
+      "adapter": "mlx_ideogram_4_6_dev",
+      "candle": {},
+      "capabilities": [
+        "text_to_image",
+        "edit_image"
+      ],
+      "credentialHost": "huggingface.co",
+      "defaults": {
+        "count": 1,
+        "resolution": "1024x1024",
+        "sampler": "default",
+        "scheduler": "default",
+        "steps": 12
+      },
+      "downloads": [
+        {
+          "default": true,
+          "estimatedSizeBytes": 37968686254,
+          "files": [
+            "magic_prompt_lora/adapter_config.json",
+            "magic_prompt_lora/adapter_model.safetensors",
+            "magic_prompt_lora/chat_template.jinja",
+            "magic_prompt_lora/generation_config.json",
+            "magic_prompt_lora/lm_head.safetensors",
+            "magic_prompt_lora/processor_config.json",
+            "magic_prompt_lora/system_prompts.json",
+            "magic_prompt_lora/tokenizer.json",
+            "magic_prompt_lora/tokenizer_config.json",
+            "model_index.json",
+            "model_licenses/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL",
+            "scheduler/scheduler_config.json",
+            "text_encoder/config.json",
+            "text_encoder/model.safetensors",
+            "tokenizer/chat_template.jinja",
+            "tokenizer/tokenizer.json",
+            "tokenizer/tokenizer_config.json",
+            "transformer/config.json",
+            "transformer/diffusion_pytorch_model-00001-of-00002.safetensors",
+            "transformer/diffusion_pytorch_model-00002-of-00002.safetensors",
+            "transformer/diffusion_pytorch_model.safetensors.index.json",
+            "vae/config.json",
+            "vae/diffusion_pytorch_model.safetensors"
+          ],
+          "footprint": {
+            "diskSizeBytes": 37968686254
+          },
+          "provider": "huggingface",
+          "repo": "ideogram-ai/Ideogram-4.6-dev",
+          "revision": "3293483fef40536b15b2edbb9696ecb870432493",
+          "variant": "bf16"
+        },
+        {
+          "estimatedSizeBytes": 18251209862,
+          "files": [
+            "model_index.json",
+            "model_licenses/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL",
+            "scheduler/scheduler_config.json",
+            "text_encoder/config.json",
+            "text_encoder/model-00001-of-00002.safetensors",
+            "text_encoder/model-00002-of-00002.safetensors",
+            "text_encoder/model.safetensors.index.json",
+            "tokenizer/chat_template.jinja",
+            "tokenizer/tokenizer.json",
+            "tokenizer/tokenizer_config.json",
+            "transformer/config.json",
+            "transformer/diffusion_pytorch_model-00001-of-00002.safetensors",
+            "transformer/diffusion_pytorch_model-00002-of-00002.safetensors",
+            "transformer/diffusion_pytorch_model.safetensors.index.json",
+            "vae/config.json",
+            "vae/diffusion_pytorch_model.safetensors"
+          ],
+          "footprint": {
+            "diskSizeBytes": 18251209862
+          },
+          "platforms": [
+            "windows",
+            "linux"
+          ],
+          "provider": "huggingface",
+          "repo": "ideogram-ai/Ideogram-4.6-dev-fp8",
+          "revision": "ba43c51b4e8d93cf5f191205be0aa7b4a4dd4e72",
+          "variant": "fp8"
+        },
+        {
+          "coRequisite": true,
+          "estimatedSizeBytes": 19237135841,
+          "files": [
+            "magic_prompt_lora/adapter_config.json",
+            "magic_prompt_lora/adapter_model.safetensors",
+            "magic_prompt_lora/chat_template.jinja",
+            "magic_prompt_lora/generation_config.json",
+            "magic_prompt_lora/lm_head.safetensors",
+            "magic_prompt_lora/processor_config.json",
+            "magic_prompt_lora/system_prompts.json",
+            "magic_prompt_lora/tokenizer.json",
+            "magic_prompt_lora/tokenizer_config.json",
+            "model_index.json",
+            "model_licenses/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL",
+            "scheduler/scheduler_config.json",
+            "text_encoder/config.json",
+            "tokenizer/chat_template.jinja",
+            "tokenizer/tokenizer.json",
+            "tokenizer/tokenizer_config.json",
+            "transformer/config.json",
+            "vae/config.json",
+            "text_encoder/model.safetensors"
+          ],
+          "footprint": {
+            "diskSizeBytes": 19237135841
+          },
+          "platforms": [
+            "windows",
+            "linux"
+          ],
+          "provider": "huggingface",
+          "repo": "ideogram-ai/Ideogram-4.6-dev",
+          "revision": "3293483fef40536b15b2edbb9696ecb870432493",
+          "variant": "fp8"
+        },
+        {
+          "estimatedSizeBytes": 11347928934,
+          "files": [
+            "model_index.json",
+            "model_licenses/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL",
+            "scheduler/scheduler_config.json",
+            "text_encoder/config.json",
+            "text_encoder/model-00001-of-00002.safetensors",
+            "text_encoder/model-00002-of-00002.safetensors",
+            "text_encoder/model.safetensors.index.json",
+            "tokenizer/chat_template.jinja",
+            "tokenizer/tokenizer.json",
+            "tokenizer/tokenizer_config.json",
+            "transformer/config.json",
+            "transformer/diffusion_pytorch_model-00001-of-00002.safetensors",
+            "transformer/diffusion_pytorch_model-00002-of-00002.safetensors",
+            "transformer/diffusion_pytorch_model.safetensors.index.json",
+            "transformer/nf4_keep_bf16.json",
+            "vae/config.json",
+            "vae/diffusion_pytorch_model.safetensors"
+          ],
+          "footprint": {
+            "diskSizeBytes": 11347928934
+          },
+          "platforms": [
+            "windows",
+            "linux"
+          ],
+          "provider": "huggingface",
+          "repo": "ideogram-ai/Ideogram-4.6-dev-nf4",
+          "revision": "9de727a4a8b9a99fc1af7cabea5eeef5e132f1bf",
+          "variant": "nf4"
+        },
+        {
+          "coRequisite": true,
+          "estimatedSizeBytes": 19237135841,
+          "files": [
+            "magic_prompt_lora/adapter_config.json",
+            "magic_prompt_lora/adapter_model.safetensors",
+            "magic_prompt_lora/chat_template.jinja",
+            "magic_prompt_lora/generation_config.json",
+            "magic_prompt_lora/lm_head.safetensors",
+            "magic_prompt_lora/processor_config.json",
+            "magic_prompt_lora/system_prompts.json",
+            "magic_prompt_lora/tokenizer.json",
+            "magic_prompt_lora/tokenizer_config.json",
+            "model_index.json",
+            "model_licenses/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL",
+            "scheduler/scheduler_config.json",
+            "text_encoder/config.json",
+            "tokenizer/chat_template.jinja",
+            "tokenizer/tokenizer.json",
+            "tokenizer/tokenizer_config.json",
+            "transformer/config.json",
+            "vae/config.json",
+            "text_encoder/model.safetensors"
+          ],
+          "footprint": {
+            "diskSizeBytes": 19237135841
+          },
+          "platforms": [
+            "windows",
+            "linux"
+          ],
+          "provider": "huggingface",
+          "repo": "ideogram-ai/Ideogram-4.6-dev",
+          "revision": "3293483fef40536b15b2edbb9696ecb870432493",
+          "variant": "nf4"
+        },
+        {
+          "estimatedSizeBytes": 19275247556,
+          "files": [
+            "diffusion_models/ideogram_4.6_int8_convrot.safetensors",
+            "model_licenses/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL",
+            "text_encoders/qwen3vl_8b_int8_convrot.safetensors",
+            "vae/flux2-vae.safetensors"
+          ],
+          "footprint": {
+            "diskSizeBytes": 19275247556
+          },
+          "platforms": [
+            "windows",
+            "linux"
+          ],
+          "provider": "huggingface",
+          "repo": "ideogram-ai/Ideogram-4.6-dev-Comfy",
+          "revision": "d93b2476272e07ca999f8931ed950b7d8691c2ac",
+          "variant": "int8-convrot"
+        },
+        {
+          "coRequisite": true,
+          "estimatedSizeBytes": 19237135841,
+          "files": [
+            "magic_prompt_lora/adapter_config.json",
+            "magic_prompt_lora/adapter_model.safetensors",
+            "magic_prompt_lora/chat_template.jinja",
+            "magic_prompt_lora/generation_config.json",
+            "magic_prompt_lora/lm_head.safetensors",
+            "magic_prompt_lora/processor_config.json",
+            "magic_prompt_lora/system_prompts.json",
+            "magic_prompt_lora/tokenizer.json",
+            "magic_prompt_lora/tokenizer_config.json",
+            "model_index.json",
+            "model_licenses/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL",
+            "scheduler/scheduler_config.json",
+            "text_encoder/config.json",
+            "tokenizer/chat_template.jinja",
+            "tokenizer/tokenizer.json",
+            "tokenizer/tokenizer_config.json",
+            "transformer/config.json",
+            "vae/config.json",
+            "text_encoder/model.safetensors"
+          ],
+          "footprint": {
+            "diskSizeBytes": 19237135841
+          },
+          "platforms": [
+            "windows",
+            "linux"
+          ],
+          "provider": "huggingface",
+          "repo": "ideogram-ai/Ideogram-4.6-dev",
+          "revision": "3293483fef40536b15b2edbb9696ecb870432493",
+          "variant": "int8-convrot"
+        }
+      ],
+      "family": "ideogram-4-6-dev",
+      "gated": true,
+      "id": "ideogram_4_6_dev",
+      "image": {
+        "supportsGuidance": false,
+        "supportsNegativePrompt": false,
+        "supportsSchedulerShift": false
+      },
+      "license": "Ideogram Non-Commercial Model Agreement",
+      "licenseNotice": "Ideogram 4.6 is provided under and subject to the Ideogram Non-Commercial Model Agreement available at https://github.com/ideogram-oss/ideogram4.6/blob/main/model_licenses/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL. All rights reserved. Copyright © Ideogram, Inc.",
+      "licenseUrl": "https://huggingface.co/ideogram-ai/Ideogram-4.6-dev/blob/3293483fef40536b15b2edbb9696ecb870432493/model_licenses/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL",
+      "limits": {
+        "count": [
+          1,
+          2,
+          4
+        ],
+        "maxDimension": 8192,
+        "maxPixels": 16777216,
+        "minDimension": 256,
+        "requiresDimensionsMultipleOf": 16,
+        "resolutions": [
+          "1024x1024",
+          "768x1024",
+          "1024x768",
+          "2048x2048",
+          "4096x4096"
+        ],
+        "samplers": [
+          "default"
+        ],
+        "schedulers": [
+          "default"
+        ]
+      },
+      "loraCompatibility": {
+        "families": [
+          "ideogram-4-6-dev"
+        ],
+        "types": [
+          "style",
+          "enhance",
+          "character"
+        ]
+      },
+      "mlx": {
+        "quantize": 0,
+        "repo": "ideogram-ai/Ideogram-4.6-dev"
+      },
+      "name": "Ideogram 4.6 Dev",
+      "nonCommercial": true,
+      "paths": {
+        "model": "${HF_CACHE}/ideogram-ai/Ideogram-4.6-dev"
+      },
+      "requiresLicenseAcknowledgment": true,
+      "type": "image",
+      "ui": {
+        "description": "Generate from text or a structured JSON caption. Edit with ordered reference images and use Snapback to restore unchanged pixels.",
+        "label": "Ideogram 4.6 Dev",
+        "multiReference": true,
+        "promptGuide": {
+          "path": "/prompt-guides/ideogram-4-6-dev.md",
+          "sources": [
+            {
+              "label": "Official prompting guide",
+              "url": "https://github.com/ideogram-oss/ideogram4.6/blob/8d4685de27e2ba222dee8c757842c923f4cbb67d/docs/prompting.md"
+            }
+          ],
+          "title": "Ideogram 4.6 Dev Prompt Guide"
+        },
+        "recommendedFor": [
+          "text_to_image",
+          "edit_image"
+        ]
+      }
+    },
+    "routes": {},
+    "routing": {
+      "candle_lora": false,
+      "candle_quant": false,
+      "candle_quant_lora": true,
+      "candle_routed": true,
+      "kind": "image",
+      "mlx_routed": true
+    }
+  },
   "ideogram_4_turbo": {
     "downloadEvidence": [
       {

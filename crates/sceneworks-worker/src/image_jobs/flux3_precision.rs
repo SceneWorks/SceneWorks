@@ -146,10 +146,6 @@ mod native {
     use gen_core::{LoadSpec, Quant, WeightsSource};
     use sceneworks_core::contracts::JsonObject;
     use sceneworks_core::image_request::Flux3Tier;
-    use sceneworks_core::model_artifacts::artifact_selection::{
-        derived_snapshot_state, local_derivation, local_derivation_snapshot_dir,
-        DerivedSnapshotState,
-    };
     use serde_json::Value;
 
     use super::{ImageLane, WorkerError, WorkerResult};
@@ -323,66 +319,13 @@ mod native {
             .get("id")
             .and_then(Value::as_str)
             .unwrap_or("flux3_klein");
-        let rows: Vec<&Value> = manifest_entry
-            .get("downloads")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter(|row| {
-                row.get("variant").and_then(Value::as_str) == Some(tier.key())
-                    && row.get("localDerivation").is_some()
-                    && row
-                        .get("platforms")
-                        .and_then(Value::as_array)
-                        .is_none_or(|platforms| {
-                            platforms.iter().any(|p| p.as_str() == Some(platform))
-                        })
-            })
-            .collect();
-        let [row] = rows.as_slice() else {
-            if rows.is_empty() && model_id == "flux3_klein_base" {
-                return Err(WorkerError::InvalidPayload(format!(
-                    "{model_id}: the {} package is unavailable without verified base conversion \
-                     output size and SHA-256 catalog pins. \
-                     Distilled pins and dense fallback are not accepted.",
-                    tier.key()
-                )));
-            }
-            return Err(WorkerError::InvalidPayload(format!(
-                "{model_id}: the catalog declares {} {} derivations for {platform}; exactly one \
-                 is required",
-                rows.len(),
-                tier.key()
-            )));
-        };
-        let derivation = local_derivation(row).ok_or_else(|| {
-            WorkerError::InvalidPayload(format!(
-                "{model_id}: the {} derivation row is malformed",
-                tier.key()
-            ))
-        })?;
-        let dir = local_derivation_snapshot_dir(data_dir, model_id, tier.key(), &derivation)
-            .ok_or_else(|| {
-                WorkerError::InvalidPayload(format!(
-                    "{model_id}: the {} derivation names no plain path",
-                    tier.key()
-                ))
-            })?;
-        match derived_snapshot_state(&dir, &derivation) {
-            DerivedSnapshotState::Verified => Ok(dir),
-            DerivedSnapshotState::Absent => Err(WorkerError::InvalidPayload(format!(
-                "{model_id}: the {} package is not installed; install the {} tier (it is \
-                 converted on this machine from the pinned original)",
-                tier.key(),
-                tier.key()
-            ))),
-            DerivedSnapshotState::Invalid(why) => Err(WorkerError::InvalidPayload(format!(
-                "{model_id}: the installed {} package does not match its pinned conversion \
-                 ({why}); reinstall the {} tier",
-                tier.key(),
-                tier.key()
-            ))),
-        }
+        crate::local_derivation::verified_tier_dir(
+            data_dir,
+            manifest_entry.get("downloads"),
+            model_id,
+            tier.key(),
+            platform,
+        )
     }
 
     /// Existence- and containment-check one non-dense package: `config.json` declares the tier's

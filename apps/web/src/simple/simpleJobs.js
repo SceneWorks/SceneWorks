@@ -212,6 +212,7 @@ export function buildSimpleImageRequest({
   guidance = "",
   width: widthOverride = null,
   height: heightOverride = null,
+  ideogram46,
   mossImageEdit = undefined,
   schedulerShift = null,
   maxSequenceLength = 4096,
@@ -270,6 +271,7 @@ export function buildSimpleImageRequest({
     // `referenceAssetIds` (the armed reference is its first entry), exactly as the full studio's
     // multi-reference picker does; without this the builder sent the armed source alone.
     multiReference: editing && !mossEdit && referenceAssetIds.length > 1,
+    ideogram46,
     mossImageEdit,
     mossImage: mossEdit ? { max_sequence_length: maxSequenceLength, training_shift: trainingShift } : undefined,
     mossImageAdvanced: mossEdit ? mossImageAdvanced : undefined,

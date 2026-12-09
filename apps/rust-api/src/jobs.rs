@@ -2179,7 +2179,7 @@ async fn validate_and_canonicalize_merged_generation_payload(
             &mut merged,
         )
         .await?;
-        crate::generation::validate_flux3_reference_payload(
+        crate::generation::validate_owned_reference_payload(
             state.clone(),
             project_id.as_deref(),
             &merged,

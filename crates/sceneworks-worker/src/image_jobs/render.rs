@@ -545,6 +545,10 @@ pub(super) fn build_render_request(
     if let Some(gain) = text_style_gain {
         request.extensions.krea_mut().text_style_gain = Some(gain);
     }
+    request.extensions.ideogram_4_6 = surface.controls.ideogram46;
+    if let Some(size) = surface.controls.ideogram46_size {
+        (request.width, request.height) = size;
+    }
     if let Some(h3_sampler) = surface.controls.h3_image_sampler {
         request.extensions.h3_mut().image_sampler = Some(h3_sampler);
     }
@@ -618,6 +622,7 @@ fn is_non_eng2_specialized_engine(engine_id: &str) -> bool {
             | "flux3_klein_base"
             | "ideogram_4"
             | "ideogram_4_turbo"
+            | "ideogram_4_6_dev"
             | "bernini"
     )
 }

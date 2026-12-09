@@ -1,3 +1,4 @@
+import { isIdeogram46, ideogram46FromRecipe } from "../../ideogram46.js";
 import { emptyAppearance, normalizeAppearance } from "../../data/appearanceCatalog.js";
 import { mossAdvancedDefaults } from "../../mossImageAdvanced.js";
 import { isMossEdit, mossAccelerated, mossEditDefaults, mossDefaults } from "../../mossImage.js";
@@ -32,16 +33,18 @@ export function recipeToStudioPatch(launchRequest, { model, models = [], recipeM
   const settings = recipe.normalizedSettings ?? {};
   const rawSettings = recipe.rawAdapterSettings ?? {};
   const replayPromptBatch = typeof rawSettings.appearancePrompt === "string" && Array.isArray(rawSettings.appearancePromptBatch) ? rawSettings.appearancePromptBatch : rawSettings.promptBatch;
+  if (isIdeogram46(recipe.model)) values.ideogram46 = ideogram46FromRecipe(recipe);
   const restoredTier = sourcePrecisionLabel(recipeModel) ? null : (rawSettings.quantTier ??
     (rawSettings.convRot === true ? "int8-convrot" : quantizeTier(rawSettings.mlxQuantize)));
   values.recipeTierRequest = restoredTier ? { model: recipe.model, tier: restoredTier } : null;
   // Restore the authoring document, never the worker's rounded/locked caption table.
   values.flux3Layout = rawSettings.flux3_layout ?? rawSettings.flux3Layout?.authoring ?? { version: 1, boxes: [] };
   const recordedReferences = flux3Recipe ? recordedLayoutReferences(rawSettings) : null;
-  const orderedReferences = rawSettings.referenceAssetIds ?? recordedReferences?.assetIds;
+  const devRecipe = isIdeogram46(recipe.model);
+  const orderedReferences = rawSettings.referenceAssetIds ?? (devRecipe ? settings.referenceAssetIds : undefined) ?? recordedReferences?.assetIds;
   // Reference-conditioned text uses the existing edit UI. Character jobs retain their actual
   // identity/mode while the existing plural reference carrier preserves every attachment.
-  const nextMode = flux3Recipe && orderedReferences?.length && recipeMode(recipe) === "text_to_image"
+  const nextMode = (flux3Recipe || devRecipe) && orderedReferences?.length && recipeMode(recipe) === "text_to_image"
     ? "edit_image" : recipeMode(recipe);
   const restoredReferenceAssets = orderedReferences ?? (nextMode === "edit_image"
     ? [rawSettings.referenceAssetId ?? launchRequest.sourceAssetId ?? launchRequest.assetId ?? settings.sourceAssetId].filter(Boolean)
@@ -146,6 +149,11 @@ export function recipeToStudioPatch(launchRequest, { model, models = [], recipeM
   } else if (replayMossEdit) {
     values.resolution = "512x512";
   }
+  if (devRecipe && !values.ideogram46.matchFirst) {
+    const requested = rawSettings.ideogram46RequestedSize;
+    values.widthOverride = requested?.[0] ?? recipe.uiDimensionIntent?.width ?? settings.width ?? "";
+    values.heightOverride = requested?.[1] ?? recipe.uiDimensionIntent?.height ?? settings.height ?? "";
+  }
   if (replayMossEdit) { values.widthOverride = settings.width ?? ""; values.heightOverride = settings.height ?? ""; }
   values.selectedLoraIds = loraIds;
   values.loraWeights = loraWeightMap;
@@ -212,6 +220,8 @@ export function recipeToStudioPatch(launchRequest, { model, models = [], recipeM
   // FLUX.3 layout recipes restore their recorded layout references (main, sc-26233).
   if (flux3Recipe) {
     values.referenceAssetIds = restoredReferenceAssets.filter(Boolean);
+  } else if (devRecipe) {
+    values.referenceAssetIds = restoredReferenceAssets;
   } else if (replayMossEdit) {
     // Missing identities stay visible and block submission; never drop a slot or use the output.
     values.referenceAssetIds = recordedReferenceIds ?? [];

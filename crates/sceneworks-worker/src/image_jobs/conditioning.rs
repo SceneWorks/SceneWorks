@@ -917,6 +917,41 @@ pub(super) fn qwen_image_2_1_reference_ids(request: &ImageRequest) -> Vec<String
     ordered_reference_ids(request)
 }
 
+#[cfg(native_lane)]
+pub(super) struct Ideogram46Inputs {
+    pub(super) images: Vec<Image>,
+    pub(super) canvas: (u32, u32),
+    pub(super) resources: Option<gen_core::MemoryReferenceResourceFacts>,
+}
+
+#[cfg(native_lane)]
+pub(super) fn ideogram46_inputs(
+    request: &ImageRequest,
+    screened_images: Option<Vec<Image>>,
+) -> WorkerResult<Option<Ideogram46Inputs>> {
+    let Some(images) = screened_images else {
+        return Ok(None);
+    };
+    let sizes: Vec<_> = images
+        .iter()
+        .map(|image| (image.width, image.height))
+        .collect();
+    let geometry = sceneworks_core::image_request::ideogram46_geometry(
+        (request.width, request.height),
+        &sizes,
+    )
+    .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?;
+    let resources = (!images.is_empty()).then_some(gen_core::MemoryReferenceResourceFacts {
+        conditioning_tokens: geometry.reference_tokens as u64,
+        prepared_canvases: geometry.references,
+    });
+    Ok(Some(Ideogram46Inputs {
+        images,
+        canvas: geometry.generation_size,
+        resources,
+    }))
+}
+
 /// The ordered, first-occurrence-deduped reference list of [`qwen_image_2_1_reference_ids`] for
 /// any model: `sourceAssetId`, `maskAssetId`, every `referenceAssetIds` entry, `referenceAssetId`.
 /// The worker twin of `sceneworks_core::jobs_store::qwen_image_2_1_reference_ids`, which the API's
@@ -1142,7 +1177,7 @@ pub(super) fn resolve_qwen_image_2_1_edit_images(
                 return Err(WorkerError::InvalidPayload(format!(
                     "qwen_image_2_1: the ordered conditioning list may carry only strength-less \
                      reference images, but the builder produced {other:?}"
-                )))
+                )));
             }
         }
     }

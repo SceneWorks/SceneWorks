@@ -7,6 +7,7 @@ import { upscaleEngineHasSoftness, upscaleEngineIsRestoration } from "./upscaleE
 import { irisRestoreControls } from "./irisRestore.js";
 import { isMossEdit, mossEditReferenceIds } from "./mossImage.js";
 import { composeStyledPrompt } from "./styleComposer.js";
+import { isIdeogram46, ideogram46Defaults, validateIdeogram46Prompt } from "./ideogram46.js";
 import { injectStyleIntoCaption, isCaption, parseCaption, serializeCaption } from "./ideogramCaption.js";
 
 // sc-11219 (F-031): single pure builder for the Image Studio job request, shared by both the
@@ -86,6 +87,10 @@ export function imageRewriteReferenceIds(references, mode) {
 }
 
 export function buildImageJobRequest(state) {
+  const dev = isIdeogram46(state.selectedModel ?? state.model);
+  const devOptions = state.ideogram46 ?? ideogram46Defaults;
+  if (dev) validateIdeogram46Prompt(state.promptToSend, devOptions);
+  const autoSize = dev && devOptions.matchFirst && state.mode === "edit_image" && !state.resolutionOverride;
   const mossEdit = isMossEdit(state.selectedModel ?? state.model, state.mode);
   const mossReferences = mossEdit ? mossEditReferenceIds(state) : null;
   const {
@@ -221,8 +226,8 @@ export function buildImageJobRequest(state) {
   const { prompt: composedPrompt, styleApplied, structuredInjected, appearanceApplied, appearanceNegative } = composeImageJobPrompt({
     promptToSend,
     sendStructured,
-    styleText,
-    appearance: state.appearance,
+    styleText: dev && devOptions.promptMode === "structured" ? null : styleText,
+    appearance: dev && devOptions.promptMode === "structured" ? null : state.appearance,
     model: state.appearanceModel ?? model,
   });
 
@@ -245,8 +250,8 @@ export function buildImageJobRequest(state) {
     seed: mossEdit && state.mossImageAdvanced?.noise || seed === "" ? null : Number(seed),
     // A per-prompt [WxH] directive (sc-10063) overrides the studio resolution for this job.
     ...Object.fromEntries([
-      ["width", resolutionOverride?.width ?? width],
-      ["height", resolutionOverride?.height ?? height],
+      ["width", autoSize ? 0 : resolutionOverride?.width ?? width],
+      ["height", autoSize ? 0 : resolutionOverride?.height ?? height],
     ].filter(([, side]) => side != null)),
     recipePresetId,
     // The studio seeds a selected preset's LoRAs straight into the visible `loras` above
@@ -316,6 +321,7 @@ export function buildImageJobRequest(state) {
     // lives in imageJobAdvanced.js and is covered by imageJobAdvanced.test.js.
     advanced: buildImageJobAdvanced({
       model,
+      ideogram46: devOptions,
       flux3Layout: state.flux3Layout,
       flux3ReferenceIds: state.flux3ReferenceIds,
       mossImage: state.mossImage,

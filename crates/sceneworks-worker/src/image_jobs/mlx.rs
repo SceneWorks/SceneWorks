@@ -351,6 +351,13 @@ pub(super) async fn generate_stream_using(
         .as_ref()
         .map_or(0, |references| references.conditioning.len());
     let mut resolved_request = plan.request.clone();
+    let mut dev_inputs = super::conditioning::ideogram46_inputs(
+        &resolved_request,
+        plan.screened_ideogram_references()?,
+    )?;
+    if let Some(inputs) = &dev_inputs {
+        (resolved_request.width, resolved_request.height) = inputs.canvas;
+    }
     if let Some(references) = &flux3_references {
         (resolved_request.width, resolved_request.height) = references.plan.output.canvas;
         // Only numeric admission geometry is normalized. Preserve the authored UI mode and the
@@ -454,13 +461,16 @@ pub(super) async fn generate_stream_using(
     // policy against the linked descriptor, plus the CFG-bound negative prompt
     // (`image.negativePromptRequiresGuidance`, Iris-3B) — each refused before load when the engine
     // does not honour it or CFG-off would make it inert, never dropped.
-    let lane_controls = lane_controls::resolve_lane_request_controls_with_pid(
+    let mut lane_controls = lane_controls::resolve_lane_request_controls_with_pid(
         request,
         &model.descriptor.capabilities,
         guidance,
         negative_prompt.as_deref(),
         use_pid,
     )?;
+    if dev_inputs.is_some() {
+        lane_controls.ideogram46_size = Some((plan.request.width, plan.request.height));
+    }
     let repo = model_repo(request, &model);
     let adapter_label = model.adapter_label();
     let count = request.count as usize;
@@ -490,8 +500,12 @@ pub(super) async fn generate_stream_using(
         },
         edit_refs,
         edit_ref_alpha,
-    ) = match plan.screened_ideogram_references()? {
-        Some(images) => (LaneConditioning::default(), images, Vec::new()),
+    ) = match &mut dev_inputs {
+        Some(inputs) => (
+            LaneConditioning::default(),
+            std::mem::take(&mut inputs.images),
+            Vec::new(),
+        ),
         None => resolve_generic_lane_inputs(request, settings, project_path, has_reference)?,
     };
     // The RefMods and composition a MiniMax-H3-Image request conditions on (SW-7367, SW-7368), read
@@ -636,6 +650,7 @@ pub(super) async fn generate_stream_using(
         spec =
             attach_required_components(spec, engine_id, &request.model_manifest_entry, settings)?;
         spec = attach_prompt_upsampler(spec, engine_id, request, settings)?;
+        spec = super::ideogram46::attach_tier(spec, request, settings)?;
         if let Some(plan) = flux3_plan.as_ref() {
             spec = plan.attach_components(spec);
         }
@@ -671,7 +686,9 @@ pub(super) async fn generate_stream_using(
             ideogram_edit_mask.is_some(),
             hires_fix.is_some(),
         );
-        let reference_memory_mode = if flux3_references.is_some() {
+        let reference_memory_mode = if flux3_references.is_some()
+            || dev_inputs.as_ref().is_some_and(|v| v.resources.is_some())
+        {
             "edit_image"
         } else {
             &request.mode
@@ -808,7 +825,8 @@ pub(super) async fn generate_stream_using(
             prefix_kv_cache_eligible: hires_fix.is_none() && native_batch.is_none(),
             reference_resources: flux3_references
                 .as_ref()
-                .map(|references| references.resources.clone()),
+                .map(|references| references.resources.clone())
+                .or_else(|| dev_inputs.as_ref()?.resources.clone()),
             pag_workspace_bytes: crate::execution_planner::hires_pag_workspace_bytes(
                 width,
                 height,

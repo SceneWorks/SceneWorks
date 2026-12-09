@@ -20,7 +20,8 @@ mod native {
     use super::{hive::*, ImageRequest, AUTHORED_PROMPT_KEY};
     use crate::generation_lane::staging::SharedAttemptStager;
     use crate::{
-        ApiClient, CredentialScheme, JobSnapshot, Path, Settings, Value, WorkerError, WorkerResult,
+        ApiClient, CredentialScheme, JobSnapshot, Path, ProjectStore, Settings, Value, WorkerError,
+        WorkerResult,
     };
     use gen_core::{CancelFlag, Image, PromptEnhancementSink};
     use image::{DynamicImage, ImageEncoder, ImageFormat};
@@ -257,8 +258,30 @@ mod native {
                 }
             }
 
-            let mut references = Vec::new();
-            for (index, id) in references_to_screen.into_iter().enumerate() {
+            let store = ProjectStore::new(settings.data_dir.clone(), "worker");
+            let sizes = references_to_screen
+                .iter()
+                .map(|id| {
+                    let path = store
+                        .resolve_asset_media_path(&request.project_id, id)
+                        .map_err(|error| {
+                            WorkerError::InvalidPayload(format!("Reference {id}: {error}"))
+                        })?;
+                    sceneworks_core::media_convert::raster_dimensions(&path).ok_or_else(|| {
+                        WorkerError::InvalidPayload(format!(
+                            "Cannot read dimensions of reference {id}"
+                        ))
+                    })
+                })
+                .collect::<WorkerResult<Vec<_>>>()?;
+            sceneworks_core::image_request::ideogram46_geometry(
+                (request.width, request.height),
+                &sizes,
+            )
+            .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?;
+
+            let mut references = Vec::with_capacity(sizes.len());
+            for (index, (id, size)) in references_to_screen.into_iter().zip(sizes).enumerate() {
                 check_canceled(api, &job.id).await?;
                 let data_dir = settings.data_dir.clone();
                 let project_id = request.project_id.clone();
@@ -270,6 +293,11 @@ mod native {
                     ).map_err(|_| WorkerError::InvalidPayload(format!(
                         "Ideogram 4.6 could not read reference image {index}. Reselect the reference before retrying."
                     )))?;
+                    if (reference.width, reference.height) != size {
+                        return Err(WorkerError::InvalidPayload(format!(
+                            "Ideogram 4.6 reference image {index} changed during preparation. Reselect it before retrying."
+                        )));
+                    }
                     let mut png = Vec::new();
                     image::codecs::png::PngEncoder::new(&mut png)
                         .write_image(&reference.pixels, reference.width, reference.height, image::ExtendedColorType::Rgb8)

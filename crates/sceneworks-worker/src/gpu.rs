@@ -342,6 +342,30 @@ pub(crate) fn with_candle_capabilities(
                 gpu.capabilities
                     .push(WorkerCapability::Unknown(NVFP4_CAPABILITY.to_owned()));
             }
+            // These loaders have their own CUDA kernels. Advertise each only after a live
+            // compute-capability check and packaged per-tier Candle qualification.
+            let dev_id = sceneworks_core::image_request::ideogram46::ID;
+            if let (Some(cap), Some(rows)) = (
+                compute_cap,
+                sceneworks_core::registry::builtin_model_spec(dev_id)
+                    .filter(|_| crate::engines::mlx_model(dev_id).is_some())
+                    .and_then(|spec| spec.evidence.get("candle"))
+                    .and_then(|evidence| evidence.vram_gb_by_tier.as_ref()),
+            ) {
+                for &(tier, marker, floor) in
+                    sceneworks_core::image_request::ideogram46::CANDLE_FORMATS
+                {
+                    if cap >= floor
+                        && rows
+                            .get(tier)
+                            .and_then(serde_json::Value::as_f64)
+                            .is_some_and(|gb| gb > 0.0)
+                    {
+                        gpu.capabilities
+                            .push(WorkerCapability::Unknown(marker.to_owned()));
+                    }
+                }
+            }
             // FLUX 3 publisher FP8R eligibility marker (sc-26241): the linked provider advertises
             // `Quant::Fp8Rowwise` AND the GPU clears its sm_89 floor (the inference
             // `DitFormat::check_device` rule). The scheduler requires it for an FP8R job, so a

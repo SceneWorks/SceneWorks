@@ -1,3 +1,4 @@
+import { isIdeogram46 } from "../../ideogram46.js";
 import { editReferenceIds } from "./references.js";
 import { editOutputDims } from "./geometry.js";
 import { workingToPngFile, blobToEditorImage, resultAsTopLayer } from "./export.js";
@@ -40,6 +41,7 @@ export function useEditorAiOps({
   detailModel,
   detailStrength,
   detailCnScale,
+  ideogram46,
   mossEdit,
   editPrompt,
   mossEditSettings,
@@ -267,7 +269,7 @@ export function useEditorAiOps({
     const { width: outWidth, height: outHeight } = mossEdit ? mossEditSettings : editOutputDims(working.width, working.height, editAspect, fitMode);
     // Same-size edit → active layer; a canvas-extend / outpaint (dims change) →
     // document-level flatten (sc-6119 tool matrix).
-    const dimsChange = outWidth !== working.width || outHeight !== working.height;
+    const dimsChange = !(isIdeogram46(editModel) && ideogram46.matchFirst) && (outWidth !== working.width || outHeight !== working.height);
     // A mask is sent only for inpaint-capable models; otherwise it's a whole-image edit (the mask
     // stays as a local guide but isn't uploaded). The mask is brush strokes (sc-2436) and/or a
     // smart-select base (sc-3751), composited together by rasterizeMaskToFile.
@@ -304,7 +306,7 @@ export function useEditorAiOps({
               // sc-24113: cap at the MODEL's ceiling, not the module constant. The working scratch
               // image occupies the first slot, so the list is (1 + attached) and both halves are
               // bounded by the same per-model number.
-              ? mossEdit ? [scratch.id, ...refAssetIds] : editReferenceIds(scratch.id, refAssetIds, maxEditReferences)
+              ? mossEdit || isIdeogram46(editModel) ? [scratch.id, ...refAssetIds] : editReferenceIds(scratch.id, refAssetIds, maxEditReferences)
               : null,
           model: editModel,
           prompt,
@@ -319,6 +321,7 @@ export function useEditorAiOps({
           // Identity strength (sc-11798): the user's edit-LoRA weight override, or the default.
           editLoraWeight: managedEditLoraId ? editLoraSelection.weightFor(editLora) : null,
           guidanceScale: editGuidance,
+          ideogram46,
           mossImageEdit,
           mossEditSettings,
         }),

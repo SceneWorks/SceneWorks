@@ -428,6 +428,7 @@ fn candle_image_dispatch_reports_named_lane_and_preserves_precedence() {
             CandleImageLane::IdeogramImg2Img,
             CandleImageLane::Flux3Reference,
             CandleImageLane::QwenImage21Edit,
+            CandleImageLane::Ideogram46Reference,
             CandleImageLane::MinimaxH3ImageEdit,
             CandleImageLane::KreaEdit,
             CandleImageLane::BerniniEdit,

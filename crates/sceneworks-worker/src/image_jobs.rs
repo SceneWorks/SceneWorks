@@ -421,6 +421,9 @@ fn validate_prompt_enhancement_route(
             let _ = flux3_references::validated_request(request)?;
             return Ok(());
         }
+        if request.model == sceneworks_core::image_request::ideogram46::ID {
+            return Ok(());
+        }
         if mode == "text_to_image" && prompt_enhancement_has_edit_input(request) {
             return Err(WorkerError::InvalidPayload(
                 "prompt enhancement text_to_image cannot include source or reference image assets"
@@ -472,10 +475,10 @@ fn validate_prompt_enhancement_request(
     }
     if !matches!(
         request.model.as_str(),
-        "flux2_dev" | "flux3_klein" | "flux3_klein_base"
+        "flux2_dev" | "flux3_klein" | "flux3_klein_base" | "ideogram_4_6_dev"
     ) {
         return Err(WorkerError::InvalidPayload(
-            "prompt enhancement is supported only by FLUX.2-dev and FLUX 3 Image Klein; FLUX.2-Klein and other models reject it"
+            "prompt enhancement is supported only by FLUX.2-dev, FLUX 3 Image Klein and Ideogram 4.6 Dev; FLUX.2-Klein and other models reject it"
                 .to_owned(),
         ));
     }
@@ -511,6 +514,11 @@ fn validate_prompt_enhancement_request(
 }
 
 fn require_legacy_fallback_allowed(model: &str) -> WorkerResult<()> {
+    if model == sceneworks_core::image_request::ideogram46::ID {
+        return Err(WorkerError::InvalidPayload(format!(
+            "{model} requires a native image provider"
+        )));
+    }
     if matches!(model, "flux3_klein" | "flux3_klein_base") {
         return Err(WorkerError::InvalidPayload(format!("unsupported: {model} requires its native MLX/Candle handler and verified pinned components. No native handler completed this request; update/enable the native worker and check the selected operation. Procedural or text-to-image fallback is disabled")));
     }
@@ -3272,6 +3280,19 @@ pub(crate) fn write_image_asset_staged(
     if !request.prompts.is_empty() {
         raw_settings.insert(PROMPT_BATCH_KEY.to_owned(), json!(request.prompts));
     }
+    if request.model == sceneworks_core::image_request::ideogram46::ID {
+        let ids: Vec<_> = request
+            .source_asset_id
+            .iter()
+            .chain(&request.reference_asset_ids)
+            .chain(request.reference_asset_id.iter())
+            .collect();
+        raw_settings.insert("referenceAssetIds".into(), json!(ids));
+        raw_settings.insert(
+            "ideogram46RequestedSize".into(),
+            json!([request.width, request.height]),
+        );
+    }
     if sceneworks_core::moss_image::is_moss(request.policy_model()) && request.mode == "edit_image"
     {
         // Lineage anchors the first source only. History needs every semantic slot, including
@@ -4207,6 +4228,8 @@ mod supra2;
 // MiniMax-H3-Image (SW-7100): tier resolution and component staging for `minimax_h3_image` (the
 // tier's DiT plus MiniMax-H3's own text encoder) on both native lanes. Compiled on every build:
 // the API's training install gate resolves the same tier (SW-7103) without linking a backend.
+#[cfg(native_lane)]
+mod ideogram46;
 #[cfg_attr(not(native_lane), allow(dead_code))]
 pub(crate) mod minimax_h3_image;
 

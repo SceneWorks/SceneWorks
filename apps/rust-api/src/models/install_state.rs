@@ -1169,6 +1169,9 @@ fn model_co_requisite_cache_health(
     data_dir: &FsPath,
     download: &Value,
 ) -> Option<HuggingFaceCacheHealth> {
+    if model["id"] == sceneworks_core::image_request::ideogram46::ID {
+        return Some(ideogram46_row_health(download, data_dir));
+    }
     let mut health = co_requisite_cache_health(data_dir, download)?;
     if !health.installed || model.get("family").and_then(Value::as_str) != Some("minimax-h3") {
         return Some(health);
@@ -1633,6 +1636,21 @@ pub(crate) fn installed_variant_keys(model: &Value, data_dir: &FsPath) -> Vec<St
 fn is_pin_exact_model(model_id: &str) -> bool {
     sceneworks_core::dataset_batch_describe::tiered_describer_by_id(model_id).is_some()
         || model_id == sceneworks_core::contracts::MINIMAX_H3_IMAGE_PE_MODEL_ID
+        || model_id == sceneworks_core::image_request::ideogram46::ID
+}
+
+fn ideogram46_row_health(row: &Value, data_dir: &FsPath) -> HuggingFaceCacheHealth {
+    let health = pinned_tier_cache_health(row, data_dir);
+    if health.installed {
+        if let Err(detail) =
+            sceneworks_core::model_artifacts::artifact_selection::ideogram46_snapshot_dir(
+                data_dir, row,
+            )
+        {
+            return HuggingFaceCacheHealth::missing(vec![detail]);
+        }
+    }
+    health
 }
 
 /// The cache health of a tier row's own files at the exact revision the row pins: every file the
@@ -1783,8 +1801,9 @@ pub(super) fn model_variant_states(model: &Value, data_dir: &FsPath) -> Vec<Mode
             let files = string_array_field(entry, "files");
             let cache_path = huggingface_repo_cache_path(data_dir, &repo);
             let loop_model = model_id == sceneworks_core::loop_utility::MODEL_ID;
-            let cache_health = (!loop_model)
-                .then(|| superseded_revision_tier_cache_health(data_dir, entry, &files)).flatten()
+            let cache_health = (model_id == sceneworks_core::image_request::ideogram46::ID)
+                .then(|| ideogram46_row_health(entry, data_dir))
+                .or_else(|| (!loop_model).then(|| superseded_revision_tier_cache_health(data_dir, entry, &files)).flatten())
                 .or_else(|| {
                     is_pin_exact_model(model_id)
                         .then(|| pinned_tier_cache_health(entry, data_dir))
@@ -1886,9 +1905,15 @@ pub(super) fn model_variant_states(model: &Value, data_dir: &FsPath) -> Vec<Mode
                     missing_required_files.push(format!("derived {variant} snapshot: {why}"));
                 }
                 // The companion check below still applies to a verified derived tier.
-                installed = verified && (!is_flux3_runtime_model(model_id) || cache_installed || managed_installed);
+                let needs_original = is_flux3_runtime_model(model_id)
+                    || model_id == sceneworks_core::image_request::ideogram46::ID;
+                installed = verified && (!needs_original || cache_installed || managed_installed);
                 if verified && !installed {
-                    missing_required_files.push("FLUX 3 derived tier requires its complete pinned original text encoder and autoencoder".to_owned());
+                    missing_required_files.push(if model_id == sceneworks_core::image_request::ideogram46::ID {
+                        "Ideogram 4.6 derived tier requires the pinned companion snapshot for its VAE, tokenizer and Magic Prompt".to_owned()
+                    } else {
+                        "FLUX 3 derived tier requires its complete pinned original text encoder and autoencoder".to_owned()
+                    });
                 }
                 derivation_pending = Some(!installed);
                 derived_path = located

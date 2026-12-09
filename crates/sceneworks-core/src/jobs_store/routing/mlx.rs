@@ -168,6 +168,14 @@ fn image_request_mlx_eligible_with_context(
             flux3_mlx_eligible_with_facts(payload, context.options)
         }
         "supra2_img" => supra2_mlx_eligible_with_facts(payload, context.options),
+        "ideogram_4_6_dev" => {
+            let named = payload
+                .get("variant")
+                .or_else(|| payload.get("advanced")?.get("quantTier"))
+                .and_then(Value::as_str);
+            !matches!(named, Some("fp8" | "nf4" | "int8-convrot"))
+                && crate::image_request::ideogram46::validate(payload).is_ok()
+        }
         "minimax_h3_image" => minimax_h3_image_mlx_eligible(payload),
         // Every model in MLX_ROUTED_MODELS must have an arm — enforced by
         // `every_mlx_routed_model_has_a_dispatch_arm` below, not just by this comment.

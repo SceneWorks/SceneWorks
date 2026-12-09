@@ -19,6 +19,7 @@ reqwest = { workspace = true, features = ["rustls-tls", "json", "stream"] }
 tokio = { workspace = true, features = ["fs", "net", "rt", "sync", "time", "process", "io-util", "macros"] }
 sceneworks-gen-core = { git = "https://github.com/SceneWorks/inference", rev = "9e679ac954921ceba12f8d4fc806260a4be70c0e" }
 sceneworks-gen-core-checkpoint = { git = "https://github.com/SceneWorks/inference", rev = "9e679ac954921ceba12f8d4fc806260a4be70c0e" }
+sceneworks-gen-core-family = { git = "https://github.com/SceneWorks/inference", rev = "9e679ac954921ceba12f8d4fc806260a4be70c0e" }
 sceneworks-gen-core-flux3 = { git = "https://github.com/SceneWorks/inference", rev = "9e679ac954921ceba12f8d4fc806260a4be70c0e" }
 sceneworks-gen-core-iris = { git = "https://github.com/SceneWorks/inference", rev = "9e679ac954921ceba12f8d4fc806260a4be70c0e" }
 sceneworks-gen-core-moss-image = { git = "https://github.com/SceneWorks/inference", rev = "9e679ac954921ceba12f8d4fc806260a4be70c0e" }

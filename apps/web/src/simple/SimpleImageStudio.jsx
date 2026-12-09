@@ -7,6 +7,8 @@ import { styleTextForId } from "../data/styleCatalog.js";
 import { mossAdvancedIssue } from "../mossImageAdvancedValidation.js";
 import { isMossEdit, mossEditDefaults, mossComponentState, mossEditWireOptions, mossEditReferenceIds, mossEditControlsError } from "../mossImage.js";
 import { MossImageEditControls } from "../components/MossImageEditControls.jsx";
+import { isIdeogram46, ideogram46Defaults } from "../ideogram46.js";
+import { Ideogram46Controls } from "../components/Ideogram46Controls.jsx";
 import { MossReferencePicker } from "../components/MossReferencePicker.jsx";
 import { assetCanRenderAsImage } from "../components/assetMedia.jsx";
 import { EditPromptTemplates } from "../components/EditPromptTemplates.jsx";
@@ -144,6 +146,7 @@ export function SimpleImageStudio() {
   // set stays set. `submitting` stays local: it belongs to an in-flight submit, not to the
   // form, and a studio that remounted mid-request must not come back looking busy.
   const [mode, setMode] = useStudioState("image", "mode", "text_to_image");
+  const [ideogram46, setIdeogram46] = useStudioState("image", "ideogram46", ideogram46Defaults);
   const [prompt, setPrompt] = useStudioState("image", "prompt", "");
   // SW-7101: "Insert <Picture N>" lands at the prompt's caret, not always at the end.
   const promptTokenInsertion = usePromptTokenInsertion(prompt, setPrompt);
@@ -335,7 +338,8 @@ export function SimpleImageStudio() {
   // reduced to a single image in this shell. The plural list is kept ALONGSIDE the existing single
   // tile rather than replacing it: every other edit model in Simple takes one source image, and the
   // tile is how the design surfaces it.
-  const maxSimpleReferences = maxReferencesForModel(selectedModel, 1);
+  const dev = isIdeogram46(selectedModel);
+  const maxSimpleReferences = dev ? Infinity : maxReferencesForModel(selectedModel, 1);
   const supportsOrderedReferences = maxSimpleReferences > 1 && Boolean(selectedModel?.ui?.multiReference);
   // Drop extras when the model cannot use them, so the rail never shows what will not be sent.
   useEffect(() => {
@@ -516,7 +520,8 @@ export function SimpleImageStudio() {
 
   let portableDraft = null;
   try { portableDraft = buildSimpleImageRequest({
-    prompt: mossEdit ? prompt : prompt.trim(),
+    prompt: (mossEdit || dev) ? prompt : prompt.trim(),
+    ideogram46,
     mode,
     model,
     resolution,
@@ -774,7 +779,7 @@ export function SimpleImageStudio() {
     },
     {
       key: "ordered-references",
-      visible: !mossEdit && supportsOrderedReferences,
+      visible: !mossEdit && !dev && supportsOrderedReferences,
       render: () => (
         <div className="su-field">
           <label htmlFor="su-image-add-reference">
@@ -1031,6 +1036,8 @@ export function SimpleImageStudio() {
         ) : null}
       </div>
 
+      {dev && <Ideogram46Controls edit={mode === "edit_image"} options={ideogram46} onChange={setIdeogram46} />}
+      {dev && mode === "edit_image" && <MossReferencePicker legend="Ordered reference images" assets={assets} characters={characters} projectId={activeProject?.id} importAsset={importAsset} max={Infinity} assetIds={orderedReferenceIds} onChange={writeOrderedReferences} />}
       {mossEdit ? <MossReferencePicker assets={assets} characters={characters} projectId={activeProject?.id} importAsset={importAsset} max={maxSimpleReferences} assetIds={orderedReferenceIds} onChange={([first, ...rest]) => { setReferenceAssetId(first ?? null); setExtraReferenceIds(rest); }} /> : null}
 
       {mossEdit ? (

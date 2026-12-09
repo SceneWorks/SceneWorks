@@ -559,6 +559,13 @@ async fn generate_candle_registry_stream_using(
         .as_ref()
         .map_or(0, |references| references.conditioning.len());
     let mut resolved_request = plan.request.clone();
+    let mut dev_inputs = super::conditioning::ideogram46_inputs(
+        &resolved_request,
+        plan.screened_ideogram_references()?,
+    )?;
+    if let Some(inputs) = &dev_inputs {
+        (resolved_request.width, resolved_request.height) = inputs.canvas;
+    }
     if let Some(references) = &flux3_references {
         (resolved_request.width, resolved_request.height) = references.plan.output.canvas;
         // Only numeric admission geometry is normalized. Preserve the authored UI mode and the
@@ -670,13 +677,16 @@ async fn generate_candle_registry_stream_using(
     };
     let use_pid = pid_weights.is_some();
     let negative_prompt = resolve_negative_prompt(request, &model);
-    let lane_controls = lane_controls::resolve_lane_request_controls_with_pid(
+    let mut lane_controls = lane_controls::resolve_lane_request_controls_with_pid(
         request,
         &model.descriptor.capabilities,
         guidance,
         negative_prompt.as_deref(),
         use_pid,
     )?;
+    if dev_inputs.is_some() {
+        lane_controls.ideogram46_size = Some((plan.request.width, plan.request.height));
+    }
 
     // Flash attention (sc-3674, SW-7276): the UI Advanced toggle sends `advanced.flashAttn` (default
     // on). The shared candle FlashAttention-2 toggle is process-wide and is set ONCE per job, for
@@ -722,11 +732,10 @@ async fn generate_candle_registry_stream_using(
     let total = work.len();
     // The single-reference + mask slots and the registry editors' ordered `edit_refs`, resolved once
     // — see `resolve_candle_lane_inputs`, which is also what the sc-24110 live-path test drives.
-    let (edit_reference, edit_mask, edit_refs, edit_ref_alpha) =
-        match plan.screened_ideogram_references()? {
-            Some(images) => (None, None, images, Vec::new()),
-            None => resolve_candle_lane_inputs(request, settings, project_path, is_ideogram)?,
-        };
+    let (edit_reference, edit_mask, edit_refs, edit_ref_alpha) = match &mut dev_inputs {
+        Some(inputs) => (None, None, std::mem::take(&mut inputs.images), Vec::new()),
+        None => resolve_candle_lane_inputs(request, settings, project_path, is_ideogram)?,
+    };
     // The RefMods and composition a MiniMax-H3-Image request conditions on (SW-7367, SW-7368), read
     // and checked against the reference slots the native references leave before anything loads.
     let (ref_mods, ref_mod_workspace_bytes) = crate::ref_mod_conditioning::load_image_ref_mods(
@@ -951,6 +960,9 @@ async fn generate_candle_registry_stream_using(
     if let Some(plan) = flux3_plan.as_ref() {
         tier = plan.tier.key();
     }
+    if request.model == sceneworks_core::image_request::ideogram46::ID {
+        tier = super::ideogram46::tier(request)?;
+    }
     validate_candle_tier_memory_evidence(&request.model, &request.model_manifest_entry, tier)?;
     let requested_tier = tier;
     // sc-12130: derive Candle residency support from the provider's weights-free descriptor instead of
@@ -1138,7 +1150,8 @@ async fn generate_candle_registry_stream_using(
     // `Keep`. Downtiering NVFP4 to q4/q8 would silently swap the numerics of an explicitly-picked tier —
     // exactly the creative-choice violation SC#5 forbids. Pinned by
     // `nvfp4_tier_is_never_downtiered_by_the_capability_clamp`.
-    let explicit_pick = candle_resolved_tier_pick_is_exact(request);
+    let explicit_pick = request.model == sceneworks_core::image_request::ideogram46::ID
+        || candle_resolved_tier_pick_is_exact(request);
     // FLUX 3's package is request-named and is gated as named: rejected before load if it does
     // not fit, never downtiered to a package the request did not choose.
     if convrot.is_none() && w4a8.is_none() && !explicit_pick && flux3_plan.is_none() {
@@ -1430,6 +1443,11 @@ async fn generate_candle_registry_stream_using(
         // FP8R/NVFP4 are tier identities with no honest bit count on the q4/q8 ladder, so the
         // recipe's `mlxQuantize` bits stay empty and the load quant alone carries the format.
         Some(plan) => plan.quant_and_bits(),
+        None if request.model == sceneworks_core::image_request::ideogram46::ID
+            && matches!(tier, "fp8" | "nf4" | "int8-convrot") =>
+        {
+            (None, None)
+        }
         None => candle_quant_for_resolved_tier(
             request,
             tier,
@@ -1557,6 +1575,7 @@ async fn generate_candle_registry_stream_using(
     )?;
     shared_contract_spec =
         attach_prompt_upsampler(shared_contract_spec, engine_id, request, settings)?;
+    shared_contract_spec = super::ideogram46::attach_tier(shared_contract_spec, request, settings)?;
     if let Some(plan) = flux3_plan.as_ref() {
         shared_contract_spec = plan.attach_components(shared_contract_spec);
     }
@@ -1581,7 +1600,8 @@ async fn generate_candle_registry_stream_using(
     let mut shared_contract_spec = attached_shared_contract_spec.into_load_spec();
     let shared_request_mode = candle_base_memory_request_mode(
         engine_id,
-        if flux3_references.is_some() {
+        if flux3_references.is_some() || dev_inputs.as_ref().is_some_and(|v| v.resources.is_some())
+        {
             "edit_image"
         } else {
             &request.mode
@@ -1663,7 +1683,11 @@ async fn generate_candle_registry_stream_using(
         // `MlxRequestInputs::prefix_kv_cache_eligible`).
         hires_fix.is_none() && native_batch.is_none(),
     );
-    let shared_memory = if let Some(references) = flux3_references.as_ref() {
+    let reference_resources = flux3_references
+        .as_ref()
+        .map(|r| &r.resources)
+        .or_else(|| dev_inputs.as_ref()?.resources.as_ref());
+    let shared_memory = if let Some(resources) = reference_resources {
         crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag(
             engine_id,
             &request.model,
@@ -1702,7 +1726,7 @@ async fn generate_candle_registry_stream_using(
                 gen_core::MemoryCacheState::Cold
             },
             prefix_kv_cache_surcharge,
-            Some(&references.resources),
+            Some(resources),
             pag_workspace_bytes,
             sdxl_endpoints,
         )
@@ -1749,10 +1773,11 @@ async fn generate_candle_registry_stream_using(
             sdxl_endpoints,
         )
     }?;
-    if flux3_references.is_some() && shared_memory.is_none() {
-        return Err(WorkerError::InvalidPayload(
-            "FLUX.3 references require a matching provider memory contract and an available device budget; this request cannot use legacy unpriced admission".to_owned(),
-        ));
+    if reference_resources.is_some() && shared_memory.is_none() {
+        return Err(WorkerError::InvalidPayload(format!(
+            "{} references require a matching provider memory contract and an available device budget",
+            request.model
+        )));
     }
     let first_pass_shared_memory = if hires_fix.is_some()
         && matches!(
@@ -2189,25 +2214,25 @@ async fn generate_candle_registry_stream_using(
                             }
                             options.push("run on a GPU with more VRAM".to_owned());
                             return Err(WorkerError::InvalidPayload(format!(
-                                    "{model} at {width}x{height} on the {tier} tier needs ~{needed} GB \
+                                "{model} at {width}x{height} on the {tier} tier needs ~{needed} GB \
                                      of VRAM even with three-stage loading, tiled VAE decode, attention \
                                      chunking, and {streaming}, but GPU {gpu} has ~{available} GB \
                                      available. Measured phase predictions: text {text:.1} GB, denoise \
                                      {denoise:.1} GB, decode {decode:.1} GB. {options}.",
-                                    model = request.model,
-                                    needed = needed_gb.round() as i64,
-                                    available = available_gb.round() as i64,
-                                    gpu = settings.gpu_id,
-                                    streaming = if krea_allow_streamed_blocks {
-                                        "transformer block streaming"
-                                    } else {
-                                        "the deepest adapter-compatible rung"
-                                    },
-                                    text = phases.text_gb,
-                                    denoise = phases.denoise_gb,
-                                    decode = phases.decode_gb,
-                                    options = options.join(", or "),
-                                )));
+                                model = request.model,
+                                needed = needed_gb.round() as i64,
+                                available = available_gb.round() as i64,
+                                gpu = settings.gpu_id,
+                                streaming = if krea_allow_streamed_blocks {
+                                    "transformer block streaming"
+                                } else {
+                                    "the deepest adapter-compatible rung"
+                                },
+                                text = phases.text_gb,
+                                denoise = phases.denoise_gb,
+                                decode = phases.decode_gb,
+                                options = options.join(", or "),
+                            )));
                         }
                         Some(crate::vram_gate::KreaTurboFit::Unverified { reason }) => {
                             log_krea_turbo_evidence_exclusion(

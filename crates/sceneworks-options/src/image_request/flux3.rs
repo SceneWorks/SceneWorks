@@ -28,45 +28,7 @@ pub struct ReferenceRequest {
 }
 
 pub fn reference_ids(payload: &JsonObject) -> Result<Vec<String>, String> {
-    fn scalar(payload: &JsonObject, key: &str) -> Result<Option<String>, String> {
-        match payload.get(key) {
-            None | Some(Value::Null) => Ok(None),
-            Some(Value::String(id)) if !id.trim().is_empty() => Ok(Some(id.trim().to_owned())),
-            _ => Err(format!(
-                "FLUX.3 `{key}` must be a non-blank owned image asset id."
-            )),
-        }
-    }
-    if payload
-        .get("maskAssetId")
-        .is_some_and(|value| !value.is_null())
-    {
-        return Err("FLUX.3 reference editing has no mask tensor. Remove maskAssetId; include an annotated image as an ordinary reference instead.".to_owned());
-    }
-    let mut ids = Vec::new();
-    if let Some(id) = scalar(payload, "sourceAssetId")? {
-        ids.push(id);
-    }
-    match payload.get("referenceAssetIds") {
-        None | Some(Value::Null) => {}
-        Some(Value::Array(values)) => {
-            for value in values {
-                let id = value.as_str().filter(|id| !id.trim().is_empty()).ok_or_else(|| {
-                    "FLUX.3 referenceAssetIds must contain only non-blank owned image asset ids.".to_owned()
-                })?;
-                ids.push(id.trim().to_owned());
-            }
-        }
-        _ => {
-            return Err(
-                "FLUX.3 referenceAssetIds must be an ordered array of owned image asset ids."
-                    .to_owned(),
-            )
-        }
-    }
-    if let Some(id) = scalar(payload, "referenceAssetId")? {
-        ids.push(id);
-    }
+    let ids = super::ordered_reference_slots("FLUX.3", payload)?;
     if ids.len() > MAX_REFERENCES {
         return Err(format!("FLUX.3 accepts 1–{MAX_REFERENCES} ordered references, including duplicate slots; this request supplies {}.", ids.len()));
     }
