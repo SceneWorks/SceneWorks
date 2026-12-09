@@ -139,7 +139,7 @@ pub(super) fn attach_tier(
                     .map_err(WorkerError::InvalidPayload)?;
                 spec = spec.with_component(component, WeightsSource::Dir(path));
             }
-            return Ok(spec);
+            return Ok(spec.with_component("ideogram_4_6_affine_pack", WeightsSource::Dir(root)));
         }
         _ => {
             spec.quantize = None;
