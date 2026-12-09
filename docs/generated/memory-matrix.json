@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:072c00846863d33aa7b82934fce2c6a1afaf8a970908c72b1307cc4abbba1d3b",
+    "sceneWorksRevision": "source-tree:fa69b48723d31d250bf78108605f3d4208d1886af388872424f02d0427d447be",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "1e088963a16972dac215308d16a43dcace8f09755f448add9f3ca340682e9fa6"
+        "sha256": "e724a15130ae38a198961447b412a1f6504648e116dd9efa4aea9357f71f02ad"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "f5b0dc8fb3be4e5435352c56df140232fe7a691a29a9e725a0c424b413f33281"
+        "sha256": "68a860a53490c9357f839e4e928a6a2403f5c50d0456d611ecb7e58ae890fb49"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -257158,15 +257158,15 @@
       "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": null,
-      "residentPeakBytes": null,
+      "residentAnchorId": "regime:kolors:candle:bf16:base:base:resident:kolors-candle-kolors-bf16-staged-chatglm-unet-f32-vae-v1:imc-d7a7e53ab9eb14ab6a41",
+      "residentPeakBytes": 49449795584,
       "optimizedAnchorId": "kolors:candle:bf16:base:base:kolors-candle-kolors-bf16-staged-chatglm-unet-f32-vae-v1:imc-3a5f3a5b311067c778c3",
       "optimizedPeakBytes": 26764902400,
       "minimumBytes": 26764902400,
       "minimumBasis": "measured",
       "minimumSource": "config/memory-anchors.json#kolors:candle:bf16:base:base:kolors-candle-kolors-bf16-staged-chatglm-unet-f32-vae-v1:imc-3a5f3a5b311067c778c3",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "residentDerivedOptimizedBytes": 31795970048,
+      "residentDerivedGapBytes": 5031067648
     },
     {
       "modelQuantId": "kolors:candle:q4",
