@@ -73,13 +73,18 @@ const POSE_LIBRARY_NEGATIVE_PROMPT =
 const CHARACTER_PANEL_BASE_DIMENSION = 1024;
 
 // SW-7473: the Prompt Builder button under a Character Studio prompt box. The builder returns into
-// `setPrompt` (Replace or Append); models the builder cannot write for get no button.
-function CharacterPromptBuilderAction({ launchPromptBuilder, model, setPrompt }) {
+// `setPrompt` (Replace or Append); models the builder cannot write for get no button. SW-7474: a
+// panel with a negative prompt box (Angles, Poses) passes `setNegativePrompt` for the result's
+// negative phrases; the Test panel has none, so they are not used there.
+function CharacterPromptBuilderAction({ launchPromptBuilder, model, setPrompt, setNegativePrompt = null }) {
   if (typeof launchPromptBuilder !== "function" || !promptBuilderSupportsModel(model)) return null;
   const open = () => launchPromptBuilder({
     studioLabel: "Character Studio",
-    modelLabel: model?.name ?? "",
-    onReturn: ({ prompt: built, mode }) => setPrompt((current) => applyBuiltPrompt(current, built, mode)),
+    model,
+    onReturn: ({ prompt: built, negative, mode }) => {
+      setPrompt((current) => applyBuiltPrompt(current, built, mode));
+      if (negative && setNegativePrompt) setNegativePrompt((current) => applyBuiltPrompt(current, negative, mode));
+    },
   });
   return (
     <div className="detail-actions">
@@ -818,7 +823,12 @@ export function CharacterGenerationPanel({
         }}
         spec={CHARACTER_OPTION_REGISTRY.require("characterTest.prompt")}
       />
-      <CharacterPromptBuilderAction launchPromptBuilder={launchPromptBuilder} model={activeModel} setPrompt={setPrompt} />
+      <CharacterPromptBuilderAction
+        launchPromptBuilder={launchPromptBuilder}
+        model={activeModel}
+        setNegativePrompt={advanced.supportsNegativePrompt ? advanced.setNegativePrompt : null}
+        setPrompt={setPrompt}
+      />
       <CharacterAdvancedOptions
         state={advanced}
         baseWidth={CHARACTER_PANEL_BASE_DIMENSION}

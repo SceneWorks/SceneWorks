@@ -323,13 +323,15 @@ export function VideoStudio() {
   // SW-7473: the full-window Prompt Builder writes into this prompt box (Replace or Append); the
   // studio stays mounted underneath, so every other setting is untouched.
   const launchPromptBuilder = usePromptBuilderLaunch({ openPromptBuilder, releasePromptBuilder });
-  const applyPromptBuilderResult = ({ prompt: built, mode: returnMode }) => {
+  // SW-7474: negative phrases go to the negative box (sent only where the model takes one).
+  const applyPromptBuilderResult = ({ prompt: built, negative, mode: returnMode }) => {
     setPrompt((current) => applyBuiltPrompt(current, built, returnMode));
+    if (negative) setNegativePrompt((current) => applyBuiltPrompt(current, negative, returnMode));
   };
   const onOpenPromptBuilder = launchPromptBuilder && promptBuilderSupportsModel(selectedModel)
     ? () => launchPromptBuilder({
       studioLabel: "Video Studio",
-      modelLabel: selectedModel?.name ?? "",
+      model: selectedModel,
       onReturn: applyPromptBuilderResult,
     })
     : null;

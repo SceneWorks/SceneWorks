@@ -5,7 +5,6 @@ import { Icon } from "../../components/Icons.jsx";
 import { Modal } from "../../components/Modal.jsx";
 import { usePageLeaveGuard } from "../../hooks/usePageLeaveGuard.js";
 import {
-  assemblePrompt,
   emptyBuild,
   filledStepCount,
   hasUnreturnedWork,
@@ -17,6 +16,7 @@ import {
 } from "./buildState.js";
 import { catalogView, PROMPT_BUILDER_CATALOG, SUBJECT_VARIANT_TITLES, SUBJECT_VARIANTS } from "./catalog.js";
 import { activeConflicts, describeConflict } from "./exclusions.js";
+import { formatPrompt, PROMPT_FORMAT_DIRECTIVES, PROMPT_FORMAT_TAGS } from "./promptFormat.js";
 import { PROMPT_BUILDER_APPEND, PROMPT_BUILDER_REPLACE } from "./returnPrompt.js";
 import { SEARCH_RESULT_LIMIT, searchCatalog, searchTerms } from "./search.js";
 import "./PromptBuilder.css";
@@ -29,7 +29,11 @@ import "./PromptBuilder.css";
 // SW-7475 adds the Man / Woman / Person subject variant switcher (E7), warnings for picked
 // combinations the catalog excludes (E13), and a search across every step (E12).
 //
-// `launch` is the App-level launch object: `{ studioLabel, modelLabel, onReturn({ prompt, mode }) }`.
+// SW-7474 writes the returned prompt in the target model's format (promptFormat.js), returns the
+// picked options' negative phrases with it, and meters the prompt against the model's limit.
+//
+// `launch` is the App-level launch object: `{ studioLabel, model, onReturn({ prompt, negative,
+// format, mode }) }`, where `model` is the target studio's selected model entry (null when unknown).
 // The studio that opened the builder stays mounted underneath, so `onReturn` writes straight into
 // its prompt state and leaves every other setting untouched.
 
@@ -42,6 +46,46 @@ export const DISCARD_PROMPT_BUILD_CONFIRM = Object.freeze({
 });
 
 const CONFLICTS_ID = "prompt-builder-conflicts";
+
+const FORMAT_NOTES = Object.freeze({
+  [PROMPT_FORMAT_TAGS]: "Tags for a tag-trained model",
+  [PROMPT_FORMAT_DIRECTIVES]: "Directive lines for a structured-prompt model",
+});
+
+// What Replace or Append will send (E9), in the target model's format, with its negative phrases
+// and its length against the model's prompt limit (E11). Past the limit the meter warns through a
+// polite live region; it never blocks the return.
+function PromptOutput({ output, modelName }) {
+  const over = output.limit !== null && output.length > output.limit;
+  const count = (value) => value.toLocaleString("en-US");
+  return (
+    <section aria-labelledby="prompt-builder-output-title" className="prompt-builder-output">
+      <div className="prompt-builder-output-head">
+        <h3 id="prompt-builder-output-title">Returned prompt</h3>
+        {FORMAT_NOTES[output.format] ? <span className="prompt-builder-format">{FORMAT_NOTES[output.format]}</span> : null}
+      </div>
+      <p className="prompt-builder-output-text">{output.prompt || "Pick tiles or type in a step to build a prompt."}</p>
+      {output.negative ? (
+        <p className="prompt-builder-output-negative">
+          <strong>Negative prompt:</strong> {output.negative}
+        </p>
+      ) : null}
+      <p className={over ? "prompt-builder-meter over" : "prompt-builder-meter"}>
+        {output.limit === null
+          ? `${count(output.length)} characters`
+          : `${count(output.length)} / ${count(output.limit)} characters`}
+      </p>
+      <p className="prompt-builder-meter-warning" role="status">
+        {over ? (
+          <>
+            <Icon.Warning size={14} /> This prompt is longer than {modelName || "the model"} accepts
+            ({count(output.limit)} characters). Shorten it before generating.
+          </>
+        ) : null}
+      </p>
+    </section>
+  );
+}
 
 function OptionTile({ option, selected, conflicted, onToggle }) {
   const [imageFailed, setImageFailed] = useState(false);
@@ -212,7 +256,8 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
   const [copyStatus, setCopyStatus] = useState("");
   const [query, setQuery] = useState("");
   const [variantNotice, setVariantNotice] = useState(null);
-  const assembled = assemblePrompt(build, catalog);
+  const output = formatPrompt(build, catalog, launch?.model ?? null);
+  const assembled = output.prompt;
   const dirty = hasUnreturnedWork(build);
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
@@ -265,7 +310,7 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
     if (!assembled || returningRef.current) return;
     returningRef.current = true;
     try {
-      const delivered = await launch?.onReturn?.({ prompt: assembled, mode });
+      const delivered = await launch?.onReturn?.({ prompt: assembled, negative: output.negative, format: output.format, mode });
       if (delivered !== false) onClose();
     } finally {
       returningRef.current = false;
@@ -316,7 +361,7 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
   const conflicts = activeConflicts(build, catalog);
   const conflictedIds = new Set(conflicts.flatMap((conflict) => [conflict.option, ...conflict.others].map((pick) => pick.optionId)));
   const categoryProps = { build, conflictedIds, variantTitle, onToggle: toggle };
-  const target = [launch?.studioLabel, launch?.modelLabel].filter(Boolean).join(" · ");
+  const target = [launch?.studioLabel, launch?.model?.name].filter(Boolean).join(" · ");
 
   return (
     <Modal className="prompt-builder" labelledBy="prompt-builder-title" onClose={requestExit}>
@@ -469,6 +514,7 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
                 </div>
               );
             })}
+            <PromptOutput modelName={launch?.model?.name} output={output} />
           </div>
           <div className="prompt-builder-side-actions">
             <button className="secondary-action" disabled={!dirty} onClick={() => dispatch({ type: "clearAll" })} type="button">

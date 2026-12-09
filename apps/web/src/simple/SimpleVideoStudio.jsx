@@ -104,7 +104,8 @@ export function SimpleVideoStudio() {
   }, [models, model, setModel]);
 
   // SW-7473: the full-window Prompt Builder writes into this prompt box — see the same block in
-  // SimpleImageStudio.
+  // SimpleImageStudio. Simple Video has no negative prompt box, so a result's negative phrases are
+  // not used here.
   const launchPromptBuilder = usePromptBuilderLaunch({ openPromptBuilder, releasePromptBuilder });
   const applyPromptBuilderResult = ({ prompt: built, mode: returnMode }) => {
     setPrompt((current) => applyBuiltPrompt(current, built, returnMode));
@@ -112,7 +113,7 @@ export function SimpleVideoStudio() {
   const onOpenPromptBuilder = launchPromptBuilder && promptBuilderSupportsModel(selectedModel)
     ? () => launchPromptBuilder({
       studioLabel: "Video Studio",
-      modelLabel: selectedModel?.name ?? "",
+      model: selectedModel,
       onReturn: applyPromptBuilderResult,
     })
     : null;

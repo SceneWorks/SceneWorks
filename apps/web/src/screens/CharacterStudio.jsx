@@ -351,7 +351,8 @@ export function CharacterStudio() {
   // not catalog-derived, but it still must not persist the DEFAULT tab over a stored one during
   // the window before the durable copy has arrived.
   useStudioSettingsWriter("character", activeProject?.id ?? null, { activeTab }, preferencesHydrated);
-  // SW-7473: the main-navigation entry's return targets the Test tab's prompt and model.
+  // SW-7473: the main-navigation entry's return targets the Test tab's prompt and model. The Test
+  // tab has no negative prompt box, so the result's negative phrases are not used (SW-7474).
   usePromptBuilderStudioLaunch(studioLaunch, "Characters", ({ model: launchModel, result }) => {
     setActiveTab("test");
     if (launchModel) setTestModel(launchModel);

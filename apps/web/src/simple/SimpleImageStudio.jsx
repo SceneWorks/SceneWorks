@@ -226,13 +226,15 @@ export function SimpleImageStudio() {
   // SW-7473: the full-window Prompt Builder writes into this prompt box (Replace or Append). The
   // studio stays mounted underneath; unmounting it closes the builder it opened.
   const launchPromptBuilder = usePromptBuilderLaunch({ openPromptBuilder, releasePromptBuilder });
-  const applyPromptBuilderResult = ({ prompt: built, mode: returnMode }) => {
+  // SW-7474: negative phrases go to the negative box (sent only where the model takes one).
+  const applyPromptBuilderResult = ({ prompt: built, negative, mode: returnMode }) => {
     setPrompt((current) => applyBuiltPrompt(current, built, returnMode));
+    if (negative) setNegativePrompt((current) => applyBuiltPrompt(current, negative, returnMode));
   };
   const onOpenPromptBuilder = launchPromptBuilder && promptBuilderSupportsModel(selectedModel)
     ? () => launchPromptBuilder({
       studioLabel: "Image Studio",
-      modelLabel: selectedModel?.name ?? "",
+      model: selectedModel,
       onReturn: applyPromptBuilderResult,
     })
     : null;

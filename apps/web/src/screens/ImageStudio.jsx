@@ -164,7 +164,7 @@ import { imageBatchValidation, imageGenerateValidation, imageDatasetBatchValidat
 import { useImageReferenceStatus } from "../hooks/useImageReferenceStatus.js";
 import { useDatasetSourceAssets } from "../hooks/useDatasetSourceAssets.js";
 import { useImageRefMods } from "./imageStudio/useImageRefMods.js";
-import { applyBuiltPrompt } from "./promptBuilder/returnPrompt.js";
+import { applyBuiltPrompt, PROMPT_FORMAT_DIRECTIVES } from "./promptBuilder/returnPrompt.js";
 import { promptBuilderSupportsModel, useLaunchOutsidePromptBuilder, usePromptBuilderLaunch, usePromptBuilderStudioLaunch } from "./promptBuilder/usePromptBuilderLaunch.js";
 import { jobPresetId } from "../hooks/useRefModPreset.js";
 import { useH3Expander } from "../minimaxH3ImageExpand.js";
@@ -1014,15 +1014,19 @@ export function ImageStudio() {
   // the studio stays mounted underneath, so every other setting is untouched. Unmounting this
   // studio closes the builder it opened.
   const launchPromptBuilder = usePromptBuilderLaunch({ openPromptBuilder, releasePromptBuilder });
-  const applyPromptBuilderResult = ({ prompt: built, mode: returnMode }) => {
+  // SW-7474: negative phrases go to the negative box (sent only where the model takes one), and
+  // directive lines for a structured model land in its plain-text tab, which is the box they fill.
+  const applyPromptBuilderResult = ({ prompt: built, negative, format, mode: returnMode }) => {
     promptEdited.current = true;
     setPrompt((current) => applyBuiltPrompt(current, built, returnMode));
+    if (negative) setNegativePrompt(applyBuiltPrompt(negativePrompt, negative, returnMode));
+    if (format === PROMPT_FORMAT_DIRECTIVES) setPromptMode("plain");
     setSubmitError("");
   };
   const onOpenPromptBuilder = launchPromptBuilder && promptBuilderSupportsModel(selectedModel)
     ? () => launchPromptBuilder({
       studioLabel: "Image Studio",
-      modelLabel: selectedModel?.name ?? "",
+      model: selectedModel,
       onReturn: applyPromptBuilderResult,
     })
     : null;

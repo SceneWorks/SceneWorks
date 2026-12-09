@@ -4,6 +4,12 @@
 export const PROMPT_BUILDER_REPLACE = "replace";
 export const PROMPT_BUILDER_APPEND = "append";
 
+// SW-7474: the format the returned prompt is written in (`result.format`; promptFormat.js picks it
+// from the target model). Directive lines are for a structured-prompt model.
+export const PROMPT_FORMAT_PHRASES = "phrases";
+export const PROMPT_FORMAT_TAGS = "tags";
+export const PROMPT_FORMAT_DIRECTIVES = "directives";
+
 // Replace swaps the studio prompt for the built one. Append adds it after the current prompt,
 // separated by a comma unless the current prompt already ends in punctuation.
 export function applyBuiltPrompt(current, built, mode) {
