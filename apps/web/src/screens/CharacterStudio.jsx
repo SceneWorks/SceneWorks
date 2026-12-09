@@ -35,6 +35,8 @@ import {
   createCharacterBuilderRenderer,
   createStructuredRendererRegistry,
 } from "../optionPanels/structuredRenderers.jsx";
+import { applyBuiltPrompt } from "./promptBuilder/returnPrompt.js";
+import { usePromptBuilderLaunch, usePromptBuilderStudioLaunch } from "./promptBuilder/usePromptBuilderLaunch.js";
 
 const characterTypes = [
   ["person", "Person"],
@@ -262,8 +264,15 @@ export function CharacterStudio() {
     openDatasetInLibrary,
     macCapabilities = DEFAULT_CAPABILITIES,
     preferencesHydrated,
+    openPromptBuilder,
+    releasePromptBuilder,
+    studioLaunch,
   } = useAppContext();
   const latestAssets = latestImageAssets;
+  // SW-7473: every positive-prompt box here (Test, Angles, Poses) opens the full-window Prompt
+  // Builder through this one launcher; the studio stays mounted underneath, and unmounting it
+  // closes the builder it opened.
+  const launchPromptBuilder = usePromptBuilderLaunch({ openPromptBuilder, releasePromptBuilder });
   // Served platform availability: hide models blocked on the active backend.
   const macImageModels = useMemo(
     () => availableModels(imageModels, macCapabilities),
@@ -342,6 +351,12 @@ export function CharacterStudio() {
   // not catalog-derived, but it still must not persist the DEFAULT tab over a stored one during
   // the window before the durable copy has arrived.
   useStudioSettingsWriter("character", activeProject?.id ?? null, { activeTab }, preferencesHydrated);
+  // SW-7473: the main-navigation entry's return targets the Test tab's prompt and model.
+  usePromptBuilderStudioLaunch(studioLaunch, "Characters", ({ model: launchModel, result }) => {
+    setActiveTab("test");
+    if (launchModel) setTestModel(launchModel);
+    setTestPrompt((current) => applyBuiltPrompt(current, result.prompt, result.mode));
+  });
   const tabRefs = useRef({});
   const activeTabIndex = CHARACTER_TABS.findIndex(([id]) => id === activeTab);
   // Roving-tabindex keyboard nav, matching the TrainingStudio tablist: arrows wrap,
@@ -925,6 +940,7 @@ export function CharacterStudio() {
                 imageLocalJobs={imageLocalJobs}
                 importAsset={importAsset}
                 latestAssets={latestAssets}
+                launchPromptBuilder={launchPromptBuilder}
                 loras={loras}
                 onCancel={onCancelCharacterJob}
                 onDuplicate={onDuplicateCharacterJob}
@@ -968,6 +984,7 @@ export function CharacterStudio() {
                 imageLocalJobs={imageLocalJobs}
                 importAsset={importAsset}
                 latestAssets={latestAssets}
+                launchPromptBuilder={launchPromptBuilder}
                 loras={loras}
                 onCancel={onCancelCharacterJob}
                 onDuplicate={onDuplicateCharacterJob}
@@ -991,6 +1008,7 @@ export function CharacterStudio() {
               role="tabpanel"
             >
               <CharacterTest
+                launchPromptBuilder={launchPromptBuilder}
                 addCharacterReference={addCharacterReference}
                 createCharacterTestJob={createCharacterTestJob}
                 createModelDownloadJob={createModelDownloadJob}

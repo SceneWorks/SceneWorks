@@ -14,6 +14,7 @@ import { H3_IMAGE_EXPAND_COPY, h3ImageProposedResolution } from "../../minimaxH3
 import { H3ExpanderModelPicker } from "../../components/H3ExpanderModelPicker.jsx";
 
 import { SUBMIT_SHORTCUT_ARIA, SUBMIT_SHORTCUT_LABEL } from "../../components/submitShortcut.js";
+import { PromptBuilderButton } from "../promptBuilder/PromptBuilderButton.jsx";
 
 // Image Studio compose panel (studio layout simplification): a top row (mode switch left; Batch,
 // Prompt guide, Saved presets right), then ONE prompt box — the textarea (or the structured
@@ -229,9 +230,9 @@ export function ImagePromptComposer({
   // structured models get the builder + magic-prompt. Edit mode swaps them for the built-in edit
   // instructions, which live with the Edit inputs (a scene description is not an instruction).
   const showSuggestions = !structuredPromptModel && mode !== "edit_image" && suggestions.length > 0;
-  // The builder writes plain prompt text, so it sits by the free-text prompt box only; structured
-  // models get their own output format from SW-7474.
-  const showPromptBuilder = typeof onOpenPromptBuilder === "function" && !batchMode && !structuredPromptModel;
+  // The studio passes the opener only for models the builder supports (promptBuilderSupportsModel);
+  // the batch sheet is not one prompt box, so it gets none.
+  const showPromptBuilder = typeof onOpenPromptBuilder === "function" && !batchMode;
 
   const generateButton = batchMode ? (
     batchConfirmPending ? (
@@ -441,18 +442,7 @@ export function ImagePromptComposer({
               />
             ) : promptInput}
             <div className="studio-prompt-box-foot">
-              {showPromptBuilder ? (
-                <button
-                  className="studio-prompt-tool"
-                  data-tool="promptBuilder"
-                  onClick={onOpenPromptBuilder}
-                  title="Build a prompt by picking pictures, step by step"
-                  type="button"
-                >
-                  <Icon.Columns size={15} />
-                  Prompt Builder
-                </button>
-              ) : null}
+              {showPromptBuilder ? <PromptBuilderButton onClick={onOpenPromptBuilder} /> : null}
               {showPromptBuilder && tools.length ? <span className="studio-prompt-box-divider" aria-hidden="true" /> : null}
               {tools.map((tool) => (
                 <button

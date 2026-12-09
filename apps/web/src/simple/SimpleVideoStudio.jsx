@@ -2,6 +2,13 @@ import { SourcePrecisionField } from "../components/generationStudio.jsx";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../components/Icons.jsx";
 import { useAppContext } from "../context/AppContext.js";
+import { PromptBuilderButton } from "../screens/promptBuilder/PromptBuilderButton.jsx";
+import { applyBuiltPrompt } from "../screens/promptBuilder/returnPrompt.js";
+import {
+  promptBuilderSupportsModel,
+  usePromptBuilderLaunch,
+  usePromptBuilderStudioLaunch,
+} from "../screens/promptBuilder/usePromptBuilderLaunch.js";
 import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
 import { portableFeedbackBlocks, portableFeedbackStatus } from "../portableFeedbackState.js";
 import { videoModelServesMode, wanPairedLoraAvailable } from "../modelEligibility.js";
@@ -62,6 +69,9 @@ export function SimpleVideoStudio() {
     loras = [],
     jobs = [],
     activeProject,
+    openPromptBuilder,
+    releasePromptBuilder,
+    studioLaunch,
   } = useAppContext();
   const { openSheet, closeSheet, openGuide, toast } = useSimpleUi();
   const refine = useSimpleRefine("video");
@@ -92,6 +102,24 @@ export function SimpleVideoStudio() {
       setModel(models[0].id);
     }
   }, [models, model, setModel]);
+
+  // SW-7473: the full-window Prompt Builder writes into this prompt box — see the same block in
+  // SimpleImageStudio.
+  const launchPromptBuilder = usePromptBuilderLaunch({ openPromptBuilder, releasePromptBuilder });
+  const applyPromptBuilderResult = ({ prompt: built, mode: returnMode }) => {
+    setPrompt((current) => applyBuiltPrompt(current, built, returnMode));
+  };
+  const onOpenPromptBuilder = launchPromptBuilder && promptBuilderSupportsModel(selectedModel)
+    ? () => launchPromptBuilder({
+      studioLabel: "Video Studio",
+      modelLabel: selectedModel?.name ?? "",
+      onReturn: applyPromptBuilderResult,
+    })
+    : null;
+  usePromptBuilderStudioLaunch(studioLaunch, "video", ({ model: launchModel, result }) => {
+    if (launchModel) setModel(launchModel);
+    applyPromptBuilderResult(result);
+  });
 
   const resolutions = selectedModel?.limits?.resolutions?.length
     ? selectedModel.limits.resolutions
@@ -367,6 +395,9 @@ export function SimpleVideoStudio() {
           {/* Video keeps ONE full-width Reference tile (design), so Refine rides here as a
               pill beside the guide rather than as a second tile. */}
           <span className="su-pill-row">
+            {onOpenPromptBuilder ? (
+              <PromptBuilderButton className="su-pill-btn" iconSize={13} onClick={onOpenPromptBuilder} />
+            ) : null}
             <button
               aria-expanded={refineOpen}
               className={refineOpen ? "su-pill-btn active" : "su-pill-btn"}

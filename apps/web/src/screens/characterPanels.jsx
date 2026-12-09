@@ -28,6 +28,9 @@ import {
 import { resolveJobResultAssets } from "../jobResultAssets.js";
 import { datasetCoverAsset } from "../training/datasetPaths.js";
 import { ValidationSummary } from "../validation/Validation.jsx";
+import { PromptBuilderButton } from "./promptBuilder/PromptBuilderButton.jsx";
+import { applyBuiltPrompt } from "./promptBuilder/returnPrompt.js";
+import { promptBuilderSupportsModel } from "./promptBuilder/usePromptBuilderLaunch.js";
 import { issue } from "../validation/issues.js";
 import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
 import { GeneratedOptionControl } from "../optionPanels/GeneratedOptionControl.jsx";
@@ -68,6 +71,22 @@ const POSE_LIBRARY_NEGATIVE_PROMPT =
 // warns off the SAME base the job actually renders — at the default 4K PiD tier this super-resolves
 // 4× to 4096², a multi-minute decode.
 const CHARACTER_PANEL_BASE_DIMENSION = 1024;
+
+// SW-7473: the Prompt Builder button under a Character Studio prompt box. The builder returns into
+// `setPrompt` (Replace or Append); models the builder cannot write for get no button.
+function CharacterPromptBuilderAction({ launchPromptBuilder, model, setPrompt }) {
+  if (typeof launchPromptBuilder !== "function" || !promptBuilderSupportsModel(model)) return null;
+  const open = () => launchPromptBuilder({
+    studioLabel: "Character Studio",
+    modelLabel: model?.name ?? "",
+    onReturn: ({ prompt: built, mode }) => setPrompt((current) => applyBuiltPrompt(current, built, mode)),
+  });
+  return (
+    <div className="detail-actions">
+      <PromptBuilderButton className="secondary-action" onClick={open} />
+    </div>
+  );
+}
 
 // Resolve a character generation job's produced images from the full asset
 // catalog. Using the catalog (not just latestAssets, which is the single most
@@ -406,6 +425,7 @@ export function CharacterTest({
   testFeedback,
   updateAssetStatus,
   createModelDownloadJob,
+  launchPromptBuilder = null,
 }) {
   const [showOutputs, setShowOutputs] = React.useState(false);
   const [viewMode, setViewMode] = React.useState("active");
@@ -496,6 +516,7 @@ export function CharacterTest({
           ctx={testOptionContext}
           spec={CHARACTER_OPTION_REGISTRY.require("characterTest.prompt")}
         />
+        <CharacterPromptBuilderAction launchPromptBuilder={launchPromptBuilder} model={selectedTestModel} setPrompt={setTestPrompt} />
         <GeneratedOptionPanel
           className="control-grid"
           context={testOptionContext}
@@ -593,6 +614,7 @@ export function CharacterGenerationPanel({
   onRetry,
   createModelDownloadJob,
   createLoraDownloadJob,
+  launchPromptBuilder = null,
 }) {
   // sc-2003: multi-backbone picker. `models` is the full list of capable backbones
   // (manifest order); `model` is the resolved default (kept for back-compat with the
@@ -796,6 +818,7 @@ export function CharacterGenerationPanel({
         }}
         spec={CHARACTER_OPTION_REGISTRY.require("characterTest.prompt")}
       />
+      <CharacterPromptBuilderAction launchPromptBuilder={launchPromptBuilder} model={activeModel} setPrompt={setPrompt} />
       <CharacterAdvancedOptions
         state={advanced}
         baseWidth={CHARACTER_PANEL_BASE_DIMENSION}

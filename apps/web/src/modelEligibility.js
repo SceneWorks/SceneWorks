@@ -246,7 +246,7 @@ export function blockedModels(models, caps) {
 }
 
 // Image generation modes a model can serve (ImageStudio mode tabs).
-const IMAGE_MODES = ["text_to_image", "edit_image", "character_image"];
+export const IMAGE_MODES = ["text_to_image", "edit_image", "character_image"];
 
 // Video generation modes a model can advertise (VideoStudio modeOptions).
 export const VIDEO_MODES = [

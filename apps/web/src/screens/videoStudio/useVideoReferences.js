@@ -97,6 +97,11 @@ export function useVideoReferences({
     if (launchRequest.recipe) {
       return;
     }
+    // A Prompt Builder return (SW-7473) only writes the prompt and model (VideoStudio applies it);
+    // falling through would setMode(undefined) like the recipe case above.
+    if (launchRequest.promptBuilder) {
+      return;
+    }
     // sc-10516: a preset launch. `availablePresets` filters on mode + model, so the
     // preset only resolves once both match — set them alongside the id, then let
     // useSavePreset's hydrate effect apply its `defaults`. Returns before the asset

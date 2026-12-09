@@ -59,6 +59,8 @@ import {
 } from "../modelEligibility.js";
 
 import { loadStudioSettings } from "../hooks/useStudioSettings.js";
+import { applyBuiltPrompt } from "./promptBuilder/returnPrompt.js";
+import { promptBuilderSupportsModel, usePromptBuilderLaunch, usePromptBuilderStudioLaunch } from "./promptBuilder/usePromptBuilderLaunch.js";
 
 import { stepsMenuFromModel } from "../samplerOptions.js";
 import { minStepsForModel, normalizeRefModSelections, referenceCaps } from "../videoModelLimits.js";
@@ -118,6 +120,8 @@ export function VideoStudio() {
     jobAction,
     rememberLocalGenerationJob,
     setActiveView,
+    openPromptBuilder,
+    releasePromptBuilder,
     setPreviewAsset,
     personTracks = [],
     personReadiness = {},
@@ -316,10 +320,27 @@ export function VideoStudio() {
   const scail2MultiReferenceEnabled =
     selectedModel?.family === "scail2" && selectedModel?.type === "video" && selectedModel?.ui?.scail2MultiReference === true;
 
-  // Prompt guide for the selected model; fall back to the generic video guide
-  // when a model declares none, so the button is always useful (sc-1817).
+  // SW-7473: the full-window Prompt Builder writes into this prompt box (Replace or Append); the
+  // studio stays mounted underneath, so every other setting is untouched.
+  const launchPromptBuilder = usePromptBuilderLaunch({ openPromptBuilder, releasePromptBuilder });
+  const applyPromptBuilderResult = ({ prompt: built, mode: returnMode }) => {
+    setPrompt((current) => applyBuiltPrompt(current, built, returnMode));
+  };
+  const onOpenPromptBuilder = launchPromptBuilder && promptBuilderSupportsModel(selectedModel)
+    ? () => launchPromptBuilder({
+      studioLabel: "Video Studio",
+      modelLabel: selectedModel?.name ?? "",
+      onReturn: applyPromptBuilderResult,
+    })
+    : null;
+  usePromptBuilderStudioLaunch(launchRequest, "Video", ({ model: launchModel, result }) => {
+    if (launchModel) setUserModel(launchModel);
+    applyPromptBuilderResult(result);
+  });
   const appearance = useAppearance({ model: selectedModel, initial: saved.appearance, enabled: !selectedModel?.promptless && selectedModel?.captionStyle !== "tags", prompt });
   const { setSelection: setAppearance } = appearance;
+  // Prompt guide for the selected model; fall back to the generic video guide
+  // when a model declares none, so the button is always useful (sc-1817).
   const { guideOpen, openGuide, closeGuide, promptGuide } = useStudioPromptGuide(selectedModel, {
     title: "Video Prompt Guide",
     path: "/prompt-guides/generic-video.md",
@@ -1488,6 +1509,7 @@ export function VideoStudio() {
           />
 
           <VideoPromptComposer
+            onOpenPromptBuilder={onOpenPromptBuilder}
             setPrompt={setPrompt}
             promptless={promptless}
             prompt={prompt}
