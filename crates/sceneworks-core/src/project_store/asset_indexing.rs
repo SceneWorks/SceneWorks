@@ -106,9 +106,10 @@ pub(super) fn asset_index_is_dirty(project_path: &Path) -> bool {
         || has_stale_asset_purge_intent(project_path)
 }
 
-/// Per-asset intents recorded by a recoverable purge before it releases the project
-/// lock for the OS trash call (`purge_asset`). One file per asset, so a concurrent
-/// mutation that repairs and clears the shared dirty marker cannot also clear this.
+/// Intents recorded by a recoverable purge before it releases the project lock for
+/// the OS trash call (`purge_asset`). One file per purge operation, so neither a
+/// concurrent mutation that repairs and clears the shared dirty marker nor an
+/// overlapping purge of the same asset can clear another purge's record.
 pub(super) const ASSET_PURGE_INTENTS_DIR: &str = ".asset-purges-pending";
 
 /// Intent files of purges running in this process. An intent on disk that is not
@@ -128,7 +129,10 @@ impl AssetPurgeIntent {
     pub(super) fn record(project_path: &Path, asset_id: &str) -> ProjectStoreResult<Self> {
         let dir = project_path.join(ASSET_PURGE_INTENTS_DIR);
         fs::create_dir_all(&dir)?;
-        let path = dir.join(format!("{asset_id}.json"));
+        // One file per purge operation, not per asset: overlapping purges of the same
+        // asset must not resolve (remove) each other's recovery record.
+        let operation = uuid::Uuid::new_v4().simple();
+        let path = dir.join(format!("{asset_id}-{operation}.json"));
         write_json(&path, &json!({ "schemaVersion": 1, "assetId": asset_id }))?;
         IN_FLIGHT_ASSET_PURGES.lock().push(path.clone());
         Ok(Self {

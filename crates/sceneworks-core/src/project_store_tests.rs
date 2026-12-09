@@ -7452,6 +7452,23 @@ fn persist_discarded_image(store: &ProjectStore, project_id: &str, asset_id: &st
         .expect("asset discards");
 }
 
+/// The purge intent files recorded for `asset_id` (one per purge operation).
+fn purge_intents(project_path: &Path, asset_id: &str) -> Vec<std::path::PathBuf> {
+    let Ok(entries) = std::fs::read_dir(project_path.join(ASSET_PURGE_INTENTS_DIR)) else {
+        return Vec::new();
+    };
+    let prefix = format!("{asset_id}-");
+    entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(&prefix))
+        })
+        .collect()
+}
+
 /// Remove targets the way the OS trash would, for hooks that let the purge succeed.
 fn remove_trash_targets(targets: &[std::path::PathBuf]) -> Result<(), String> {
     for target in targets {
@@ -7505,10 +7522,7 @@ fn purge_asset_releases_the_project_lock_while_the_os_trash_runs() {
             done_tx.send((discarded, listed)).ok();
         });
         let concurrent = done_rx.recv_timeout(Duration::from_secs(10));
-        let intent_survived = std::path::PathBuf::from(&project.path)
-            .join(ASSET_PURGE_INTENTS_DIR)
-            .join("purging.json")
-            .exists();
+        let intent_survived = !purge_intents(Path::new(&project.path), "purging").is_empty();
         release_tx.send(()).expect("hook releases");
         let (discarded, listed) =
             concurrent.expect("discard and listing finish while the OS trash is pending");
@@ -7601,10 +7615,11 @@ fn purge_interrupted_after_the_os_trash_is_repaired_on_the_next_read() {
         store.purge_asset(&project.id, "ghost", false)
     }));
     assert!(interrupted.is_err(), "the purge was interrupted");
-    let intent = project_path
-        .join(ASSET_PURGE_INTENTS_DIR)
-        .join("ghost.json");
-    assert!(intent.exists(), "the interrupted purge leaves its intent");
+    assert_eq!(
+        purge_intents(&project_path, "ghost").len(),
+        1,
+        "the interrupted purge leaves its intent"
+    );
     assert!(
         !project_path.join("trash/ghost").exists(),
         "the files are gone"
@@ -7624,6 +7639,65 @@ fn purge_interrupted_after_the_os_trash_is_repaired_on_the_next_read() {
         store.get_asset(&project.id, "ghost"),
         Err(ProjectStoreError::NotFound(_))
     ));
+}
+
+#[test]
+fn overlapping_purges_keep_independent_recovery_intents() {
+    // Purge A reaches the OS trash and stalls. Purge B of the same asset fails its
+    // trash call without moving anything and returns trash_unavailable. A then moves
+    // the files and the process dies before index cleanup. B finishing must not
+    // have removed A's recovery record.
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let store = ProjectStore::new(temp_dir.path().join("data"), "test-version");
+    let project = store
+        .create_project("Overlapping purges")
+        .expect("project creates");
+    let project_path = std::path::PathBuf::from(&project.path);
+    persist_discarded_image(&store, &project.id, "ghost");
+
+    let calls = std::sync::atomic::AtomicUsize::new(0);
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel::<()>();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let entered_tx = std::sync::Mutex::new(entered_tx);
+    let release_rx = std::sync::Mutex::new(release_rx);
+    let _hook = set_asset_trash_hook(&project_path, move |targets| {
+        if calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0 {
+            return Err("injected OS-trash failure".to_owned());
+        }
+        entered_tx.lock().unwrap().send(()).unwrap();
+        release_rx
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(30))
+            .map_err(|error| error.to_string())?;
+        remove_trash_targets(targets)?;
+        panic!("process dies after the OS trash moved the files");
+    });
+
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| store.purge_asset(&project.id, "ghost", false));
+        entered_rx
+            .recv_timeout(Duration::from_secs(30))
+            .expect("first purge reaches the OS trash");
+        let second = store
+            .purge_asset(&project.id, "ghost", false)
+            .expect("second purge reports");
+        assert_eq!(second.status, "trash_unavailable");
+        assert_eq!(
+            purge_intents(&project_path, "ghost").len(),
+            1,
+            "the failed purge removed only its own intent"
+        );
+        release_tx.send(()).expect("hook releases");
+        assert!(first.join().is_err(), "the first purge was interrupted");
+    });
+
+    assert_eq!(purge_intents(&project_path, "ghost").len(), 1);
+    let listed = store
+        .list_assets(&project.id, true, true, AssetScope::All)
+        .expect("listing repairs the index");
+    assert!(listed.is_empty(), "no ghost row survives the repair");
+    assert!(!project_path.join(ASSET_PURGE_INTENTS_DIR).exists());
 }
 
 #[test]
