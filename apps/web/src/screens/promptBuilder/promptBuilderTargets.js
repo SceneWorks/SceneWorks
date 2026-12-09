@@ -61,7 +61,11 @@ export function promptBuilderTargets(shell, { lastSelection = () => ({}), ...cat
     const last = lastSelection(target.view) ?? {};
     const models = offeredModels(shell, target.view, last.mode, catalogs);
     const defaultModelId = models.some((entry) => entry.id === last.model) ? last.model : models[0]?.id ?? "";
-    return { ...target, models, defaultModelId };
+    // SW-7478: whether the studio runs a Batch Roulette (the launch's `batch`, see batchRoulette.js).
+    // Only Advanced Image Studio has a prompt batch, and not in Edit mode, whose batch is a dataset.
+    // `batchText` is that studio's batch list.
+    if (shell !== "advanced" || target.view !== "Image") return { ...target, models, defaultModelId };
+    return { ...target, models, defaultModelId, batch: imageMode(last.mode) !== "edit_image", batchText: last.batchText };
   });
 }
 
@@ -75,7 +79,8 @@ export function advancedLastSelection(workspaceId) {
     if (!studio) return {};
     try {
       const saved = loadStudioSettings(studio, workspaceId);
-      return { mode: saved.mode, model: saved.model };
+      // SW-7478: Image Studio's batch list, so Batch Roulette can tell whether it has unsaved changes.
+      return { mode: saved.mode, model: saved.model, batchText: saved.batchPromptsText };
     } catch {
       // A snapshot the studio itself refuses to read: fall back to the studio's defaults.
       return {};

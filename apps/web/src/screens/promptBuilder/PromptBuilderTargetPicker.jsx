@@ -19,7 +19,8 @@ const catalogLoaded = (result) => result?.ok === true || result?.reason === "mis
 
 // SW-7473 (E5): the main-navigation entry's first question — which studio gets the prompt, and
 // which of that studio's models it is for. Each studio starts on the model it last had selected.
-// `onChoose({ view, studio, label, model })` receives the picked studio and the full model entry.
+// `onChoose({ view, studio, label, model, batch, batchText })` receives the picked studio, the full
+// model entry, and whether that studio runs a Batch Roulette and its current batch list (SW-7478).
 //
 // `shell` is "advanced" or "simple". The Simple shell passes its live `studioState` store, which is
 // where its studios keep their last selection.
@@ -96,7 +97,7 @@ export function PromptBuilderTargetPicker({ shell, studioState = null, onChoose,
   const open = (event) => {
     event.preventDefault();
     if (!target || !model) return;
-    onChoose({ view: target.view, studio: target.studio, label: target.label, model });
+    onChoose({ view: target.view, studio: target.studio, label: target.label, model, batch: target.batch, batchText: target.batchText });
   };
 
   return (

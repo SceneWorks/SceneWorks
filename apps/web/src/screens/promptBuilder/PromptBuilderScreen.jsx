@@ -18,6 +18,7 @@ import {
   switchVariant,
 } from "./buildState.js";
 import { catalogView, PROMPT_BUILDER_CATALOG, SUBJECT_VARIANT_TITLES, SUBJECT_VARIANTS } from "./catalog.js";
+import { BatchRoulettePanel, useBatchRoulette } from "./BatchRoulettePanel.jsx";
 import { activeConflicts, describeConflict } from "./exclusions.js";
 import { formatPrompt, PROMPT_FORMAT_DIRECTIVES, PROMPT_FORMAT_TAGS } from "./promptFormat.js";
 import { PROMPT_BUILDER_APPEND, PROMPT_BUILDER_REPLACE } from "./returnPrompt.js";
@@ -52,8 +53,12 @@ import "./PromptBuilder.css";
 // this component, not in the build, because only rolled selections are history.
 //
 // SW-7474 writes the returned prompt in the target model's format (promptFormat.js `formatPrompt`,
-// the one assembly path for the preview, Copy and Replace/Append), returns the picked options'
-// negative phrases with it, and meters the prompt against the model's limit.
+// the one assembly path for the preview, Copy, Replace/Append and Batch Roulette), returns the
+// picked options' negative phrases with it, and meters the prompt against the model's limit.
+//
+// SW-7478 adds Batch Roulette (E17/E18): a panel, opened from the toolbar, that rolls N prompts from
+// the current build for review; Generate saves them as a prompt batch and returns them all to the
+// studio through the same `onReturn`.
 //
 // SW-7477 adds the session (E19: reopening for the same target studio restores the last build;
 // usePromptBuilderSession.js, keyed by `launch.shell` and the launch's `studio` id: "image",
@@ -64,7 +69,7 @@ import "./PromptBuilder.css";
 // `launch` is the App-level launch object: `{ studio, studioLabel, shell, model, onReturn({ prompt,
 // negative, format, mode }) }`, where `studio` is the target studio's id, `shell` is "advanced" or
 // "simple" (App stamps it) and `model` is the target studio's selected model entry (null when
-// unknown).
+// unknown), plus `batch` and `batchText` (the studio's batch support and list, see batchRoulette.js).
 // The studio that opened the builder stays mounted underneath, so `onReturn` writes straight into
 // its prompt state and leaves every other setting untouched.
 
@@ -334,10 +339,16 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
   const [rollHistory, setRollHistory] = useState(emptyRollHistory);
   const [rollStatus, setRollStatus] = useState("");
   const rngRef = useRef(null);
-  const output = formatPrompt(build, catalog, launch?.model ?? null);
+  const randomSource = () => (rngRef.current ??= rng ?? createRng(randomSeed()));
+  // The one build-to-prompt function: Replace, Append, Copy and every Batch Roulette entry use it.
+  const formatOf = (target) => formatPrompt(target, catalog, launch?.model ?? null);
+  const output = formatOf(build);
   const assembled = output.prompt;
+  const [batchShown, setBatchShown] = useState(false);
+  const batch = useBatchRoulette({ build, catalog, randomSource, formatOf });
   const hasWork = hasUnreturnedWork(build);
-  const dirty = hasWork && session.isModified(build);
+  // An unreturned Batch Roulette list is unsaved work too (E4), alongside the session's changes.
+  const dirty = (hasWork && session.isModified(build)) || batch.entries.length > 0;
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
   const confirmingRef = useRef(false);
@@ -393,19 +404,22 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
   // `onReturn` may answer false (or a promise of false) when the prompt could not be delivered —
   // the main-navigation entry's move to its studio was refused by the page being left — and the
   // builder then stays open with the build intact.
-  const finish = async (mode) => {
-    if (!assembled || returningRef.current) return;
+  const deliver = async (result) => {
+    if (returningRef.current) return;
     returningRef.current = true;
     // A returned build is kept as the session, even after an earlier discard whose navigation
     // another page refused.
     session.confirmDiscard(false);
     try {
-      const delivered = await launch?.onReturn?.({ prompt: assembled, negative: output.negative, format: output.format, mode });
+      const delivered = await launch?.onReturn?.(result);
       if (delivered !== false) onClose();
     } finally {
       returningRef.current = false;
     }
   };
+  const finish = (mode) => (assembled
+    ? deliver({ prompt: assembled, negative: output.negative, format: output.format, mode })
+    : undefined);
 
   const copy = async () => {
     const ok = await writeClipboardText(assembled);
@@ -444,8 +458,7 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
 
   // Roulette (E14/E15): roll outside the reducer (the random source is stateful) and record it.
   const roll = () => {
-    rngRef.current ??= rng ?? createRng(randomSeed());
-    const result = rollBuildDetailed(build, catalog, rngRef.current);
+    const result = rollBuildDetailed(build, catalog, randomSource());
     const history = recordRoll(rollHistory, build, result.build);
     dispatch({ type: "replace", build: result.build });
     setRollHistory(history);
@@ -552,7 +565,24 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
               position={historyPosition(rollHistory)}
               status={rollStatus}
             />
+            <button
+              aria-controls={batchShown ? "prompt-builder-batch" : undefined}
+              aria-expanded={batchShown}
+              className="secondary-action"
+              onClick={() => setBatchShown((shown) => !shown)}
+              type="button"
+            >
+              Batch Roulette
+            </button>
           </div>
+          {batchShown ? (
+            <BatchRoulettePanel
+              id="prompt-builder-batch"
+              launch={launch}
+              onGenerate={() => batch.generate(deliver)}
+              state={batch}
+            />
+          ) : null}
           <StepTabs
             activeStepId={activeStep?.id}
             filledStepIds={filledStepIds}

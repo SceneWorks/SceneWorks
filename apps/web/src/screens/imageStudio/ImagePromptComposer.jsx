@@ -230,9 +230,9 @@ export function ImagePromptComposer({
   // structured models get the builder + magic-prompt. Edit mode swaps them for the built-in edit
   // instructions, which live with the Edit inputs (a scene description is not an instruction).
   const showSuggestions = !structuredPromptModel && mode !== "edit_image" && suggestions.length > 0;
-  // The studio passes the opener only for models the builder supports (promptBuilderSupportsModel);
-  // the batch sheet is not one prompt box, so it gets none.
-  const showPromptBuilder = typeof onOpenPromptBuilder === "function" && !batchMode;
+  // The studio passes the opener only for models the builder supports (promptBuilderSupportsModel).
+  // SW-7478: Batch mode shows it too; there it opens with Batch Roulette, whose list becomes the batch.
+  const showPromptBuilder = typeof onOpenPromptBuilder === "function";
 
   const generateButton = batchMode ? (
     batchConfirmPending ? (

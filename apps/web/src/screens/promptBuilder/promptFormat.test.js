@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import appearance from "../../../../../config/manifests/builtin.appearance.json";
 import { parseDirectiveLines, STYLE_DIRECTIVE_KEYS } from "../../styleComposer.js";
-import { assemblePrompt, emptyBuild, reducePromptBuild } from "./buildState.js";
+import { emptyBuild, reducePromptBuild, stepText } from "./buildState.js";
 import { catalogView, PROMPT_BUILDER_CATALOG, resolvePromptBuilderCatalog } from "./catalog.js";
 import {
   directiveKeyFor,
@@ -61,7 +61,8 @@ describe("formatPrompt formats (SW-7474 AC1)", () => {
   it("gives a natural-language model the steps' phrases, comma-joined in step order", () => {
     const output = formatPrompt(build, catalog, PROSE);
     expect(output.format).toBe(PROMPT_FORMAT_PHRASES);
-    expect(output.prompt).toBe(assemblePrompt(build, catalog));
+    const stepTexts = catalogView(catalog, build.variant).steps.map((step) => stepText(build, catalog, step.id)).filter(Boolean);
+    expect(output.prompt).toBe(stepTexts.join(", "));
     expect(output.prompt.startsWith(`${age.phrase}, ${hair.phrase}`)).toBe(true);
   });
 

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   appendPhrase,
-  assemblePrompt,
   clearStep,
   DROP_NOT_IN_VARIANT,
   DROP_SINGLE_SELECT,
@@ -22,6 +21,9 @@ import {
 } from "./buildState.js";
 import { resolvePromptBuilderCatalog } from "./catalog.js";
 import { applyBuiltPrompt, mergeNegativePhrases, PROMPT_FORMAT_DIRECTIVES, PROMPT_FORMAT_PHRASES } from "./returnPrompt.js";
+
+// The non-empty step texts in step order (the prompt itself is promptFormat.js `formatPrompt`).
+const stepsText = (build, catalog) => catalog.steps.map((step) => stepText(build, catalog, step.id)).filter((text) => text.trim());
 
 const option = (id, phrase) => ({ id, title: id, phrase, tag: id });
 const catalog = resolvePromptBuilderCatalog({
@@ -68,7 +70,7 @@ describe("Prompt Builder build state (SW-7472)", () => {
   it("assembles the steps' text in step order, whatever order the picks came in", () => {
     const build = pick(emptyBuild(), ["setting", "beach"], ["accessories", "watch"], ["hair", "curly"], ["age", "young"]);
     expect(stepText(build, catalog, "subject")).toBe("a young adult, curly hair");
-    expect(assemblePrompt(build, catalog)).toBe("a young adult, curly hair, a wristwatch, on a beach");
+    expect(stepsText(build, catalog)).toEqual(["a young adult, curly hair", "a wristwatch", "on a beach"]);
     expect(filledStepCount(build, catalog)).toBe(3);
   });
 
@@ -78,7 +80,7 @@ describe("Prompt Builder build state (SW-7472)", () => {
     build = pick(build, ["setting", "forest"], ["accessories", "hat"], ["setting", "beach"]);
     expect(stepText(build, catalog, "subject")).toBe("my own subject");
     expect(isStepEdited(build, "subject")).toBe(true);
-    expect(assemblePrompt(build, catalog)).toBe("my own subject, a felt hat, on a beach");
+    expect(stepsText(build, catalog)).toEqual(["my own subject", "a felt hat", "on a beach"]);
   });
 
   it("adds and removes phrases inside an edited step's own text", () => {
@@ -283,7 +285,7 @@ describe("Prompt Builder subject variants (SW-7475)", () => {
   it("assembles each variant's own wording and ignores picks the variant does not offer", () => {
     const build = pickIn(emptyBuild("man"), ["age", "young"], ["beard", "full-beard"], ["outfit", "gown"]);
     expect(build.selections).toEqual({ age: ["young"], beard: ["full-beard"] });
-    expect(assemblePrompt(build, variantCatalog)).toBe("a young man, a full beard");
+    expect(stepsText(build, variantCatalog)).toEqual(["a young man, a full beard"]);
   });
 
   it("keeps every selection the new variant offers, drops the rest and lists them; variant-free steps are untouched", () => {

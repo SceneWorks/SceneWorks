@@ -882,7 +882,9 @@ export function App() {
   // the builder's return payload unchanged. In the Advanced shell the move to another page goes
   // through the page-exit guards; a refusal returns false and the builder stays open. The Simple
   // shell has no page guards and moves by screen id.
-  const openPromptBuilderForStudio = useCallback(({ view, studio, label, model }) => {
+  // SW-7478: `batchLaunch` (`batch`, `batchText`) says whether the target studio runs a Batch
+  // Roulette and holds its current batch list; the list returns the same way.
+  const openPromptBuilderForStudio = useCallback(({ view, studio, label, model, ...batchLaunch }) => {
     // The shell on screen now is the one the builder belongs to (openPromptBuilder stamps the same).
     const shell = promptBuilderHostShellRef.current;
     openPromptBuilder({
@@ -890,6 +892,7 @@ export function App() {
       studio,
       studioLabel: label,
       model: model ?? null,
+      ...batchLaunch,
       onReturn: (result) => {
         const launch = { id: crypto.randomUUID(), view, promptBuilder: { model: model?.id ?? null, result } };
         const land = () => {

@@ -703,3 +703,93 @@
   color: var(--text-faint);
   font-size: 11.5px;
 }
+
+/* SW-7478: Batch Roulette panel, between the toolbar and the step tabs. The list scrolls on its own
+   so a long batch never pushes the step tiles off screen. */
+.prompt-builder-batch {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-2);
+  margin: var(--gap-3) var(--gap-4) 0;
+  padding: var(--gap-3);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+}
+
+.prompt-builder-batch-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-2);
+}
+
+.prompt-builder-batch-controls label {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.prompt-builder-batch-controls input {
+  width: 72px;
+}
+
+.prompt-builder-batch-hint,
+.prompt-builder-batch-note,
+.prompt-builder-batch-status {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+.prompt-builder-batch-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 12.5px;
+}
+
+.prompt-builder-batch-duplicates {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 4px 0 0;
+  padding: 6px 10px;
+  border: 1px solid var(--warn);
+  border-radius: var(--r-sm);
+  background: var(--warn-soft);
+  font-size: 12.5px;
+}
+
+.prompt-builder-batch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 220px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.prompt-builder-batch-list li {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-2);
+  padding: 4px 6px;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+}
+
+.prompt-builder-batch-number {
+  min-width: 22px;
+  color: var(--text-muted);
+  font-size: 12px;
+  text-align: right;
+}
+
+.prompt-builder-batch-prompt {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}

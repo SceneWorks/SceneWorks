@@ -372,10 +372,6 @@ export function stepText(build, catalog, stepId) {
   return isStepEdited(build, stepId) ? build.edits[stepId] : derivedStepText(build, catalog, stepId);
 }
 
-export function assemblePrompt(build, catalog) {
-  return joinPhrases(catalog.steps.map((step) => stepText(build, catalog, step.id)));
-}
-
 export function filledStepCount(build, catalog) {
   return catalog.steps.filter((step) => stepText(build, catalog, step.id).trim()).length;
 }

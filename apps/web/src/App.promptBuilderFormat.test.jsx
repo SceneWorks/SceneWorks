@@ -141,6 +141,95 @@ async function openSettingsTab(label) {
 
 const output = () => builder().querySelector(".prompt-builder-output");
 
+describe("Batch Roulette in the target model's format (SW-7478 with SW-7474)", () => {
+  let savedBatches;
+  let imageJobs;
+  // The fixture's fetch plus saving prompt batches and queueing image jobs.
+  function batchFetch(models) {
+    mockFetch(models);
+    savedBatches = [];
+    imageJobs = [];
+    const fallback = globalThis.fetch.getMockImplementation();
+    globalThis.fetch.mockImplementation(async (url, options = {}) => {
+      const path = new URL(url).pathname;
+      if (path.endsWith("/prompt-batches") && options.method === "POST") {
+        const batch = { id: `batch-${savedBatches.length + 1}`, ...JSON.parse(options.body) };
+        savedBatches.push(batch);
+        return response(batch);
+      }
+      if (path.endsWith("/image/jobs") && options.method === "POST") {
+        const payload = JSON.parse(options.body);
+        imageJobs.push(payload);
+        return response({ id: `job-${imageJobs.length}`, type: "image_generate", status: "queued", createdAt: new Date(Date.UTC(2026, 11, 9, 10, 0, imageJobs.length)).toISOString(), payload });
+      }
+      return fallback(url, options);
+    });
+  }
+
+  // Pick Thirties and `setting`, pin both steps, and roll a batch of two: every entry is that build.
+  async function rollPinned(setting) {
+    await click(container.querySelector(".batch-toggle"));
+    await openBuilder();
+    await pickTile("Thirties");
+    await pickTile(setting, "Environment");
+    await click(builder().querySelector('button[aria-label="Pin Subject step"]'));
+    await click(builder().querySelector('button[aria-label="Pin Environment step"]'));
+    await click(buttonByText(builder(), "Batch Roulette"));
+    const count = builder().querySelector("#prompt-builder-batch-count");
+    await changeField(count, "2");
+    await click(buttonByText(builder(), "Roll batch"));
+    return [...builder().querySelectorAll(".prompt-builder-batch-list li")];
+  }
+
+  const generate = async () => {
+    await click([...builder().querySelectorAll(".prompt-builder-batch button")].find((button) => button.textContent.startsWith("Generate")));
+    await settle({ lazy: true });
+  };
+
+  it("adds the entries' negative phrases to the model's default negative prompt, and each job sends it", async () => {
+    batchFetch([{ ...MODELS.prose, ui: { defaultNegativePrompt: "lowres, bad anatomy" } }]);
+    await act(async () => root.render(<App />));
+    await settle();
+    await click([...container.querySelectorAll(".nav-item")].find((button) => button.textContent === "Image"));
+    await settle({ lazy: true });
+    await rollPinned("Pier");
+    await generate();
+    expect(builder()).toBeNull();
+    await vi.waitFor(() => expect(imageJobs).toHaveLength(2));
+    for (const job of imageJobs) {
+      expect(job.prompt).toBe("a person in their thirties, on a wooden pier");
+      expect(job.negativePrompt).toBe("lowres, bad anatomy, person blur, crowds");
+    }
+  });
+
+  it("warns on each entry past the model's limit", async () => {
+    batchFetch([MODELS.prose]);
+    await act(async () => root.render(<App />));
+    await settle();
+    await click([...container.querySelectorAll(".nav-item")].find((button) => button.textContent === "Image"));
+    await settle({ lazy: true });
+    const items = await rollPinned("Long");
+    expect(items).toHaveLength(2);
+    for (const item of items) {
+      expect(item.querySelector(".prompt-builder-batch-over").textContent)
+        .toMatch(/4,128 characters, over the model's limit of 4,000: Image Studio cuts the end off\./);
+    }
+  });
+
+  it("keeps a structured model's directive lines as one multi-line prompt per entry in the batch list", async () => {
+    batchFetch([MODELS.structured]);
+    await act(async () => root.render(<App />));
+    await settle();
+    await click([...container.querySelectorAll(".nav-item")].find((button) => button.textContent === "Image"));
+    await settle({ lazy: true });
+    await rollPinned("Pier");
+    await generate();
+    const entry = "Subject: a person in their thirties\nEnvironment: on a wooden pier";
+    expect(savedBatches[0].prompts).toEqual([entry, entry]);
+    expect(container.querySelector('textarea[aria-label="Batch prompts"]').value).toBe(`${entry}\n---\n${entry}`);
+  });
+});
+
 describe("Prompt Builder output per model (SW-7474 AC1)", () => {
   it("returns comma-joined phrases for a natural-language model", async () => {
     await openStudio([MODELS.prose], "Image");

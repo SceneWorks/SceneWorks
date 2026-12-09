@@ -61,6 +61,16 @@ describe("promptBuilderTargets (SW-7473)", () => {
     expect(ids(simpleI2v.models)).toEqual(["svd"]);
   });
 
+  it("SW-7478: only Advanced Image Studio outside Edit mode runs a Batch Roulette", () => {
+    expect(promptBuilderTargets("advanced", catalogs).map((target) => [target.view, target.batch])).toEqual([
+      ["Image", true], ["Video", undefined], ["Characters", undefined],
+    ]);
+    const editMode = () => ({ mode: "edit_image" });
+    expect(promptBuilderTargets("advanced", { ...catalogs, lastSelection: editMode })[0].batch).toBe(false);
+    expect(promptBuilderTargets("advanced", { ...catalogs, lastSelection: () => ({ mode: "character_image" }) })[0].batch).toBe(true);
+    expect(promptBuilderTargets("simple", catalogs).map((target) => target.batch)).toEqual([undefined, undefined]);
+  });
+
   it("preselects the studio's last model while it is still offered, otherwise the first offered", () => {
     const pick = (lastSelection) => promptBuilderTargets("simple", { ...catalogs, lastSelection }).map((target) => target.defaultModelId);
     expect(pick(() => ({}))).toEqual(["z_image_turbo", "wan_t2v"]);

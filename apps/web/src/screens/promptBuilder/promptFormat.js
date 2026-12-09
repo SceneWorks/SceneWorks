@@ -2,8 +2,7 @@
 //
 // Pure and React-free. `formatPrompt(build, catalog, model)` turns a build into the text the
 // builder returns to the studio, for the model the studio has selected: the builder's preview,
-// Copy and Replace/Append all call it. Batch Roulette does not call it yet; SW-7478 switches its
-// `promptOf` from `assemblePrompt` to `formatPrompt` at integration (and removes `assemblePrompt`).
+// Copy, Replace/Append and every Batch Roulette entry (SW-7478) call it.
 // Every wording comes from the build's subject variant (`catalogView`).
 //
 // - natural-language models get the steps' phrases, comma-joined in step order;

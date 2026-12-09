@@ -1028,13 +1028,30 @@ export function ImageStudio() {
   // where the model takes one) in Replace and Append alike; Replace replaces the positive prompt
   // only. Directive lines for a structured model land in its plain-text tab, which is the box they
   // fill; a structured caption written in the Builder tab stays, and a notice says Generate skips it.
-  const applyPromptBuilderResult = ({ prompt: built, negative, format, mode: returnMode }, target = selectedModel) => {
-    promptEdited.current = true;
-    setPrompt((current) => applyBuiltPrompt(current, built, returnMode, format));
-    if (negative) setNegativePrompt((draft) => mergeNegativePhrases(draft ?? defaultNegativeFor(target), negative));
-    if (format === PROMPT_FORMAT_DIRECTIVES) setPromptMode("plain");
-    setBuilderPlainNotice(format === PROMPT_FORMAT_DIRECTIVES);
+  // SW-7478: a Batch Roulette return carries the prompt batch the builder saved (`batch`). Edit mode
+  // ignores it (its batch is a dataset batch with one prompt). Otherwise it becomes the batch list,
+  // its entries' negative phrases (`negative`, their union) join the negative prompt, and it runs
+  // (the effect after useImageBatchRun) unless a batch is running or no project is open. The
+  // builder turns Generate off in those cases (BatchRoulettePanel); this is the backstop: the list
+  // stays as it was and the batch panel says why. A single prompt goes into the prompt box:
+  // Text/Character Batch hides that box, so the return ends Batch.
+  const [rolledBatchRun, setRolledBatchRun] = useState(0);
+  const applyPromptBuilderResult = ({ prompt: built, negative, format, mode: returnMode, batch }, target = selectedModel) => {
     setSubmitError("");
+    if (batch) {
+      if (mode === "edit_image") return;
+      setBatchMode(true);
+      if (batchRun?.submitting || !activeProject) return setBatchError("Batch Roulette did not start: a batch is running or no project is open.");
+      handleLoadBatch(batch);
+      setRolledBatchRun(1);
+    } else {
+      if (mode !== "edit_image") setBatchMode(false);
+      promptEdited.current = true;
+      setPrompt((current) => applyBuiltPrompt(current, built, returnMode, format));
+      if (format === PROMPT_FORMAT_DIRECTIVES) setPromptMode("plain");
+      setBuilderPlainNotice(format === PROMPT_FORMAT_DIRECTIVES);
+    }
+    if (negative) setNegativePrompt((draft) => mergeNegativePhrases(draft ?? defaultNegativeFor(target), negative));
   };
   const onOpenPromptBuilder = launchPromptBuilder && promptBuilderSupportsModel(selectedModel)
     ? () => launchPromptBuilder({
@@ -1042,14 +1059,15 @@ export function ImageStudio() {
       studioLabel: "Image Studio",
       model: selectedModel,
       onReturn: applyPromptBuilderResult,
+      // Whether this mode runs a Batch Roulette, and the batch list it would replace (batchRoulette.js).
+      batch: mode !== "edit_image",
+      batchText: batchPromptsText,
     })
     : null;
   // SW-7473: the main-navigation entry's return lands here as a studio launch carrying the model
-  // picked with this studio and the builder's result. Text/character Batch hides the prompt box,
-  // so the return ends it; a dataset (edit) batch keeps its one prompt box and stays.
+  // picked with this studio and the builder's result.
   usePromptBuilderStudioLaunch(studioLaunch, "Image", ({ model: launchModel, result }) => {
     if (launchModel) handleModelChange(launchModel);
-    if (mode !== "edit_image") setBatchMode(false);
     applyPromptBuilderResult(result, availableModels.find((item) => item.id === launchModel) ?? selectedModel);
   });
   const selectedModelServesMode = Boolean(selectedModel);
@@ -3338,6 +3356,17 @@ export function ImageStudio() {
   }) : null,
   createImageJob
   });
+  // SW-7478: run a returned batch only on a render whose model defaults have settled. A
+  // main-navigation return that also switched the model renders once with the reset effect's
+  // values still queued; that render waits (bumping the counter) and the next one runs.
+  const rolledBatchModelSettled = advancedDefaultsModel.current === model;
+  useEffect(() => {
+    if (!rolledBatchRun) return;
+    if (!rolledBatchModelSettled) return setRolledBatchRun((count) => count + 1);
+    setRolledBatchRun(0);
+    runBatch(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rolledBatchRun]);
   const generateDisabled =
     submitting ||
     portableFeedbackBlocks(portableFeedback) ||
