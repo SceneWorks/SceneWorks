@@ -36,11 +36,25 @@ describe("Prompt Builder search (SW-7475)", () => {
   it("requires every term and searches the variant's own wording", () => {
     expect(ids(search("person", "sandy waves"))).toEqual(["environment-setting-beach"]);
     expect(ids(search("person", "sandy snow"))).toEqual([]);
-    expect(ids(search("man", "his elbows"))).toEqual(["pose-body-seated"]);
-    expect(ids(search("person", "his elbows"))).toEqual([]);
+    expect(ids(search("man", "his chair"))).toEqual(["pose-body-seated"]);
+    expect(ids(search("person", "his chair"))).toEqual([]);
     // An option the variant lacks is never a result.
     expect(ids(search("woman", "moustache"))).toEqual([]);
     expect(ids(search("man", "moustache"))).toEqual(["subject-facial-hair-moustache"]);
+  });
+
+  it("finds options by their display group: outfit types and Indoor or Outdoor settings (SW-7480)", () => {
+    const view = catalogView(PROMPT_BUILDER_CATALOG, "person");
+    const inGroup = (group) => view.searchIndex.filter((entry) => entry.option.group === group).map((entry) => entry.option.id);
+    for (const group of ["Formal", "Sleepwear", "Swimwear", "Indoor", "Outdoor"]) {
+      const members = inGroup(group);
+      expect(members.length).toBeGreaterThan(0);
+      expect(ids(search("person", group.toLowerCase()))).toEqual(expect.arrayContaining(members));
+    }
+    expect(ids(search("person", "indoor"))).toContain("environment-setting-kitchen");
+    expect(ids(search("person", "indoor"))).not.toContain("environment-setting-beach");
+    expect(ids(search("person", "outdoor"))).toContain("environment-setting-beach");
+    expect(ids(search("person", "swimwear"))).toContain("clothing-outfit-wetsuit");
   });
 
   it("caps the shown matches at the limit, in catalog order, while counting them all", () => {
@@ -56,6 +70,8 @@ describe("Prompt Builder search (SW-7475)", () => {
     const entry = view.searchIndex.find((item) => item.option.id === "pose-body-seated");
     expect(entry).toMatchObject({ stepId: "pose", categoryId: "pose-body" });
     expect(entry.text).toBe(`${entry.option.title} ${entry.option.phrase}`.toLowerCase());
+    const grouped = view.searchIndex.find((item) => item.option.id === "clothing-outfit-pajamas");
+    expect(grouped.text).toBe(`${grouped.option.title} ${grouped.option.phrase} ${grouped.option.group}`.toLowerCase());
     expect(view.searchIndex.length).toBe(view.steps.flatMap((step) => step.categories.flatMap((category) => category.options)).length);
   });
 });

@@ -332,6 +332,21 @@
   gap: var(--gap-2);
 }
 
+/* A display group's subheading spans the whole tile row (SW-7480). */
+.prompt-builder-option-group {
+  grid-column: 1 / -1;
+  margin: var(--gap-1) 0 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.prompt-builder-option-group:first-child {
+  margin-top: 0;
+}
+
 .prompt-builder-tile {
   position: relative;
   display: flex;

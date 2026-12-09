@@ -209,16 +209,17 @@ import { availableUpscaleEngines as upscaleEnginesForPlatform, upscaleEngineIsRe
 import { IRIS_RESTORE_DEFAULTS, irisRestoreControls, restorePlanBodyForRenders } from "../irisRestore.js";
 
 import { FitModeControl, effectiveFitMode } from "../components/FitModeControl.jsx";
+import { trackedLazyImport } from "../components/LazyScreen.jsx";
 import { lossyAttentionPreference, resolveLossyAttention } from "../lossyAttention.js";
 import { styleHintForId, styleTextForId } from "../data/styleCatalog.js";
 import { batchClipNotice, fitPromptToLimit, imagePromptCharLimit } from "../imagePromptLimit.js";
 import { fixedStepsForModel, guidanceDefaultFromModel, guidanceMethodDefaultFromModel, guidanceMethodOptionsFromModel, negativePromptInertAtGuidance, guidanceIsOff, patchGridHint, nativeResolutionHint, promptTokenLimitHint } from "../samplerOptions.js";
 
 // Fetched when its settings tab is first opened (SW-7367): only MiniMax-H3-Image shows it.
-const ImageRefModSettings = React.lazy(() => import("./imageStudio/ImageRefModSettings.jsx"));
+const ImageRefModSettings = React.lazy(() => trackedLazyImport(() => import("./imageStudio/ImageRefModSettings.jsx")));
 // Fetched only when Edit mode is active; keeps template corpus out of the initial Image Studio route chunk.
 const EditPromptTemplates = React.lazy(() =>
-  import("../components/EditPromptTemplates.jsx").then((mod) => ({ default: mod.EditPromptTemplates })),
+  trackedLazyImport(() => import("../components/EditPromptTemplates.jsx")).then((mod) => ({ default: mod.EditPromptTemplates })),
 );
 
 // Used only for models that don't declare limits.resolutions (e.g. user-imported).
