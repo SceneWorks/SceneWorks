@@ -1455,7 +1455,7 @@ export function VideoStudio() {
         if (refusal) return { error: `prompt ${index + 1}: ${refusal.message}` };
         requests.push(buildRequest(text));
       }
-      return { requests, renders: requests.length, createJob: createVideoJob, fallbackError: "Could not enqueue video job." };
+      return { requests, renders: requests.length, createJob: createVideoJob, fallbackError: "Could not enqueue video job.", kind: "video" };
     },
   });
 

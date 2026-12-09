@@ -640,7 +640,7 @@ export function SimpleImageStudio() {
         return { error: error.message };
       }
       const renders = requests.reduce((sum, request) => sum + Math.max(1, Number(request.count) || 1), 0);
-      return { requests, renders, createJob: createImageJob, fallbackError: "Could not enqueue image job." };
+      return { requests, renders, createJob: createImageJob, fallbackError: "Could not enqueue image job.", kind: "image" };
     },
   });
 

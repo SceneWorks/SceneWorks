@@ -237,7 +237,7 @@ export function SimpleVideoStudio() {
         sourceAssetId, lastFrameAssetId, selectedModel, loras: lora.serializedLoras,
       }));
       if (requests.some((request) => !request)) return { error: "that resolution isn’t valid." };
-      return { requests, renders: requests.length, createJob: createVideoJob, fallbackError: "Could not enqueue video job." };
+      return { requests, renders: requests.length, createJob: createVideoJob, fallbackError: "Could not enqueue video job.", kind: "video" };
     },
   });
 

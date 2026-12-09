@@ -1,6 +1,7 @@
 import { BATCH_SUBMISSION_CONCURRENCY, batchItemStatus, recordBatchEnqueueFailure, settlePromptBatchRun, summarizeBatchRun } from "./batchOps.js";
 import { createJobSubmissionGroup } from "./createJob.js";
 import { terminalStatuses } from "./constants.js";
+import { MAX_VALIDATION_BATCH, validatePortableBatch } from "./portableValidation.js";
 
 // The studio-agnostic half of a prompt batch run (SW-7479, extracted from Image Studio's
 // imageBatchRuntime.js): one run at a time per studio, its progress, the active-job limit that
@@ -276,14 +277,36 @@ export function createBatchFanOut(setBatchRun) {
 // `fallbackError` names a failed post that gave no reason.
 export function createBatchRuntime(setBatchRun) {
   const fanOut = createBatchFanOut(setBatchRun);
-  async function runBatch({ BATCH_ACTIVE_JOB_LIMIT, requests, createJob, fallbackError = "Could not enqueue the job.", origin }) {
+  async function runBatch({
+    BATCH_ACTIVE_JOB_LIMIT, requests, createJob, fallbackError = "Could not enqueue the job.", origin, kind, token = "",
+  }) {
     const owner = fanOut.begin(requests.length, origin);
     if (!owner) return;
     let next = 0;
+    // Each request is checked by the option check (`kind`) exactly as it is sent, a window at a
+    // time, as Image Studio's batch does (imageBatchRuntime.js): a refused request fails with its
+    // reason and stops the rest.
+    async function prepare() {
+      const window = requests.slice(next, next + MAX_VALIDATION_BATCH).map((request) => ({ n: 1, request }));
+      next += window.length;
+      if (!kind) return window;
+      try {
+        const results = await validatePortableBatch({
+          kind, requests: window.map(({ request }) => ({ ...request, projectId: owner.projectId })),
+          token, signal: owner.controller.signal,
+        });
+        window.forEach((entry, index) => { entry.portable = results[index]; });
+      } catch (cause) {
+        const error = new Error(cause?.message || "Could not check these jobs.");
+        error.portableStop = true;
+        window.forEach((entry) => { entry.error = error; });
+      }
+      return fanOut.stopped(owner) ? [] : window;
+    }
     await fanOut.drive(owner, {
       activeJobLimit: BATCH_ACTIVE_JOB_LIMIT,
       hasMore: () => next < requests.length,
-      prepare: async () => [{ n: 1, request: requests[next++] }],
+      prepare,
       createJob,
       fallbackError,
     });

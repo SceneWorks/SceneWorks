@@ -371,6 +371,7 @@ export function CharacterStudio() {
         renders: requests.length * Math.max(1, Number(testCount) || 1),
         createJob: (payload) => createCharacterTestJob(characterId, payload, { openQueue: false }),
         fallbackError: "Could not start the character test job.",
+        kind: "characterTest",
       };
     },
   });

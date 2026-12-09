@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { BATCH_ACTIVE_JOB_LIMIT, BATCH_RENDER_CAP } from "../constants.js";
 import { portableFeedbackStatus } from "../portableFeedbackState.js";
+import { useAppStaticOptional } from "../context/AppContext.js";
 
 // SW-7479 (feature SW-F401 E18): a Batch Roulette run started from Video Studio, Character Studio or
 // Simple Image Studio.
@@ -19,9 +20,13 @@ export const PROMPT_BATCH_RUNNING = "Batch Roulette did not start: a batch is st
 export const PROMPT_BATCH_NO_PROJECT = "Batch Roulette did not start: no project is open. Open a project and generate again.";
 
 // Why the studio's option check (usePortableFeedback, the one Generate obeys) refuses its current
-// settings, or "" when it passes, does not apply, or has not answered yet.
+// settings, or "" when it passes, does not apply, or has not answered yet. That check judges the
+// studio's draft, prompt box included, but a batch sends its own prompts, so a refusal of the
+// prompt (an empty or too-long box) does not stop a batch: the runtime checks each request as sent
+// (batchFanOut.js), as Image Studio's batch does, and a prompt problem fails only its own entry.
 export function portableBatchRefusal(feedback) {
   if (!feedback || feedback.state === "valid" || feedback.state === "pending") return "";
+  if (/^prompts?\b/.test(feedback.refusal?.field ?? "")) return "";
   return feedback.refusal?.detail ?? portableFeedbackStatus(feedback) ?? "these options did not pass the studio's check.";
 }
 
@@ -39,8 +44,9 @@ export const promptBatchLaunch = (reason) => (reason
  * next render. `portable` is the studio's option-check result for its current settings: the run
  * waits while it is pending and refuses, with its reason, where Generate would. `prepare(result)`
  * builds the run from the studio's current settings: `{ requests, renders, createJob,
- * fallbackError }`, where `renders` is how many images or videos the requests make (the render-cap
- * confirmation counts them), or `{ error }` to refuse with a reason. `origin` names the panel that
+ * fallbackError, kind }`, where `renders` is how many images or videos the requests make (the render-cap
+ * confirmation counts them) and `kind` the option check each request is validated with as sent
+ * ("video", "image", "characterTest"), or `{ error }` to refuse with a reason. `origin` names the panel that
  * starts a run when several panels share one controller (Character Studio's Test, Angles and Poses);
  * the run records it, and the other panels show a short notice instead of its controls.
  */
@@ -50,11 +56,13 @@ export function usePromptBatchRun({ controller, activeProject, settledKey, prepa
   const [pending, setPending] = useState(null);
   const settledKeyRef = useRef(settledKey);
   const blocked = () => (controller?.batchRun?.submitting ? PROMPT_BATCH_RUNNING : activeProject ? "" : PROMPT_BATCH_NO_PROJECT);
+  const token = useAppStaticOptional()?.token ?? "";
   function run(plan) {
     setConfirm(null);
     return controller.runBatch({
       loadRuntime, BATCH_ACTIVE_JOB_LIMIT, batchJobCount: plan.requests.length, origin,
       requests: plan.requests, createJob: plan.createJob, fallbackError: plan.fallbackError,
+      kind: plan.kind, token,
     });
   }
   const portableState = portable?.state;

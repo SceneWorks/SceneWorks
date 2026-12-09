@@ -706,7 +706,7 @@ export function CharacterGenerationPanel({
         negativePrompt: advanced.supportsNegativePrompt ? mergeNegativePhrases(advanced.negativePrompt, entry.negativePrompt) : "",
       }));
       const renders = requests.reduce((total, request) => total + controller.expectedThumbnailCount({ payload: request }), 0);
-      return { requests, renders, createJob: createImageJob, fallbackError: "Could not enqueue image job." };
+      return { requests, renders, createJob: createImageJob, fallbackError: "Could not enqueue image job.", kind: "image" };
     },
   });
 

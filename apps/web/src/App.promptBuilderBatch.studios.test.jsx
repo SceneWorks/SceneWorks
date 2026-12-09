@@ -631,3 +631,79 @@ describe("Batch Roulette alongside the studios' other rules (SW-7479)", () => {
     for (const job of jobs) expect(job).toMatchObject({ model: "ltx_2_3", width: 960, height: 544, duration: 10 });
   });
 });
+
+// SW-7479: the option check judges a studio's draft with its prompt box, and the API refuses an
+// empty prompt for a video or image job (crates/sceneworks-options request_validation.rs and
+// request_validation/shape.rs). A batch sends its own prompts, so an empty box must not stop it;
+// each request is checked as sent instead, and a prompt problem fails only its own entry.
+describe("Batch Roulette with an empty prompt box (SW-7479)", () => {
+  const optionsServer = globalThis.__sceneworksOptionsTestServer;
+  afterEach(() => { globalThis.__sceneworksOptionsTestServer = optionsServer; });
+  const promptRefusal = (detail) => ({ state: "invalid", refusal: { code: "invalid_generation_option", field: "prompt", detail, context: {} } });
+  // The API's prompt rule for video and image jobs, plus any prompt `refusedPrompt` names.
+  const promptRule = (refusedPrompt = null) => {
+    globalThis.__sceneworksOptionsTestServer = async ({ kind, requests }) => {
+      const results = await optionsServer({ kind, requests });
+      return requests.map((payload, index) => {
+        if ((kind === "video" || kind === "image") && !String(payload.prompt ?? "").trim()) return promptRefusal("prompt must be between 1 and 4000 characters");
+        if (refusedPrompt && payload.prompt === refusedPrompt) return promptRefusal("This prompt is too long for the model.");
+        return results[index];
+      });
+    };
+  };
+  async function rollTwo() {
+    await click(builder().querySelector('button[aria-label="Pin Style step"]'));
+    await click(buttonByText(builder(), "Roulette"));
+    await click(builder().querySelector('button[aria-label="Pin Subject step"]'));
+    await click(buttonByText(builder(), "Batch Roulette"));
+    await changeField(builder().querySelector("#prompt-builder-batch-count"), "2");
+    await click(buttonByText(builder(), "Roll batch"));
+    const prompts = listed();
+    expect(prompts).toHaveLength(2);
+    return prompts;
+  }
+
+  it("a fresh Video Studio with its prompt box emptied: Batch Roulette N = 2, Generate starts 2 jobs", async () => {
+    promptRule();
+    await renderApp();
+    await navigate("Video");
+    const studio = () => container.querySelector(".video-studio");
+    // A fresh Video Studio seeds a starter prompt; the user empties it.
+    await changeField(studio().querySelector('textarea[aria-label="Prompt"]'), "");
+    // The studio's own check refuses the empty box, as the API does.
+    await vi.waitFor(() => expect(studio().textContent).toContain("prompt must be between 1 and 4000 characters"));
+    await openBuilder(studio().querySelector('button[data-tool="promptBuilder"]'));
+    const prompts = await rollTwo();
+    await generate();
+    await vi.waitFor(() => expect(posted("/video/jobs")).toHaveLength(2));
+    expect(posted("/video/jobs").map((job) => job.prompt)).toEqual(prompts);
+  });
+
+  it("Character Studio Angles with its prompt box cleared: Batch Roulette N = 2, Generate starts 2 jobs", async () => {
+    promptRule();
+    await renderApp();
+    await navigate("Characters");
+    await click(container.querySelector("#character-tab-angles"));
+    const panel = () => container.querySelector("#character-panel-angles");
+    await changeField(panel().querySelector("textarea"), "");
+    await vi.waitFor(() => expect(panel().textContent).toContain("prompt must be between 1 and 4000 characters"));
+    await openBuilder(panel().querySelector('button[data-tool="promptBuilder"]'));
+    const prompts = await rollTwo();
+    await generate();
+    await vi.waitFor(() => expect(posted("/image/jobs")).toHaveLength(2));
+    expect(posted("/image/jobs").map((job) => job.prompt)).toEqual(prompts);
+  });
+
+  it("a prompt the check refuses fails only as its own entry, with its reason", async () => {
+    await renderApp();
+    await navigate("Video");
+    const studio = () => container.querySelector(".video-studio");
+    await openBuilder(studio().querySelector('button[data-tool="promptBuilder"]'));
+    const prompts = await rollTwo();
+    promptRule(prompts[1]);
+    await generate();
+    await vi.waitFor(() => expect(studio().querySelector(".prompt-batch-status").textContent).toContain("1 failed"));
+    expect(posted("/video/jobs").map((job) => job.prompt)).toEqual([prompts[0]]);
+    expect(studio().querySelector(".prompt-batch-status").textContent).toContain("First enqueue error: This prompt is too long for the model.");
+  });
+});
