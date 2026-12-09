@@ -82,13 +82,14 @@ pub(crate) async fn run_image_dlss5_job(
     settings: &Settings,
     job: &JobSnapshot,
 ) -> WorkerResult<()> {
-    let tool = Dlss5Tool::for_gpu(&settings.gpu_id).ok_or_else(|| {
-        WorkerError::InvalidPayload(
-            "DLSS 5 is not set up for this GPU. Choose the tool folder in the desktop app's \
+    let tool =
+        Dlss5Tool::for_gpu(crate::gpu::primary_gpu_id(&settings.gpu_id)).ok_or_else(|| {
+            WorkerError::InvalidPayload(
+                "DLSS 5 is not set up for this GPU. Choose the tool folder in the desktop app's \
              Settings > Device, then restart the inference worker."
-                .to_owned(),
-        )
-    })?;
+                    .to_owned(),
+            )
+        })?;
     run_image_dlss5_job_using(api, settings, job, |input, out_dir, options| {
         tool.command(input, out_dir, options)
     })

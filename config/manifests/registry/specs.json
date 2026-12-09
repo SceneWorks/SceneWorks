@@ -90280,20 +90280,20 @@
         },
         {
           "coRequisite": true,
-          "estimatedSizeBytes": 3848830679,
+          "estimatedSizeBytes": 3848830774,
           "files": [
             "config.json",
             "model.safetensors",
             "LICENSE"
           ],
           "footprint": {
-            "diskSizeBytes": 3848830679
+            "diskSizeBytes": 3848830774
           },
           "license": "Apache-2.0",
           "provider": "huggingface",
-          "repo": "SceneWorks/qwen3.8-27b-dflash2",
+          "repo": "SceneWorks/qwen3.8-27b-dflash2-domain",
           "required": "soft",
-          "revision": "9030fabfb5e3ca0c5c180f84927af86aa9f9a2e9"
+          "revision": "7e2ad844c0abefffd6f84340c7ed7bb654f4df3e"
         }
       ],
       "family": "minimax-h3-image-pe",
@@ -142357,20 +142357,20 @@
         },
         {
           "coRequisite": true,
-          "estimatedSizeBytes": 3848830679,
+          "estimatedSizeBytes": 3848830774,
           "files": [
             "config.json",
             "model.safetensors",
             "LICENSE"
           ],
           "footprint": {
-            "diskSizeBytes": 3848830679
+            "diskSizeBytes": 3848830774
           },
           "license": "Apache-2.0",
           "provider": "huggingface",
-          "repo": "SceneWorks/qwen3.8-27b-dflash2",
+          "repo": "SceneWorks/qwen3.8-27b-dflash2-domain",
           "required": "soft",
-          "revision": "9030fabfb5e3ca0c5c180f84927af86aa9f9a2e9"
+          "revision": "7e2ad844c0abefffd6f84340c7ed7bb654f4df3e"
         }
       ],
       "family": "vision-caption",

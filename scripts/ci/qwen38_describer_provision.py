@@ -104,7 +104,7 @@ PROMPT_MIN_FREE_BYTES = 1 * 10**9
 # three files its row names and their exact total (`footprint.diskSizeBytes`).
 DRAFT_FILES = ("config.json", "model.safetensors", "LICENSE")
 DRAFTS = (
-    ("SceneWorks/qwen3.8-27b-dflash2", "9030fabfb5e3ca0c5c180f84927af86aa9f9a2e9", 3_848_830_679),
+    ("SceneWorks/qwen3.8-27b-dflash2-domain", "7e2ad844c0abefffd6f84340c7ed7bb654f4df3e", 3_848_830_774),
     ("SceneWorks/qwen3.8-27b-dspine-b16", "8e450d7faf38238b64580163a7d3dd7e44af759d", 4_051_845_726),
 )
 # Both drafts are ~7.9 GB; keep headroom for the volume's other tenants.

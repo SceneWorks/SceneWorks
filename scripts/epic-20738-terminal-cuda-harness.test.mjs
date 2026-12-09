@@ -264,8 +264,9 @@ test("current and legacy Illustrious download selectors fail closed independentl
   // SW-F385 adds the two CPU detector listings, bringing the census to 184.
   // SW-F394 adds the Qwen4-35B-A3B listings (187 keys).
   // SW-F397 adds the Gemma 4 31B, Gemma 4 26B-A4B, and Gemma 4 31B assistant listings (192 keys).
+  // SW-F392 replaces SceneWorks/qwen3.8-27b-dflash2 with SceneWorks/qwen3.8-27b-dflash2-domain (192 keys).
   assert.equal(current.downloadEvidenceSha256,
-    "6b935b2cc64dc46faf2b4655e71c72171f78530b77f2966faf7007fec84cbad2");
+    "f0e245850661d7500c52d515fc5f2b4119e7a9f401ad4c34e2a318d1c9784f4e");
   assert.equal(current.artifactExpectedFiles["illustrious-v1-q4"].length, 19);
   assert.equal(current.artifactExpectedFiles["illustrious-v2-q4"].length, 19);
 

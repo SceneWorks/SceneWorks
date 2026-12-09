@@ -250,7 +250,7 @@ QWEN38_HUB="$hub" QWEN38_FREE_GB="$free_gb" QWEN38_DRAFT_ENTRY="$draft_entry" \
 import json, os, sys
 from huggingface_hub import HfApi, snapshot_download
 specs = json.load(open("config/manifests/registry/specs.json"))
-drafts = ("SceneWorks/qwen3.8-27b-dflash2", "SceneWorks/qwen3.8-27b-dspine-b16")
+drafts = ("SceneWorks/qwen3.8-27b-dflash2-domain", "SceneWorks/qwen3.8-27b-dspine-b16")
 rows = [r for r in specs[os.environ["QWEN38_DRAFT_ENTRY"]]["product"]["downloads"]
         if r.get("coRequisite") and r.get("repo") in drafts]
 if len(rows) != len(drafts):

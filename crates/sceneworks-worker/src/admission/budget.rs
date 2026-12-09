@@ -1358,6 +1358,30 @@ pub(crate) fn probe_mlx_working_set_components(
         })
 }
 
+/// Apply the small-card emulation cap to a 2-GPU TP=2 pair reading (`SW-7363`).
+///
+/// Caps both cards identically when a pair is visible, and never fabricates a second GPU when
+/// `pair` is `None`.
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+pub(crate) fn apply_vram_cap_to_pair(
+    pair: Option<[VramBudget; 2]>,
+    cap: Option<f64>,
+) -> Option<[VramBudget; 2]> {
+    let [a, b] = pair?;
+    Some([apply_vram_cap(Some(a), cap)?, apply_vram_cap(Some(b), cap)?])
+}
+
+/// Async fresh Candle/CUDA VRAM budgets for a 2-GPU TP=2 pair with `SCENEWORKS_CUDA_VRAM_CAP_GB`
+/// applied once to both cards (`SW-7362` / `SW-7363`).
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+pub(crate) async fn probe_candle_tp2_pair_budgets_fresh(gpu_id: &str) -> Option<[VramBudget; 2]> {
+    let raw = crate::gpu::nvidia_tp2_pair_budgets_fresh(gpu_id).await;
+    apply_vram_cap_to_pair(raw, cuda_vram_cap_gb())
+}
+
 /// Async Candle/CUDA VRAM budget using [`CandleProbeMode::CachedNvidiaSmiPreflight`] with
 /// `SCENEWORKS_CUDA_VRAM_CAP_GB` applied exactly once.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
