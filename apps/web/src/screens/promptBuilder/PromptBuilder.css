@@ -505,3 +505,124 @@
     border-left: 0;
   }
 }
+
+/* SW-7476: Roulette bar, pins and the per-category Roll / Pinned / Off control. */
+.prompt-builder-roulette {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.prompt-builder-roll {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.prompt-builder-roll-nav,
+.prompt-builder-pin {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid transparent;
+  border-radius: var(--r-pill);
+  color: var(--text-muted);
+}
+
+.prompt-builder-roll-nav:hover:not([aria-disabled="true"]),
+.prompt-builder-pin:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.prompt-builder-roll-nav[aria-disabled="true"] {
+  color: var(--text-faint);
+  cursor: default;
+}
+
+.prompt-builder-roll-position {
+  min-width: 84px;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+.prompt-builder-roll-status {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+.prompt-builder-roll-status:not(:empty) {
+  flex-basis: 100%;
+}
+
+.prompt-builder-pin.pinned {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.prompt-builder-roll-nav:focus-visible,
+.prompt-builder-pin:focus-visible,
+.prompt-builder-category-state button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.prompt-builder-tile-wrap {
+  position: relative;
+  display: flex;
+}
+
+.prompt-builder-tile-wrap > .prompt-builder-tile {
+  flex: 1;
+  min-width: 0;
+}
+
+.prompt-builder-tile-pin {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: 24px;
+  height: 24px;
+  border-color: var(--border);
+  background: var(--surface);
+}
+
+.prompt-builder-category-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-pill);
+}
+
+.prompt-builder-category-state button {
+  height: 22px;
+  padding: 0 9px;
+  border-radius: var(--r-pill);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.prompt-builder-category-state button:hover {
+  color: var(--text);
+}
+
+.prompt-builder-category-state button.active {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.prompt-builder-category-state-note {
+  padding: 0 6px;
+  color: var(--text-faint);
+  font-size: 11.5px;
+}
