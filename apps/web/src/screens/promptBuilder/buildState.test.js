@@ -21,7 +21,7 @@ import {
   toggleOption,
 } from "./buildState.js";
 import { resolvePromptBuilderCatalog } from "./catalog.js";
-import { applyBuiltPrompt } from "./returnPrompt.js";
+import { applyBuiltPrompt, mergeNegativePhrases, PROMPT_FORMAT_DIRECTIVES, PROMPT_FORMAT_PHRASES } from "./returnPrompt.js";
 
 const option = (id, phrase) => ({ id, title: id, phrase, tag: id });
 const catalog = resolvePromptBuilderCatalog({
@@ -350,5 +350,25 @@ describe("applyBuiltPrompt (SW-7472)", () => {
     expect(applyBuiltPrompt("old idea", "new prompt", "append")).toBe("old idea, new prompt");
     expect(applyBuiltPrompt("old idea.", "new prompt", "append")).toBe("old idea. new prompt");
     expect(applyBuiltPrompt("   ", "new prompt", "append")).toBe("new prompt");
+  });
+
+  it("appends directive lines on a new line (SW-7474)", () => {
+    expect(applyBuiltPrompt("Subject: a man\n", "Style: noir", "append", PROMPT_FORMAT_DIRECTIVES)).toBe("Subject: a man\nStyle: noir");
+    expect(applyBuiltPrompt("Subject: a man.", "Style: noir", "append", PROMPT_FORMAT_DIRECTIVES)).toBe("Subject: a man.\nStyle: noir");
+    expect(applyBuiltPrompt("", "Style: noir", "append", PROMPT_FORMAT_DIRECTIVES)).toBe("Style: noir");
+    expect(applyBuiltPrompt("Subject: a man", "Style: noir", "replace", PROMPT_FORMAT_DIRECTIVES)).toBe("Style: noir");
+    expect(applyBuiltPrompt("a man", "noir", "append", PROMPT_FORMAT_PHRASES)).toBe("a man, noir");
+  });
+});
+
+describe("mergeNegativePhrases (SW-7474)", () => {
+  it("adds only the phrases the negative prompt lacks, compared by comma part in any case", () => {
+    expect(mergeNegativePhrases("lowres, bad anatomy", "beard, Bad Anatomy, stubble, beard")).toBe("lowres, bad anatomy, beard, stubble");
+    expect(mergeNegativePhrases("lowres, bad anatomy.", "beard")).toBe("lowres, bad anatomy. beard");
+    expect(mergeNegativePhrases("", "beard, stubble")).toBe("beard, stubble");
+    expect(mergeNegativePhrases(null, "beard")).toBe("beard");
+    expect(mergeNegativePhrases("lowres, beard", "BEARD")).toBe("lowres, beard");
+    // "bad" is not a comma part of "bad anatomy", so it is added.
+    expect(mergeNegativePhrases("bad anatomy", "bad")).toBe("bad anatomy, bad");
   });
 });

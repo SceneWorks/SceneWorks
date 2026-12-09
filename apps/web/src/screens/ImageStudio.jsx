@@ -164,7 +164,7 @@ import { imageBatchValidation, imageGenerateValidation, imageDatasetBatchValidat
 import { useImageReferenceStatus } from "../hooks/useImageReferenceStatus.js";
 import { useDatasetSourceAssets } from "../hooks/useDatasetSourceAssets.js";
 import { useImageRefMods } from "./imageStudio/useImageRefMods.js";
-import { applyBuiltPrompt } from "./promptBuilder/returnPrompt.js";
+import { applyBuiltPrompt, mergeNegativePhrases, PROMPT_FORMAT_DIRECTIVES } from "./promptBuilder/returnPrompt.js";
 import { promptBuilderSupportsModel, useLaunchOutsidePromptBuilder, usePromptBuilderLaunch, usePromptBuilderStudioLaunch } from "./promptBuilder/usePromptBuilderLaunch.js";
 import { jobPresetId } from "../hooks/useRefModPreset.js";
 import { useH3Expander } from "../minimaxH3ImageExpand.js";
@@ -433,6 +433,8 @@ export function ImageStudio() {
   // plain-text / magic-prompt seed.
   const [caption, setCaption] = useState(() => saved.structuredCaption ?? emptyCaption());
   const [promptMode, setPromptMode] = useState(saved.promptMode ?? "form");
+  // SW-7474: set when a Prompt Builder return lands directive lines in the plain-text tab.
+  const [builderPlainNotice, setBuilderPlainNotice] = useState(false);
   // The magic-prompt backend (utility model id) that drafted the current caption, recorded in the
   // structured-prompt recipe (sc-5997). Null until the user runs magic-prompt.
   const [magicPromptBackend, setMagicPromptBackend] = useState(saved.magicPromptBackend ?? null);
@@ -1015,15 +1017,29 @@ export function ImageStudio() {
   // the studio stays mounted underneath, so every other setting is untouched. Unmounting this
   // studio closes the builder it opened.
   const launchPromptBuilder = usePromptBuilderLaunch({ openPromptBuilder, releasePromptBuilder });
-  const applyPromptBuilderResult = ({ prompt: built, mode: returnMode }) => {
+  // An untouched negative draft (null) follows the model's curated default. Authored text,
+  // including a deliberately empty or replayed prompt, survives CFG and model changes.
+  const defaultNegativeFor = (target) => {
+    const text = seedsNegativeInMode(mode) && target?.image?.supportsNegativePrompt !== false ? target?.ui?.defaultNegativePrompt : null;
+    return typeof text === "string" ? text : "";
+  };
+  const negativePrompt = negativePromptDraft ?? defaultNegativeFor(selectedModel);
+  // SW-7474: negative phrases are added to the target model's effective negative prompt (sent only
+  // where the model takes one) in Replace and Append alike; Replace replaces the positive prompt
+  // only. Directive lines for a structured model land in its plain-text tab, which is the box they
+  // fill; a structured caption written in the Builder tab stays, and a notice says Generate skips it.
+  const applyPromptBuilderResult = ({ prompt: built, negative, format, mode: returnMode }, target = selectedModel) => {
     promptEdited.current = true;
-    setPrompt((current) => applyBuiltPrompt(current, built, returnMode));
+    setPrompt((current) => applyBuiltPrompt(current, built, returnMode, format));
+    if (negative) setNegativePrompt((draft) => mergeNegativePhrases(draft ?? defaultNegativeFor(target), negative));
+    if (format === PROMPT_FORMAT_DIRECTIVES) setPromptMode("plain");
+    setBuilderPlainNotice(format === PROMPT_FORMAT_DIRECTIVES);
     setSubmitError("");
   };
   const onOpenPromptBuilder = launchPromptBuilder && promptBuilderSupportsModel(selectedModel)
     ? () => launchPromptBuilder({
       studioLabel: "Image Studio",
-      modelLabel: selectedModel?.name ?? "",
+      model: selectedModel,
       onReturn: applyPromptBuilderResult,
     })
     : null;
@@ -1033,14 +1049,8 @@ export function ImageStudio() {
   usePromptBuilderStudioLaunch(studioLaunch, "Image", ({ model: launchModel, result }) => {
     if (launchModel) handleModelChange(launchModel);
     if (mode !== "edit_image") setBatchMode(false);
-    applyPromptBuilderResult(result);
+    applyPromptBuilderResult(result, availableModels.find((item) => item.id === launchModel) ?? selectedModel);
   });
-  // An untouched negative draft follows the current model's curated default. Authored text,
-  // including a deliberately empty or replayed prompt, survives CFG and model changes.
-  const defaultNegativePrompt = seedsNegativeInMode(mode) && selectedModel?.image?.supportsNegativePrompt !== false
-    ? selectedModel?.ui?.defaultNegativePrompt
-    : null;
-  const negativePrompt = negativePromptDraft ?? (typeof defaultNegativePrompt === "string" ? defaultNegativePrompt : "");
   const selectedModelServesMode = Boolean(selectedModel);
   const tierOptions = useMemo(
     () => nativeTierEligibility(selectedModel, visibleWorkers),
@@ -1395,15 +1405,16 @@ export function ImageStudio() {
   const structuredActive = structuredPromptModel && promptMode !== "plain";
   // A non-empty caption: at least a high-level description, a background, or one
   // element carrying content — guards Generate against the empty-but-valid skeleton.
-  const captionHasContent = useMemo(() => {
-    if (!structuredActive) return false;
+  // `captionFilled` reads the caption in any tab (SW-7474's plain-text notice needs it there).
+  const captionFilled = useMemo(() => {
     const cd = caption?.compositional_deconstruction ?? {};
     if (String(caption?.high_level_description ?? "").trim()) return true;
     if (String(cd.background ?? "").trim()) return true;
     return (Array.isArray(cd.elements) ? cd.elements : []).some(
       (el) => (el?.desc && String(el.desc).trim()) || (el?.type === "text" && el?.text && String(el.text).trim()),
     );
-  }, [structuredActive, caption]);
+  }, [caption]);
+  const captionHasContent = Boolean(structuredActive) && captionFilled;
   // Reset the reference tuning to the selected model's declared defaults whenever the
   // model changes, so InstantID starts at its tuned 0.8/0.8 and Kolors at 0.6, and the
   // view angle never carries over to a model that doesn't support it.
@@ -3430,6 +3441,11 @@ export function ImageStudio() {
         </div>
       ) : null}
 
+      {builderPlainNotice && structuredPromptModel && promptMode === "plain" && captionFilled ? (
+        <p className="prompt-hint" role="status">
+          Generate will use the Prompt Builder prompt in Plain text, not the structured caption in the Builder tab.
+        </p>
+      ) : null}
       <ValidationSummary issues={panelValidationIssues} label="Generate errors" />
       {portableFeedbackStatus(portableFeedback) ? <p role="status">{portableFeedbackStatus(portableFeedback)}</p> : null}
       {portableFeedbackStatus(portableBatchFeedback?.result) ? <p role="status">{portableFeedbackStatus(portableBatchFeedback.result)}</p> : null}
