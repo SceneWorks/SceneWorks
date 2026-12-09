@@ -1212,14 +1212,17 @@ test("the anchor plan schema cannot express a duplicate cell or any sweep", asyn
   assert.equal(ANCHOR_PLAN_SCHEMA.properties.anchors.type, "object");
   // SW-F363: the optional fourth segment is a CLOSED regime enum — the cell's resident, fully
   // optimized and LoRA anchors — never a free name.
-  assert.equal(
-    ANCHOR_PLAN_SCHEMA.properties.anchors.propertyNames.pattern,
-    "^[a-z][a-z0-9_]*:(q4|q8|bf16|fp8r|nvfp4):(mlx|candle)(:(resident|optimized|lora))?$",
-  );
+  const pattern = new RegExp(ANCHOR_PLAN_SCHEMA.properties.anchors.propertyNames.pattern);
+  for (const tier of ["fp8", "nf4", "int8-convrot"]) {
+    assert.match(`ideogram_4_6_dev:${tier}:candle`, pattern);
+    assert.match(`ideogram_4_6_dev:${tier}:candle:optimized`, pattern);
+    assert.doesNotMatch(`ideogram_4_6_dev:${tier}:mlx`, pattern);
+    assert.doesNotMatch(`ideogram_4:${tier}:candle`, pattern);
+  }
   const keys = Object.keys(plan.anchors);
   assert.equal(new Set(keys).size, keys.length);
   for (const key of keys) {
-    assert.match(key, new RegExp(ANCHOR_PLAN_SCHEMA.properties.anchors.propertyNames.pattern));
+    assert.match(key, pattern);
   }
   assert.deepEqual(planAnchors(plan).map((planned) => planned.logicalCaseId).sort(),
     [...new Set(planAnchors(plan).map((planned) => planned.logicalCaseId))].sort(),

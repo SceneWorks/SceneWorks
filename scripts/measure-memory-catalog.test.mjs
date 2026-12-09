@@ -2221,6 +2221,7 @@ async function packagedSourceFixture() {
   for (const child of [
     "crates/sceneworks-core/src/sdxl_cuda_memory_endpoints.rs",
     "crates/sceneworks-core/src/memory_anchor/clip_encoding.rs",
+    "crates/sceneworks-core/src/memory_anchor/ideogram46.rs",
     "crates/sceneworks-core/src/memory_anchor/tests.rs",
   ]) {
     await mkdir(path.join(root, path.dirname(child)), { recursive: true });
