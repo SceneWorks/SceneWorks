@@ -1,0 +1,206 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "SceneWorks/sd3.5-medium-candle",
+        "resolvedRevision": "546b11d6e36a74caa8bf0add74fa2e31af861406",
+        "variant": "q4"
+      },
+      "backend": "candle",
+      "calibrationFingerprint": "sd35-medium-candle-resident-staged-v1",
+      "capturedAt": "2026-12-09T08:21:08Z",
+      "coTenantCensus": {
+        "admission": "fits",
+        "coTenants": [
+          {
+            "active": false,
+            "mem": "-",
+            "name": "C:\\Users\\Michael\\AppData\\Local\\Programs\\SceneWorks\\sceneworks-api-candle.exe",
+            "pid": 39544,
+            "sm": "-",
+            "type": "C",
+            "usedBytes": 0
+          }
+        ],
+        "freeBytes": 101031346176,
+        "gpu": "1",
+        "observedAt": "2026-12-09T08:20:34.386Z",
+        "requirementBytes": 15702425600,
+        "requirementSource": "packaged sd3_5_medium:q4:candle anchor envelope",
+        "reserveBytes": 2147483648,
+        "schemaVersion": 1,
+        "totalBytes": 102641958912,
+        "usedBytes": 1140850688,
+        "utilizationPercent": 0
+      },
+      "diagnostics": {
+        "adapter": "memory-candle-adapter:sd3_5_medium-five-rung-reference",
+        "blockers": [
+          "sc-22730 anchor capture measures exact per-phase memory and strategy identity for the Candle SD3.5 lane; it intentionally remains gated because this run does not repeat the full promotion-quality, negative-mutation, and lifecycle scenario suite"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "conditioningDevicePeakDelta",
+            "unit": "bytes",
+            "value": 13578010624
+          },
+          {
+            "name": "denoiseDevicePeakDelta",
+            "unit": "bytes",
+            "value": 13546553344
+          },
+          {
+            "name": "decodeDevicePeakDelta",
+            "unit": "bytes",
+            "value": 9452912640
+          },
+          {
+            "name": "overallDevicePeakDelta",
+            "unit": "bytes",
+            "value": 13578010624
+          },
+          {
+            "name": "referenceImages",
+            "unit": "count",
+            "value": 0
+          }
+        ]
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "fresh-five-rung-sd3-5-medium-q4-1024-seed16402-step2",
+      "hardware": {
+        "computeCapability": "12.0",
+        "deviceId": "1",
+        "driverVersion": "621.47",
+        "memoryBytes": 102641958912,
+        "name": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+        "probe": "C:\\WINDOWS\\System32\\nvidia-smi.exe selected through CUDA_VISIBLE_DEVICES",
+        "runtimeVersion": "12.9"
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-ed0d134d2a6aeee4c900",
+      "loadShape": "deferred_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "SceneWorks/sd3.5-medium-candle@546b11d6e36a74caa8bf0add74fa2e31af861406:q4",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-5c1a2cf3b05f837d8ed6",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 13578010624,
+          "allocatorBytes": 13578010624,
+          "reclaimableBytes": 0
+        },
+        "decode": {
+          "activeBytes": 9452912640,
+          "allocatorBytes": 9452912640,
+          "reclaimableBytes": 0
+        },
+        "denoise": {
+          "activeBytes": 13546553344,
+          "allocatorBytes": 13546553344,
+          "reclaimableBytes": 0
+        },
+        "overall": {
+          "activeBytes": 13578010624,
+          "allocatorBytes": 13578010624,
+          "reclaimableBytes": 0
+        }
+      },
+      "predictedPeakBytes": null,
+      "quality": {
+        "result": "not_run"
+      },
+      "repositories": {
+        "inference": {
+          "closureDigest": "15eef3bbe58f399300e0189821079fe8fb88cf8bed429b7e966a4ba64d535427",
+          "dirty": false,
+          "revision": "1e49f2be61536a84ba6ed9b57c32284b5a4329b8"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:a1004b8ea5088b97b8ecccd79c6ad10e99a7290cbc9a4c5e4b10c0d5cf24ccb3",
+          "revision": "c986e550881f9ec523e850ec55bf651392e739ed"
+        }
+      },
+      "scenarios": [
+        {
+          "name": "exact_fit",
+          "reason": "sc-22730 anchor capture measures exact per-phase memory and strategy identity for the Candle SD3.5 lane; it intentionally remains gated because this run does not repeat the full promotion-quality, negative-mutation, and lifecycle scenario suite",
+          "result": "not_run"
+        },
+        {
+          "name": "unknown_budget",
+          "reason": "sc-22730 anchor capture measures exact per-phase memory and strategy identity for the Candle SD3.5 lane; it intentionally remains gated because this run does not repeat the full promotion-quality, negative-mutation, and lifecycle scenario suite",
+          "result": "not_run"
+        },
+        {
+          "name": "stale_evidence",
+          "reason": "sc-22730 anchor capture measures exact per-phase memory and strategy identity for the Candle SD3.5 lane; it intentionally remains gated because this run does not repeat the full promotion-quality, negative-mutation, and lifecycle scenario suite",
+          "result": "not_run"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "sc-22730 anchor capture measures exact per-phase memory and strategy identity for the Candle SD3.5 lane; it intentionally remains gated because this run does not repeat the full promotion-quality, negative-mutation, and lifecycle scenario suite",
+          "result": "not_run"
+        },
+        {
+          "name": "cancel",
+          "reason": "sc-22730 anchor capture measures exact per-phase memory and strategy identity for the Candle SD3.5 lane; it intentionally remains gated because this run does not repeat the full promotion-quality, negative-mutation, and lifecycle scenario suite",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "sc-22730 anchor capture measures exact per-phase memory and strategy identity for the Candle SD3.5 lane; it intentionally remains gated because this run does not repeat the full promotion-quality, negative-mutation, and lifecycle scenario suite",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "reason": "sc-22730 anchor capture measures exact per-phase memory and strategy identity for the Candle SD3.5 lane; it intentionally remains gated because this run does not repeat the full promotion-quality, negative-mutation, and lifecycle scenario suite",
+          "result": "not_run"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; the Candle SD3.5 Medium base-only text-to-image path executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "gated",
+      "strategy": {
+        "engagedRungs": [
+          "resident",
+          "staged_residency"
+        ],
+        "parameters": {},
+        "rung": "staged_residency"
+      },
+      "sweep": {
+        "axes": [],
+        "cases": [
+          {
+            "parameters": {},
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": false
+      },
+      "target": {
+        "geometry": {
+          "batch": 1,
+          "frames": 1,
+          "height": 1024,
+          "width": 1024
+        },
+        "mode": "text_to_image",
+        "modelId": "sd3_5_medium",
+        "overlay": "none",
+        "provider": "sd3_5_medium",
+        "tier": "q4"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}
