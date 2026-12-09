@@ -10403,7 +10403,7 @@
       }
     },
     {
-      "id": "sana_sprint_1600m:mlx:q4:base:base:sana-sprint-q4-mlx-full-ladder-v1-resident:imc-7db865c056c36c361b03",
+      "id": "sana_sprint_1600m:mlx:q4:base:base:sana-sprint-q4-mlx-full-ladder-v1-resident:imc-d6d0156ca9f802caa2f7",
       "modelQuantId": "sana_sprint_1600m:mlx:q4",
       "modelId": "sana_sprint_1600m",
       "modelFamily": "sana",
@@ -10431,11 +10431,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/sana-sprint-1600m-q4-mlx-evidence.json",
-        "sha256": "e9ee2e3fa071abc4e028836b04e83bc0e0157303ad716ce801bc8f7ad59b3319",
-        "recordId": "imc-7db865c056c36c361b03",
+        "path": "docs/calibration/sw-f398/sana-sprint-1600m-q4-mlx-evidence.json",
+        "sha256": "e17b4e53334ab2e222a471be7e35fbb970718a64d2e819fc50715f735156e42c",
+        "recordId": "imc-d6d0156ca9f802caa2f7",
         "calibrationFingerprint": "sana-sprint-q4-mlx-full-ladder-v1-resident",
-        "loaderClosureDigest": "31d555ee73abde0217d8863990dded5d52ef97c39e69cb2c822ed76afd7252ab"
+        "loaderClosureDigest": "395c0ce0175549e0f587fa31fbde6dcc6d1a6743e8e5d8c3cf26849ce253639f"
       },
       "geometry": {
         "width": 1024,
@@ -10444,16 +10444,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 2350144,
-        "denoise": 6201949456,
-        "decode": 19218208156
+        "conditioning": 5676552090,
+        "denoise": 7225898240,
+        "decode": 19832139796
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 2350144,
-        "denoise": 9606603082,
-        "decode": 52681468262
+        "conditioning": 5784756076,
+        "denoise": 9013033298,
+        "decode": 52115387494
       },
-      "overallAllocatorEnvelopeBytes": 52681468262,
+      "overallAllocatorEnvelopeBytes": 52115387494,
       "componentBytes": {
         "conditioning": 2588490577,
         "transformer": 2389375918,
