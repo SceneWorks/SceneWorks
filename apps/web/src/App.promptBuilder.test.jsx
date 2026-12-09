@@ -5,7 +5,8 @@ import { resetAccessTokenForTests } from "./accessToken.js";
 import { buttonInside, changeField, FakeEventSource, response, settle } from "./main.testSupport.jsx";
 import { click, mountRoot, unmountRoot } from "./testUtils/dom.js";
 import { joinablePhrase } from "./screens/promptBuilder/buildState.js";
-import { PROMPT_BUILDER_CATALOG } from "./screens/promptBuilder/catalog.js";
+import { catalogView, PROMPT_BUILDER_CATALOG } from "./screens/promptBuilder/catalog.js";
+import { SEARCH_RESULT_LIMIT, searchCatalog } from "./screens/promptBuilder/search.js";
 import { writeWorkflowEmbedNoticeSeen } from "./workflowEmbed.js";
 
 // SW-7472: the Prompt Builder walking skeleton, driven through the real App shell and the real
@@ -45,10 +46,12 @@ const builder = () => document.querySelector('.prompt-builder[role="dialog"]');
 const studioPrompt = () => container.querySelector('textarea[aria-label="Prompt"]');
 const buttonByText = (scope, text) => [...scope.querySelectorAll("button")].find((button) => button.textContent.trim() === text);
 const tabs = () => [...builder().querySelectorAll('[role="tab"]')];
-const firstOption = (step) => step.categories[0].options[0];
+// A fresh build uses the Person variant, so tile titles and phrases come from that view.
+const firstOption = (step) => catalogView(PROMPT_BUILDER_CATALOG, "person").stepById.get(step.id).categories[0].options[0];
 
 async function typeInto(textarea, value) {
-  const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value").set;
+  const prototype = textarea instanceof window.HTMLInputElement ? window.HTMLInputElement.prototype : window.HTMLTextAreaElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(prototype, "value").set;
   await act(async () => {
     setter.call(textarea, value);
     textarea.dispatchEvent(new Event("input", { bubbles: true }));
@@ -250,7 +253,7 @@ describe("Prompt Builder from Advanced Image Studio (SW-7472)", () => {
     expect(tile.getAttribute("aria-pressed")).toBe("true");
     await click(tile);
     expect(tile.getAttribute("aria-pressed")).toBe("false");
-    const groups = [...builder().querySelectorAll('[role="group"]')];
+    const groups = [...builder().querySelectorAll('.prompt-builder-tiles[role="group"]')];
     for (const group of groups) {
       expect(builder().querySelector(`#${group.getAttribute("aria-labelledby")}`).textContent).not.toBe("");
     }
@@ -258,7 +261,7 @@ describe("Prompt Builder from Advanced Image Studio (SW-7472)", () => {
     const describedBy = (group) => builder().querySelector(`#${group.getAttribute("aria-describedby")}`)?.textContent;
     expect(groups.map(describedBy).every((text) => text === "Pick one" || text === "Pick any")).toBe(true);
     await showStep("Clothing");
-    const accessories = [...builder().querySelectorAll('[role="group"]')]
+    const accessories = [...builder().querySelectorAll('.prompt-builder-tiles[role="group"]')]
       .find((group) => builder().querySelector(`#${group.getAttribute("aria-labelledby")}`).textContent === "Accessories");
     expect(describedBy(accessories)).toBe("Pick any");
     await showStep("Subject");
@@ -283,6 +286,222 @@ describe("Prompt Builder from Advanced Image Studio (SW-7472)", () => {
     expect(document.activeElement).toBe(second);
     expect(first.tabIndex).toBe(-1);
     expect(builder().querySelector('[role="tabpanel"]').getAttribute("aria-labelledby")).toBe(second.id);
+  });
+});
+
+describe("Prompt Builder subject variants, exclusions and search (SW-7475)", () => {
+  const tileByTitle = (title) => [...builder().querySelectorAll(".prompt-builder-tile")].find((button) => button.textContent.trim() === title);
+  const stepTextBox = (stepId) => builder().querySelector(`#prompt-builder-text-${stepId}`);
+  const variantButtons = () => [...builder().querySelectorAll('.prompt-builder-variants button')];
+  const pressedVariants = () => variantButtons().map((button) => button.getAttribute("aria-pressed"));
+  const noticeItems = () => [...(builder().querySelector(".prompt-builder-notice")?.querySelectorAll("li") ?? [])].map((item) => item.textContent);
+  const searchBox = () => builder().querySelector('input[type="search"]');
+  const resultStepTitles = () => [...builder().querySelectorAll(".prompt-builder-result-step-title")].map((node) => node.textContent);
+
+  it("AC1: switching Person to Woman keeps shared picks, lists the dropped ones, and leaves Style, Environment and Camera and light alone", async () => {
+    await openImageStudio();
+    await openBuilder();
+    const group = builder().querySelector(".prompt-builder-variants");
+    expect(group.getAttribute("role")).toBe("group");
+    expect(builder().querySelector(`#${group.getAttribute("aria-labelledby")}`).textContent).toBe("Subject variant");
+    expect(variantButtons().map((button) => button.textContent)).toEqual(["Man", "Woman", "Person"]);
+    expect(pressedVariants()).toEqual(["false", "false", "true"]);
+
+    await pickTile("Young adult");
+    await pickTile("Full beard");
+    expect(stepTextBox("subject").value).toBe("a person in their early twenties, a full, neatly trimmed beard");
+    const styleOption = PROMPT_BUILDER_CATALOG.stepById.get("style").categories[0].options[1];
+    await showStep("Style");
+    await pickTile(styleOption.title);
+    await showStep("Environment");
+    await pickTile("Beach");
+    await showStep("Camera and light");
+    await pickTile("Medium shot");
+    const untouched = ["style", "environment", "camera-light"].map((stepId) => stepTextBox(stepId).value);
+    expect(untouched.every(Boolean)).toBe(true);
+
+    await click(variantButtons()[1]);
+    expect(pressedVariants()).toEqual(["false", "true", "false"]);
+    const notice = builder().querySelector(".prompt-builder-notice");
+    expect(notice.closest('[role="status"]')).not.toBeNull();
+    expect(notice.textContent).toContain("Switched to Woman");
+    expect(noticeItems()).toEqual(["Facial hair: Full beard (not offered for Woman)"]);
+    // The kept pick re-derives in the new wording; the other steps are unchanged.
+    expect(stepTextBox("subject").value).toBe("a woman in her early twenties");
+    expect(["style", "environment", "camera-light"].map((stepId) => stepTextBox(stepId).value)).toEqual(untouched);
+    await showStep("Subject");
+    expect(tileByTitle("Young adult").getAttribute("aria-pressed")).toBe("true");
+    expect(tileByTitle("Full beard")).toBeUndefined();
+    expect(builder().textContent).toContain("Not offered for Woman.");
+
+    await click(builder().querySelector('button[aria-label="Dismiss notice"]'));
+    expect(builder().querySelector(".prompt-builder-notice")).toBeNull();
+    expect(document.activeElement).toBe(variantButtons()[1]);
+
+    // With no notice showing, a switch that drops nothing shows none.
+    await click(variantButtons()[2]);
+    expect(builder().querySelector(".prompt-builder-notice")).toBeNull();
+    expect(stepTextBox("subject").value).toBe("a person in their early twenties");
+  });
+
+  it("AC1: keeps the dropped list across consecutive switches until dismissed (Man, Woman, Person)", async () => {
+    await openImageStudio();
+    await openBuilder();
+    await click(variantButtons()[0]);
+    await pickTile("Moustache");
+    await pickTile("Full beard");
+    // Full beard replaced Moustache (single pick); pick an outfit Woman also offers.
+    await showStep("Clothing");
+    await pickTile("Formal");
+    await click(variantButtons()[1]);
+    expect(noticeItems()).toEqual(["Facial hair: Full beard (not offered for Woman)"]);
+    await pickTile("Evening gown");
+    // Person offers the beard again but not the gown; the earlier loss stays listed, once.
+    await click(variantButtons()[2]);
+    expect(pressedVariants()).toEqual(["false", "false", "true"]);
+    expect(builder().querySelector(".prompt-builder-notice").textContent).toContain("Switched to Person");
+    expect(noticeItems()).toEqual([
+      "Facial hair: Full beard (not offered for Woman)",
+      "Outfit: Evening gown (not offered for Person)",
+    ]);
+    // Switching back and forth again does not repeat an entry, and a switch that drops nothing
+    // keeps the list.
+    await click(variantButtons()[0]);
+    expect(noticeItems()).toHaveLength(2);
+    await click(builder().querySelector('button[aria-label="Dismiss notice"]'));
+    expect(builder().querySelector(".prompt-builder-notice")).toBeNull();
+  });
+
+  it("E25: the variant switcher is native toggle buttons; arrow keys move nothing and never switch", async () => {
+    await openImageStudio();
+    await openBuilder();
+    await pickTile("Full beard");
+    for (const button of variantButtons()) {
+      expect(button.tagName).toBe("BUTTON");
+      expect(button.getAttribute("type")).toBe("button");
+      expect(button.tabIndex).toBe(0);
+    }
+    // Native buttons activate on Enter and Space (a click event); arrow keys do nothing to them.
+    const person = variantButtons()[2];
+    person.focus();
+    for (const key of ["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp"]) {
+      await act(async () => {
+        document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+      });
+    }
+    expect(pressedVariants()).toEqual(["false", "false", "true"]);
+    expect(builder().querySelector(".prompt-builder-notice")).toBeNull();
+    expect(tileByTitle("Full beard").getAttribute("aria-pressed")).toBe("true");
+    // A browser turns Enter or Space on a focused native button into this click (jsdom does not
+    // synthesize that activation, so the test sends the click itself).
+    const woman = variantButtons()[1];
+    woman.focus();
+    await click(woman);
+    expect(pressedVariants()).toEqual(["false", "true", "false"]);
+    expect(noticeItems()).toEqual(["Facial hair: Full beard (not offered for Woman)"]);
+    // Back to Person, which drops nothing: the loss stays listed until the user dismisses it.
+    await click(variantButtons()[2]);
+    expect(builder().querySelector(".prompt-builder-notice").textContent).toContain("Switched to Person");
+    expect(noticeItems()).toEqual(["Facial hair: Full beard (not offered for Woman)"]);
+  });
+
+  it("AC2: allows an excluded combination picked by hand and warns, naming both sides", async () => {
+    await openImageStudio();
+    await openBuilder();
+    const warnings = () => builder().querySelector("#prompt-builder-conflicts");
+    expect(warnings().getAttribute("role")).toBe("status");
+    expect(warnings().textContent).toBe("");
+
+    await pickTile("Copper red");
+    await pickTile("Shaved head");
+    expect(tileByTitle("Shaved head").getAttribute("aria-pressed")).toBe("true");
+    expect(tileByTitle("Copper red").getAttribute("aria-pressed")).toBe("true");
+    expect(warnings().textContent).toContain('"Shaved head" and Hair colour "Copper red" exclude each other.');
+    for (const title of ["Shaved head", "Copper red"]) {
+      expect(tileByTitle(title).classList.contains("conflicted")).toBe(true);
+      expect(tileByTitle(title).getAttribute("aria-describedby")).toBe("prompt-builder-conflicts");
+    }
+    expect(tileByTitle("Young adult").hasAttribute("aria-describedby")).toBe(false);
+
+    // A pair across steps is reported the same way.
+    await showStep("Clothing");
+    await pickTile("Barefoot");
+    await showStep("Environment");
+    await pickTile("Snowfall");
+    expect(warnings().textContent).toContain('"Barefoot" and "Snowfall" exclude each other.');
+
+    await showStep("Subject");
+    await pickTile("Shaved head");
+    expect(warnings().textContent).not.toContain("Shaved head");
+    expect(warnings().querySelectorAll(".prompt-builder-conflict")).toHaveLength(1);
+  });
+
+  it("AC3: search filters options across all six steps by title and phrase, grouped by step, with clear and Esc", async () => {
+    await openImageStudio();
+    await openBuilder();
+    expect(searchBox().getAttribute("aria-label")).toBe("Search options in every step");
+
+    // "mossy" is only in the forest clearing's phrase.
+    await typeInto(searchBox(), "mossy");
+    expect(builder().querySelector('[role="tabpanel"]')).toBeNull();
+    expect(builder().querySelector('[role="region"][aria-label="Search results"]')).not.toBeNull();
+    expect(resultStepTitles()).toContain("Environment");
+    await click(tileByTitle("Forest clearing"));
+    expect(tileByTitle("Forest clearing").getAttribute("aria-pressed")).toBe("true");
+    expect(stepTextBox("environment").value).toBe("in a mossy forest clearing");
+
+    // Titles match too, and results span steps in step order.
+    await typeInto(searchBox(), "close");
+    expect(resultStepTitles()).toEqual(expect.arrayContaining(["Pose", "Camera and light"]));
+    const order = PROMPT_BUILDER_CATALOG.steps.map((step) => step.title);
+    expect(resultStepTitles()).toEqual(order.filter((title) => resultStepTitles().includes(title)));
+    expect(tileByTitle("Eyes closed")).toBeDefined();
+    expect(tileByTitle("Close-up")).toBeDefined();
+    expect(builder().querySelector(".prompt-builder-result-count").textContent).toMatch(/^\d+ options match$/);
+
+    await typeInto(searchBox(), "zzz no such thing");
+    expect(builder().querySelector(".prompt-builder-result-count").textContent).toBe('No options match "zzz no such thing".');
+    expect(resultStepTitles()).toEqual([]);
+
+    // Esc clears the search first and keeps the builder open.
+    await act(async () => {
+      searchBox().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    await settle();
+    expect(document.querySelector(".app-confirm-modal")).toBeNull();
+    expect(builder()).not.toBeNull();
+    expect(searchBox().value).toBe("");
+    expect(builder().querySelector('[role="tabpanel"]')).not.toBeNull();
+    // The match count is a status region that stays mounted, so screen readers hear each change.
+    expect(builder().querySelector(".prompt-builder-result-count").getAttribute("role")).toBe("status");
+    expect(builder().querySelector(".prompt-builder-result-count").textContent).toBe("");
+
+    await typeInto(searchBox(), "beach");
+    await click(builder().querySelector('button[aria-label="Clear search"]'));
+    expect(searchBox().value).toBe("");
+    expect(document.activeElement).toBe(searchBox());
+
+    // Choosing a step tab leaves the search for that step.
+    await typeInto(searchBox(), "beach");
+    await showStep("Pose");
+    expect(searchBox().value).toBe("");
+    expect(builder().querySelector('[role="tabpanel"]').getAttribute("aria-labelledby")).toBe("prompt-builder-tab-pose");
+  });
+
+  it("AC3: caps rendered matches and says how many matched, in the status region", async () => {
+    await openImageStudio();
+    await openBuilder();
+    await typeInto(searchBox(), "a");
+    const status = builder().querySelector(".prompt-builder-result-count");
+    expect(status.getAttribute("role")).toBe("status");
+    const total = searchCatalog(PROMPT_BUILDER_CATALOG, "person", "a").total;
+    expect(total).toBeGreaterThan(SEARCH_RESULT_LIMIT);
+    expect(status.textContent).toBe(`Showing ${SEARCH_RESULT_LIMIT} of ${total} matching options. Refine your search to see the rest.`);
+    const results = builder().querySelector('[role="region"][aria-label="Search results"]');
+    expect(results.querySelectorAll(".prompt-builder-tile")).toHaveLength(SEARCH_RESULT_LIMIT);
+    // A narrower query under the cap shows every match and a plain count.
+    await typeInto(searchBox(), "mossy");
+    expect(status.textContent).toMatch(/^\d+ options? match(es)?$/);
   });
 });
 

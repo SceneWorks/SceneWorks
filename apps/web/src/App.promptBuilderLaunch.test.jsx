@@ -5,7 +5,7 @@ import { resetAccessTokenForTests } from "./accessToken.js";
 import { changeField, errorResponse, field, FakeEventSource, response, settle } from "./main.testSupport.jsx";
 import { click, mountRoot, unmountRoot } from "./testUtils/dom.js";
 import { joinablePhrase } from "./screens/promptBuilder/buildState.js";
-import { PROMPT_BUILDER_CATALOG } from "./screens/promptBuilder/catalog.js";
+import { catalogView, PROMPT_BUILDER_CATALOG } from "./screens/promptBuilder/catalog.js";
 import { writeWorkflowEmbedNoticeSeen } from "./workflowEmbed.js";
 
 // SW-7473: the Prompt Builder from every studio prompt box (Advanced Video and Character Studio,
@@ -69,7 +69,8 @@ const confirmDialog = () => document.querySelector(".app-confirm-modal");
 const buttonByText = (scope, text) => [...scope.querySelectorAll("button")].find((button) => button.textContent.trim() === text);
 const builderButton = (scope = container) => scope.querySelector('button[data-tool="promptBuilder"]');
 const subject = PROMPT_BUILDER_CATALOG.steps[0];
-const subjectOption = subject.categories[0].options[0];
+// A fresh build uses the Person variant (SW-7475), so the tile and its phrase come from that view.
+const subjectOption = catalogView(PROMPT_BUILDER_CATALOG, "person").stepById.get(subject.id).categories[0].options[0];
 const subjectPhrase = joinablePhrase(subjectOption.phrase);
 
 async function typeInto(textarea, value) {

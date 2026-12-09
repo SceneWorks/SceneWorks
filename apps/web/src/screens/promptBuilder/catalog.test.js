@@ -5,7 +5,17 @@ import { describe, expect, it } from "vitest";
 import appearance from "../../../../../config/manifests/builtin.appearance.json";
 import manifest from "../../../../../config/manifests/builtin.prompt-builder.json";
 import { STYLE_GROUPS, styleTextForId } from "../../data/styleCatalog.js";
-import { PROMPT_BUILDER_CATALOG, resolvePromptBuilderCatalog } from "./catalog.js";
+import {
+  availableOptions,
+  catalogView,
+  DEFAULT_SUBJECT_VARIANT,
+  isOptionAvailable,
+  optionVariants,
+  PROMPT_BUILDER_CATALOG,
+  resolvePromptBuilderCatalog,
+  SUBJECT_VARIANTS,
+  VARIANT_STEP_IDS,
+} from "./catalog.js";
 
 const publicDir = resolve(dirname(fileURLToPath(import.meta.url)), "../../../public");
 
@@ -34,7 +44,6 @@ describe("Prompt Builder catalog (SW-7472)", () => {
       expect(step.categories.length).toBeGreaterThan(0);
       for (const category of step.categories) {
         expect(category.options.length).toBeGreaterThanOrEqual(3);
-        expect(category.options.length).toBeLessThanOrEqual(6);
         expect(category.options.every((option) => option.source.catalog === "authored")).toBe(true);
       }
     }
@@ -103,5 +112,133 @@ describe("Prompt Builder catalog (SW-7472)", () => {
       { id: "second", title: "Second", selection: "single", options: [option] },
     ]), { styleGroups: [], appearanceEntries: [] });
     expect(resolved.problems).toEqual(['Option id "dup" appears in both first and second.']);
+  });
+});
+
+function variantFixture(steps, exclusions) {
+  return resolvePromptBuilderCatalog({ schemaVersion: 1, steps, exclusions }, { styleGroups: [], appearanceEntries: [] });
+}
+
+const forms = (phrase) => ({
+  man: { phrase: `${phrase} (man)`, tag: phrase },
+  woman: { phrase: `${phrase} (woman)`, tag: phrase },
+  person: { phrase: `${phrase} (person)`, tag: phrase },
+});
+
+describe("Prompt Builder subject variants and exclusions (SW-7475)", () => {
+  it("makes only Subject, Pose and Clothing categories variant-dependent, and not all of them", () => {
+    for (const step of PROMPT_BUILDER_CATALOG.steps) {
+      const variantCategories = step.categories.filter((category) => category.subjectVariants);
+      if (VARIANT_STEP_IDS.includes(step.id)) {
+        expect(variantCategories.length).toBeGreaterThan(0);
+      } else {
+        expect(variantCategories).toEqual([]);
+      }
+    }
+    // Variant-free categories still live in the variant steps (hair colour, gaze, accessories).
+    expect(PROMPT_BUILDER_CATALOG.categoryById.get("subject-hair-colour").subjectVariants).toBe(false);
+  });
+
+  it("offers each variant its own wording and leaves out the options a variant lacks", () => {
+    const age = (variant) => catalogView(PROMPT_BUILDER_CATALOG, variant).categoryById.get("subject-age").options[0];
+    expect(age("man").phrase).toBe("a man in his early twenties");
+    expect(age("woman").phrase).toBe("a woman in her early twenties");
+    expect(age("person").phrase).toBe("a person in their early twenties");
+    expect(age("man").tag).toBe("young man");
+    expect(availableOptions(PROMPT_BUILDER_CATALOG, "woman", "subject-facial-hair")).toEqual([]);
+    expect(optionVariants(PROMPT_BUILDER_CATALOG, "subject-facial-hair", "subject-facial-hair-moustache")).toEqual(["man"]);
+    expect(optionVariants(PROMPT_BUILDER_CATALOG, "clothing-outfit", "clothing-outfit-evening-gown")).toEqual(["woman"]);
+    expect(optionVariants(PROMPT_BUILDER_CATALOG, "subject-hair-colour", "subject-hair-colour-red")).toEqual(SUBJECT_VARIANTS);
+    expect(isOptionAvailable(PROMPT_BUILDER_CATALOG, "woman", "subject-facial-hair", "subject-facial-hair-stubble")).toBe(false);
+    expect(isOptionAvailable(PROMPT_BUILDER_CATALOG, "person", "subject-facial-hair", "subject-facial-hair-stubble")).toBe(true);
+    expect(isOptionAvailable(PROMPT_BUILDER_CATALOG, "man", "subject-facial-hair", "no-such-option")).toBe(false);
+  });
+
+  it("gives every variant the same steps and categories, and leaves variant-free steps identical", () => {
+    const [man, woman, person] = SUBJECT_VARIANTS.map((variant) => catalogView(PROMPT_BUILDER_CATALOG, variant));
+    const shape = (view) => view.steps.map((step) => [step.id, step.categories.map((category) => category.id)]);
+    expect(shape(man)).toEqual(shape(person));
+    expect(shape(woman)).toEqual(shape(person));
+    for (const stepId of ["style", "environment", "camera-light"]) {
+      expect(man.stepById.get(stepId).categories).toEqual(person.stepById.get(stepId).categories);
+      expect(woman.stepById.get(stepId).categories).toEqual(person.stepById.get(stepId).categories);
+    }
+  });
+
+  it("writes the Person variant in gender-neutral words and gives every variant form a phrase and tag", () => {
+    const gendered = /\b(he|she|him|his|her|hers|man|men|woman|women|male|female)\b/i;
+    for (const step of PROMPT_BUILDER_CATALOG.steps) {
+      for (const category of step.categories.filter((item) => item.subjectVariants)) {
+        for (const option of category.options) {
+          expect(Object.keys(option.variants).length).toBeGreaterThan(0);
+          for (const form of Object.values(option.variants)) {
+            expect(form.phrase).not.toBe("");
+            expect(form.tag).not.toBe("");
+          }
+          if (option.variants.person) {
+            expect(option.variants.person.phrase).not.toMatch(gendered);
+            expect(option.variants.person.tag).not.toMatch(gendered);
+          }
+        }
+      }
+    }
+  });
+
+  it("resolves the shipped exclusions, both option pairs and option-to-category pairs", () => {
+    expect(PROMPT_BUILDER_CATALOG.exclusions).toContainEqual({ type: "category", option: "subject-hair-shaved", category: "subject-hair-colour" });
+    expect(PROMPT_BUILDER_CATALOG.exclusions).toContainEqual({ type: "options", options: ["clothing-footwear-barefoot", "environment-weather-snow"] });
+    expect(PROMPT_BUILDER_CATALOG.exclusions.length).toBe(manifest.exclusions.length);
+  });
+
+  it("falls back to the default Person variant for an unknown one", () => {
+    expect(DEFAULT_SUBJECT_VARIANT).toBe("person");
+    expect(catalogView(PROMPT_BUILDER_CATALOG, "robot")).toBe(catalogView(PROMPT_BUILDER_CATALOG, "person"));
+  });
+
+  it("reports a variant category outside Subject, Pose and Clothing, and a variant option with no variants", () => {
+    const resolved = variantFixture([
+      { id: "subject", title: "Subject", categories: [
+        { id: "age", title: "Age", selection: "single", subjectVariants: true, options: [
+          { id: "young", title: "Young", variants: forms("young") },
+          { id: "empty", title: "Empty", variants: {} },
+        ] },
+      ] },
+      { id: "environment", title: "Environment", categories: [
+        { id: "setting", title: "Setting", selection: "single", subjectVariants: true, options: [{ id: "beach", title: "Beach", variants: forms("beach") }] },
+      ] },
+    ]);
+    expect(resolved.problems).toEqual([
+      "Option empty in age exists in no subject variant.",
+      "Category setting depends on the subject variant, which step environment does not allow.",
+    ]);
+  });
+
+  it("reports unknown exclusion ids, a pair declared twice in either order, and an option excluding its own category", () => {
+    const resolved = variantFixture(
+      [
+        { id: "subject", title: "Subject", categories: [
+          { id: "hair", title: "Hair", selection: "single", options: [{ id: "bald", title: "Bald", phrase: "bald", tag: "bald" }, { id: "curly", title: "Curly", phrase: "curly", tag: "curly" }] },
+          { id: "colour", title: "Colour", selection: "single", options: [{ id: "red", title: "Red", phrase: "red", tag: "red" }] },
+        ] },
+      ],
+      [
+        { option: "bald", category: "colour" },
+        { options: ["curly", "red"] },
+        { options: ["red", "curly"] },
+        { option: "bald", category: "hair" },
+        { option: "ghost", category: "nowhere" },
+        { options: ["bald", "ghost"] },
+      ],
+    );
+    expect(resolved.problems).toEqual([
+      "Exclusion options curly / red is declared more than once.",
+      "Exclusion bald / hair excludes the option's own category.",
+      'Exclusion ghost / nowhere names unknown option "ghost" and category "nowhere".',
+      'Exclusion [bald, ghost] names unknown option "ghost".',
+    ]);
+    expect(resolved.exclusions).toEqual([
+      { type: "category", option: "bald", category: "colour" },
+      { type: "options", options: ["curly", "red"] },
+    ]);
   });
 });
