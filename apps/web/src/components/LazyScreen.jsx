@@ -116,7 +116,14 @@ export async function trackedLazyImport(importModule) {
   }
 }
 
-function createLazyNamedComponent(importComponent, exportName) {
+/**
+ * `React.lazy` over `exportName` of a dynamic import that `waitForLazyScreenImports` waits for.
+ *
+ * Use this for every in-screen lazy component, not only route screens. A bare
+ * `React.lazy(() => import(...))` is invisible to `waitForLazyScreenImports`, so a test that settles
+ * lazy imports races the chunk load and fails when the runner is slow.
+ */
+export function trackedLazy(importComponent, exportName = "default") {
   return React.lazy(async () => {
     const module = await trackedLazyImport(importComponent);
     const component = module[exportName];
@@ -136,7 +143,7 @@ function createLazyNamedComponent(importComponent, exportName) {
  * their existing local state across navigation.
  */
 export function lazyScreen(importScreen, exportName, label) {
-  const createLazyComponent = () => createLazyNamedComponent(importScreen, exportName);
+  const createLazyComponent = () => trackedLazy(importScreen, exportName);
 
   function LazyScreen(props) {
     const [{ attempt, Screen }, setLoadState] = useState(() => ({
@@ -168,7 +175,7 @@ export function lazyScreen(importScreen, exportName, label) {
 
 /** Build a compact retryable lazy boundary for controls that appear only after an interaction. */
 export function lazyInteraction(importComponent, exportName, label, { modal = false, className } = {}) {
-  const createLazyComponent = () => createLazyNamedComponent(importComponent, exportName);
+  const createLazyComponent = () => trackedLazy(importComponent, exportName);
 
   function LazyInteraction(props) {
     const onClose = modal ? props.onClose : null;
