@@ -155,6 +155,31 @@ describe("Batch Roulette in the Prompt Builder (SW-7478)", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("reuses the saved prompt batch when a refused delivery is retried on the same list, and saves again after a change", async () => {
+    // The main-navigation entry answers false when the page being left refuses the move.
+    onReturn.mockResolvedValueOnce(false).mockResolvedValueOnce(false);
+    await renderBuilder({ seed: 12 });
+    await pinnedCharacter();
+    await click(buttonByText("Roll batch"));
+    await click(generateButton());
+    expect(onClose).not.toHaveBeenCalled();
+    expect(createPromptBatch).toHaveBeenCalledTimes(1);
+    const first = onReturn.mock.calls[0][0];
+
+    await click(generateButton());
+    expect(createPromptBatch).toHaveBeenCalledTimes(1);
+    expect(onReturn).toHaveBeenCalledTimes(2);
+    expect(onReturn.mock.calls[1][0]).toEqual(first);
+
+    // A changed list is a different batch: it is saved again.
+    await click(byLabel("Reroll prompt 1"));
+    await click(generateButton());
+    expect(createPromptBatch).toHaveBeenCalledTimes(2);
+    expect(createPromptBatch.mock.calls[1][0].prompts).toEqual(listed());
+    expect(onReturn.mock.calls[2][0].prompts).toEqual(listed().map((prompt) => ({ prompt })));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps the builder open with the list when the prompt batch cannot be saved", async () => {
     createPromptBatch.mockRejectedValueOnce(new Error("disk full"));
     await renderBuilder({ seed: 9 });

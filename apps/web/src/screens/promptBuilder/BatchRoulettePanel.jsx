@@ -32,6 +32,10 @@ export function useBatchRoulette({ build, catalog, randomSource, promptOf }) {
   const [error, setError] = useState("");
   // The app's prompt-batch catalog (usePromptBatches), the same store Image Studio's Save uses.
   const createPromptBatch = useAppStaticOptional()?.createPromptBatch;
+  // The last saved batch and the result it was saved for. When a delivery is refused (the page
+  // being left said no) and Generate runs again on the same list, the saved batch is reused
+  // rather than saved a second time.
+  const savedRef = useRef(null);
   return {
     entries,
     status,
@@ -40,29 +44,36 @@ export function useBatchRoulette({ build, catalog, randomSource, promptOf }) {
     /**
      * Save the list as a global prompt batch named for when it was generated, then `deliver` the
      * batch result with the saved batch as `batch` (see PROMPT_BUILDER_BATCH in batchRoulette.js).
-     * A failed save keeps the builder open with the list and says why.
+     * A list already saved unchanged is not saved again. A failed save keeps the builder open with
+     * the list and says why.
      */
     async generate(deliver) {
       if (saving) return;
-      setSaving(true);
-      setError("");
-      try {
-        const result = batchResult(entries);
-        if (typeof createPromptBatch !== "function") throw new Error("Prompt batches cannot be saved here.");
-        const saved = await createPromptBatch({
-          name: `Batch Roulette ${new Date().toLocaleString()}`,
-          scope: "global",
-          prompts: result.prompts.map((item) => item.prompt),
-          tags: [],
-          variables: [],
-          lastValues: {},
-        });
-        await deliver({ ...result, batch: saved });
-      } catch (cause) {
-        setError(`Could not save the prompt batch: ${cause?.message || "unknown error"}`);
-      } finally {
-        setSaving(false);
+      const result = batchResult(entries);
+      const key = JSON.stringify(result.prompts);
+      let saved = savedRef.current?.key === key ? savedRef.current.batch : null;
+      if (!saved) {
+        setSaving(true);
+        setError("");
+        try {
+          if (typeof createPromptBatch !== "function") throw new Error("Prompt batches cannot be saved here.");
+          saved = await createPromptBatch({
+            name: `Batch Roulette ${new Date().toLocaleString()}`,
+            scope: "global",
+            prompts: result.prompts.map((item) => item.prompt),
+            tags: [],
+            variables: [],
+            lastValues: {},
+          });
+          savedRef.current = { key, batch: saved };
+        } catch (cause) {
+          setError(`Could not save the prompt batch: ${cause?.message || "unknown error"}`);
+          return;
+        } finally {
+          setSaving(false);
+        }
       }
+      await deliver({ ...result, batch: saved });
     },
     roll(count) {
       const rolled = rollBatch(build, catalog, count, randomSource(), promptOf);
