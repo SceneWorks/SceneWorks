@@ -135,12 +135,15 @@ export const FRAMINGS = Object.freeze({
     outfit: "Fully clothed in a plain grey crew-neck t-shirt.",
   },
   jewelry: {
-    text: "Close portrait photograph, centred, framed from just above the top of the head down to the chest, the whole head in frame, one hand resting lightly at the collarbone.",
+    text: "Close portrait photograph, centred, framed from just above the top of the head down to the chest, the whole face and head in frame, one hand resting lightly at the collarbone.",
     outfit: "Fully clothed in a plain grey crew-neck t-shirt.",
   },
+  // The SW-7482 sample cut the head off most waist-up and full-length tiles: a figure in a plain
+  // t-shirt on grey reads as a headless clothing mock-up. Naming the face and the distance keeps the
+  // whole person in frame, and the body framings dress the figure in a shirt or sweater instead.
   waistUp: {
-    text: "Waist-up photograph, centred, framed from just above the top of the head down to the hips, the whole head and both arms in frame.",
-    outfit: "Fully clothed in a plain grey crew-neck t-shirt and dark full-length trousers.",
+    text: "Waist-up photograph taken from a few steps back, centred, framed from above the top of the head down to the hips, the face, the whole head and both arms in frame.",
+    outfit: "Fully clothed in a plain grey button-up shirt tucked into dark full-length trousers.",
   },
   hands: {
     text: "Close-up photograph of the hands and forearms, held in front of the body.",
@@ -151,11 +154,17 @@ export const FRAMINGS = Object.freeze({
     outfit: "Fully clothed in dark full-length trousers.",
   },
   fullBody: {
-    text: "Full-length photograph, centred, the whole figure in frame from head to feet, with clear space above the head and below the feet.",
-    outfit: "Fully clothed in a plain grey crew-neck t-shirt and dark full-length trousers.",
+    text: "Full-length photograph taken from a distance, centred, the whole person in frame from the top of the head to the feet, the face clearly visible, with clear space above the head and below the feet.",
+    outfit: "Fully clothed in a plain grey sweater and dark full-length trousers.",
+  },
+  // A lone figure on grey hides its build (the sample's stocky woman came out slim), so the build
+  // framing names the trait a second time and dresses it in fitted clothes. {phrase} is the option's.
+  build: {
+    text: "Full-length photograph taken from a distance, centred, the whole person in frame from the top of the head to the feet, the face clearly visible, with clear space above the head and below the feet, the body shape plain to see: {phrase}.",
+    outfit: "Fully clothed in a fitted plain grey sweater and fitted dark full-length trousers.",
   },
   outfit: {
-    text: "Full-length clothing catalogue photograph, centred, a relaxed natural standing pose, the whole figure in frame from head to feet, with clear space above the head and below the feet.",
+    text: "Full-length photograph taken from a distance, centred, a relaxed natural standing pose, the whole person in frame from the top of the head to the feet, the face clearly visible, with clear space above the head and below the feet.",
     outfit: null,
   },
 });
@@ -169,7 +178,7 @@ export const FRAMINGS = Object.freeze({
  */
 export const CATEGORY_FRAMING = Object.freeze({
   "subject-age": "portrait",
-  "subject-build": "fullBody",
+  "subject-build": "build",
   "subject-skin": "portrait",
   "subject-skin-detail": "portrait",
   "subject-hair": "portrait",
@@ -206,7 +215,7 @@ export function personFraming(categoryId) {
 const STUDIO = "Plain light-grey studio backdrop, soft even lighting, photorealistic, sharp focus.";
 const EMPTY_SQUARE = "Wide photograph of an empty village square with a stone fountain and leafy trees, no people";
 const REFERENCE_SCENE =
-  "Photograph of an adult person in a denim jacket, facing the camera, standing beside a red bicycle on a quiet tree-lined street";
+  "Photograph of an adult person in a denim jacket standing still and facing the camera, the face clearly visible, a red bicycle parked beside them on a quiet tree-lined street";
 
 /** Capitalize the first letter and make sure the text ends with sentence punctuation. */
 function sentence(text) {
@@ -248,7 +257,8 @@ export function tilePrompt({ stepId, categoryId, phrase, variant }) {
   const text = String(phrase ?? "").trim().replace(/[.!?]+$/, "");
   if (VARIANT_STEPS.has(stepId)) {
     const framing = FRAMINGS[personFraming(categoryId)];
-    return [sentence(subjectWithPhrase(stepId, noun, text)), framing.text, framing.outfit, STUDIO].filter(Boolean).join(" ");
+    const setup = framing.text.replace("{phrase}", text);
+    return [sentence(subjectWithPhrase(stepId, noun, text)), setup, framing.outfit, STUDIO].filter(Boolean).join(" ");
   }
   if (stepId === "environment") {
     if (/-(?:time|weather|season)\b/.test(categoryId)) {

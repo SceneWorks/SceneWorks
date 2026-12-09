@@ -226,7 +226,7 @@ describe("tilePrompt", () => {
       variant: "woman",
     });
     expect(stocky).toBe(
-      `An adult woman with a short, solid, stocky build. ${FRAMINGS.fullBody.text} ${FRAMINGS.fullBody.outfit} ${STUDIO}`,
+      `An adult woman with a short, solid, stocky build. ${FRAMINGS.build.text.replace("{phrase}", "a short, solid, stocky build")} ${FRAMINGS.build.outfit} ${STUDIO}`,
     );
     const hair = tilePrompt({ stepId: "subject", categoryId: "subject-hair", phrase: "full, springy curls" });
     expect(hair).toBe(`An adult person with full, springy curls. ${FRAMINGS.portrait.text} ${FRAMINGS.portrait.outfit} ${STUDIO}`);
@@ -263,7 +263,8 @@ describe("tilePrompt", () => {
         "clothing-headwear",
         "clothing-eyewear",
       ],
-      fullBody: ["subject-build", "pose-body", "pose-orientation", "pose-legs", "clothing-bags"],
+      build: ["subject-build"],
+      fullBody: ["pose-body", "pose-orientation", "pose-legs", "clothing-bags"],
       outfit: ["clothing-outfit"],
       waistUp: ["pose-hands", "clothing-scarves", "clothing-belts"],
       jewelry: ["clothing-jewelry"],
@@ -274,11 +275,17 @@ describe("tilePrompt", () => {
       for (const categoryId of categories) expect([categoryId, personFraming(categoryId)]).toEqual([categoryId, framing]);
     }
     // Every framing that shows the head puts the whole head in frame with room above it; full
-    // length also keeps the feet in.
-    for (const name of ["portrait", "jewelry", "waistUp", "fullBody", "outfit"]) {
-      expect(FRAMINGS[name].text).toMatch(/just above the top of the head|clear space above the head/);
+    // length also keeps the feet in. Below the shoulders the face is named, or the model crops it
+    // off like a clothing mock-up (the first SW-7482 sample), and the figure wears no bare t-shirt.
+    for (const name of ["portrait", "jewelry", "waistUp", "fullBody", "build", "outfit"]) {
+      expect(FRAMINGS[name].text).toMatch(/above the top of the head|clear space above the head/);
     }
-    for (const name of ["fullBody", "outfit"]) expect(FRAMINGS[name].text).toMatch(/from head to feet/);
+    for (const name of ["fullBody", "build", "outfit"]) {
+      expect(FRAMINGS[name].text).toMatch(/from the top of the head to the feet, the face clearly visible/);
+    }
+    for (const name of ["waistUp", "fullBody", "build"]) expect(FRAMINGS[name].outfit).not.toMatch(/t-shirt/);
+    expect(FRAMINGS.waistUp.text).toMatch(/the face, the whole head/);
+    expect(FRAMINGS.build.text).toContain("{phrase}");
     // A frame that ends above the waist names no trousers (they pulled the SW-7481 sample's
     // portraits down to the torso).
     for (const name of ["portrait", "jewelry", "hands"]) expect(FRAMINGS[name].outfit).not.toMatch(/trousers/);
@@ -317,7 +324,7 @@ describe("tilePrompt", () => {
     );
     const a = tilePrompt({ stepId: "camera-light", categoryId: "camera-shot-size", phrase: "extreme close-up on the face" });
     const b = tilePrompt({ stepId: "camera-light", categoryId: "camera-film", phrase: "Dense blues and reds." });
-    expect(a).toMatch(/^Extreme close-up on the face\. Photograph of an adult person in a denim jacket, facing the camera/);
+    expect(a).toMatch(/^Extreme close-up on the face\. Photograph of an adult person in a denim jacket standing still and facing the camera, the face clearly visible/);
     expect(a.slice(a.indexOf("Photograph"))).toBe(b.slice(b.indexOf("Photograph")));
   });
 });
