@@ -8,7 +8,8 @@
 //
 // `variant` is the subject variant (E7); every text the build produces uses that variant's
 // wording (catalog.js `catalogView`). It was added to version 1 without a bump: the field is
-// additive, and `normalizeBuild` gives a build without it the default variant.
+// additive, and `normalizeBuild` gives a build without it the default variant. `normalizeBuild`
+// refuses any other version rather than reading a newer save as version 1.
 //
 // `selections` keeps pick order within a category and has no empty arrays. A step listed in
 // `edits` is hand-edited: its text belongs to the user. Picking an option in an edited step adds
@@ -29,23 +30,68 @@ function isPlainObject(value) {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
+// Why normalizeBuild dropped a stored pick.
+export const DROP_UNKNOWN_CATEGORY = "unknown-category";
+export const DROP_UNKNOWN_OPTION = "unknown-option";
+export const DROP_NOT_IN_VARIANT = "not-in-variant";
+export const DROP_SINGLE_SELECT = "single-select";
+
+function optionTitle(catalog, categoryId, optionId) {
+  return catalog.categoryById.get(categoryId)?.options.find((option) => option.id === optionId)?.title ?? optionId;
+}
+
 /**
- * A well-formed build from stored or older data: a missing or unknown variant becomes the default,
- * selections keep only non-empty arrays of string ids, and edits keep only string text. It does not
- * check ids against the catalog; options the variant does not offer are simply never shown or
- * assembled.
+ * Read stored or older build data against the catalog (SW-7477 persists through this). Returns
+ * `{ build, dropped, unreadable }`:
+ *
+ * - `build` is always a well-formed build. A missing `version` is read as version 1 (the shape
+ *   before variants); any other version this code does not know (a newer save) is not guessed at:
+ *   `build` is fresh and `unreadable` holds a sentence the caller can show. Data that is not an
+ *   object is unreadable the same way; `null` or `undefined` simply gives a fresh build.
+ * - A missing or unknown variant becomes Person.
+ * - Each selection keeps only ids that exist in its category and that the variant offers, in
+ *   stored order without repeats; a single-select category keeps its first valid id. Edits keep
+ *   string text for known steps.
+ * - `dropped` lists every pick left out as `{ categoryId, optionId, title, reason }` (reason is
+ *   one of the DROP_* constants; title comes from the catalog when the option exists).
  */
-export function normalizeBuild(raw) {
-  const source = isPlainObject(raw) ? raw : {};
-  const build = emptyBuild(source.variant);
-  for (const [categoryId, ids] of Object.entries(isPlainObject(source.selections) ? source.selections : {})) {
-    const kept = Array.isArray(ids) ? [...new Set(ids.filter((id) => typeof id === "string"))] : [];
+export function normalizeBuild(raw, catalog) {
+  if (raw === null || raw === undefined) return { build: emptyBuild(), dropped: [], unreadable: null };
+  if (!isPlainObject(raw)) {
+    return { build: emptyBuild(), dropped: [], unreadable: "The saved build is not in a format Prompt Builder can read." };
+  }
+  if (raw.version !== undefined && raw.version !== PROMPT_BUILD_VERSION) {
+    return {
+      build: emptyBuild(),
+      dropped: [],
+      unreadable: `The saved build uses format version ${JSON.stringify(raw.version)}, which this version of SceneWorks cannot read.`,
+    };
+  }
+  const build = emptyBuild(raw.variant);
+  const view = catalogView(catalog, build.variant);
+  const dropped = [];
+  const drop = (categoryId, optionId, reason) => dropped.push({ categoryId, optionId, title: optionTitle(catalog, categoryId, optionId), reason });
+  for (const [categoryId, ids] of Object.entries(isPlainObject(raw.selections) ? raw.selections : {})) {
+    const stored = Array.isArray(ids) ? [...new Set(ids.filter((id) => typeof id === "string"))] : [];
+    const category = catalog.categoryById.get(categoryId);
+    if (!category) {
+      for (const id of stored) drop(categoryId, id, DROP_UNKNOWN_CATEGORY);
+      continue;
+    }
+    const offered = view.categoryById.get(categoryId)?.options ?? [];
+    const kept = [];
+    for (const id of stored) {
+      if (!category.options.some((option) => option.id === id)) drop(categoryId, id, DROP_UNKNOWN_OPTION);
+      else if (!offered.some((option) => option.id === id)) drop(categoryId, id, DROP_NOT_IN_VARIANT);
+      else if (category.selection !== "multiple" && kept.length) drop(categoryId, id, DROP_SINGLE_SELECT);
+      else kept.push(id);
+    }
     if (kept.length) build.selections[categoryId] = kept;
   }
-  for (const [stepId, text] of Object.entries(isPlainObject(source.edits) ? source.edits : {})) {
-    if (typeof text === "string") build.edits[stepId] = text;
+  for (const [stepId, text] of Object.entries(isPlainObject(raw.edits) ? raw.edits : {})) {
+    if (typeof text === "string" && catalog.stepById.has(stepId)) build.edits[stepId] = text;
   }
-  return build;
+  return { build, dropped, unreadable: null };
 }
 
 // A phrase as it joins a comma-separated prompt: trimmed, without trailing sentence punctuation.
@@ -181,7 +227,7 @@ export function toggleOption(build, catalog, categoryId, optionId) {
 /**
  * Switch the subject variant (E7). Returns `{ build, dropped }`. Every selection the new variant
  * offers stays; the rest are dropped and listed in `dropped` as
- * `{ stepId, categoryId, categoryTitle, optionId, title }` (old variant's titles, catalog order).
+ * `{ stepId, categoryId, categoryTitle, optionId, title }` (catalog titles, catalog order).
  * Steps that are not hand-edited re-derive their text in the new wording. In a hand-edited step, a
  * dropped option's phrase is removed and a kept option's old phrase is swapped for its new one,
  * each only where it stands as a whole comma-separated part. Selections in categories the catalog
@@ -211,7 +257,8 @@ export function switchVariant(build, catalog, variant) {
           }
           continue;
         }
-        dropped.push({ stepId: step.id, categoryId: category.id, categoryTitle: category.title, optionId: id, title: before?.title ?? id });
+        // Titles come from the master catalog, so a pick the old view hides is still named.
+        dropped.push({ stepId: step.id, categoryId: category.id, categoryTitle: category.title, optionId: id, title: optionTitle(catalog, category.id, id) });
         if (edited && before) edits[step.id] = removePhrase(edits[step.id], before.phrase);
       }
       if (kept.length) selections[category.id] = kept;

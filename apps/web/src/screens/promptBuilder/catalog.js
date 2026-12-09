@@ -166,21 +166,27 @@ function optionInVariant(option, variant) {
   return form ? { id: option.id, title: option.title, ...form, source: option.source } : null;
 }
 
+// `searchIndex` holds, in catalog order, every option the view offers with its title and phrase
+// lowercased once here, so a search never re-lowercases the whole catalog per keystroke.
 function buildView(steps, variant) {
   const stepById = new Map();
   const categoryById = new Map();
+  const searchIndex = [];
   const viewSteps = steps.map((step) => {
     const categories = step.categories.map((category) => {
       const options = category.options.map((option) => optionInVariant(option, variant)).filter(Boolean);
       const viewCategory = { ...category, options };
       categoryById.set(category.id, viewCategory);
+      for (const option of options) {
+        searchIndex.push({ stepId: step.id, categoryId: category.id, option, text: `${option.title} ${option.phrase}`.toLowerCase() });
+      }
       return viewCategory;
     });
     const viewStep = { ...step, categories };
     stepById.set(step.id, viewStep);
     return viewStep;
   });
-  return { variant, steps: viewSteps, stepById, categoryById };
+  return { variant, steps: viewSteps, stepById, categoryById, searchIndex };
 }
 
 function checkOptionText(option, category, problems) {
@@ -249,8 +255,9 @@ function resolveExclusions(declared, categoryIdByOption, categoryById, problems)
  * Each step is `{ id, title, categories }`, each category
  * `{ id, stepId, title, selection, subjectVariants, options }`. A variant-free option is
  * `{ id, title, phrase, tag, negative, image, source }`; a variant option is
- * `{ id, title, variants, source }`. `views[variant]` is `{ variant, steps, stepById, categoryById }`
- * with every option in that variant's wording (read it through `catalogView`). `exclusions` holds
+ * `{ id, title, variants, source }`. `views[variant]` is
+ * `{ variant, steps, stepById, categoryById, searchIndex }` with every option in that variant's
+ * wording (read it through `catalogView`). `exclusions` holds
  * `{ type: "options", options: [a, b] }` and `{ type: "category", option, category }` entries.
  * `problems` lists every unknown reference, empty category, duplicate id, misplaced variant category
  * and bad exclusion; it is empty for a healthy catalog.

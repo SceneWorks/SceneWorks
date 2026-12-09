@@ -136,24 +136,19 @@
 }
 
 .prompt-builder-variant {
-  position: relative;
   display: inline-flex;
   align-items: center;
   height: 28px;
   padding: 0 12px;
   border-radius: var(--r-pill);
   color: var(--text-muted);
+  font: inherit;
   font-size: 13px;
   font-weight: 600;
-  cursor: pointer;
 }
 
-.prompt-builder-variant input {
-  position: absolute;
-  inset: 0;
-  margin: 0;
-  opacity: 0;
-  cursor: pointer;
+.prompt-builder-variant:hover {
+  color: var(--text);
 }
 
 .prompt-builder-variant.active {
@@ -161,7 +156,7 @@
   color: var(--text);
 }
 
-.prompt-builder-variant:has(input:focus-visible) {
+.prompt-builder-variant:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }

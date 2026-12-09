@@ -1,44 +1,61 @@
 import { describe, expect, it } from "vitest";
-import { PROMPT_BUILDER_CATALOG } from "./catalog.js";
+import { catalogView, PROMPT_BUILDER_CATALOG } from "./catalog.js";
 import { searchCatalog, searchTerms } from "./search.js";
 
-const ids = (results) => results.flatMap((group) => group.categories.flatMap((item) => item.options.map((option) => option.id)));
+const ids = ({ groups }) => groups.flatMap((group) => group.categories.flatMap((item) => item.options.map((option) => option.id)));
+const search = (variant, query, limit) => searchCatalog(PROMPT_BUILDER_CATALOG, variant, query, limit);
 
 describe("Prompt Builder search (SW-7475)", () => {
   it("matches nothing for an empty or blank query", () => {
     expect(searchTerms("  ")).toEqual([]);
-    expect(searchCatalog(PROMPT_BUILDER_CATALOG, "person", "")).toEqual([]);
-    expect(searchCatalog(PROMPT_BUILDER_CATALOG, "person", "   ")).toEqual([]);
+    expect(search("person", "")).toEqual({ groups: [], total: 0 });
+    expect(search("person", "   ")).toEqual({ groups: [], total: 0 });
   });
 
   it("matches titles and phrases case-insensitively, across steps, grouped by step in step order", () => {
     // "Beach" is a title; "mossy" appears only in the forest clearing's phrase.
-    expect(ids(searchCatalog(PROMPT_BUILDER_CATALOG, "person", "BEACH"))).toContain("environment-setting-beach");
-    expect(ids(searchCatalog(PROMPT_BUILDER_CATALOG, "person", "mossy"))).toContain("environment-setting-forest");
-    expect(ids(searchCatalog(PROMPT_BUILDER_CATALOG, "person", "mossy"))).not.toContain("environment-setting-beach");
-    const results = searchCatalog(PROMPT_BUILDER_CATALOG, "person", "close");
-    const stepIds = results.map((group) => group.step.id);
+    expect(ids(search("person", "BEACH"))).toContain("environment-setting-beach");
+    expect(ids(search("person", "mossy"))).toContain("environment-setting-forest");
+    expect(ids(search("person", "mossy"))).not.toContain("environment-setting-beach");
+    const results = search("person", "close");
+    const stepIds = results.groups.map((group) => group.step.id);
     expect(stepIds).toEqual(expect.arrayContaining(["pose", "camera-light"]));
     expect(stepIds).toEqual(PROMPT_BUILDER_CATALOG.steps.map((step) => step.id).filter((id) => stepIds.includes(id)));
     expect(ids(results)).toEqual(expect.arrayContaining(["pose-gaze-closed", "camera-shot-close-up"]));
+    expect(results.total).toBe(ids(results).length);
   });
 
   it("searches referenced Style and Camera and light entries too", () => {
-    const results = searchCatalog(PROMPT_BUILDER_CATALOG, "person", "portra");
-    expect(results.map((group) => group.step.id)).toContain("camera-light");
+    const results = search("person", "portra");
+    expect(results.groups.map((group) => group.step.id)).toContain("camera-light");
     expect(ids(results)).toContain("film-kodak-portra-400");
-    const styleStep = PROMPT_BUILDER_CATALOG.stepById.get("style");
-    const someStyle = styleStep.categories[0].options[1];
-    expect(ids(searchCatalog(PROMPT_BUILDER_CATALOG, "person", someStyle.title))).toContain(someStyle.id);
+    const someStyle = PROMPT_BUILDER_CATALOG.stepById.get("style").categories[0].options[1];
+    expect(ids(search("person", someStyle.title))).toContain(someStyle.id);
   });
 
   it("requires every term and searches the variant's own wording", () => {
-    expect(ids(searchCatalog(PROMPT_BUILDER_CATALOG, "person", "sandy waves"))).toEqual(["environment-setting-beach"]);
-    expect(ids(searchCatalog(PROMPT_BUILDER_CATALOG, "person", "sandy snow"))).toEqual([]);
-    expect(ids(searchCatalog(PROMPT_BUILDER_CATALOG, "man", "his elbows"))).toEqual(["pose-body-seated"]);
-    expect(ids(searchCatalog(PROMPT_BUILDER_CATALOG, "person", "his elbows"))).toEqual([]);
+    expect(ids(search("person", "sandy waves"))).toEqual(["environment-setting-beach"]);
+    expect(ids(search("person", "sandy snow"))).toEqual([]);
+    expect(ids(search("man", "his elbows"))).toEqual(["pose-body-seated"]);
+    expect(ids(search("person", "his elbows"))).toEqual([]);
     // An option the variant lacks is never a result.
-    expect(ids(searchCatalog(PROMPT_BUILDER_CATALOG, "woman", "moustache"))).toEqual([]);
-    expect(ids(searchCatalog(PROMPT_BUILDER_CATALOG, "man", "moustache"))).toEqual(["subject-facial-hair-moustache"]);
+    expect(ids(search("woman", "moustache"))).toEqual([]);
+    expect(ids(search("man", "moustache"))).toEqual(["subject-facial-hair-moustache"]);
+  });
+
+  it("caps the shown matches at the limit, in catalog order, while counting them all", () => {
+    const all = search("person", "a");
+    expect(all.total).toBeGreaterThan(100);
+    const capped = search("person", "a", 25);
+    expect(capped.total).toBe(all.total);
+    expect(ids(capped)).toEqual(ids(all).slice(0, 25));
+  });
+
+  it("uses each view's precomputed lowercase index of title and phrase", () => {
+    const view = catalogView(PROMPT_BUILDER_CATALOG, "man");
+    const entry = view.searchIndex.find((item) => item.option.id === "pose-body-seated");
+    expect(entry).toMatchObject({ stepId: "pose", categoryId: "pose-body" });
+    expect(entry.text).toBe(`${entry.option.title} ${entry.option.phrase}`.toLowerCase());
+    expect(view.searchIndex.length).toBe(view.steps.flatMap((step) => step.categories.flatMap((category) => category.options)).length);
   });
 });

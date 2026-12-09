@@ -3,6 +3,10 @@ import {
   appendPhrase,
   assemblePrompt,
   clearStep,
+  DROP_NOT_IN_VARIANT,
+  DROP_SINGLE_SELECT,
+  DROP_UNKNOWN_CATEGORY,
+  DROP_UNKNOWN_OPTION,
   editStep,
   emptyBuild,
   filledStepCount,
@@ -185,7 +189,7 @@ const variantCatalog = resolvePromptBuilderCatalog({
           selection: "multiple",
           subjectVariants: true,
           options: [
-            variantOption("gown", { woman: wording("an evening gown") }),
+            { ...variantOption("gown", { woman: wording("an evening gown") }), title: "Evening gown" },
             variantOption("suit", { man: wording("a suit and tie"), woman: wording("a trouser suit"), person: wording("a suit") }),
           ],
         },
@@ -212,15 +216,68 @@ describe("Prompt Builder subject variants (SW-7475)", () => {
     expect(reducePromptBuild(build, { type: "clearAll" }, variantCatalog)).toEqual(emptyBuild("woman"));
   });
 
-  it("loads an older build without a variant, or malformed data, as a safe Person build", () => {
-    expect(normalizeBuild({ version: 1, selections: { age: ["young"] }, edits: { subject: "typed" } })).toEqual({
-      version: 1, variant: "person", selections: { age: ["young"] }, edits: { subject: "typed" },
+  it("normalizeBuild reads an older build without a variant or version as a Person version 1 build", () => {
+    expect(normalizeBuild({ selections: { age: ["young"] }, edits: { subject: "typed" } }, variantCatalog)).toEqual({
+      build: { version: 1, variant: "person", selections: { age: ["young"] }, edits: { subject: "typed" } },
+      dropped: [],
+      unreadable: null,
     });
-    expect(normalizeBuild({ variant: "man", selections: { age: "young", beard: [], outfit: ["suit", 3, "suit"] }, edits: { subject: 7 } })).toEqual({
-      version: 1, variant: "man", selections: { outfit: ["suit"] }, edits: {},
+    expect(normalizeBuild(null, variantCatalog)).toEqual({ build: emptyBuild(), dropped: [], unreadable: null });
+  });
+
+  it("normalizeBuild keeps only the first valid id of a single-select category", () => {
+    const { build, dropped } = normalizeBuild({ version: 1, variant: "man", selections: { age: ["young", "young"], beard: ["nope", "full-beard"], outfit: ["suit"] } }, variantCatalog);
+    expect(build.selections).toEqual({ age: ["young"], beard: ["full-beard"], outfit: ["suit"] });
+    expect(dropped).toEqual([{ categoryId: "beard", optionId: "nope", title: "nope", reason: DROP_UNKNOWN_OPTION }]);
+    const multiple = normalizeBuild({ variant: "person", selections: { setting: ["beach", "beach"], colour: ["red"] } }, variantCatalog);
+    expect(multiple.build.selections).toEqual({ setting: ["beach"], colour: ["red"] });
+    const forest = resolvePromptBuilderCatalog({
+      schemaVersion: 1,
+      steps: [{ id: "environment", title: "Environment", categories: [
+        { id: "setting", title: "Setting", selection: "single", options: [option("beach", "on a beach"), option("forest", "in a forest")] },
+      ] }],
+    }, { styleGroups: [], appearanceEntries: [] });
+    expect(normalizeBuild({ selections: { setting: ["forest", "beach"] } }, forest)).toEqual({
+      build: { ...emptyBuild(), selections: { setting: ["forest"] } },
+      dropped: [{ categoryId: "setting", optionId: "beach", title: "beach", reason: DROP_SINGLE_SELECT }],
+      unreadable: null,
     });
-    expect(normalizeBuild(null)).toEqual(emptyBuild());
-    expect(normalizeBuild([])).toEqual(emptyBuild());
+  });
+
+  it("normalizeBuild drops ids that do not exist or that the variant does not offer, naming them by catalog title", () => {
+    const { build, dropped } = normalizeBuild({
+      version: 1,
+      variant: "woman",
+      selections: { age: ["young"], beard: ["full-beard"], outfit: ["gown", 3, "ghost"], gone: ["x"] },
+      edits: { subject: "typed", nowhere: "lost", clothing: 7 },
+    }, variantCatalog);
+    expect(build).toEqual({ version: 1, variant: "woman", selections: { age: ["young"], outfit: ["gown"] }, edits: { subject: "typed" } });
+    expect(dropped).toEqual([
+      { categoryId: "beard", optionId: "full-beard", title: "full-beard", reason: DROP_NOT_IN_VARIANT },
+      { categoryId: "outfit", optionId: "ghost", title: "ghost", reason: DROP_UNKNOWN_OPTION },
+      { categoryId: "gone", optionId: "x", title: "x", reason: DROP_UNKNOWN_CATEGORY },
+    ]);
+  });
+
+  it("normalizeBuild maps an unknown variant to Person and drops the picks Person lacks", () => {
+    const { build, dropped } = normalizeBuild({ variant: "robot", selections: { outfit: ["gown", "suit"], beard: ["full-beard"] } }, variantCatalog);
+    expect(build.variant).toBe("person");
+    expect(build.selections).toEqual({ outfit: ["suit"], beard: ["full-beard"] });
+    expect(dropped).toEqual([{ categoryId: "outfit", optionId: "gown", title: "Evening gown", reason: DROP_NOT_IN_VARIANT }]);
+  });
+
+  it("normalizeBuild refuses an unsupported version or non-object data instead of reading it as version 1", () => {
+    for (const version of [2, 0, "1", null]) {
+      const result = normalizeBuild({ version, variant: "man", selections: { age: ["young"] } }, variantCatalog);
+      expect(result.build).toEqual(emptyBuild());
+      expect(result.dropped).toEqual([]);
+      expect(result.unreadable).toMatch(/cannot read/);
+    }
+    for (const raw of [[], "build", 3]) {
+      const result = normalizeBuild(raw, variantCatalog);
+      expect(result.build).toEqual(emptyBuild());
+      expect(result.unreadable).toMatch(/not in a format/);
+    }
   });
 
   it("assembles each variant's own wording and ignores picks the variant does not offer", () => {
@@ -247,6 +304,16 @@ describe("Prompt Builder subject variants (SW-7475)", () => {
     const back = switchVariant(build, variantCatalog, "man");
     expect(back.dropped.map((item) => item.optionId)).toEqual(["gown"]);
     expect(back.build.selections.outfit).toEqual(["suit"]);
+  });
+
+  it("names a dropped pick the old variant hid by its catalog title, not its raw id", () => {
+    // A hidden pick: Man does not offer the gown, but the stored selection still holds it.
+    const build = { ...emptyBuild("man"), selections: { outfit: ["gown", "suit"] } };
+    const { build: next, dropped } = switchVariant(build, variantCatalog, "person");
+    expect(dropped).toEqual([
+      { stepId: "clothing", categoryId: "outfit", categoryTitle: "Outfit", optionId: "gown", title: "Evening gown" },
+    ]);
+    expect(next.selections).toEqual({ outfit: ["suit"] });
   });
 
   it("returns the build unchanged for the same or an unknown variant", () => {
