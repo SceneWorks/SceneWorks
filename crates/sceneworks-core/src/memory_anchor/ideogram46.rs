@@ -204,6 +204,7 @@ pub fn native_inventory_diagnostics(digest: &str) -> Option<Vec<DiagnosticMeasur
 
 struct RetainedEndpoint {
     fixture: String,
+    hardware: crate::memory_calibration::Hardware,
     geometry: RequestGeometry,
     text_tokens: u32,
     images: u32,
@@ -223,6 +224,14 @@ fn retained_endpoint(
     let record = bundle.get("records")?.as_array()?.iter().find(|record| {
         record.get("id").and_then(Value::as_str) == Some(anchor.source.record_id.as_str())
     })?;
+    use crate::memory_calibration::Hardware;
+    let hardware: Hardware = serde_json::from_value(record.get("hardware")?.clone()).ok()?;
+    if !matches!(
+        (anchor.backend, &hardware),
+        (AnchorBackend::Candle, Hardware::Cuda(_)) | (AnchorBackend::Mlx, Hardware::Mlx(_))
+    ) {
+        return None;
+    }
     let string = |path| record.pointer(path).and_then(Value::as_str);
     if string("/evidenceScope") != Some("authoritative")
         || !matches!(string("/status"), Some("runtime_complete" | "complete"))
@@ -316,6 +325,7 @@ fn retained_endpoint(
     };
     Some(RetainedEndpoint {
         fixture: string("/fixture")?.to_owned(),
+        hardware,
         geometry,
         text_tokens: u32::try_from(measure("ideogram46FramedTextTokens", "count")?).ok()?,
         images: u32::try_from(measure("ideogram46Images", "count")?).ok()?,
@@ -370,7 +380,7 @@ impl PackagedEndpoints<'static> {
         }
         let retained = retained_endpoint(high, artifact)?;
         let bounded = retained_endpoint(low, artifact)?;
-        if retained.fixture != bounded.fixture {
+        if retained.fixture != bounded.fixture || retained.hardware != bounded.hardware {
             return None;
         }
         Some(Self {
