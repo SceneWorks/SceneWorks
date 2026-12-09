@@ -15,7 +15,7 @@ import { readFileSync } from "node:fs";
 import JSON5 from "json5";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { mountRoot, unmountRoot } from "../testUtils/dom.js";
+import { mountRoot, settleLazyImports, unmountRoot } from "../testUtils/dom.js";
 
 vi.mock("../api.js", async (importOriginal) => {
   const actual = await importOriginal();
@@ -233,7 +233,9 @@ describe("a replayed recipe reaches every allow-listed control", () => {
         </AppContext.Provider>,
       );
     });
-    await act(async () => {});
+    // A FLUX.3 layout recipe mounts the lazy layout editor: wait for its tracked import, not a
+    // fixed flush that a cold chunk load outlasts on a loaded machine.
+    await settleLazyImports();
   }
 
   const checkbox = (labelText) =>
