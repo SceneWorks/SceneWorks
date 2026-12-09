@@ -1,0 +1,45 @@
+{
+  "$comment": "Per-tile re-renders for scripts/generate-prompt-builder-tiles.mjs (SW-7482), keyed by tile key (the tile path without .webp). A tile that fails the content or framing check is re-rendered with its own seed (instead of the shared --seed) and/or an extra sentence appended to its prompt; reason records why. Every key must name a catalog tile.",
+  "tiles": {
+    "subject/man/subject-build-stocky": {
+      "append": "Visibly short and heavy-set, with a thick waist and a wide, solid frame.",
+      "reason": "Framing samples 48379573652 and 48383975861 drew an average build, not stocky."
+    },
+    "subject/woman/subject-build-stocky": {
+      "append": "Visibly short and heavy-set, with a thick waist and a wide, solid frame.",
+      "reason": "Framing samples 48379573652 and 48383975861 drew a slim woman, not stocky."
+    },
+    "subject/person/subject-build-stocky": {
+      "append": "Visibly short and heavy-set, with a thick waist and a wide, solid frame.",
+      "reason": "Same phrase as the man and woman tiles, which both samples drew as an average build."
+    },
+    "subject/woman/subject-build-soft": {
+      "append": "Visibly plump and rounded, with a full, soft figure.",
+      "reason": "Framing sample 48383975861 drew an average build, not soft and rounded."
+    },
+    "pose/pose-hands-mug": {
+      "append": "A plain white ceramic coffee mug held in both bare hands.",
+      "reason": "Both framing samples drew the hands bandaged: 'wrapped around a mug' read as wrapped hands."
+    },
+    "pose/pose-legs-crossed": {
+      "seed": 20240720,
+      "reason": "Framing sample 48383975861 cut the top of the head off at the shared seed."
+    },
+    "pose/pose-legs-mid-step": {
+      "seed": 20240720,
+      "reason": "Framing sample 48383975861 cut the head off at the shared seed."
+    },
+    "subject/person/subject-build-tall": {
+      "seed": 20240720,
+      "reason": "Framing sample 48383975861 cut the head off at the shared seed."
+    },
+    "clothing/clothing-jewelry-stacked-rings": {
+      "seed": 20240720,
+      "reason": "Both framing samples cut off the top of the head at the shared seed."
+    },
+    "camera-light/camera-angle-low": {
+      "seed": 20240720,
+      "reason": "Framing sample 48383975861 cut the head off at the shared seed (sample 48379573652 showed the person from behind)."
+    }
+  }
+}

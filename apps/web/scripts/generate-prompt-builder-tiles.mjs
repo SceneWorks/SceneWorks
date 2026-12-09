@@ -32,14 +32,16 @@
 // category (tilePrompt):
 //   - Subject / Pose / Clothing: an adult man, woman or person with the phrase, framed by the
 //     category's entry in CATEGORY_FRAMING (head-and-shoulders for face and head traits, full
-//     length for build, body pose and outfits, close-ups of the hands or feet for gloves,
-//     watches and footwear), in a plain grey studio. Every tile says "fully clothed" and wears
-//     neutral clothing that fits its framing, except an outfit tile, where the option is the outfit
-//     (a modest clothing catalogue shot).
+//     length, with the face named, for build, body and hand poses, outfits, bags, scarves and
+//     belts, close-ups of the hands or feet for gloves, watches and footwear), in a plain grey
+//     studio. Every tile says "fully clothed" and wears neutral clothing that fits its framing,
+//     except an outfit tile, where the option is the outfit (a modest full-length shot).
 //   - Environment: the setting as an empty scene, or time-of-day / weather on a fixed empty square;
 //   - Camera and light (shot size, angle, camera, film, look, lighting): the option, then one fixed
 //     reference scene with a person facing the camera.
-// Every tile uses the same --seed and z_image_turbo's own defaults (steps, guidance) at --size.
+// Every tile uses the same --seed and z_image_turbo's own defaults (steps, guidance) at --size,
+// except a tile listed in prompt-builder-tile-rerenders.json: one that failed the content or framing
+// check gets its own seed and/or an extra prompt sentence there, with the reason (TILE_RERENDERS).
 // No negative prompt is sent: z_image_turbo honours one only with classifier-free guidance on, and
 // at its default guidance 0 the worker refuses a non-empty negative (image_jobs/lane_controls.rs),
 // so content safety rests on the positive wording above.
@@ -100,6 +102,7 @@ import {
   withRetries,
 } from "./lib/rust-api-image-client.mjs";
 import { loadTileEncoder, WEBP_METHOD, webpSize } from "./lib/webp-tile-encoder.mjs";
+import tileRerenders from "./prompt-builder-tile-rerenders.json" with { type: "json" };
 
 // Repo root (this file lives at apps/web/scripts/). Under Vitest import.meta.url is not a file:
 // URL, so fall back to the CWD (apps/web) → repo root; tests never use the default paths.
@@ -138,13 +141,6 @@ export const FRAMINGS = Object.freeze({
     text: "Close portrait photograph, centred, framed from just above the top of the head down to the chest, the whole face and head in frame, one hand resting lightly at the collarbone.",
     outfit: "Fully clothed in a plain grey crew-neck t-shirt.",
   },
-  // The SW-7482 sample cut the head off most waist-up and full-length tiles: a figure in a plain
-  // t-shirt on grey reads as a headless clothing mock-up. Naming the face and the distance keeps the
-  // whole person in frame, and the body framings dress the figure in a shirt or sweater instead.
-  waistUp: {
-    text: "Waist-up photograph taken from a few steps back, centred, framed from above the top of the head down to the hips, the face, the whole head and both arms in frame.",
-    outfit: "Fully clothed in a plain grey button-up shirt tucked into dark full-length trousers.",
-  },
   hands: {
     text: "Close-up photograph of the hands and forearms, held in front of the body.",
     outfit: "Fully clothed in a plain grey crew-neck t-shirt.",
@@ -153,6 +149,10 @@ export const FRAMINGS = Object.freeze({
     text: "Close-up photograph of the lower legs and feet, standing on the studio floor.",
     outfit: "Fully clothed in dark full-length trousers.",
   },
+  // The first SW-7482 sample cut the head off most waist-up and full-length tiles: a figure in a
+  // plain t-shirt on grey reads as a headless clothing mock-up. Naming the face and the distance, in
+  // a sweater, kept the head on 13 of 16 full-length tiles of the second sample; a waist-up framing
+  // still cut it off on all 5, so hand poses, scarves and belts are shown full length too.
   fullBody: {
     text: "Full-length photograph taken from a distance, centred, the whole person in frame from the top of the head to the feet, the face clearly visible, with clear space above the head and below the feet.",
     outfit: "Fully clothed in a plain grey sweater and dark full-length trousers.",
@@ -172,8 +172,8 @@ export const FRAMINGS = Object.freeze({
 /**
  * The framing of every person category (Subject, Pose and Clothing), by category id: the trait
  * decides it, so every option of a category shares one framing. Face and head traits are
- * head-and-shoulders; body traits and outfits are full length; hand-worn items are close-ups of the
- * hands and footwear of the feet. A category missing here is refused (personFraming), so a new
+ * head-and-shoulders; body traits, hand poses, outfits, bags, scarves and belts are full length;
+ * gloves and watches are close-ups of the hands and footwear of the feet. A category missing here is refused (personFraming), so a new
  * catalog category has to be given a framing rather than falling back to a guess.
  */
 export const CATEGORY_FRAMING = Object.freeze({
@@ -191,7 +191,7 @@ export const CATEGORY_FRAMING = Object.freeze({
   "pose-expression": "portrait",
   "pose-orientation": "fullBody",
   "pose-gaze": "portrait",
-  "pose-hands": "waistUp",
+  "pose-hands": "fullBody",
   "pose-legs": "fullBody",
   "clothing-outfit": "outfit",
   "clothing-footwear": "feet",
@@ -200,8 +200,8 @@ export const CATEGORY_FRAMING = Object.freeze({
   "clothing-jewelry": "jewelry",
   "clothing-bags": "fullBody",
   "clothing-gloves": "hands",
-  "clothing-scarves": "waistUp",
-  "clothing-belts": "waistUp",
+  "clothing-scarves": "fullBody",
+  "clothing-belts": "fullBody",
   "clothing-watches": "hands",
 });
 
@@ -287,6 +287,12 @@ function optionForms(category, option) {
   });
 }
 
+/**
+ * The per-tile re-renders (prompt-builder-tile-rerenders.json), by tile key:
+ * `{ seed?, append?, reason }`. A key that names no catalog tile is refused by the generator test.
+ */
+export const TILE_RERENDERS = Object.freeze(tileRerenders.tiles ?? {});
+
 /** Tile path relative to --out (see TILE PATH SCHEME). */
 export function tileRelativePath({ stepId, optionId, variant, appearance }) {
   if (appearance) return `appearance/${optionId}.webp`;
@@ -302,9 +308,11 @@ export function tilePublicPath(relativePath) {
  * Every tile the resolved catalog needs, in catalog order: one per authored option (or one per
  * variant it exists in) and one per appearance entry. Style options are excluded (they use the
  * existing style thumbnails), and so is an option whose `image` already names a different file.
- * Each tile is `{ key, stepId, categoryId, optionId, variant, source, phrase, prompt, path }`.
+ * Each tile is `{ key, stepId, categoryId, optionId, variant, source, phrase, prompt, path, seed }`;
+ * `seed` is null unless `rerenders` (TILE_RERENDERS by default) gives the tile its own, and a
+ * re-render's `append` sentence ends its prompt.
  */
-export function enumerateTiles(catalog) {
+export function enumerateTiles(catalog, { rerenders = TILE_RERENDERS } = {}) {
   const tiles = [];
   const seen = new Set();
   for (const step of catalog.steps) {
@@ -318,16 +326,20 @@ export function enumerateTiles(catalog) {
           if (image && image !== tilePublicPath(path)) continue;
           if (seen.has(path)) continue;
           seen.add(path);
+          const key = path.replace(/\.webp$/, "");
+          const rerender = rerenders[key];
+          const prompt = tilePrompt({ stepId: step.id, categoryId: category.id, phrase, variant });
           tiles.push({
-            key: path.replace(/\.webp$/, ""),
+            key,
             stepId: step.id,
             categoryId: category.id,
             optionId: option.id,
             variant,
             source: sourceCatalog,
             phrase,
-            prompt: tilePrompt({ stepId: step.id, categoryId: category.id, phrase, variant }),
+            prompt: rerender?.append ? `${prompt} ${rerender.append.trim()}` : prompt,
             path,
+            seed: rerender?.seed ?? null,
           });
         }
       }
@@ -754,7 +766,7 @@ async function renderTile(opts, encoder, tile, { timeoutMs, onProgress } = {}) {
   const payload = buildJobPayload({
     prompt: tile.prompt,
     model: opts.model,
-    seed: opts.seed,
+    seed: tile.seed ?? opts.seed,
     size: opts.size,
     projectId: opts.project,
   });
@@ -808,7 +820,7 @@ export async function runTiles(
     const tile = tiles[i];
     const label = `[${i + 1}/${tiles.length}] ${tile.key}`;
     const outPath = join(out, tile.path);
-    const base = { key: tile.key, stepId: tile.stepId, path: tile.path, prompt: tile.prompt };
+    const base = { key: tile.key, stepId: tile.stepId, path: tile.path, prompt: tile.prompt, ...(tile.seed != null ? { seed: tile.seed } : {}) };
     let record;
     if (shouldSkip(outPath, force, exists)) {
       record = { ...base, status: "skipped", kb: sizeKB(outPath) };
@@ -904,7 +916,7 @@ async function main() {
       const payload = buildJobPayload({
         prompt: tile.prompt,
         model: opts.model,
-        seed: opts.seed,
+        seed: tile.seed ?? opts.seed,
         size: opts.size,
         projectId: opts.project ?? "<auto-created-at-runtime>",
       });

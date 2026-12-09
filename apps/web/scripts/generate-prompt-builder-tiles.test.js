@@ -25,6 +25,7 @@ import {
   selectTiles,
   subjectWithPhrase,
   summarize,
+  TILE_RERENDERS,
   tilePrompt,
   tilePublicPath,
   tileRelativePath,
@@ -37,6 +38,23 @@ const quiet = { log() {}, warn() {}, error() {} };
 
 describe("enumerateTiles on the shipped catalog", () => {
   const tiles = enumerateTiles(PROMPT_BUILDER_CATALOG);
+
+  it("re-renders a listed tile with its own seed and extra sentence, and lists only catalog tiles", () => {
+    const keys = new Set(enumerateTiles(PROMPT_BUILDER_CATALOG, { rerenders: {} }).map((tile) => tile.key));
+    for (const [key, fix] of Object.entries(TILE_RERENDERS)) {
+      expect([key, keys.has(key)]).toEqual([key, true]);
+      expect(typeof fix.reason === "string" && fix.reason.trim().length > 0).toBe(true);
+      expect(fix.seed !== undefined || Boolean(fix.append)).toBe(true);
+    }
+    const key = "subject/woman/subject-build-stocky";
+    const plain = enumerateTiles(PROMPT_BUILDER_CATALOG, { rerenders: {} }).find((tile) => tile.key === key);
+    const fixed = enumerateTiles(PROMPT_BUILDER_CATALOG, {
+      rerenders: { [key]: { seed: 7, append: "Wide hips and a thick waist.", reason: "drawn slim" } },
+    });
+    expect(plain.seed).toBe(null);
+    expect(fixed.find((tile) => tile.key === key)).toMatchObject({ seed: 7, prompt: `${plain.prompt} Wide hips and a thick waist.` });
+    expect(fixed.filter((tile) => tile.seed !== null).map((tile) => tile.key)).toEqual([key]);
+  });
 
   it("covers every non-style option in every variant it exists in, and no style option", () => {
     const expected = PROMPT_BUILDER_CATALOG.steps.flatMap((step) =>
@@ -264,9 +282,9 @@ describe("tilePrompt", () => {
         "clothing-eyewear",
       ],
       build: ["subject-build"],
-      fullBody: ["pose-body", "pose-orientation", "pose-legs", "clothing-bags"],
+      // Waist-up cut the head off every tile of the second SW-7482 sample, so there is none.
+      fullBody: ["pose-body", "pose-orientation", "pose-hands", "pose-legs", "clothing-bags", "clothing-scarves", "clothing-belts"],
       outfit: ["clothing-outfit"],
-      waistUp: ["pose-hands", "clothing-scarves", "clothing-belts"],
       jewelry: ["clothing-jewelry"],
       hands: ["clothing-gloves", "clothing-watches"],
       feet: ["clothing-footwear"],
@@ -277,14 +295,14 @@ describe("tilePrompt", () => {
     // Every framing that shows the head puts the whole head in frame with room above it; full
     // length also keeps the feet in. Below the shoulders the face is named, or the model crops it
     // off like a clothing mock-up (the first SW-7482 sample), and the figure wears no bare t-shirt.
-    for (const name of ["portrait", "jewelry", "waistUp", "fullBody", "build", "outfit"]) {
+    for (const name of ["portrait", "jewelry", "fullBody", "build", "outfit"]) {
       expect(FRAMINGS[name].text).toMatch(/above the top of the head|clear space above the head/);
     }
     for (const name of ["fullBody", "build", "outfit"]) {
       expect(FRAMINGS[name].text).toMatch(/from the top of the head to the feet, the face clearly visible/);
     }
-    for (const name of ["waistUp", "fullBody", "build"]) expect(FRAMINGS[name].outfit).not.toMatch(/t-shirt/);
-    expect(FRAMINGS.waistUp.text).toMatch(/the face, the whole head/);
+    for (const name of ["fullBody", "build"]) expect(FRAMINGS[name].outfit).not.toMatch(/t-shirt/);
+    expect(Object.keys(FRAMINGS).sort()).toEqual(Object.keys(expected).sort());
     expect(FRAMINGS.build.text).toContain("{phrase}");
     // A frame that ends above the waist names no trousers (they pulled the SW-7481 sample's
     // portraits down to the torso).
