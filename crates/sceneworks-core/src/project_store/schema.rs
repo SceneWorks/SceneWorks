@@ -46,7 +46,15 @@ use super::*;
 /// output then rejects the hidden rows from the index entry alone instead of
 /// loading each row and its multi-kilobyte `asset_json`. Pure index change: the
 /// migration builds it from existing rows, so [`ASSET_INDEX_VERSION`] stays.
-pub(super) const PROJECT_SCHEMA_VERSION: i64 = 10;
+///
+/// v11: indexes for lookups that scanned whole tables. `idx_assets_generation_set`
+/// serves the generation-set fan-out every job completion runs (a full `assets`
+/// scan of 72-108 ms inside a write transaction on an 18k-asset project; 0.1 ms
+/// with it). `idx_character_references_asset` lets a purge or move skip the
+/// character-sidecar sweep when no character references the asset, and the
+/// `character_id` indexes serve character look and LoRA rewrites. Pure index
+/// change, so [`ASSET_INDEX_VERSION`] stays.
+pub(super) const PROJECT_SCHEMA_VERSION: i64 = 11;
 
 /// Version of the derived data the asset index rebuild writes (the indexed
 /// envelopes, posters and lineage keys), stamped under `ASSET_INDEX_VERSION_KEY`.
@@ -178,6 +186,8 @@ fn migrate_project_schema(connection: &Connection) -> ProjectStoreResult<()> {
           on assets(source_asset_id);
         create index if not exists idx_assets_upscaled_from
           on assets(upscaled_from_asset_id);
+        create index if not exists idx_assets_generation_set
+          on assets(generation_set_id);
         drop index if exists idx_assets_created_at;
         create index if not exists idx_assets_listing
           on assets(created_at, origin, rejected, trashed, type);
