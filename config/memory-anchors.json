@@ -9509,7 +9509,7 @@
       }
     },
     {
-      "id": "realvisxl:candle:q4:base:base:sdxl-candle-realvisxl-staged-decode-attention-v1:imc-d0b1d678b079bd7bf56a",
+      "id": "realvisxl:candle:q4:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-e6f25b2baafbddb91224",
       "modelQuantId": "realvisxl:candle:q4",
       "modelId": "realvisxl",
       "modelFamily": "sdxl",
@@ -9537,11 +9537,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/realvisxl-q4-candle-evidence.json",
-        "sha256": "3b033bbb448146a62a505701491e9ac45de69a2a2a1379d507ce647bda806742",
-        "recordId": "imc-d0b1d678b079bd7bf56a",
-        "calibrationFingerprint": "sdxl-candle-realvisxl-staged-decode-attention-v1",
-        "loaderClosureDigest": "2bb264f768f90b84fac735df6954ae879016c11f76cc152f6f26da856ad071d0"
+        "path": "docs/calibration/sw-f398/realvisxl-q4-candle-evidence.json",
+        "sha256": "5293abaab6f0fce84f0eed86a101469e8cd034a9ef4772168eb6212fd64828d0",
+        "recordId": "imc-e6f25b2baafbddb91224",
+        "calibrationFingerprint": "sdxl-candle-realvisxl-staged-decode-attention-v3",
+        "loaderClosureDigest": "3aa885166588d93cab1535f200ed0b380acd95a5c679684fc7cab9190946b2c5"
       },
       "geometry": {
         "width": 768,
@@ -9550,16 +9550,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 2855272448,
-        "denoise": 4904189952,
-        "decode": 11682185216
+        "conditioning": 2739929088,
+        "denoise": 3144679424,
+        "decode": 7708082176
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 2855272448,
-        "denoise": 4904189952,
-        "decode": 11682185216
+        "conditioning": 2739929088,
+        "denoise": 3144679424,
+        "decode": 7708082176
       },
-      "overallAllocatorEnvelopeBytes": 11682185216,
+      "overallAllocatorEnvelopeBytes": 7708082176,
       "componentBytes": {
         "conditioning": 861093391,
         "transformer": 2882790916,
