@@ -920,8 +920,22 @@ pub(super) fn qwen_image_2_1_reference_ids(request: &ImageRequest) -> Vec<String
 #[cfg(native_lane)]
 pub(super) struct Ideogram46Inputs {
     pub(super) images: Vec<Image>,
-    pub(super) canvas: (u32, u32),
-    pub(super) resources: Option<gen_core::MemoryReferenceResourceFacts>,
+    pub(super) geometry: sceneworks_core::memory_anchor::ideogram46::RequestGeometry,
+}
+
+#[cfg(native_lane)]
+impl Ideogram46Inputs {
+    pub(super) fn reference_resources(&self) -> Option<gen_core::MemoryReferenceResourceFacts> {
+        (!self.geometry.references.is_empty()).then(|| gen_core::MemoryReferenceResourceFacts {
+            conditioning_tokens: self.geometry.reference_tokens,
+            prepared_canvases: self
+                .geometry
+                .references
+                .iter()
+                .map(|reference| reference.snapped)
+                .collect(),
+        })
+    }
 }
 
 #[cfg(native_lane)]
@@ -936,20 +950,18 @@ pub(super) fn ideogram46_inputs(
         .iter()
         .map(|image| (image.width, image.height))
         .collect();
-    let geometry = sceneworks_core::image_request::ideogram46_geometry(
+    let geometry = sceneworks_core::memory_anchor::ideogram46::RequestGeometry::from_request(
         (request.width, request.height),
         &sizes,
+        request
+            .resolved_advanced
+            .as_ref()
+            .and_then(|options| options.ideogram46.as_ref())
+            .and_then(|option| option.value.snapback)
+            .unwrap_or(true),
     )
-    .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?;
-    let resources = (!images.is_empty()).then_some(gen_core::MemoryReferenceResourceFacts {
-        conditioning_tokens: geometry.reference_tokens as u64,
-        prepared_canvases: geometry.references,
-    });
-    Ok(Some(Ideogram46Inputs {
-        images,
-        canvas: geometry.generation_size,
-        resources,
-    }))
+    .map_err(WorkerError::InvalidPayload)?;
+    Ok(Some(Ideogram46Inputs { images, geometry }))
 }
 
 /// The ordered, first-occurrence-deduped reference list of [`qwen_image_2_1_reference_ids`] for

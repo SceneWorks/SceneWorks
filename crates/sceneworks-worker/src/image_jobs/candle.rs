@@ -564,7 +564,7 @@ async fn generate_candle_registry_stream_using(
         plan.screened_ideogram_references()?,
     )?;
     if let Some(inputs) = &dev_inputs {
-        (resolved_request.width, resolved_request.height) = inputs.canvas;
+        (resolved_request.width, resolved_request.height) = inputs.geometry.canvas;
     }
     if let Some(references) = &flux3_references {
         (resolved_request.width, resolved_request.height) = references.plan.output.canvas;
@@ -1600,7 +1600,10 @@ async fn generate_candle_registry_stream_using(
     let mut shared_contract_spec = attached_shared_contract_spec.into_load_spec();
     let shared_request_mode = candle_base_memory_request_mode(
         engine_id,
-        if flux3_references.is_some() || dev_inputs.as_ref().is_some_and(|v| v.resources.is_some())
+        if flux3_references.is_some()
+            || dev_inputs
+                .as_ref()
+                .is_some_and(|v| !v.geometry.references.is_empty())
         {
             "edit_image"
         } else {
@@ -1683,10 +1686,13 @@ async fn generate_candle_registry_stream_using(
         // `MlxRequestInputs::prefix_kv_cache_eligible`).
         hires_fix.is_none() && native_batch.is_none(),
     );
+    let dev_reference_resources = dev_inputs
+        .as_ref()
+        .and_then(|inputs| inputs.reference_resources());
     let reference_resources = flux3_references
         .as_ref()
         .map(|r| &r.resources)
-        .or_else(|| dev_inputs.as_ref()?.resources.as_ref());
+        .or(dev_reference_resources.as_ref());
     let shared_memory = if let Some(resources) = reference_resources {
         crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag(
             engine_id,

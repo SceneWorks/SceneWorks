@@ -7,7 +7,7 @@
 use super::{
     widened, AnchorBackend, AnchorPhaseBytes, MemoryAnchor, MemoryAnchorStore, RequestRegime,
 };
-use crate::memory_calibration::AnchorRegime;
+use crate::memory_calibration::{AnchorRegime, DiagnosticMeasurement};
 
 const PROVIDER: &str = "ideogram_4_6_dev";
 const BF16: u128 = 2;
@@ -21,6 +21,89 @@ const MLX_VAE_SCORES: u128 = 16 * 1024 * 1024;
 const CANDLE_SCORES: u128 = 1_000_000_000;
 
 type Size = (u32, u32);
+
+/// Pixel geometry shared by worker admission and the native calibration adapter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RequestGeometry {
+    pub canvas: Size,
+    pub delivered: Size,
+    pub references: Vec<ReferenceGeometry>,
+    pub reference_tokens: u64,
+    pub snapback: bool,
+}
+
+impl RequestGeometry {
+    pub fn from_request(
+        requested: Size,
+        originals: &[Size],
+        snapback_enabled: bool,
+    ) -> Result<Self, String> {
+        let plan = crate::image_request::ideogram46_geometry(requested, originals)
+            .map_err(|error| error.to_string())?;
+        Ok(Self {
+            canvas: plan.generation_size,
+            delivered: plan.output_size,
+            references: originals
+                .iter()
+                .copied()
+                .zip(plan.references)
+                .map(|(original, snapped)| ReferenceGeometry { original, snapped })
+                .collect(),
+            reference_tokens: plan.reference_tokens as u64,
+            snapback: snapback_enabled && originals.first() == Some(&plan.output_size),
+        })
+    }
+
+    pub fn priced(&self, text_tokens: u32, images: u32) -> Geometry<'_> {
+        Geometry {
+            canvas: self.canvas,
+            delivered: self.delivered,
+            references: &self.references,
+            text_tokens,
+            images,
+            snapback: self.snapback,
+        }
+    }
+
+    /// Record the already-executed geometry in the existing calibration diagnostics.
+    pub fn diagnostics(&self, images: u32) -> Vec<DiagnosticMeasurement> {
+        let mut measurements = Vec::new();
+        let mut push = |name: String, unit: &str, value| {
+            measurements.push(DiagnosticMeasurement {
+                name,
+                unit: unit.into(),
+                value,
+            });
+        };
+        for (prefix, (width, height)) in [
+            ("ideogram46Canvas", self.canvas),
+            ("ideogram46Delivered", self.delivered),
+        ] {
+            push(format!("{prefix}Width"), "pixels", width.into());
+            push(format!("{prefix}Height"), "pixels", height.into());
+        }
+        for (index, reference) in self.references.iter().enumerate() {
+            for (kind, (width, height)) in [
+                ("Original", reference.original),
+                ("Snapped", reference.snapped),
+            ] {
+                push(
+                    format!("ideogram46Reference{index}{kind}Width"),
+                    "pixels",
+                    width.into(),
+                );
+                push(
+                    format!("ideogram46Reference{index}{kind}Height"),
+                    "pixels",
+                    height.into(),
+                );
+            }
+        }
+        push("ideogram46Images".into(), "count", images.into());
+        push("ideogram46Snapback".into(), "count", self.snapback.into());
+        measurements
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReferenceGeometry {
@@ -88,6 +171,215 @@ pub struct DerivedEstimate<'a> {
     pub endpoint_spread_bytes: u64,
     pub resident_record: &'a str,
     pub optimized_record: &'a str,
+}
+
+/// Installed artifact identity supplied by the selected native load receipt.
+pub struct ArtifactIdentity<'a> {
+    pub repository: &'a str,
+    pub revision: &'a str,
+    pub native_inventory_sha256: &'a str,
+}
+
+/// Native load receipt ID uses this prefix followed by the consumed-file identity.
+pub const PHYSICAL_DIGEST_PREFIX: &str = "ideogram.physical.sha256:";
+
+/// Retain native receipt identity in the numeric diagnostics without replacing the campaign's
+/// manifest-file inventory hash, which the harness independently verifies.
+pub fn native_inventory_diagnostics(digest: &str) -> Option<Vec<DiagnosticMeasurement>> {
+    if !super::is_sha256(digest) {
+        return None;
+    }
+    (0..8)
+        .map(|index| {
+            Some(DiagnosticMeasurement {
+                name: format!("ideogram46NativeDigest{index}"),
+                unit: "count".into(),
+                value: u32::from_str_radix(digest.get(index * 8..(index + 1) * 8)?, 16)
+                    .ok()?
+                    .into(),
+            })
+        })
+        .collect()
+}
+
+struct RetainedEndpoint {
+    geometry: RequestGeometry,
+    text_tokens: u32,
+    images: u32,
+    regime: RequestRegime,
+    load_peak_bytes: u64,
+}
+
+fn retained_endpoint(
+    anchor: &MemoryAnchor,
+    artifact: &ArtifactIdentity<'_>,
+) -> Option<RetainedEndpoint> {
+    use serde_json::Value;
+    let (_, raw) = super::PACKAGED_MEMORY_ANCHOR_SOURCES
+        .iter()
+        .find(|(path, _)| *path == anchor.source.path)?;
+    let bundle: Value = serde_json::from_str(raw).ok()?;
+    let record = bundle.get("records")?.as_array()?.iter().find(|record| {
+        record.get("id").and_then(Value::as_str) == Some(anchor.source.record_id.as_str())
+    })?;
+    let string = |path| record.pointer(path).and_then(Value::as_str);
+    if string("/evidenceScope") != Some("authoritative")
+        || !matches!(string("/status"), Some("runtime_complete" | "complete"))
+        || string("/repositories/inference/revision")
+            != Some(crate::inference_provenance::INFERENCE_REVISION)
+        || record.pointer("/repositories/inference/dirty")?.as_bool()?
+        || record
+            .pointer("/repositories/sceneWorks/dirty")?
+            .as_bool()?
+        || string("/artifact/repository") != Some(artifact.repository)
+        || string("/artifact/resolvedRevision") != Some(artifact.revision)
+        || !string("/artifact/inventorySha256").is_some_and(super::is_sha256)
+        || string("/artifact/variant") != Some(anchor.tier.as_str())
+    {
+        return None;
+    }
+    let diagnostics = record.pointer("/diagnostics/measurements")?.as_array()?;
+    let measure = |name: &str, unit: &str| {
+        let mut entries = diagnostics
+            .iter()
+            .filter(|entry| entry.get("name").and_then(Value::as_str) == Some(name));
+        let entry = entries.next()?;
+        if entries.next().is_some() || entry.get("unit")?.as_str()? != unit {
+            return None;
+        }
+        entry.get("value")?.as_u64()
+    };
+    let size = |prefix: &str| {
+        Some((
+            u32::try_from(measure(&format!("{prefix}Width"), "pixels")?).ok()?,
+            u32::try_from(measure(&format!("{prefix}Height"), "pixels")?).ok()?,
+        ))
+    };
+    if native_inventory_diagnostics(artifact.native_inventory_sha256)?
+        .iter()
+        .any(|entry| measure(&entry.name, &entry.unit) != Some(entry.value))
+    {
+        return None;
+    }
+    let originals = (0..anchor.reference_count)
+        .map(|index| size(&format!("ideogram46Reference{index}Original")))
+        .collect::<Option<Vec<_>>>()?;
+    let snapback = match measure("ideogram46Snapback", "count")? {
+        0 => false,
+        1 => true,
+        _ => return None,
+    };
+    let geometry = RequestGeometry::from_request(
+        (anchor.geometry.width, anchor.geometry.height),
+        &originals,
+        snapback,
+    )
+    .ok()?;
+    if geometry.canvas != size("ideogram46Canvas")?
+        || geometry.delivered != size("ideogram46Delivered")?
+        || geometry.snapback != snapback
+        || geometry
+            .references
+            .iter()
+            .enumerate()
+            .any(|(index, reference)| {
+                Some(reference.snapped) != size(&format!("ideogram46Reference{index}Snapped"))
+            })
+    {
+        return None;
+    }
+
+    let params = record.pointer("/strategy/parameters")?.as_object()?;
+    let number = |name| params.get(name).and_then(Value::as_u64);
+    let measured = anchor.measured_regime;
+    let decode_tile = if measured.decode_tiled {
+        Some(super::DecodeTile {
+            edge: u32::try_from(number("decodeTileEdge")?).ok()?,
+            overlap: u32::try_from(number("decodeOverlap")?).ok()?,
+        })
+    } else {
+        None
+    };
+    let transformer_window = if measured.transformer_windowed {
+        if params.get("transformerWindowComponent")?.as_str()? != "dit" {
+            return None;
+        }
+        Some(u32::try_from(number("transformerWindowSize")?).ok()?)
+    } else {
+        None
+    };
+    let attention_chunk_scores = if measured.attention_chunked {
+        Some(number("attentionChunkSize")?)
+    } else {
+        None
+    };
+    Some(RetainedEndpoint {
+        geometry,
+        text_tokens: u32::try_from(measure("ideogram46FramedTextTokens", "count")?).ok()?,
+        images: u32::try_from(measure("ideogram46Images", "count")?).ok()?,
+        regime: RequestRegime {
+            staged: measured.staged,
+            decode_tile,
+            transformer_window,
+            attention_chunk_scores,
+        },
+        load_peak_bytes: measure("ideogram46LoadPeak", "bytes")?,
+    })
+}
+
+/// Resolve both exact endpoints from the verified packaged source corpus. Diagnostic values
+/// stay unusable until a native run has supplied the framed tokens and load measurements.
+pub fn derive_packaged(
+    backend: AnchorBackend,
+    tier: &str,
+    artifact: &ArtifactIdentity<'_>,
+    weights: WorkingSet,
+    request: Geometry<'_>,
+    regime: RequestRegime,
+) -> Option<DerivedEstimate<'static>> {
+    let store = super::packaged_memory_anchors()?;
+    let matching = |row: &&MemoryAnchor| {
+        row.model_id == PROVIDER
+            && row.provider == PROVIDER
+            && row.route == PROVIDER
+            && row.tier == tier
+            && row.backend == backend
+            && row.overlay.is_none()
+    };
+    let resident = store
+        .anchors
+        .iter()
+        .filter(matching)
+        .find(|row| row.regime.is_none())?;
+    let optimized = store
+        .regime_anchors
+        .iter()
+        .filter(matching)
+        .find(|row| row.regime == Some(AnchorRegime::Optimized))?;
+    let retained = retained_endpoint(resident, artifact)?;
+    let bounded = retained_endpoint(optimized, artifact)?;
+    derive(
+        store,
+        backend,
+        tier,
+        weights,
+        request,
+        regime,
+        &EndpointFacts {
+            record_id: &resident.source.record_id,
+            geometry: retained
+                .geometry
+                .priced(retained.text_tokens, retained.images),
+            regime: retained.regime,
+            load_peak_bytes: retained.load_peak_bytes,
+        },
+        &EndpointFacts {
+            record_id: &optimized.source.record_id,
+            geometry: bounded.geometry.priced(bounded.text_tokens, bounded.images),
+            regime: bounded.regime,
+            load_peak_bytes: bounded.load_peak_bytes,
+        },
+    )
 }
 
 fn pixels((width, height): Size) -> u128 {

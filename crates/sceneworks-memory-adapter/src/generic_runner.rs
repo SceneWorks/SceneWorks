@@ -1748,6 +1748,63 @@ fn execute_loaded_generator(
         quality,
         warm_repeat_scenario,
     )?;
+    if plan.target.provider == sceneworks_core::image_request::ideogram46::ID
+        && plan.target.model_id == plan.target.provider
+    {
+        use gen_core::generator::ExecutionFact;
+        use sceneworks_core::memory_anchor::ideogram46::{
+            native_inventory_diagnostics, PHYSICAL_DIGEST_PREFIX,
+        };
+        use sceneworks_core::memory_calibration::DiagnosticMeasurement;
+        let mut diagnostics = ideogram46_geometry_diagnostics(&executed_request)?;
+        if let Some(tokens) = measured.execution.resolved().and_then(|execution| {
+            let ExecutionFact::Resolved { value } = &execution.quality_policy else {
+                return None;
+            };
+            let key = "ideogram_4_6_framed_prompt_tokens";
+            if let Some(tokens) = value.get(key).and_then(Value::as_u64) {
+                return Some(tokens);
+            }
+            let [sample] = value.get("operations")?.get(key)?.as_array()?.as_slice() else {
+                return None;
+            };
+            (sample.get("repetitions")?.as_u64()? == 1)
+                .then(|| sample.get("value")?.as_u64())
+                .flatten()
+        }) {
+            diagnostics.push(DiagnosticMeasurement {
+                name: "ideogram46FramedTextTokens".into(),
+                unit: "count".into(),
+                value: tokens,
+            });
+        }
+        if let Some(contract) = &loaded_contract {
+            let mut identities = contract
+                .resident_components()
+                .iter()
+                .filter_map(|component| component.id.strip_prefix(PHYSICAL_DIGEST_PREFIX));
+            if let Some(digest) = identities.next().filter(|_| identities.next().is_none()) {
+                diagnostics.extend(native_inventory_diagnostics(digest).unwrap_or_default());
+            }
+        }
+        if let Some(sample) = load_sample {
+            diagnostics.push(DiagnosticMeasurement {
+                name: "ideogram46LoadPeak".into(),
+                unit: "bytes".into(),
+                value: sample.allocator_bytes.max(sample.active_bytes),
+            });
+        }
+        if let Some(measurements) = fragment
+            .pointer_mut("/diagnostics/measurements")
+            .and_then(Value::as_array_mut)
+        {
+            measurements.extend(diagnostics.into_iter().map(|entry| {
+                json!({
+                    "name": entry.name, "unit": entry.unit, "value": entry.value,
+                })
+            }));
+        }
+    }
     if let Some(receipt) = retained_output {
         fragment["retainedOutput"] = receipt;
     }
@@ -1813,6 +1870,33 @@ fn execute_loaded_generator(
         );
     }
     Ok(fragment)
+}
+
+fn ideogram46_geometry_diagnostics(
+    request: &GenerationRequest,
+) -> Result<Vec<sceneworks_core::memory_calibration::DiagnosticMeasurement>, String> {
+    let originals: Vec<_> = request
+        .conditioning
+        .iter()
+        .filter_map(|condition| match condition {
+            gen_core::Conditioning::Reference { image, .. } => Some((image.width, image.height)),
+            _ => None,
+        })
+        .collect();
+    let snapback_enabled = request
+        .extensions
+        .ideogram_4_6
+        .as_ref()
+        .and_then(|options| options.snapback)
+        .unwrap_or(true);
+    Ok(
+        sceneworks_core::memory_anchor::ideogram46::RequestGeometry::from_request(
+            (request.width, request.height),
+            &originals,
+            snapback_enabled,
+        )?
+        .diagnostics(request.count),
+    )
 }
 
 type ReserveBeforeGenerate<'a> = &'a mut dyn FnMut(&GenerationRequest) -> Result<Value, String>;

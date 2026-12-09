@@ -356,7 +356,7 @@ pub(super) async fn generate_stream_using(
         plan.screened_ideogram_references()?,
     )?;
     if let Some(inputs) = &dev_inputs {
-        (resolved_request.width, resolved_request.height) = inputs.canvas;
+        (resolved_request.width, resolved_request.height) = inputs.geometry.canvas;
     }
     if let Some(references) = &flux3_references {
         (resolved_request.width, resolved_request.height) = references.plan.output.canvas;
@@ -687,7 +687,9 @@ pub(super) async fn generate_stream_using(
             hires_fix.is_some(),
         );
         let reference_memory_mode = if flux3_references.is_some()
-            || dev_inputs.as_ref().is_some_and(|v| v.resources.is_some())
+            || dev_inputs
+                .as_ref()
+                .is_some_and(|v| !v.geometry.references.is_empty())
         {
             "edit_image"
         } else {
@@ -826,7 +828,7 @@ pub(super) async fn generate_stream_using(
             reference_resources: flux3_references
                 .as_ref()
                 .map(|references| references.resources.clone())
-                .or_else(|| dev_inputs.as_ref()?.resources.clone()),
+                .or_else(|| dev_inputs.as_ref()?.reference_resources()),
             pag_workspace_bytes: crate::execution_planner::hires_pag_workspace_bytes(
                 width,
                 height,
