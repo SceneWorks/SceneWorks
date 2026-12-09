@@ -5372,6 +5372,74 @@
       }
     },
     {
+      "id": "kolors:candle:q8:base:base:kolors-candle-kolors-q8-staged-chatglm-unet-f32-vae-v1:imc-b2ae7cd814190f0c6249",
+      "modelQuantId": "kolors:candle:q8",
+      "modelId": "kolors",
+      "modelFamily": "kolors",
+      "route": "kolors",
+      "provider": "kolors",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/kolors-q8-candle-evidence.json",
+        "sha256": "3388bfe8c5a647cb9d554c30a8fca5b69fcf481696ca5e65845b6651a88df957",
+        "recordId": "imc-b2ae7cd814190f0c6249",
+        "calibrationFingerprint": "kolors-candle-kolors-q8-staged-chatglm-unet-f32-vae-v1",
+        "loaderClosureDigest": "4222fefcc0d49c655157297deb3b5e45d2e1262b0bf54ab7e206cf2dcac31361"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 12403605504,
+        "denoise": 12403605504,
+        "decode": 15056502784
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 12403605504,
+        "denoise": 12403605504,
+        "decode": 15056502784
+      },
+      "overallAllocatorEnvelopeBytes": 15056502784,
+      "componentBytes": {
+        "conditioning": 5607825203,
+        "transformer": 4588220621,
+        "decoder": 167772160
+      },
+      "modeComponentBytes": {
+        "character_image": 167772160,
+        "edit_image": 167772160
+      },
+      "architectureFacts": {
+        "headDim": 64,
+        "latentChannels": 4,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
       "id": "kolors:mlx:bf16:base:base:kolors-bf16-mlx-shared-ladder-v1:imc-aa8240a1823fbc5da741",
       "modelQuantId": "kolors:mlx:bf16",
       "modelId": "kolors",
@@ -16925,27 +16993,6 @@
       "basis": "no_retained_evidence",
       "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
       "evidence": null
-    },
-    {
-      "id": "analytic:kolors:candle:q8",
-      "modelId": "kolors",
-      "modelFamily": "kolors",
-      "route": "kolors",
-      "backend": "candle",
-      "tier": "q8",
-      "basis": "manifest_tier_declaration",
-      "reason": "no retained render for this cell; the catalog manifest declares a measured per-tier envelope, which is a whole-render figure with no phase decomposition",
-      "evidence": {
-        "repo": null,
-        "revision": null,
-        "path": "config/manifests/registry/evidence.json#kolors/candle",
-        "sha256": "c6501206c1abcffddc669ef9f3ce8afb78f24a4560d1d6606609371d929799de",
-        "recordId": null,
-        "envelopeBytes": null,
-        "values": {
-          "vramGbByTier": "30.4"
-        }
-      }
     },
     {
       "id": "analytic:krea_realtime_14b:mlx:bf16",
