@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:46906b828eb5a89322f83291e80868a8d5876a32eb2925fae6d09653fc35c900",
+    "sceneWorksRevision": "source-tree:a1004b8ea5088b97b8ecccd79c6ad10e99a7290cbc9a4c5e4b10c0d5cf24ccb3",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "d06d5a5312afa816bbe30ee50d6620a12e3190eeaaf164b270623ed8ffc04727"
+        "sha256": "bb96ab72941994c69a45aa7b9d85753610579a14e4fc2d57646c5f9d2549fcdc"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "94357572fa6759804f9d04ab9b890c813a13c72a6ee8e6d4b448606a315dff9c"
+        "sha256": "fccc2e192ff73e236833410ddc8c266263227b5d32178bc0cf44e33f48e9cbb5"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -258614,15 +258614,15 @@
       "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": null,
-      "residentPeakBytes": null,
+      "residentAnchorId": "regime:sd3_5_medium:candle:bf16:base:base:resident:sd35-medium-candle-resident-staged-v1:imc-c7889d84b193b87c3764",
+      "residentPeakBytes": 25324158976,
       "optimizedAnchorId": "sd3_5_medium:candle:bf16:base:base:sd35-medium-candle-resident-staged-v1:imc-7a4d568db9c2f32b737e",
       "optimizedPeakBytes": 13578010624,
       "minimumBytes": 13578010624,
       "minimumBasis": "measured",
       "minimumSource": "config/memory-anchors.json#sd3_5_medium:candle:bf16:base:base:sd35-medium-candle-resident-staged-v1:imc-7a4d568db9c2f32b737e",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "residentDerivedOptimizedBytes": 25324158976,
+      "residentDerivedGapBytes": 11746148352
     },
     {
       "modelQuantId": "sd3_5_medium:candle:q4",
