@@ -374,23 +374,36 @@ pub(super) fn run_z_image_reference_loaded(
     // phase and retained afterwards — so a window opened on the freshly loaded generator measured
     // a cold first request whose conditioning phase saw only the text encoder it was materializing
     // (2.27 GB against a 5.83 GB resident set), which the core anchor law refuses to decompose.
-    // One unmeasured request on the same scope materializes the whole resident set FIRST; the
-    // window then opens above it, the way the candle adapter measures every phase above weights
-    // already on device. `protocol::open_resident_phase_window` fixes that order and refuses a
-    // resident set the counters did not see.
-    let opening = protocol::open_resident_phase_window(&mut MlxResidencyCounters, || {
-        one_image(scoped_generate(
-            generator,
-            z_image_request(arm, width, height),
-            &context,
-            None,
-            &mut |_| {},
-        )?)
-        .map(|_| ())
-    })?;
-    let pre_rung_active = opening.resident_active;
-    let pre_rung_cache = opening.resident_cache;
-    let peak_after_reset = opening.peak_after_reset;
+    // For Resident captures, one unmeasured request on the same scope materializes the whole
+    // resident set FIRST; the window then opens above it (`protocol::open_resident_phase_window`).
+    // For staged/optimized captures, sequential offload deliberately releases components between
+    // phases so pre-request live bytes are expected to be zero.
+    let (pre_rung_active, pre_rung_cache, peak_after_reset) =
+        if context.selection.strategy == MemoryStrategy::Resident {
+            let opening = protocol::open_resident_phase_window(&mut MlxResidencyCounters, || {
+                one_image(scoped_generate(
+                    generator,
+                    z_image_request(arm, width, height),
+                    &context,
+                    None,
+                    &mut |_| {},
+                )?)
+                .map(|_| ())
+            })?;
+            (
+                opening.resident_active,
+                opening.resident_cache,
+                opening.peak_after_reset,
+            )
+        } else {
+            clear_cache();
+            reset_peak_memory();
+            (
+                get_active_memory() as u64,
+                get_cache_memory() as u64,
+                get_peak_memory() as u64,
+            )
+        };
     let selected = one_image(scoped_generate(
         generator,
         z_image_request(arm, width, height),

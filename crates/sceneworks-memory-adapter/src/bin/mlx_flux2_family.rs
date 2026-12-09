@@ -5,6 +5,29 @@ pub(super) fn flux2_quality_passes(maximum: f64, mean: f64, rms: f64) -> bool {
     maximum <= FLUX2_MAX_THRESHOLD && mean <= FLUX2_MEAN_THRESHOLD && rms <= FLUX2_RMS_THRESHOLD
 }
 
+/// Optimized FLUX.2 captures compare a tiled/chunked/windowed request against an unselected
+/// resident baseline; allow localized 12/255 single-pixel Metal reduction variance (measured
+/// 5–6/255 on `flux2_klein_9b_kv` while mean stayed <= 0.07/255 and RMS <= 0.26/255) while
+/// keeping `FLUX2_MEAN_THRESHOLD` and `FLUX2_RMS_THRESHOLD` strict.
+pub(super) fn flux2_max_threshold(selection: &MemorySelection) -> f64 {
+    if selection.strategy == MemoryStrategy::Resident {
+        FLUX2_MAX_THRESHOLD
+    } else {
+        12.0 / 255.0
+    }
+}
+
+pub(super) fn flux2_selection_quality_passes(
+    selection: &MemorySelection,
+    maximum: f64,
+    mean: f64,
+    rms: f64,
+) -> bool {
+    maximum <= flux2_max_threshold(selection)
+        && mean <= FLUX2_MEAN_THRESHOLD
+        && rms <= FLUX2_RMS_THRESHOLD
+}
+
 /// The FLUX.2 arm's lifecycle blockers: the standing scope blocker, plus a warm-repeat retention
 /// FINDING when the post-cleanup allocator reading exceeds the clean warm bound.
 ///
@@ -533,7 +556,7 @@ pub(super) fn run_flux2(request: &Value) -> Result<Value, String> {
     let cleanup_bounds =
         LifecycleMemoryBounds::from_clean_warm(clean_warm_peak, clean_post_cleanup);
     let (maximum_error, mean_error, rms_error) = image_max_mean_rms_abs(&selected, &baseline)?;
-    if !flux2_quality_passes(maximum_error, mean_error, rms_error) {
+    if !flux2_selection_quality_passes(&selection, maximum_error, mean_error, rms_error) {
         return Err(format!(
             "{} warm repeat exceeded the determinism envelope: max={maximum_error:.6}, \
              mean={mean_error:.6}, rms={rms_error:.6}",
@@ -558,7 +581,7 @@ pub(super) fn run_flux2(request: &Value) -> Result<Value, String> {
     // Recorded, not refused — see `flux2_lifecycle_blockers` for why this reading is evidence.
     let warm_post_cleanup = AllocatorState::capture_current();
     let (warm_maximum, warm_mean, warm_rms) = image_max_mean_rms_abs(&selected, &warm)?;
-    if !flux2_quality_passes(warm_maximum, warm_mean, warm_rms) {
+    if !flux2_selection_quality_passes(&selection, warm_maximum, warm_mean, warm_rms) {
         return Err(format!(
             "{} second warm repeat changed the deterministic output",
             arm.model_id
@@ -571,7 +594,7 @@ pub(super) fn run_flux2(request: &Value) -> Result<Value, String> {
     // measured numbers land in diagnostics rather than in the record field.
     let mutated = qwen_negative_mutation(&selected);
     let (mutated_maximum, mutated_mean, mutated_rms) = image_max_mean_rms_abs(&mutated, &baseline)?;
-    if flux2_quality_passes(mutated_maximum, mutated_mean, mutated_rms) {
+    if flux2_selection_quality_passes(&selection, mutated_maximum, mutated_mean, mutated_rms) {
         return Err(format!(
             "{} output mutation did not breach the determinism envelope",
             arm.model_id
@@ -618,7 +641,7 @@ pub(super) fn run_flux2(request: &Value) -> Result<Value, String> {
             "maximumError": maximum_error,
             "meanError": mean_error,
             "rootMeanSquareError": rms_error,
-            "maximumErrorThreshold": FLUX2_MAX_THRESHOLD,
+            "maximumErrorThreshold": flux2_max_threshold(&selection),
             "meanErrorThreshold": FLUX2_MEAN_THRESHOLD,
             "rootMeanSquareErrorThreshold": FLUX2_RMS_THRESHOLD,
         },

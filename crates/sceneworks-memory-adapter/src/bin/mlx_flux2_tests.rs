@@ -782,7 +782,10 @@ fn the_pinned_flux2_t2i_contract_supports_staging_and_preserves_the_resident_pla
     for capability in &contract.strategies {
         if matches!(
             capability.strategy,
-            MemoryStrategy::Resident | MemoryStrategy::StagedResidency
+            MemoryStrategy::Resident
+                | MemoryStrategy::StagedResidency
+                | MemoryStrategy::BoundedDecode
+                | MemoryStrategy::BoundedAttention
         ) {
             assert_eq!(
                 capability.support,
@@ -792,9 +795,10 @@ fn the_pinned_flux2_t2i_contract_supports_staging_and_preserves_the_resident_pla
             );
         } else {
             assert!(
-                matches!(capability.support, MemoryStrategySupport::Missing),
-                "{:?} is no longer Missing at the pin; revisit the capture capabilities",
-                capability.strategy
+                matches!(capability.support, MemoryStrategySupport::Withheld { .. }),
+                "{:?} must be Withheld under eager Resident load, got {:?}",
+                capability.strategy,
+                capability.support
             );
         }
     }
