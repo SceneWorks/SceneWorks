@@ -218,6 +218,10 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
   dirtyRef.current = dirty;
   const confirmingRef = useRef(false);
   const copyButtonRef = useRef(null);
+  // True while Replace/Append hands the prompt over: a return may itself navigate (the
+  // main-navigation entry opens its target studio), and that move must not ask about the very
+  // build being returned.
+  const returningRef = useRef(false);
   const toolbarRef = useRef(null);
 
   // Search (E12) runs on a deferred copy of the query, memoized per catalog, variant and query, so
@@ -238,7 +242,7 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
 
   // App navigation while the builder is open (it closes the builder) goes through the same
   // page-exit guard every other page uses.
-  usePageLeaveGuard(() => !dirtyRef.current || appConfirm(DISCARD_PROMPT_BUILD_CONFIRM));
+  usePageLeaveGuard(() => returningRef.current || !dirtyRef.current || appConfirm(DISCARD_PROMPT_BUILD_CONFIRM));
 
   // Exit and Esc ask only about the builder's own work. They do not run the page-exit guards:
   // leaving the builder keeps the user in the studio that opened it.
@@ -254,10 +258,18 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
     if (discard) onClose();
   }, [onClose]);
 
-  const finish = (mode) => {
-    if (!assembled) return;
-    launch?.onReturn?.({ prompt: assembled, mode });
-    onClose();
+  // `onReturn` may answer false (or a promise of false) when the prompt could not be delivered —
+  // the main-navigation entry's move to its studio was refused by the page being left — and the
+  // builder then stays open with the build intact.
+  const finish = async (mode) => {
+    if (!assembled || returningRef.current) return;
+    returningRef.current = true;
+    try {
+      const delivered = await launch?.onReturn?.({ prompt: assembled, mode });
+      if (delivered !== false) onClose();
+    } finally {
+      returningRef.current = false;
+    }
   };
 
   const copy = async () => {

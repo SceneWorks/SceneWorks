@@ -1,0 +1,91 @@
+import { loadStudioSettings } from "../../hooks/useStudioSettings.js";
+import {
+  availableModels,
+  IMAGE_MODES,
+  imageModelServesMode,
+  VIDEO_MODES,
+  videoModelServesMode,
+} from "../../modelEligibility.js";
+import { promptBuilderSupportsModel } from "./usePromptBuilderLaunch.js";
+
+// SW-7473 (E5): the studios the main-navigation entry can send a built prompt to, per shell.
+// `view` is the id that shell navigates by — an Advanced `activeView` or a Simple screen id — and
+// is also the `view` of the studio launch that carries the prompt there. The Simple UI has no
+// Character Studio.
+export const PROMPT_BUILDER_TARGET_STUDIOS = Object.freeze({
+  advanced: Object.freeze([
+    { view: "Image", label: "Image Studio" },
+    { view: "Video", label: "Video Studio" },
+    { view: "Characters", label: "Character Studio" },
+  ]),
+  simple: Object.freeze([
+    { view: "image", label: "Image Studio" },
+    { view: "video", label: "Video Studio" },
+  ]),
+});
+
+const imageMode = (mode) => (IMAGE_MODES.includes(mode) ? mode : "text_to_image");
+const videoMode = (mode) => (VIDEO_MODES.includes(mode) ? mode : "text_to_video");
+
+// The models a target studio's own picker would show for the mode it was last left in, under the
+// same eligibility predicates the studio uses, minus models the builder cannot write for.
+function offeredModels(shell, view, mode, { imageModels = [], videoModels = [], caps }) {
+  let models;
+  if (shell === "simple") {
+    // Simple filters the catalog by mode only (SimpleImageStudio / SimpleVideoStudio).
+    models = view === "video"
+      ? videoModels.filter((entry) => videoModelServesMode(entry, videoMode(mode), caps))
+      : imageModels.filter((entry) => imageModelServesMode(entry, imageMode(mode), caps));
+  } else if (view === "Video") {
+    models = availableModels(videoModels, caps).filter((entry) => videoModelServesMode(entry, videoMode(mode), caps));
+  } else if (view === "Characters") {
+    // Character Studio's Test tab offers every served image model.
+    models = availableModels(imageModels, caps);
+  } else {
+    models = availableModels(imageModels, caps).filter((entry) => imageModelServesMode(entry, imageMode(mode), caps));
+  }
+  return models.filter(promptBuilderSupportsModel);
+}
+
+/**
+ * The target studios for `shell`, each with the models it offers and the model to preselect.
+ *
+ * @param {"advanced"|"simple"} shell
+ * @param {{ imageModels, videoModels, caps, lastSelection: (view) => ({ mode, model }) }} sources
+ *   `lastSelection` reads what the studio itself last had selected; the preselected model is that
+ *   one when the studio still offers it, otherwise the first offered model.
+ */
+export function promptBuilderTargets(shell, { lastSelection = () => ({}), ...catalogs }) {
+  return (PROMPT_BUILDER_TARGET_STUDIOS[shell] ?? []).map((target) => {
+    const last = lastSelection(target.view) ?? {};
+    const models = offeredModels(shell, target.view, last.mode, catalogs);
+    const defaultModelId = models.some((entry) => entry.id === last.model) ? last.model : models[0]?.id ?? "";
+    return { ...target, models, defaultModelId };
+  });
+}
+
+const ADVANCED_SETTINGS_STUDIO = { Image: "image", Video: "video" };
+
+// The Advanced studios' last selection, from their per-workspace settings snapshot. Character
+// Studio keeps no model preference, so it starts on its first offered model like the studio does.
+export function advancedLastSelection(workspaceId) {
+  return (view) => {
+    const studio = ADVANCED_SETTINGS_STUDIO[view];
+    if (!studio) return {};
+    try {
+      const saved = loadStudioSettings(studio, workspaceId);
+      return { mode: saved.mode, model: saved.model };
+    } catch {
+      // A snapshot the studio itself refuses to read: fall back to the studio's defaults.
+      return {};
+    }
+  };
+}
+
+// The Simple studios' last selection, from the shell's live studio-state store (useStudioState).
+export function simpleLastSelection(studioState) {
+  return (view) => ({
+    mode: studioState?.values?.get(`${view}:mode`),
+    model: studioState?.values?.get(`${view}:model`),
+  });
+}
