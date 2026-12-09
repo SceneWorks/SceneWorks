@@ -14825,6 +14825,73 @@
       "stagedResidencyStructurallyNotApplicable": true
     },
     {
+      "id": "supra2_img:candle:bf16:base:base:supra2-candle-v1:imc-b392fecaafc05690f1fd",
+      "modelQuantId": "supra2_img:candle:bf16",
+      "modelId": "supra2_img",
+      "modelFamily": "supra2",
+      "route": "supra2_img",
+      "provider": "supra2_img",
+      "backend": "candle",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "interim",
+      "implementedMeasures": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/supra2-img-bf16-candle-evidence.json",
+        "sha256": "60cb3cbccee1fe54bce20584ce5077db19d64c42cf015a1102552484f0c2a9b5",
+        "recordId": "imc-b392fecaafc05690f1fd",
+        "calibrationFingerprint": "supra2-candle-v1",
+        "loaderClosureDigest": "6f89e44a9ca10deeb1c329372c6f60e0556be7717e526f2816440c8fdd5b8074"
+      },
+      "geometry": {
+        "width": 256,
+        "height": 256,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 1130364928,
+        "denoise": 1130364928,
+        "decode": 2002780160
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 1130364928,
+        "denoise": 1130364928,
+        "decode": 2002780160
+      },
+      "overallAllocatorEnvelopeBytes": 2002780160,
+      "componentBytes": {
+        "conditioning": 992770529,
+        "transformer": 416651529,
+        "decoder": 334643823
+      },
+      "architectureFacts": {
+        "attentionHeads": 16,
+        "headDim": 64,
+        "transformerBlocks": 24,
+        "patchSize": 2,
+        "latentChannels": 4,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "supra2_img:mlx:bf16:base:base:supra2-mlx-v1:imc-f8e3f9c5666071a6afaf",
       "modelQuantId": "supra2_img:mlx:bf16",
       "modelId": "supra2_img",
@@ -17421,27 +17488,6 @@
       "basis": "no_retained_evidence",
       "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
       "evidence": null
-    },
-    {
-      "id": "analytic:supra2_img:candle:bf16",
-      "modelId": "supra2_img",
-      "modelFamily": "supra2",
-      "route": "supra2_img",
-      "backend": "candle",
-      "tier": "bf16",
-      "basis": "measured_envelope",
-      "reason": "the retained corpus measures this cell's overall allocator envelope but carries no per-phase decomposition, so it bounds admission without anchoring the derivation",
-      "evidence": {
-        "repo": null,
-        "revision": null,
-        "path": "docs/calibration/sc-24217/supra2-img-bf16-candle-evidence.json",
-        "sha256": "a94aaa1a4834d6d6fc377408dd8596e03f38b9bc45e1293d0a3addca4644eae5",
-        "recordId": "imc-720c45380d2ce4058aa0",
-        "envelopeBytes": 2821718016,
-        "values": {
-          "provider": "supra2_img"
-        }
-      }
     },
     {
       "id": "analytic:svd:candle:default",
