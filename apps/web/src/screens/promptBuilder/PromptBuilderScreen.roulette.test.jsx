@@ -120,14 +120,14 @@ describe("Prompt Builder Roulette (SW-7476)", () => {
 
   it("AC3: Previous and Next roll restore earlier rolls' text without changing pins, states or edits", async () => {
     await renderBuilder(11);
+    await showStep("Camera and light");
+    await click(byLabel("Film: Off"));
     const before = allStepTexts();
     const rolls = [];
     await click(buttonByText("Roulette"));
     rolls.push(allStepTexts());
     await click(byLabel("Pin Environment step"));
     await typeInto(stepTextBox("pose"), "my own pose");
-    await showStep("Camera and light");
-    await click(byLabel("Film: Off"));
     for (let roll = 0; roll < 2; roll += 1) {
       await click(buttonByText("Roulette"));
       rolls.push(allStepTexts());
@@ -154,6 +154,7 @@ describe("Prompt Builder Roulette (SW-7476)", () => {
     expect(allStepTexts()).toEqual({ ...rolls[0], pose: "my own pose" });
     await click(byLabel("Previous roll"));
     expect(position()).toBe("Your picks");
+    expect(rollStatus().textContent).toBe("Showing your own picks.");
     expect(allStepTexts()).toEqual({ ...before, environment: rolls[0].environment, pose: "my own pose" });
     // At the start Previous stays focusable and does nothing.
     const previous = byLabel("Previous roll");
@@ -169,6 +170,54 @@ describe("Prompt Builder Roulette (SW-7476)", () => {
     expect(position()).toBe("Roll 3 of 3");
     expect(allStepTexts()).toEqual(rolls[2]);
     expect(pressed()).toEqual(settings);
+  });
+
+  it("AC3: hand picks made after Previous survive Next and come back on Previous", async () => {
+    await renderBuilder(21);
+    await click(byLabel("Pin subject variant"));
+    const rolls = [];
+    for (let roll = 0; roll < 3; roll += 1) {
+      await click(buttonByText("Roulette"));
+      rolls.push(allStepTexts());
+    }
+    await click(byLabel("Previous roll"));
+    expect(allStepTexts()).toEqual(rolls[1]);
+    await showStep("Environment");
+    const unpicked = builder().querySelector('.prompt-builder-tile[aria-pressed="false"]');
+    await click(unpicked);
+    const handPicked = allStepTexts();
+    expect(handPicked).not.toEqual(rolls[1]);
+    await click(byLabel("Next roll"));
+    expect(position()).toBe("Roll 3 of 3");
+    expect(allStepTexts()).toEqual(rolls[2]);
+    await click(byLabel("Previous roll"));
+    expect(position()).toBe("Your picks");
+    expect(allStepTexts()).toEqual(handPicked);
+    await click(byLabel("Previous roll"));
+    expect(position()).toBe("Roll 2 of 3");
+    expect(allStepTexts()).toEqual(rolls[1]);
+  });
+
+  it("AC3: Previous leaves out and announces a restored pick that a pick pinned since excludes", async () => {
+    await renderBuilder(4);
+    await click(byLabel("Pin subject variant"));
+    await click(buttonByText("Roulette"));
+    const hairColour = (picked) => [...builder().querySelectorAll(".prompt-builder-category")]
+      .find((section) => section.querySelector("h3").textContent === "Hair colour")
+      .querySelector(`.prompt-builder-tile[aria-pressed="${picked}"]`);
+    const rolledColour = hairColour(true).textContent.trim();
+    await click(buttonByText("Roulette"));
+    const shaved = [...builder().querySelectorAll(".prompt-builder-tile")].find((tile) => tile.textContent.trim() === "Shaved head");
+    if (shaved.getAttribute("aria-pressed") !== "true") await click(shaved);
+    await click(byLabel("Pin Shaved head in Hair"));
+    // The shaved head is a hand pick on roll 2: Previous first returns to roll 2, then to roll 1.
+    await click(byLabel("Previous roll"));
+    expect(position()).toBe("Roll 2 of 2");
+    await click(byLabel("Previous roll"));
+    expect(position()).toBe("Roll 1 of 2");
+    expect(hairColour(true)).toBeNull();
+    expect(rollStatus().textContent).toBe(`Showing roll 1 of 2; left out 1 pick that your pinned picks exclude (Hair colour: ${rolledColour}).`);
+    expect(builder().querySelector(".prompt-builder-conflict")).toBeNull();
   });
 
   it("E25: category states, tile pins, step pins and the variant pin are named, keyboard buttons that expose their state", async () => {
@@ -187,19 +236,27 @@ describe("Prompt Builder Roulette (SW-7476)", () => {
     expect(byLabel(`${category.title}: Pinned`).getAttribute("aria-pressed")).toBe("true");
     expect(byLabel(`${category.title}: Roll`).getAttribute("aria-pressed")).toBe("false");
 
-    // A tile's pin appears once the tile is picked, names the option, and is not nested in the tile.
+    // A tile's pin appears once the tile is picked, names the option and its category, and is not
+    // nested in the tile.
     const tile = builder().querySelector(".prompt-builder-tile");
     const title = tile.querySelector(".prompt-builder-tile-title").textContent;
-    expect(byLabel(`Pin ${title}`)).toBeNull();
+    const pinLabel = `Pin ${title} in ${category.title}`;
+    expect(byLabel(pinLabel)).toBeNull();
     await click(tile);
-    const pin = byLabel(`Pin ${title}`);
+    const pin = byLabel(pinLabel);
     expect(pin.getAttribute("aria-pressed")).toBe("false");
     expect(tile.contains(pin)).toBe(false);
     await click(pin);
-    expect(byLabel(`Pin ${title}`).getAttribute("aria-pressed")).toBe("true");
+    expect(byLabel(pinLabel).getAttribute("aria-pressed")).toBe("true");
     // Unpicking the tile takes its pin away.
     await click(tile);
-    expect(byLabel(`Pin ${title}`)).toBeNull();
+    expect(byLabel(pinLabel)).toBeNull();
+    // "Golden hour" exists in two categories; each pin names its own.
+    await showStep("Environment");
+    const timeTile = [...builder().querySelectorAll(".prompt-builder-tile")].find((node) => node.textContent.trim() === "Golden hour");
+    await click(timeTile);
+    expect(byLabel("Pin Golden hour in Time of day")).not.toBeNull();
+    await showStep("Subject");
 
     for (const step of PROMPT_BUILDER_CATALOG.steps) {
       expect(byLabel(`Pin ${step.title} step`).getAttribute("aria-pressed")).toBe("false");

@@ -92,9 +92,15 @@ export function describePosition({ roll, rolls }) {
   return roll === null ? "Your picks" : `Roll ${roll} of ${rolls}`;
 }
 
-/** The sentence the Roulette bar announces after Back or Forward. */
-export function describeShownRoll({ roll, rolls }) {
-  return roll === null ? "Showing your picks from before the roll." : `Showing roll ${roll} of ${rolls}.`;
+/**
+ * The sentence the Roulette bar announces after Back or Forward. `dropped` lists the restored picks
+ * left out because the current pinned or edited picks exclude them.
+ */
+export function describeShownRoll({ roll, rolls }, dropped = []) {
+  const shown = roll === null ? "Showing your own picks" : `Showing roll ${roll} of ${rolls}`;
+  if (!dropped.length) return `${shown}.`;
+  const names = dropped.map((item) => `${item.categoryTitle}: ${item.title}`).join(", ");
+  return `${shown}; left out ${pluralize(dropped.length, "pick", "picks")} that your pinned picks exclude (${names}).`;
 }
 
 /**

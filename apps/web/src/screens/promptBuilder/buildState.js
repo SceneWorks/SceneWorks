@@ -61,6 +61,11 @@ export const DROP_UNKNOWN_CATEGORY = "unknown-category";
 export const DROP_UNKNOWN_OPTION = "unknown-option";
 export const DROP_NOT_IN_VARIANT = "not-in-variant";
 export const DROP_SINGLE_SELECT = "single-select";
+// Why normalizeBuild dropped a stored Roulette pin or state (SW-7476).
+export const DROP_PIN_UNKNOWN_CATEGORY = "pin-unknown-category";
+export const DROP_PIN_INVALID = "pin-invalid";
+export const DROP_PIN_NOT_PICKED = "pin-not-picked";
+export const DROP_PIN_OFF_CATEGORY = "pin-off-category";
 
 function optionTitle(catalog, categoryId, optionId) {
   return catalog.categoryById.get(categoryId)?.options.find((option) => option.id === optionId)?.title ?? optionId;
@@ -80,10 +85,15 @@ function optionTitle(catalog, categoryId, optionId) {
  *   string text for known steps.
  * - `dropped` lists every pick left out as `{ categoryId, optionId, title, reason }` (reason is
  *   one of the DROP_* constants; title comes from the catalog when the option exists).
- * - Roulette pins and states (SW-7476): `variantPinned` is kept when it is a boolean, otherwise
- *   false; a category state is kept for a known category when it is "pinned" or "off"; an option
- *   pin is kept only for an option the normalized build picked, and never in an Off category.
- *   Anything else is dropped silently, and a build without `roulette` gets the defaults.
+ * - Roulette pins and states (SW-7476): `variantPinned` is kept when it is a boolean; a category
+ *   state is kept for a known category when it is "roll", "pinned" or "off"; an option pin is kept
+ *   only for an option the normalized build picked, and never in an Off category. A missing field
+ *   (or a build without `roulette`) gets the defaults silently; anything else that is left out is
+ *   listed in `dropped` too, with a DROP_PIN_* reason: `{ categoryId, optionId, title, reason }`
+ *   where `optionId` is null for a category state, and both ids are null for the variant pin
+ *   (title "Subject variant pin") or for unreadable pin data (title "Roulette pins and states",
+ *   "Roulette category states" or "Roulette option pins"). Repeated option pins collapse to one
+ *   without a report.
  */
 export function normalizeBuild(raw, catalog) {
   if (raw === null || raw === undefined) return { build: emptyBuild(), dropped: [], unreadable: null };
@@ -121,23 +131,53 @@ export function normalizeBuild(raw, catalog) {
   for (const [stepId, text] of Object.entries(isPlainObject(raw.edits) ? raw.edits : {})) {
     if (typeof text === "string" && catalog.stepById.has(stepId)) build.edits[stepId] = text;
   }
-  build.roulette = normalizeRoulette(raw.roulette, build, catalog);
+  build.roulette = normalizeRoulette(raw.roulette, build, catalog, dropped);
   return { build, dropped, unreadable: null };
 }
 
-function normalizeRoulette(raw, build, catalog) {
+function normalizeRoulette(raw, build, catalog, dropped) {
   const roulette = emptyRoulette();
-  if (!isPlainObject(raw)) return roulette;
-  roulette.variantPinned = raw.variantPinned === true;
-  for (const [categoryId, state] of Object.entries(isPlainObject(raw.categoryStates) ? raw.categoryStates : {})) {
-    if (catalog.categoryById.has(categoryId) && (state === CATEGORY_PINNED || state === CATEGORY_OFF)) {
-      roulette.categoryStates[categoryId] = state;
-    }
+  const categoryTitle = (categoryId) => catalog.categoryById.get(categoryId)?.title ?? categoryId;
+  const dropWhole = (title) => dropped.push({ categoryId: null, optionId: null, title, reason: DROP_PIN_INVALID });
+  const dropState = (categoryId, reason) => dropped.push({ categoryId, optionId: null, title: categoryTitle(categoryId), reason });
+  const dropPin = (categoryId, optionId, reason) => dropped.push({
+    categoryId,
+    optionId,
+    title: typeof optionId === "string" ? optionTitle(catalog, categoryId, optionId) : String(optionId),
+    reason,
+  });
+  if (raw === undefined || raw === null) return roulette;
+  if (!isPlainObject(raw)) {
+    dropWhole("Roulette pins and states");
+    return roulette;
   }
+  if (typeof raw.variantPinned === "boolean") roulette.variantPinned = raw.variantPinned;
+  else if (raw.variantPinned !== undefined) dropWhole("Subject variant pin");
+
+  if (raw.categoryStates !== undefined && !isPlainObject(raw.categoryStates)) dropWhole("Roulette category states");
+  for (const [categoryId, state] of Object.entries(isPlainObject(raw.categoryStates) ? raw.categoryStates : {})) {
+    if (!catalog.categoryById.has(categoryId)) dropState(categoryId, DROP_PIN_UNKNOWN_CATEGORY);
+    else if (state === CATEGORY_PINNED || state === CATEGORY_OFF) roulette.categoryStates[categoryId] = state;
+    else if (state !== CATEGORY_ROLL) dropState(categoryId, DROP_PIN_INVALID);
+  }
+
+  if (raw.pinnedOptions !== undefined && !isPlainObject(raw.pinnedOptions)) dropWhole("Roulette option pins");
   for (const [categoryId, ids] of Object.entries(isPlainObject(raw.pinnedOptions) ? raw.pinnedOptions : {})) {
-    if (roulette.categoryStates[categoryId] === CATEGORY_OFF || !Array.isArray(ids)) continue;
+    if (!Array.isArray(ids)) {
+      dropState(categoryId, DROP_PIN_INVALID);
+      continue;
+    }
+    const known = catalog.categoryById.has(categoryId);
+    const off = roulette.categoryStates[categoryId] === CATEGORY_OFF;
     const picked = selectedOptionIds(build, categoryId);
-    const kept = [...new Set(ids)].filter((id) => picked.includes(id));
+    const kept = [];
+    for (const id of new Set(ids)) {
+      if (typeof id !== "string") dropPin(categoryId, id, DROP_PIN_INVALID);
+      else if (!known) dropPin(categoryId, id, DROP_PIN_UNKNOWN_CATEGORY);
+      else if (off) dropPin(categoryId, id, DROP_PIN_OFF_CATEGORY);
+      else if (!picked.includes(id)) dropPin(categoryId, id, DROP_PIN_NOT_PICKED);
+      else kept.push(id);
+    }
     if (kept.length) roulette.pinnedOptions[categoryId] = kept;
   }
   return roulette;
@@ -268,14 +308,18 @@ export function setCategoryState(build, catalog, categoryId, state) {
 
 /**
  * Pin or unpin a whole step. Pinning puts every category in it in the Pinned state. Unpinning puts
- * every category back to Roll and drops the step's hand edit, because an edited step counts as
+ * its Pinned categories back to Roll (Off ones stay Off) and drops the step's hand edit, because an edited step counts as
  * pinned (E15) and would otherwise stay pinned; the caller confirms before discarding typed text.
  */
 export function setStepPinned(build, catalog, stepId, pinned) {
   const step = catalog.stepById.get(stepId);
   if (!step) return build;
   let next = build;
-  for (const category of step.categories) next = setCategoryState(next, catalog, category.id, pinned ? CATEGORY_PINNED : CATEGORY_ROLL);
+  for (const category of step.categories) {
+    // Unpinning returns Pinned categories to Roll; an Off category stays Off.
+    if (pinned) next = setCategoryState(next, catalog, category.id, CATEGORY_PINNED);
+    else if (categoryState(next, category.id) === CATEGORY_PINNED) next = setCategoryState(next, catalog, category.id, CATEGORY_ROLL);
+  }
   if (!pinned && isStepEdited(next, stepId)) {
     const edits = { ...next.edits };
     delete edits[stepId];

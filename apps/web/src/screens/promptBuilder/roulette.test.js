@@ -4,6 +4,11 @@ import {
   CATEGORY_PINNED,
   CATEGORY_ROLL,
   categoryState,
+  DROP_NOT_IN_VARIANT,
+  DROP_PIN_INVALID,
+  DROP_PIN_NOT_PICKED,
+  DROP_PIN_OFF_CATEGORY,
+  DROP_PIN_UNKNOWN_CATEGORY,
   editStep,
   emptyBuild,
   isOptionPinned,
@@ -17,7 +22,7 @@ import {
   toggleOption,
   toggleOptionPin,
 } from "./buildState.js";
-import { isOptionAvailable, PROMPT_BUILDER_CATALOG, resolvePromptBuilderCatalog, SUBJECT_VARIANTS } from "./catalog.js";
+import { catalogView, isOptionAvailable, PROMPT_BUILDER_CATALOG, resolvePromptBuilderCatalog, SUBJECT_VARIANTS } from "./catalog.js";
 import { activeConflicts } from "./exclusions.js";
 import {
   canGoBack,
@@ -26,9 +31,12 @@ import {
   emptyRollHistory,
   historyPosition,
   moveInHistory,
+  navigateHistory,
   recordRoll,
   restoreSnapshot,
+  ROLL_ONE,
   rollableVariants,
+  rollAsOf,
   rollBuild,
   rollBuildDetailed,
   rollMaxOf,
@@ -105,6 +113,19 @@ function everyPickAvailable(build, catalog) {
     ids.every((id) => isOptionAvailable(catalog, build.variant, categoryId, id)));
 }
 
+// The catalog with `rollAs: "one"` on the given steps, the way SW-7480 declares it on Style.
+function withRollAs(catalog, stepIds) {
+  const steps = catalog.steps.map((step) => (stepIds.includes(step.id) ? { ...step, rollAs: ROLL_ONE } : step));
+  return { ...catalog, steps, stepById: new Map(steps.map((step) => [step.id, step])) };
+}
+
+// The picks Roulette must keep in a category.
+function keptIds(build, category) {
+  if (build.edits[category.stepId] !== undefined || categoryState(build, category.id) === CATEGORY_PINNED) return build.selections[category.id] ?? [];
+  if (categoryState(build, category.id) === CATEGORY_OFF) return [];
+  return build.roulette.pinnedOptions[category.id] ?? [];
+}
+
 function stepTexts(build, catalog) {
   return Object.fromEntries(catalog.steps.map((step) => [step.id, stepText(build, catalog, step.id)]));
 }
@@ -170,7 +191,11 @@ describe("rollBuild (SW-7476)", () => {
 
   it("AC2: across many seeds and random pins, no roll yields an excluded combination or an option its variant lacks", () => {
     const variantsSeen = new Set();
+    // Even seeds roll Style and Camera and light as one pick per step (rollAs "one", SW-7480).
+    const oneStepCatalog = withRollAs(PROMPT_BUILDER_CATALOG, ["style", "camera-light"]);
+    let oneStepRolls = 0;
     for (let seed = 1; seed <= 300; seed += 1) {
+      const real = seed % 2 ? PROMPT_BUILDER_CATALOG : oneStepCatalog;
       const rng = createRng(seed);
       const choose = (items) => items[Math.floor(rng() * items.length)];
       let build = rollBuild(emptyBuild(choose(SUBJECT_VARIANTS)), real, rng);
@@ -207,12 +232,23 @@ describe("rollBuild (SW-7476)", () => {
         // Text of every kept step stays as it was.
         for (const step of real.steps) {
           if (isStepPinned(before, real, step.id)) expect(stepText(next, real, step.id)).toBe(stepText(before, real, step.id));
+          if (rollAsOf(step) !== ROLL_ONE) continue;
+          // A "one" step: no kept pick before means at most one rolled pick in the whole step;
+          // a kept pick means the roll added nothing there.
+          oneStepRolls += 1;
+          const keptPick = step.categories.some((category) => keptIds(before, category).length);
+          const rolled = step.categories.flatMap((category) => {
+            const kept = keptIds(before, category);
+            return (next.selections[category.id] ?? []).filter((id) => !kept.includes(id));
+          });
+          expect(rolled.length).toBeLessThanOrEqual(keptPick ? 0 : 1);
         }
         build = next;
       }
     }
     // The variant itself was rolled (it was not pinned everywhere).
     expect(variantsSeen.size).toBe(SUBJECT_VARIANTS.length);
+    expect(oneStepRolls).toBeGreaterThan(0);
   });
 
   it("AC2: never places a pick the kept picks exclude, and reports a Roll category it had to leave empty", () => {
@@ -254,11 +290,30 @@ describe("rollBuild (SW-7476)", () => {
     // A pinned age reads differently in every variant, so the variant stays.
     const age = setCategoryState(pick(emptyBuild("woman"), small, ["age", "young"]), small, "age", CATEGORY_PINNED);
     expect(variantsOver(age)).toEqual(new Set(["woman"]));
-    // A hand-edited step keeps its own text, so only availability matters there.
-    const edited = editStep(pick(emptyBuild("person"), small, ["age", "young"], ["beard", "full-beard"]), "subject", "my subject");
-    expect(rollableVariants(edited, small)).toEqual(["man", "person"]);
+    // A hand-edited Subject, Pose or Clothing step holds the variant, picks or not: its text was
+    // typed for that variant. An edited step outside those (Environment) does not.
+    const edited = editStep(pick(emptyBuild("person"), small, ["hair", "curly"]), "subject", "my subject");
+    expect(rollableVariants(edited, small)).toEqual(["person"]);
+    expect(variantsOver(editStep(emptyBuild("man"), "clothing", "a long coat"))).toEqual(new Set(["man"]));
+    expect(variantsOver(editStep(emptyBuild("man"), "environment", "on a pier"))).toEqual(new Set(SUBJECT_VARIANTS));
     // The variant pin keeps the variant whatever is pinned.
     expect(variantsOver(setVariantPinned(emptyBuild("man"), true))).toEqual(new Set(["man"]));
+  });
+
+  it("review repro: an edited Woman Subject step keeps the variant, so Pose and Clothing keep Woman wording", () => {
+    let build = editStep(emptyBuild("woman"), "subject", "a woman in her early twenties with freckles");
+    const womanView = catalogView(real, "woman");
+    for (let seed = 1; seed <= 40; seed += 1) {
+      const next = rollBuild(build, real, createRng(seed));
+      expect(next.variant).toBe("woman");
+      expect(stepText(next, real, "subject")).toBe("a woman in her early twenties with freckles");
+      for (const stepId of ["pose", "clothing"]) {
+        for (const category of womanView.stepById.get(stepId).categories) {
+          for (const id of next.selections[category.id] ?? []) expect(category.options.some((option) => option.id === id)).toBe(true);
+        }
+      }
+      build = next;
+    }
   });
 
   it("rolls a multi-select count between zero and its roll maximum, keeping a pinned option without repeating it", () => {
@@ -289,6 +344,79 @@ describe("rollBuild (SW-7476)", () => {
       expect(isOptionPinned(next, "setting", "forest")).toBe(true);
     }
   });
+
+  it("a rollAs \"one\" step fills exactly one random Roll category with one pick and leaves the rest empty", () => {
+    const groups = ["anime", "comics", "paint", "photo"];
+    const catalog = resolvePromptBuilderCatalog({ schemaVersion: 1, steps: [
+      { id: "style", title: "Style", categories: groups.map((group) => ({
+        id: group,
+        title: group,
+        selection: group === "photo" ? "multiple" : "single",
+        options: [1, 2, 3].map((index) => option(`${group}-${index}`, `${group} style ${index}`)),
+      })) },
+      { id: "environment", title: "Environment", categories: [{ id: "setting", title: "Setting", selection: "single", options: [option("beach", "on a beach")] }] },
+    ] }, { styleGroups: [], appearanceEntries: [] });
+    catalog.stepById.get("style").rollAs = ROLL_ONE;
+    catalog.categoryById.get("photo").rollMax = 3;
+    const base = setCategoryState(setVariantPinned(emptyBuild(), true), catalog, "paint", CATEGORY_OFF);
+    const chosen = new Set();
+    for (let seed = 0; seed < 80; seed += 1) {
+      const { build, rolledPicks } = rollBuildDetailed(base, catalog, createRng(seed));
+      const picked = groups.filter((group) => build.selections[group]);
+      expect(picked).toHaveLength(1);
+      expect(build.selections[picked[0]]).toHaveLength(1);
+      expect(build.selections.setting).toEqual(["beach"]);
+      expect(rolledPicks).toBe(2);
+      chosen.add(picked[0]);
+    }
+    // Every Roll category gets chosen sometimes; the Off one never.
+    expect(chosen).toEqual(new Set(["anime", "comics", "photo"]));
+    // A kept pick in the step (pinned option, or a pick in a Pinned category) means nothing is added.
+    const pinnedOption = toggleOptionPin(base, catalog, "comics", "comics-2");
+    const pinnedCategory = setCategoryState(pick(base, catalog, ["photo", "photo-1"]), catalog, "photo", CATEGORY_PINNED);
+    for (let seed = 0; seed < 30; seed += 1) {
+      expect(groups.filter((group) => rollBuild(pinnedOption, catalog, createRng(seed)).selections[group])).toEqual(["comics"]);
+      expect(rollBuild(pinnedOption, catalog, createRng(seed)).selections.comics).toEqual(["comics-2"]);
+      expect(groups.filter((group) => rollBuild(pinnedCategory, catalog, createRng(seed)).selections[group])).toEqual(["photo"]);
+    }
+    // An empty Pinned category is no kept pick: the step still rolls one of its Roll categories.
+    const emptyPinned = setCategoryState(base, catalog, "anime", CATEGORY_PINNED);
+    for (let seed = 0; seed < 30; seed += 1) {
+      const build = rollBuild(emptyPinned, catalog, createRng(seed));
+      expect(build.selections.anime).toBeUndefined();
+      expect(groups.filter((group) => build.selections[group])).toHaveLength(1);
+    }
+    // An edited step adds nothing either, and the same seed gives the same roll.
+    const edited = editStep(base, "style", "my style");
+    expect(groups.some((group) => rollBuild(edited, catalog, createRng(4)).selections[group])).toBe(false);
+    expect(rollBuild(base, catalog, createRng(9))).toEqual(rollBuild(base, catalog, createRng(9)));
+    // Without rollAs every Roll category rolls.
+    const each = { ...catalog, steps: catalog.steps.map((step) => ({ ...step, rollAs: undefined })) };
+    for (let seed = 0; seed < 10; seed += 1) {
+      const build = rollBuild(base, each, createRng(seed));
+      expect(build.selections.anime).toHaveLength(1);
+      expect(build.selections.comics).toHaveLength(1);
+      expect(build.selections.paint).toBeUndefined();
+    }
+  });
+
+  it("finds the one option that fits when nearly every candidate conflicts (sampling falls back to a scan)", () => {
+    const ids = Array.from({ length: 30 }, (_, index) => `tone-${index}`);
+    const catalog = resolvePromptBuilderCatalog({
+      schemaVersion: 1,
+      steps: [{ id: "style", title: "Style", categories: [
+        { id: "mood", title: "Mood", selection: "single", options: [option("gloom", "gloomy")] },
+        { id: "tone", title: "Tone", selection: "single", options: ids.map((id) => option(id, id)) },
+      ] }],
+      exclusions: ids.slice(1).map((id) => ({ options: ["gloom", id] })),
+    }, { styleGroups: [], appearanceEntries: [] });
+    const build = setCategoryState(pick(setVariantPinned(emptyBuild(), true), catalog, ["mood", "gloom"]), catalog, "mood", CATEGORY_PINNED);
+    for (let seed = 0; seed < 50; seed += 1) {
+      const next = rollBuild(build, catalog, createRng(seed));
+      expect(next.selections.tone).toEqual(["tone-0"]);
+      expect(activeConflicts(next, catalog)).toEqual([]);
+    }
+  });
 });
 
 describe("Roll history (SW-7476)", () => {
@@ -313,19 +441,20 @@ describe("Roll history (SW-7476)", () => {
 
     // Back to roll 2, roll 1, then the picks before the first roll.
     for (const [expected, roll] of [[rolls[1], 2], [rolls[0], 1], [start, null]]) {
-      history = moveInHistory(history, -1);
-      build = restoreSnapshot(build, real, history.entries[history.index]);
+      const moved = navigateHistory(history, build, real, -1);
+      ({ history, build } = moved);
+      expect(moved.dropped).toEqual([]);
       expect(rollSnapshot(build)).toEqual(expected);
       expect(historyPosition(history).roll).toBe(roll);
       expect({ roulette: build.roulette, edits: build.edits }).toEqual(settings);
       expect(stepText(build, real, "pose")).toBe("my own pose");
     }
-    expect(canGoBack(history)).toBe(false);
-    expect(moveInHistory(history, -1)).toBe(history);
+    expect(canGoBack(history, build)).toBe(false);
+    expect(navigateHistory(history, build, real, -1)).toBeNull();
 
     // Forward again to roll 2.
-    history = moveInHistory(moveInHistory(history, 1), 1);
-    build = restoreSnapshot(build, real, history.entries[history.index]);
+    ({ history, build } = navigateHistory(history, build, real, 1));
+    ({ history, build } = navigateHistory(history, build, real, 1));
     expect(rollSnapshot(build)).toEqual(rolls[1]);
     expect({ roulette: build.roulette, edits: build.edits }).toEqual(settings);
 
@@ -346,8 +475,45 @@ describe("Roll history (SW-7476)", () => {
     next = rollBuild(build, small, createRng(2));
     history = recordRoll(history, build, next);
     expect(history.entries.map((entry) => entry.roll)).toEqual([null, 1, null, 2]);
-    history = moveInHistory(history, -1);
-    expect(rollSnapshot(restoreSnapshot(next, small, history.entries[history.index]))).toEqual(handPicked);
+    expect(rollSnapshot(navigateHistory(history, next, small, -1).build)).toEqual(handPicked);
+  });
+
+  it("keeps hand picks made after Back: Forward and Back return to them", () => {
+    let build = setVariantPinned(emptyBuild(), true);
+    let history = emptyRollHistory();
+    const rolls = [];
+    for (let seed = 1; seed <= 3; seed += 1) {
+      const next = rollBuild(build, small, createRng(seed));
+      history = recordRoll(history, build, next);
+      build = next;
+      rolls.push(rollSnapshot(next));
+    }
+    ({ history, build } = navigateHistory(history, build, small, -1));
+    expect(rollSnapshot(build)).toEqual(rolls[1]);
+    build = pick(build, small, ["setting", build.selections.setting[0] === "beach" ? "forest" : "beach"]);
+    const handPicked = rollSnapshot(build);
+    // Forward goes on to roll 3; Back returns to the hand picks, then to roll 2.
+    ({ history, build } = navigateHistory(history, build, small, 1));
+    expect(rollSnapshot(build)).toEqual(rolls[2]);
+    ({ history, build } = navigateHistory(history, build, small, -1));
+    expect(rollSnapshot(build)).toEqual(handPicked);
+    expect(historyPosition(history)).toEqual({ roll: null, rolls: 3 });
+    ({ history, build } = navigateHistory(history, build, small, -1));
+    expect(rollSnapshot(build)).toEqual(rolls[1]);
+    // Hand picks on the first entry still let Back move (back to that entry).
+    let first = emptyRollHistory();
+    const start = setVariantPinned(emptyBuild(), true);
+    const rolled = rollBuild(start, small, createRng(8));
+    first = recordRoll(first, start, rolled);
+    ({ history: first } = navigateHistory(first, rolled, small, -1));
+    const changed = pick(start, small, ["setting", "forest"]);
+    expect(canGoBack(first)).toBe(false);
+    expect(canGoBack(first, changed)).toBe(true);
+    const moved = navigateHistory(first, changed, small, -1);
+    expect(rollSnapshot(moved.build)).toEqual(rollSnapshot(start));
+    expect(rollSnapshot(navigateHistory(moved.history, moved.build, small, 1).build)).toEqual(rollSnapshot(changed));
+    // A restore that left picks out is not mistaken for hand picks.
+    expect(moved.history.entries).toHaveLength(3);
   });
 
   it("keeps picks pinned after a roll when restoring an earlier one", () => {
@@ -360,16 +526,53 @@ describe("Roll history (SW-7476)", () => {
     second = setStepPinned(second, small, "environment", true);
     second = toggleOptionPin(second, small, "age", second.selections.age[0]);
     history = moveInHistory(history, -1);
-    const restored = restoreSnapshot(second, small, history.entries[history.index]);
+    const { build: restored } = restoreSnapshot(second, small, history.entries[history.index]);
     expect(restored.selections.setting).toEqual(second.selections.setting);
     expect(restored.selections.weather).toEqual(second.selections.weather);
     expect(restored.selections.age).toEqual(second.selections.age);
     expect(restored.selections.hair).toEqual(first.selections.hair);
     expect(restored.roulette).toEqual(second.roulette);
   });
+
+  it("keeps a category set to Off since a roll empty when restoring that roll", () => {
+    const start = setVariantPinned(emptyBuild(), true);
+    const rolled = rollBuild(start, small, createRng(5));
+    expect(rolled.selections.setting).toHaveLength(1);
+    let history = recordRoll(emptyRollHistory(), start, rolled);
+    history = recordRoll(history, rolled, rollBuild(rolled, small, createRng(6)));
+    const off = setCategoryState(rollBuild(rolled, small, createRng(6)), small, "setting", CATEGORY_OFF);
+    const { build } = navigateHistory(history, off, small, -1);
+    expect(build.selections.setting).toBeUndefined();
+    expect(build.selections.age).toEqual(rolled.selections.age);
+  });
+
+  it("leaves out a restored pick that picks kept since that roll exclude, and reports it", () => {
+    // Roll 1 picks a hair colour; later the user picks and pins a shaved head, which excludes it.
+    const start = setVariantPinned(setCategoryState(emptyBuild(), small, "hair", CATEGORY_OFF), true);
+    const first = rollBuild(start, small, createRng(2));
+    expect(first.selections.colour).toHaveLength(1);
+    let history = recordRoll(emptyRollHistory(), start, first);
+    const second = rollBuild(first, small, createRng(3));
+    history = recordRoll(history, first, second);
+    let current = setCategoryState(second, small, "hair", CATEGORY_ROLL);
+    current = toggleOptionPin(current, small, "hair", "bald");
+    const moved = navigateHistory(history, current, small, -1);
+    expect(moved.build.selections.hair).toEqual(["bald"]);
+    expect(moved.build.selections.colour).toBeUndefined();
+    expect(activeConflicts(moved.build, small)).toEqual([]);
+    expect(moved.dropped).toEqual([{ categoryId: "colour", categoryTitle: "Hair colour", optionId: first.selections.colour[0], title: first.selections.colour[0] }]);
+  });
 });
 
 describe("Roulette pins and states in the build (SW-7476)", () => {
+  it("unpinning a step returns only its Pinned categories to Roll; Off ones stay Off", () => {
+    let build = setStepPinned(emptyBuild(), small, "environment", true);
+    build = setCategoryState(build, small, "weather", CATEGORY_OFF);
+    build = setStepPinned(build, small, "environment", false);
+    expect(categoryState(build, "setting")).toBe(CATEGORY_ROLL);
+    expect(categoryState(build, "weather")).toBe(CATEGORY_OFF);
+  });
+
   it("pinning a step pins every category; unpinning returns them to Roll and drops the step's hand edit", () => {
     let build = setStepPinned(emptyBuild(), small, "subject", true);
     expect(small.stepById.get("subject").categories.map((category) => categoryState(build, category.id))).toEqual(Array(4).fill(CATEGORY_PINNED));
@@ -420,18 +623,37 @@ describe("Roulette pins and states in the build (SW-7476)", () => {
       },
     }, small);
     expect(unreadable).toBeNull();
-    expect(dropped).toEqual([]);
     expect(build.roulette).toEqual({ variantPinned: true, categoryStates: { age: "pinned", weather: "off" }, pinnedOptions: { extras: ["ring"] } });
-    expect(normalizeBuild({ selections: { age: ["young"] } }, small).build.roulette).toEqual(emptyBuild().roulette);
-    expect(normalizeBuild({ roulette: "pins" }, small).build.roulette).toEqual(emptyBuild().roulette);
-    expect(normalizeBuild({ roulette: { variantPinned: "yes" } }, small).build.roulette.variantPinned).toBe(false);
-    // A pin on a pick the variant drops goes with the pick.
+    // Every pin or state left out is reported; a stored "roll" (the default) and a repeat are not.
+    expect(dropped).toEqual([
+      { categoryId: "colour", optionId: null, title: "Hair colour", reason: DROP_PIN_INVALID },
+      { categoryId: "ghost", optionId: null, title: "ghost", reason: DROP_PIN_UNKNOWN_CATEGORY },
+      { categoryId: "extras", optionId: "scarf", title: "scarf", reason: DROP_PIN_NOT_PICKED },
+      { categoryId: "weather", optionId: "snow", title: "snow", reason: DROP_PIN_OFF_CATEGORY },
+      { categoryId: "ghost", optionId: "x", title: "x", reason: DROP_PIN_UNKNOWN_CATEGORY },
+      { categoryId: "beard", optionId: null, title: "Facial hair", reason: DROP_PIN_INVALID },
+    ]);
+    const older = normalizeBuild({ selections: { age: ["young"] } }, small);
+    expect(older.build.roulette).toEqual(emptyBuild().roulette);
+    expect(older.dropped).toEqual([]);
+    const unreadablePins = normalizeBuild({ roulette: "pins" }, small);
+    expect(unreadablePins.build.roulette).toEqual(emptyBuild().roulette);
+    expect(unreadablePins.dropped).toEqual([{ categoryId: null, optionId: null, title: "Roulette pins and states", reason: DROP_PIN_INVALID }]);
+    const yes = normalizeBuild({ roulette: { variantPinned: "yes", categoryStates: [], pinnedOptions: { extras: [7] } } }, small);
+    expect(yes.build.roulette.variantPinned).toBe(false);
+    expect(yes.dropped).toEqual([
+      { categoryId: null, optionId: null, title: "Subject variant pin", reason: DROP_PIN_INVALID },
+      { categoryId: null, optionId: null, title: "Roulette category states", reason: DROP_PIN_INVALID },
+      { categoryId: "extras", optionId: 7, title: "7", reason: DROP_PIN_INVALID },
+    ]);
+    // A pin on a pick the variant drops goes with the pick, and both are reported.
     const woman = normalizeBuild({ variant: "woman", selections: { beard: ["full-beard"] }, roulette: { pinnedOptions: { beard: ["full-beard"] } } }, small);
     expect(woman.build.roulette.pinnedOptions).toEqual({});
-    expect(woman.dropped.map((item) => item.optionId)).toEqual(["full-beard"]);
+    expect(woman.dropped.map((item) => [item.optionId, item.reason])).toEqual([["full-beard", DROP_NOT_IN_VARIANT], ["full-beard", DROP_PIN_NOT_PICKED]]);
     // Off wins over an option pin stored with it.
     const off = normalizeBuild({ selections: { extras: ["hat"] }, roulette: { categoryStates: { extras: "off" }, pinnedOptions: { extras: ["hat"] } } }, small);
     expect(off.build.roulette.pinnedOptions).toEqual({});
+    expect(off.dropped.map((item) => item.reason)).toEqual([DROP_PIN_OFF_CATEGORY]);
   });
 
   it("keeps every step text when the picks round-trip through normalizeBuild after a roll", () => {

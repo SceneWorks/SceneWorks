@@ -28,10 +28,9 @@ import {
   createRng,
   emptyRollHistory,
   historyPosition,
-  moveInHistory,
+  navigateHistory,
   randomSeed,
   recordRoll,
-  restoreSnapshot,
   rollBuildDetailed,
 } from "./roulette.js";
 import { CategoryStateControl, describeRoll, describeShownRoll, PinToggle, RouletteBar } from "./RouletteControls.jsx";
@@ -74,7 +73,8 @@ export const UNPIN_EDITED_STEP_CONFIRM = Object.freeze({
 });
 
 // A picked tile carries its own pin (E14); the pin is a sibling button, never nested in the tile.
-function OptionTile({ option, selected, pinned, conflicted, onToggle, onTogglePin }) {
+function OptionTile({ option, categoryTitle, selected, pinned, conflicted, onToggle, onTogglePin }) {
+  const pinLabel = `Pin ${option.title} in ${categoryTitle}`;
   const [imageFailed, setImageFailed] = useState(false);
   const showImage = Boolean(option.image) && !imageFailed;
   return (
@@ -102,10 +102,10 @@ function OptionTile({ option, selected, pinned, conflicted, onToggle, onTogglePi
       {selected ? (
         <PinToggle
           className="prompt-builder-tile-pin"
-          label={`Pin ${option.title}`}
+          label={pinLabel}
           onToggle={onTogglePin}
           pinned={pinned}
-          title={pinned ? `${option.title} is pinned: Roulette keeps it` : `Pin ${option.title} so Roulette keeps it`}
+          title={pinned ? `${option.title} in ${categoryTitle} is pinned: Roulette keeps it` : `${pinLabel} so Roulette keeps it`}
         />
       ) : null}
     </div>
@@ -135,6 +135,7 @@ function CategorySection({ category, idPrefix, build, conflictedIds, variantTitl
         <div aria-describedby={modeId} aria-labelledby={headingId} className="prompt-builder-tiles" role="group">
           {category.options.map((option) => (
             <OptionTile
+              categoryTitle={category.title}
               conflicted={conflictedIds.has(option.id)}
               key={option.id}
               onToggle={() => onToggle(category.id, option.id)}
@@ -366,12 +367,13 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
     }));
   };
   // Back and Forward (E16) restore a recorded roll's picks; pins, states and edits stay as they are.
+  // Hand picks made since the last roll or restore are recorded first, so moving never loses them.
   const moveRoll = (step) => {
-    const history = moveInHistory(rollHistory, step);
-    if (history === rollHistory) return;
-    dispatch({ type: "replace", build: restoreSnapshot(build, catalog, history.entries[history.index]) });
-    setRollHistory(history);
-    setRollStatus(describeShownRoll(historyPosition(history)));
+    const moved = navigateHistory(rollHistory, build, catalog, step);
+    if (!moved) return;
+    dispatch({ type: "replace", build: moved.build });
+    setRollHistory(moved.history);
+    setRollStatus(describeShownRoll(historyPosition(moved.history), moved.dropped));
   };
   // An edited step counts as pinned (E15); unpinning it discards the typed text, so ask first.
   const toggleStepPin = async (step) => {
@@ -436,7 +438,7 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
             />
             <SearchBox onChange={setQuery} query={query} />
             <RouletteBar
-              canBack={canGoBack(rollHistory)}
+              canBack={canGoBack(rollHistory, build)}
               canForward={canGoForward(rollHistory)}
               onBack={() => moveRoll(-1)}
               onForward={() => moveRoll(1)}

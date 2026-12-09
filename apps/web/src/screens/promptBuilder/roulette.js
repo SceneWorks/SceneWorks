@@ -13,19 +13,27 @@
 //   pick (unless an option in it is pinned), a multi-select category a random count from zero to
 //   its roll maximum, counting the pinned options.
 //
+// A step may declare `rollAs: "one"` (SW-7480; Style, whose eight groups would otherwise stack
+// eight styles). In such a step a roll fills exactly one Roll category, chosen at random, with one
+// pick, and leaves its other Roll categories empty; when the step already holds a kept pick (a
+// pinned option, a pick in a Pinned category, or an edited step) the roll adds nothing there.
+// Without `rollAs`, or with "each", every Roll category rolls as above.
+//
 // Every random pick is an option the build's variant offers and that `candidateConflicts` clears
 // against every pick placed so far, kept picks included, so a roll never adds an excluded
 // combination (E13/E15). A Roll category with no option left that fits stays empty and is reported
 // in `unfilled`. Pinned and edited picks are placed before any random pick, so earlier categories
 // avoid conflicts with later pins.
 //
-// The subject variant is kept when it is pinned. Otherwise the roll picks uniformly among the
-// variants that keep every kept pick as it is: each kept pick must exist in the variant, and a
-// pinned pick outside an edited step must keep the same wording (phrase, tag and negative), so a
-// pinned step's text never changes (E14). The current variant always qualifies.
+// The subject variant is kept when it is pinned, and when a Subject, Pose or Clothing step is
+// hand-edited (its typed text was written for that variant). Otherwise the roll picks uniformly
+// among the variants that keep every kept pick as it is: each kept pick must exist in the variant
+// with the same wording (phrase, tag and negative), so a pinned step's text never changes (E14).
+// The current variant always qualifies.
 //
 // Roll history (E16) holds only rolled selections: `{ variant, selections }` snapshots. Restoring
-// one keeps the current pins, states and hand edits, and lays the current kept picks over it.
+// one keeps the current pins, states and hand edits: kept categories keep their current picks, Off
+// categories stay empty, and a restored pick that the kept picks exclude is left out and reported.
 import {
   CATEGORY_OFF,
   CATEGORY_PINNED,
@@ -35,13 +43,22 @@ import {
   pinnedOptionIds,
   selectedOptionIds,
 } from "./buildState.js";
-import { availableOptions, SUBJECT_VARIANTS } from "./catalog.js";
+import { availableOptions, SUBJECT_VARIANTS, VARIANT_STEP_IDS } from "./catalog.js";
 import { candidateConflicts } from "./exclusions.js";
 
 // The roll maximum of a multi-select category when the catalog declares none, and of every
 // single-select category (which always gets exactly one pick when rolled).
 export const DEFAULT_MULTI_ROLL_MAX = 2;
 export const DEFAULT_SINGLE_ROLL_MAX = 1;
+
+// Step roll modes (SW-7480 declares `rollAs` on a step; "each" when absent).
+export const ROLL_EACH = "each";
+export const ROLL_ONE = "one";
+
+// How many random candidates a pick tries before it falls back to scanning every candidate.
+// Measured 2026-12-09 in Vitest/jsdom on the shipped 445-option catalog, rolling from an empty
+// build: about 0.10 ms per roll with sampling, against 1.0 ms when every candidate was checked.
+const PICK_ATTEMPTS = 8;
 
 /**
  * The most picks Roulette gives a category: the catalog's `rollMax` (SW-7480) when it is a
@@ -51,6 +68,11 @@ export const DEFAULT_SINGLE_ROLL_MAX = 1;
 export function rollMaxOf(category) {
   if (category?.selection !== "multiple") return DEFAULT_SINGLE_ROLL_MAX;
   return Number.isInteger(category.rollMax) && category.rollMax >= 0 ? category.rollMax : DEFAULT_MULTI_ROLL_MAX;
+}
+
+/** A step's roll mode: "one" when the catalog step declares `rollAs: "one"`, otherwise "each". */
+export function rollAsOf(step) {
+  return step?.rollAs === ROLL_ONE ? ROLL_ONE : ROLL_EACH;
 }
 
 /**
@@ -101,23 +123,23 @@ function sameWording(a, b) {
 }
 
 /**
- * Whether switching to `variant` keeps every kept pick as it is: each pick in a kept category and
- * each pinned option exists in `variant`, and a pinned pick outside an edited step keeps its exact
- * wording there.
+ * Whether switching to `variant` keeps every kept pick as it is. A hand-edited Subject, Pose or
+ * Clothing step holds the variant outright, picks or not: its text was typed for that variant.
+ * Otherwise each pick in a kept category and each pinned option must exist in `variant` with the
+ * same wording.
  */
 export function variantKeepsPicks(build, catalog, variant) {
   if (variant === build.variant) return true;
+  if (VARIANT_STEP_IDS.some((stepId) => catalog.stepById.has(stepId) && isStepEdited(build, stepId))) return false;
   for (const category of catalog.categoryById.values()) {
-    const edited = isStepEdited(build, category.stepId);
     const ids = isCategoryKept(build, category) ? selectedOptionIds(build, category.id) : pinnedOptionIds(build, category.id);
     if (!ids.length) continue;
     const from = availableOptions(catalog, build.variant, category.id);
     const to = availableOptions(catalog, variant, category.id);
     for (const id of ids) {
       const after = to.find((option) => option.id === id);
-      if (!after) return false;
       const before = from.find((option) => option.id === id);
-      if (!edited && before && !sameWording(before, after)) return false;
+      if (!after || (before && !sameWording(before, after))) return false;
     }
   }
   return true;
@@ -129,7 +151,7 @@ export function rollableVariants(build, catalog) {
   return SUBJECT_VARIANTS.filter((variant) => variantKeepsPicks(build, catalog, variant));
 }
 
-// The picks a roll starts from: kept categories as they are, pinned options in Roll categories,
+// The picks Roulette keeps: kept categories as they are and pinned options in Roll categories;
 // everything else in the catalog empty. Selections in categories the catalog does not know stay.
 function keptSelections(build, catalog) {
   const selections = { ...build.selections };
@@ -147,12 +169,53 @@ function keptSelections(build, catalog) {
 }
 
 /**
+ * Add one random pick to `category` in `working` (whose `selections` it mutates; the caller owns
+ * that object). Tries up to PICK_ATTEMPTS random candidates and keeps the first that
+ * `candidateConflicts` clears; only when all of them conflict does it scan every candidate. Both
+ * paths pick uniformly among the candidates that fit. Returns whether a pick was placed.
+ */
+function addRandomPick(working, catalog, category, offered, rng) {
+  const picked = working.selections[category.id] ?? [];
+  const pool = offered.filter((option) => !picked.includes(option.id));
+  if (!pool.length) return false;
+  const fits = (option) => !candidateConflicts(working, catalog, category.id, option.id).length;
+  let choice = null;
+  for (let attempt = 0; attempt < PICK_ATTEMPTS && !choice; attempt += 1) {
+    const candidate = pool[randomIndex(rng, pool.length)];
+    if (fits(candidate)) choice = candidate;
+  }
+  if (!choice) {
+    const candidates = pool.filter(fits);
+    if (!candidates.length) return false;
+    choice = candidates[randomIndex(rng, candidates.length)];
+  }
+  working.selections[category.id] = [...picked, choice.id];
+  return true;
+}
+
+// Fisher-Yates over a copy, driven by `rng`.
+function shuffled(items, rng) {
+  const copy = [...items];
+  for (let index = copy.length - 1; index > 0; index -= 1) {
+    const other = randomIndex(rng, index + 1);
+    [copy[index], copy[other]] = [copy[other], copy[index]];
+  }
+  return copy;
+}
+
+function isRollCategory(build, category) {
+  return !isCategoryKept(build, category) && categoryState(build, category.id) !== CATEGORY_OFF;
+}
+
+/**
  * Roll the build (E14/E15). `rng` is a function returning floats in [0, 1) (`Math.random` or
  * `createRng(seed)`). Returns `{ build, rolledPicks, unfilled }`: `rolledPicks` counts the random
  * picks the roll placed (kept and pinned picks do not count); `unfilled` lists, in catalog order,
  * `{ stepId, categoryId, categoryTitle }` for every Roll category that wanted a pick but had no
- * option left that the variant offers without an excluded combination. A category the variant does
- * not offer at all is not listed. Pins, states and edits come back unchanged.
+ * option left that the variant offers without an excluded combination (a category the variant does
+ * not offer at all is not listed). A `rollAs: "one"` step that could place nothing is listed once as
+ * `{ stepId, categoryId: null, categoryTitle: <step title> }`. Pins, states and edits come back
+ * unchanged.
  */
 export function rollBuildDetailed(build, catalog, rng = Math.random) {
   const variants = rollableVariants(build, catalog);
@@ -163,24 +226,29 @@ export function rollBuildDetailed(build, catalog, rng = Math.random) {
   let rolledPicks = 0;
   const unfilled = [];
   for (const step of catalog.steps) {
-    for (const category of step.categories) {
-      if (isCategoryKept(build, category) || categoryState(build, category.id) === CATEGORY_OFF) continue;
+    const rollCategories = step.categories.filter((category) => isRollCategory(build, category));
+    if (!rollCategories.length) continue;
+    if (rollAsOf(step) === ROLL_ONE) {
+      if (step.categories.some((category) => selections[category.id]?.length)) continue;
+      let placed = false;
+      for (const category of shuffled(rollCategories, rng)) {
+        placed = addRandomPick(working, catalog, category, availableOptions(catalog, variant, category.id), rng);
+        if (placed) break;
+      }
+      if (placed) rolledPicks += 1;
+      else if (rollCategories.some((category) => availableOptions(catalog, variant, category.id).length)) {
+        unfilled.push({ stepId: step.id, categoryId: null, categoryTitle: step.title });
+      }
+      continue;
+    }
+    for (const category of rollCategories) {
       const offered = availableOptions(catalog, variant, category.id);
       const current = selections[category.id] ?? [];
-      const multiple = category.selection === "multiple";
-      const wanted = multiple
+      const wanted = category.selection === "multiple"
         ? Math.max(randomIndex(rng, rollMaxOf(category) + 1) - current.length, 0)
         : current.length ? 0 : 1;
       let placed = 0;
-      while (placed < wanted) {
-        const picked = selections[category.id] ?? [];
-        const candidates = offered.filter(
-          (option) => !picked.includes(option.id) && !candidateConflicts(working, catalog, category.id, option.id).length,
-        );
-        if (!candidates.length) break;
-        selections[category.id] = [...picked, candidates[randomIndex(rng, candidates.length)].id];
-        placed += 1;
-      }
+      while (placed < wanted && addRandomPick(working, catalog, category, offered, rng)) placed += 1;
       rolledPicks += placed;
       if (wanted > 0 && offered.length && !(selections[category.id]?.length)) {
         unfilled.push({ stepId: step.id, categoryId: category.id, categoryTitle: category.title });
@@ -213,55 +281,87 @@ export function sameSnapshot(a, b) {
 }
 
 /**
- * Restore a history snapshot into the current build (E16). Pins, states and hand edits stay as
- * they are now. Kept categories (pinned or in an edited step) keep their current picks, and pinned
- * options stay picked; every other category takes the snapshot's picks that the restored variant
- * offers. The snapshot's variant is used unless the variant is pinned or would not keep the
- * current kept picks.
+ * Restore a history snapshot into the current build (E16). Returns `{ build, dropped }`. Pins,
+ * states and hand edits stay as they are now: kept categories (Pinned, or in an edited step) keep
+ * their current picks, pinned options stay picked, and Off categories stay empty. Every other
+ * category takes the snapshot's picks that the restored variant offers, except a pick that
+ * `candidateConflicts` flags against the kept picks; those are left out and listed in `dropped` as
+ * `{ categoryId, categoryTitle, optionId, title }`. The snapshot's variant is used unless the
+ * variant is pinned or would not keep the current kept picks.
  */
 export function restoreSnapshot(build, catalog, snapshot) {
   const variant = !isVariantPinned(build) && SUBJECT_VARIANTS.includes(snapshot.variant) && variantKeepsPicks(build, catalog, snapshot.variant)
     ? snapshot.variant
     : build.variant;
-  const selections = { ...build.selections };
+  const kept = { ...build, variant, selections: keptSelections(build, catalog) };
+  const selections = { ...kept.selections };
+  const dropped = [];
   for (const category of catalog.categoryById.values()) {
-    if (isCategoryKept(build, category)) continue;
+    if (!isRollCategory(build, category)) continue;
     const offered = availableOptions(catalog, variant, category.id);
     const pinned = pinnedOptionIds(build, category.id);
-    let ids = (snapshot.selections[category.id] ?? []).filter((id) => offered.some((option) => option.id === id));
-    if (pinned.length) {
-      ids = category.selection === "multiple" ? [...ids.filter((id) => !pinned.includes(id)), ...pinned] : [pinned[0]];
+    if (pinned.length && category.selection !== "multiple") continue;
+    const ids = [];
+    for (const id of snapshot.selections[category.id] ?? []) {
+      const option = offered.find((item) => item.id === id);
+      if (!option || pinned.includes(id)) continue;
+      if (candidateConflicts(kept, catalog, category.id, id).length) {
+        dropped.push({ categoryId: category.id, categoryTitle: category.title, optionId: id, title: option.title });
+      } else {
+        ids.push(id);
+      }
     }
-    if (ids.length) selections[category.id] = ids;
+    if (category.selection !== "multiple") ids.splice(1);
+    const next = [...ids, ...pinned];
+    if (next.length) selections[category.id] = next;
     else delete selections[category.id];
   }
-  return { ...build, variant, selections };
+  return { build: { ...build, variant, selections }, dropped };
 }
 
 /**
- * Roll history: `{ entries, index }`. Each entry is a snapshot plus `roll`, the roll's number, or
- * null for the picks the user had before a roll (so Back from a roll returns to them).
+ * Roll history: `{ entries, index, shown }`. Each entry is a snapshot plus `roll`, the roll's
+ * number, or null for picks the user made by hand (before a roll, or after Back or Forward).
+ * `shown` is the snapshot of the build as the last roll or restore left it, so hand picks made
+ * since then can be told apart from a restore that had to leave picks out.
  */
 export function emptyRollHistory() {
-  return { entries: [], index: -1 };
+  return { entries: [], index: -1, shown: null };
+}
+
+// When the build no longer matches what the last roll or restore showed, record its picks as a
+// hand-picks entry right after the current one, so moving or rolling never loses them.
+function withHandPicks(history, build) {
+  const current = rollSnapshot(build);
+  const shown = history.shown ?? history.entries[history.index] ?? null;
+  if (history.index < 0 || sameSnapshot(shown, current)) return history;
+  const entries = [...history.entries];
+  entries.splice(history.index + 1, 0, { ...current, roll: null });
+  return { ...history, entries, index: history.index + 1, shown: current };
 }
 
 /**
- * Record a roll. Entries after the current one are dropped. When the build before the roll differs
- * from the current entry (the first roll, or hand picks since the last roll or restore), it is
- * recorded first, so Back returns to it.
+ * Record a roll. Hand picks made since the last roll or restore (or, on the first roll, the picks
+ * the build started with) are recorded first, so Back returns to them. Entries after that are
+ * dropped and the roll is appended.
  */
 export function recordRoll(history, before, rolled) {
-  const entries = history.entries.slice(0, history.index + 1);
-  const previous = rollSnapshot(before);
-  if (!sameSnapshot(entries[entries.length - 1], previous)) entries.push({ ...previous, roll: null });
+  const base = history.index < 0
+    ? { entries: [{ ...rollSnapshot(before), roll: null }], index: 0, shown: rollSnapshot(before) }
+    : withHandPicks(history, before);
+  const entries = base.entries.slice(0, base.index + 1);
   const roll = Math.max(0, ...entries.map((entry) => entry.roll ?? 0)) + 1;
   entries.push({ ...rollSnapshot(rolled), roll });
-  return { entries, index: entries.length - 1 };
+  return { entries, index: entries.length - 1, shown: rollSnapshot(rolled) };
 }
 
-export function canGoBack(history) {
-  return history.index > 0;
+/**
+ * Whether Back can move. With `build`, hand picks made since the last roll or restore count: Back
+ * then returns to the entry they were made on, even from the first entry.
+ */
+export function canGoBack(history, build) {
+  if (history.index > 0) return true;
+  return Boolean(build) && withHandPicks(history, build) !== history;
 }
 
 export function canGoForward(history) {
@@ -275,7 +375,20 @@ export function moveInHistory(history, step) {
   return { ...history, index };
 }
 
-/** `{ roll, rolls }`: the current entry's roll number (null before the first roll) and the total. */
+/**
+ * Back (-1) or Forward (+1) from the current build. Hand picks made since the last roll or restore
+ * are recorded first (as an entry after the current one), then the target entry is restored.
+ * Returns `{ history, build, dropped }`, or null when there is nowhere to move.
+ */
+export function navigateHistory(history, build, catalog, step) {
+  const recorded = withHandPicks(history, build);
+  const moved = moveInHistory(recorded, step);
+  if (moved === recorded) return null;
+  const restored = restoreSnapshot(build, catalog, moved.entries[moved.index]);
+  return { history: { ...moved, shown: rollSnapshot(restored.build) }, build: restored.build, dropped: restored.dropped };
+}
+
+/** `{ roll, rolls }`: the current entry's roll number (null for hand picks) and the total. */
 export function historyPosition(history) {
   const rolls = history.entries.filter((entry) => entry.roll !== null).length;
   return { roll: history.entries[history.index]?.roll ?? null, rolls };
