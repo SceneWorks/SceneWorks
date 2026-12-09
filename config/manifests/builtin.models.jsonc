@@ -4702,6 +4702,92 @@
         },
         {
           "provider": "huggingface",
+          "repo": "ideogram-ai/Ideogram-4.6-dev",
+          "revision": "3293483fef40536b15b2edbb9696ecb870432493",
+          "files": [
+            "magic_prompt_lora/adapter_config.json",
+            "magic_prompt_lora/adapter_model.safetensors",
+            "magic_prompt_lora/chat_template.jinja",
+            "magic_prompt_lora/generation_config.json",
+            "magic_prompt_lora/lm_head.safetensors",
+            "magic_prompt_lora/processor_config.json",
+            "magic_prompt_lora/system_prompts.json",
+            "magic_prompt_lora/tokenizer.json",
+            "magic_prompt_lora/tokenizer_config.json",
+            "model_index.json",
+            "model_licenses/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL",
+            "scheduler/scheduler_config.json",
+            "text_encoder/config.json",
+            "text_encoder/model.safetensors",
+            "tokenizer/chat_template.jinja",
+            "tokenizer/tokenizer.json",
+            "tokenizer/tokenizer_config.json",
+            "transformer/config.json",
+            "transformer/diffusion_pytorch_model-00001-of-00002.safetensors",
+            "transformer/diffusion_pytorch_model-00002-of-00002.safetensors",
+            "transformer/diffusion_pytorch_model.safetensors.index.json",
+            "vae/config.json",
+            "vae/diffusion_pytorch_model.safetensors"
+          ],
+          "estimatedSizeBytes": 37968686254,
+          "footprint": {
+            "diskSizeBytes": 49497144926
+          },
+          "variant": "q4",
+          "localDerivation": {
+            "fromVariant": "bf16",
+            "conversion": "ideogram-4-6-affine-cpu-g64-v1-q4",
+            "weightsFile": "ideogram-affine-pack.json",
+            "weightsBytes": 6779,
+            "weightsSha256": "e7e949ecaaeddd96505d26b3fa22bdfa2a412db4821bfd0fbc53a7b22e501b46",
+            "reason": "SceneWorks derives this pack on the user’s machine from the verified gated Ideogram 4.6 Dev snapshot."
+          }
+        },
+        {
+          "provider": "huggingface",
+          "repo": "ideogram-ai/Ideogram-4.6-dev",
+          "revision": "3293483fef40536b15b2edbb9696ecb870432493",
+          "files": [
+            "magic_prompt_lora/adapter_config.json",
+            "magic_prompt_lora/adapter_model.safetensors",
+            "magic_prompt_lora/chat_template.jinja",
+            "magic_prompt_lora/generation_config.json",
+            "magic_prompt_lora/lm_head.safetensors",
+            "magic_prompt_lora/processor_config.json",
+            "magic_prompt_lora/system_prompts.json",
+            "magic_prompt_lora/tokenizer.json",
+            "magic_prompt_lora/tokenizer_config.json",
+            "model_index.json",
+            "model_licenses/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL",
+            "scheduler/scheduler_config.json",
+            "text_encoder/config.json",
+            "text_encoder/model.safetensors",
+            "tokenizer/chat_template.jinja",
+            "tokenizer/tokenizer.json",
+            "tokenizer/tokenizer_config.json",
+            "transformer/config.json",
+            "transformer/diffusion_pytorch_model-00001-of-00002.safetensors",
+            "transformer/diffusion_pytorch_model-00002-of-00002.safetensors",
+            "transformer/diffusion_pytorch_model.safetensors.index.json",
+            "vae/config.json",
+            "vae/diffusion_pytorch_model.safetensors"
+          ],
+          "estimatedSizeBytes": 37968686254,
+          "footprint": {
+            "diskSizeBytes": 57610175208
+          },
+          "variant": "q8",
+          "localDerivation": {
+            "fromVariant": "bf16",
+            "conversion": "ideogram-4-6-affine-cpu-g64-v1-q8",
+            "weightsFile": "ideogram-affine-pack.json",
+            "weightsBytes": 6971,
+            "weightsSha256": "a746ed8c087a74b558872a9a025f235c5533175f522f90da46973a4f50f5545f",
+            "reason": "SceneWorks derives this pack on the user’s machine from the verified gated Ideogram 4.6 Dev snapshot."
+          }
+        },
+        {
+          "provider": "huggingface",
           "repo": "ideogram-ai/Ideogram-4.6-dev-fp8",
           "revision": "ba43c51b4e8d93cf5f191205be0aa7b4a4dd4e72",
           "files": [
