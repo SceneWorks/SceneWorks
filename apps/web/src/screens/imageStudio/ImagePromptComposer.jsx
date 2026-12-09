@@ -78,6 +78,8 @@ export function ImagePromptComposer({
   setPromptMode,
   prompt,
   setPromptFromUser,
+  // SW-7472: opens the full-window Prompt Builder, which returns its prompt into this box.
+  onOpenPromptBuilder = null,
   // SW-7101: ref + onSelect from usePromptTokenInsertion, so reference tokens insert at the caret.
   promptTextareaProps,
   magicPrompt,
@@ -227,6 +229,9 @@ export function ImagePromptComposer({
   // structured models get the builder + magic-prompt. Edit mode swaps them for the built-in edit
   // instructions, which live with the Edit inputs (a scene description is not an instruction).
   const showSuggestions = !structuredPromptModel && mode !== "edit_image" && suggestions.length > 0;
+  // The builder writes plain prompt text, so it sits by the free-text prompt box only; structured
+  // models get their own output format from SW-7474.
+  const showPromptBuilder = typeof onOpenPromptBuilder === "function" && !batchMode && !structuredPromptModel;
 
   const generateButton = batchMode ? (
     batchConfirmPending ? (
@@ -436,6 +441,19 @@ export function ImagePromptComposer({
               />
             ) : promptInput}
             <div className="studio-prompt-box-foot">
+              {showPromptBuilder ? (
+                <button
+                  className="studio-prompt-tool"
+                  data-tool="promptBuilder"
+                  onClick={onOpenPromptBuilder}
+                  title="Build a prompt by picking pictures, step by step"
+                  type="button"
+                >
+                  <Icon.Columns size={15} />
+                  Prompt Builder
+                </button>
+              ) : null}
+              {showPromptBuilder && tools.length ? <span className="studio-prompt-box-divider" aria-hidden="true" /> : null}
               {tools.map((tool) => (
                 <button
                   aria-pressed={activeTool?.id === tool.id}

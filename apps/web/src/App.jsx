@@ -239,6 +239,13 @@ const WorkflowEmbedDecisionModal = lazyInteraction(
   "WorkflowEmbedDecisionModal",
   "Workflow sharing choice",
 );
+// SW-7472: the full-window Prompt Builder. Loaded only when a studio opens it.
+const PromptBuilderScreen = lazyInteraction(
+  () => import("./screens/promptBuilder/PromptBuilderScreen.jsx"),
+  "PromptBuilderScreen",
+  "Prompt Builder",
+  { modal: true },
+);
 
 export { navSections, viewTitles } from "./components/shell/ShellChrome.jsx";
 
@@ -395,6 +402,19 @@ export function App() {
     setPreviewAsset(asset);
   }, [closePreview]);
   const [studioLaunch, setStudioLaunch] = useState(null);
+  // SW-7472: the open Prompt Builder, or null. A studio opens it with
+  // `{ owner, studioLabel, modelLabel, onReturn({ prompt, mode }) }` and stays mounted underneath,
+  // so `onReturn` writes into that studio's prompt without touching its other settings.
+  // The builder lives only as long as its owner: `owner` is a token unique to the opening studio
+  // instance, and that studio calls `releasePromptBuilder(owner)` when it unmounts — whatever
+  // unmounted it (navigation, project or UI-mode switch, the access gate, a settings refusal) — so
+  // a return can never target a studio that is gone. A release from a stale owner is ignored.
+  const [promptBuilderLaunch, setPromptBuilderLaunch] = useState(null);
+  const openPromptBuilder = useCallback((launch) => setPromptBuilderLaunch(launch ?? null), []);
+  const closePromptBuilder = useCallback(() => setPromptBuilderLaunch(null), []);
+  const releasePromptBuilder = useCallback((owner) => {
+    setPromptBuilderLaunch((current) => (current && current.owner === owner ? null : current));
+  }, []);
   // sc-8730: the launch channel INTO the Image Editor canvas (crop/upscale/refine
   // screen, activeView === "ImageEditor"). Mirrors studioLaunch but targets the
   // editor's openAsset(assetId) rather than Image Studio. `id` is a fresh UUID per
@@ -1730,6 +1750,13 @@ export function App() {
   // clause here too; it now short-circuits BOTH shells from the early return below.)
   const shellGated = showSetupWizard || setupGateLoading || needsFirstProject;
   const showSimpleShell = uiMode === SIMPLE_MODE && !shellGated;
+  // SW-7472: the builder renders only in the Advanced shell below. Whenever that shell is not on
+  // screen (access gate, settings refusal, Simple shell) any launch is dropped, owned or not, so a
+  // builder never reappears later with a return aimed at something that has since remounted.
+  const promptBuilderHostShown = gateStatus === "open" && !studioSettingsRefusal && !showSimpleShell;
+  useEffect(() => {
+    if (!promptBuilderHostShown) setPromptBuilderLaunch(null);
+  }, [promptBuilderHostShown]);
 
   // sc-1651 Phase B: shared primitives screens read via useAppContext() instead of
   // drilled props. Screens build any screen-specific wrappers from these (e.g. a
@@ -1810,6 +1837,8 @@ export function App() {
     trainingTargets,
     trainingTargetsError,
     setActiveView: navTo,
+    openPromptBuilder,
+    releasePromptBuilder,
     registerLeaveGuard,
     registerProjectSwitchGuard,
     trackEditorScratchOp,
@@ -2200,6 +2229,13 @@ export function App() {
           appConfirm()/useConfirm() anywhere — including a leave-guard callback handed to
           navTo — resolve through a real React dialog instead of window.confirm (which
           silently no-ops in the Tauri WebView). Renders nothing until a confirm is asked. */}
+      {/* SW-7472: the full-window Prompt Builder, above the whole shell (sidebar and header
+          included). Its Modal portals to the document body before the confirm host's dialog
+          does, so a discard confirmation still stacks on top of it. */}
+      {promptBuilderLaunch ? (
+        <PromptBuilderScreen launch={promptBuilderLaunch} onClose={closePromptBuilder} />
+      ) : null}
+
       <ConfirmHost />
 
       {/* The unavailable-model-library prompt and its post-relocation restart disclosure

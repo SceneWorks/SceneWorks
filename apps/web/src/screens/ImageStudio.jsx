@@ -164,6 +164,8 @@ import { imageBatchValidation, imageGenerateValidation, imageDatasetBatchValidat
 import { useImageReferenceStatus } from "../hooks/useImageReferenceStatus.js";
 import { useDatasetSourceAssets } from "../hooks/useDatasetSourceAssets.js";
 import { useImageRefMods } from "./imageStudio/useImageRefMods.js";
+import { applyBuiltPrompt } from "./promptBuilder/returnPrompt.js";
+import { usePromptBuilderLaunch } from "./promptBuilder/usePromptBuilderLaunch.js";
 import { jobPresetId } from "../hooks/useRefModPreset.js";
 import { useH3Expander } from "../minimaxH3ImageExpand.js";
 import { usePortableBatchFeedback, usePortableFeedback } from "../hooks/usePortableFeedback.js";
@@ -334,6 +336,8 @@ export function ImageStudio() {
     jobAction,
     rememberLocalGenerationJob,
     setActiveView,
+    openPromptBuilder,
+    releasePromptBuilder,
     setPreviewAsset,
     presets = [],
     promptBatches = [],
@@ -1006,6 +1010,21 @@ export function ImageStudio() {
   // selection can be stale until the snap effect runs; it must never become the
   // effective model for either rendering defaults or submitting a job.
   const selectedModel = availableModels.find((item) => item.id === model);
+  // SW-7472: the full-window Prompt Builder returns its prompt into this box (Replace or Append);
+  // the studio stays mounted underneath, so every other setting is untouched. Unmounting this
+  // studio closes the builder it opened.
+  const launchPromptBuilder = usePromptBuilderLaunch({ openPromptBuilder, releasePromptBuilder });
+  const onOpenPromptBuilder = launchPromptBuilder
+    ? () => launchPromptBuilder({
+      studioLabel: "Image Studio",
+      modelLabel: selectedModel?.name ?? "",
+      onReturn: ({ prompt: built, mode: returnMode }) => {
+        promptEdited.current = true;
+        setPrompt((current) => applyBuiltPrompt(current, built, returnMode));
+        setSubmitError("");
+      },
+    })
+    : null;
   // An untouched negative draft follows the current model's curated default. Authored text,
   // including a deliberately empty or replayed prompt, survives CFG and model changes.
   const defaultNegativePrompt = seedsNegativeInMode(mode) && selectedModel?.image?.supportsNegativePrompt !== false
@@ -3519,6 +3538,7 @@ export function ImageStudio() {
             prompt={prompt}
             promptTextareaProps={promptTokenInsertion.textareaProps}
             setPromptFromUser={setPromptFromUser}
+            onOpenPromptBuilder={onOpenPromptBuilder}
             magicPrompt={magicPrompt}
             onMagicExpand={onMagicExpand}
             magicModelMissing={magicModelMissing}
