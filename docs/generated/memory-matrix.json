@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:9749d778f543a0dc27f74777aa5fc1792737642d300f4b1f26c435cdfcc5d0a6",
+    "sceneWorksRevision": "source-tree:5199d165869c8e1a7f9af6614cdbabdbddde1b1505b25c7aa3d4804147ae007b",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "428d419ac77260544bc7b0651d0828e0e19b2638ff21b21160270e2473adbadd"
+        "sha256": "dd4f44dfa93437e84dafda5bf0af4b3ce0811ef494f33c3d33e7020a83a37dd5"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "8792fa11bc2eec1077afdb32a840f41f8b3a8053e8d0355eaa8eefc72ef47bb7"
+        "sha256": "6e5d82f4105e3078b4e82693e17bdb82a0bef38a791ee20e32706fa4393d86d8"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -261514,13 +261514,13 @@
       "decoder": null,
       "residentAnchorId": "regime:ideogram_4:candle:q4:base:base:resident:ideogram4-candle-request-scoped-staged-residency-v1-base-q4:imc-737ea2b0d9002c50237c",
       "residentPeakBytes": 33276559360,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 9471151375,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#regime:ideogram_4:candle:q4:base:base:resident:ideogram4-candle-request-scoped-staged-residency-v1-base-q4:imc-737ea2b0d9002c50237c",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "optimizedAnchorId": "regime:ideogram_4:candle:q4:base:base:optimized:ideogram4-candle-request-scoped-staged-residency-v1-base-q4:imc-766deaa93c46ce60b3de",
+      "optimizedPeakBytes": 9352249344,
+      "minimumBytes": 9352249344,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:ideogram_4:candle:q4:base:base:optimized:ideogram4-candle-request-scoped-staged-residency-v1-base-q4:imc-766deaa93c46ce60b3de",
+      "residentDerivedOptimizedBytes": 9471151375,
+      "residentDerivedGapBytes": 118902031
     },
     {
       "modelQuantId": "ideogram_4:candle:q8",
