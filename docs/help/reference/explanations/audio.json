@@ -1,4 +1,44 @@
 {
-  "complete": false,
-  "controls": {}
+  "complete": true,
+  "intro": "This reference explains the settings Audio Studio shows in its settings bar, its **Source track (extend / edit)** band and its **Advanced** section. Which of them you see depends on the tab (**Speech**, **Sound FX**, **Music** or **Voice Clone**) and on the selected model, so each section lists the models that offer it, the default, and the allowed range or choices where the model's option schema states them. For the page itself, see [Audio Studio](help:audio-studio). Leaving a field blank uses the model's own default. The **Song Lab** has its own settings, described on the Audio Studio page.",
+  "controls": {
+    "audio.model": "The audio model that makes the clip. The list shows the installed models for the current tab, and the other settings change with the model you pick. Kokoro 82M, a speech model, is the default.",
+    "audio.voice": "The speaker, for **Speech** models that ship a voice bank (today Kokoro 82M). Voices are grouped by accent and gender, and the studio selects the first voice until you choose another. For Kokoro, a voice's accent also sets American or British pronunciation.",
+    "audio.targetDurationSecs": "Shown as **Length (s)**: how long the clip should be, in whole seconds, up to the model's maximum (for example 30 seconds for Kokoro 82M and 600 for ACE-Step v1.5 XL Turbo). Kokoro fits the speech to the length by speaking faster or slower, within half to double its natural pace. For an ACE-Step **extend** edit it is the new total length. **Voice Clone** follows the reference recording instead, and YuE songs hide it because their length follows the lyrics and **Sections**.",
+    "audio.language": "The language of your text: the script, the sound description or the lyrics. It appears on the **Speech**, **Sound FX** and **Music** tabs when the model lists languages, and starts on the model's first listed language. For ACE-Step it tells the model which language the lyrics are in.",
+    "audio.bpm": "An optional tempo in beats per minute for ACE-Step music on the **Music** tab. Leave it empty and the model picks its own tempo. YuE songs hide it.",
+    "audio.musicalKey": "An optional musical key for ACE-Step music on the **Music** tab, typed as text such as `C minor`. Leave it empty and the model picks its own key. YuE songs hide it.",
+    "audio.lyrics": "Words for ACE-Step to sing. Mark the parts with tags such as `[verse]` and `[chorus]`, or leave the box empty for an instrumental. YuE songs replace this box with their own editor of labelled sections (intro, verse, chorus, bridge, outro), which fills the lyrics the same way.",
+    "audio.editRegionStartSecs": "For an **inpaint** or **repaint** edit of a source track, where the part to change begins, in seconds from the start of the clip. It appears once you pick a source track and one of those edits.",
+    "audio.editRegionEndSecs": "For an **inpaint** or **repaint** edit, where the part to change ends, in seconds. Leave it empty to run to the end of the clip; it must be later than **Region start (s)**.",
+    "audio.editStrength": "An optional weight from 0 to 1 for an edit of a source track, shown once you pick a source track. ACE-Step v1.5 XL Turbo, the only model with edits today, does not read it, so SceneWorks only saves the value with the take.",
+    "audio.segments": "How many of your lyric sections a YuE song sings, starting from the first: 1 to 100, default 2. The song's length follows this and the lyrics, and it can never be more than the number of sections you wrote.",
+    "audio.guidance": {
+      "heading": "Guidance (CFG) and Guidance scale",
+      "text": "How strongly the sound follows your prompt (classifier-free guidance). For MOSS SoundEffect v2 it shows as **Guidance (CFG)**: leave it blank for the model default of 4, or set 1 to turn guidance off, which also disables **Negative prompt**. For YuE songs it shows as **Guidance scale**: leave it blank for the default schedule (1.5 for the first section, 1.2 after), enter 1 or less to turn guidance off, or enter a higher value to use it for every section. ACE-Step has guidance built in and hides it."
+    },
+    "audio.schedulerShift": "Shifts the timesteps of the model's noise schedule. Leave it blank for the model's default, which the field shows: 3 for ACE-Step v1.5 XL Turbo and 5 for MOSS SoundEffect v2. Change it only when a model's prompt guide recommends a value.",
+    "audio.steps": "How many denoising steps the model takes, on the **Sound FX** and **Music** tabs (MOSS SoundEffect v2 defaults to 100, ACE-Step v1.5 XL Turbo to 8). More steps take longer; leave it blank for the model's default. ACE-Step's **cover** edit uses its own fixed step count. Speech models and YuE songs have no steps; for YuE, **Max tokens per section** bounds the work instead.",
+    "audio.negativePrompt": "Sounds to steer away from, for MOSS SoundEffect v2. It works through guidance, so the field is disabled when **Guidance (CFG)** is 1.",
+    "audio.maxNewTokensPerSegment": "The most audio tokens YuE may generate for each section in its first stage: 1 to 16382, default 3000. It caps how long each section can run, so lower it to keep sections short.",
+    "audio.repetitionPenalty": "How strongly YuE's first stage avoids repeating the same tokens: values above 1 discourage repeats, and 1 leaves sampling unchanged. The range is 0.05 to 10 and the default is 1.1.",
+    "audio.guidanceEnabled": {
+      "heading": "Guidance (CFG) switch for YuE songs",
+      "text": "Turns classifier-free guidance on or off for a YuE song. It is on by default and then uses **Guidance scale** or the default schedule. Turning it off sends a guidance of 0, which the model reads as no guidance, and disables **Guidance scale**."
+    },
+    "audio.outputLimiter": "How YuE keeps the finished vocal and instrumental tracks from clipping. **Clamp — hard-clip peaks** (the default) cuts off any sample above the limit; **Rescale — normalize the whole stem** turns each whole track down so its loudest peak just fits.",
+    "audio.seed": "The starting value for the model's randomness. Leave it empty for a random seed each run; enter the seed of a take you liked, with the same model and settings, to make it again.",
+    "audio.iclStartSecs": {
+      "heading": "Reference start (s)",
+      "text": "For a YuE ICL model (the checkpoints that learn from a reference song), where the part of the reference recording to learn from begins, in seconds. It sits in the **Reference** band; leave it empty to start at 0."
+    },
+    "audio.iclEndSecs": {
+      "heading": "Reference end (s)",
+      "text": "For a YuE ICL model, where the part of the reference recording to learn from ends, in seconds; it must be later than **Reference start (s)**. Leave it empty for 30 seconds: the model's default window ends there, not at the end of the clip."
+    },
+    "yue2.kind": {
+      "heading": "Song Lab job kind",
+      "text": "Which kind of job a **Song Lab** action starts; it is set by your choices, not by a field of its own. On the **Compose** tab, **Plan source** and the **Plan only (stop after the score)** checkbox decide it, and the single action button relabels to match: with the box clear it reads **Generate song** and makes a song, with the box ticked it reads **Plan the score** and stops after the score plan, and with **Plan source** set to **Restore a saved plan** it reads **Render from the saved plan** and renders from that plan. The **Cover** tab starts a cover of a recording, rendering a score version on **Scores** regenerates a whole recording from it, **Decode again** decodes an earlier run's saved output with another decoder, and **Transcribe the recording** turns a recording into a score you can review."
+    }
+  }
 }
