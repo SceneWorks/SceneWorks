@@ -15,14 +15,22 @@ import {
   countByStep,
   enumerateTiles,
   formatMarkdown,
-  OUTFIT_CATEGORY,
+  FRAMINGS,
+  masterRelativePath,
+  OPTION_FRAMING,
   parseArgs,
+  PERSON_NEUTRAL,
+  personFraming,
   progressLogger,
   removeStaleTemps,
   renderTimeoutMs,
   runTiles,
+  seedCandidates,
   selectTiles,
+  staleTiles,
+  subjectWithPhrase,
   summarize,
+  TILE_RERENDERS,
   tilePrompt,
   tilePublicPath,
   tileRelativePath,
@@ -35,6 +43,33 @@ const quiet = { log() {}, warn() {}, error() {} };
 
 describe("enumerateTiles on the shipped catalog", () => {
   const tiles = enumerateTiles(PROMPT_BUILDER_CATALOG);
+
+  it("re-renders a listed tile with its own seed and extra sentence, and lists only catalog tiles", () => {
+    const keys = new Set(enumerateTiles(PROMPT_BUILDER_CATALOG, { rerenders: {} }).map((tile) => tile.key));
+    for (const [key, fix] of Object.entries(TILE_RERENDERS)) {
+      expect([key, keys.has(key)]).toEqual([key, true]);
+      expect(typeof fix.reason === "string" && fix.reason.trim().length > 0).toBe(true);
+      // An entry changes the render, or records a tile that still fails after the last render
+      // and ships as the best attempt.
+      const changes = fix.seed !== undefined || Boolean(fix.append) || Boolean(fix.phrase);
+      expect([key, changes || fix.reason.includes("Shipped as the best attempt")]).toEqual([key, true]);
+    }
+    const key = "subject/woman/subject-build-stocky";
+    const plain = enumerateTiles(PROMPT_BUILDER_CATALOG, { rerenders: {} }).find((tile) => tile.key === key);
+    const fixed = enumerateTiles(PROMPT_BUILDER_CATALOG, {
+      rerenders: { [key]: { seed: 7, append: "Wide hips and a thick waist.", reason: "drawn slim" } },
+    });
+    expect(plain.seed).toBe(null);
+    expect(fixed.find((tile) => tile.key === key)).toMatchObject({ seed: 7, prompt: `${plain.prompt} Wide hips and a thick waist.` });
+    expect(fixed.filter((tile) => tile.seed !== null).map((tile) => tile.key)).toEqual([key]);
+    // A re-render's phrase replaces the option's wording in that tile's prompt only.
+    const holga = "appearance/camera-holga";
+    const own = enumerateTiles(PROMPT_BUILDER_CATALOG, { rerenders: { [holga]: { phrase: "a toy-camera look", reason: "a ring" } } }).find(
+      (tile) => tile.key === holga,
+    );
+    expect(own.phrase).toBe("a toy-camera look");
+    expect(own.prompt).toMatch(/^A toy-camera look\. /);
+  });
 
   it("covers every non-style option in every variant it exists in, and no style option", () => {
     const expected = PROMPT_BUILDER_CATALOG.steps.flatMap((step) =>
@@ -57,7 +92,20 @@ describe("enumerateTiles on the shipped catalog", () => {
     const person = tiles.filter((tile) => ["subject", "pose", "clothing"].includes(tile.stepId));
     expect(person.length).toBeGreaterThan(0);
     for (const tile of person) {
-      expect(tile.prompt.includes("Fully clothed")).toBe(!OUTFIT_CATEGORY.test(tile.categoryId));
+      expect(tile.prompt.includes("Fully clothed")).toBe(personFraming(tile.categoryId) !== "outfit");
+    }
+  });
+
+  it("leads every tile prompt with its option's phrase, and every person tile with an adult", () => {
+    // A setting phrase is a place ("in a sunlit kitchen"), so it completes "an empty scene ...";
+    // the SW-7481 sample rendered those as intended.
+    for (const tile of tiles.filter((item) => item.categoryId !== "environment-setting")) {
+      const phrase = tile.phrase.replace(/[.!?]+$/, "").toLowerCase();
+      // At most the subject ("An adult person wearing ") comes before the phrase.
+      expect([tile.key, tile.prompt.toLowerCase().indexOf(phrase)]).toEqual([tile.key, expect.toSatisfy((at) => at >= 0 && at <= 24)]);
+      if (["subject", "pose", "clothing"].includes(tile.stepId)) {
+        expect(tile.prompt).toMatch(/^An adult (?:man|woman|person)\b|^A (?:man|woman|person) (?:in|of|aged)\b/);
+      }
     }
   });
 
@@ -71,8 +119,8 @@ describe("enumerateTiles on the shipped catalog", () => {
       .get("subject-facial-hair")
       .options.find((item) => item.id === "subject-facial-hair-stubble");
     expect(facialHair[0].phrase).toBe(option.variants.man.phrase);
-    expect(facialHair[0].prompt).toContain(`of a man, ${option.variants.man.phrase}`);
-    expect(facialHair[1].prompt).toContain(`of an adult person, ${option.variants.person.phrase}`);
+    expect(facialHair[0].prompt).toMatch(new RegExp(`^An adult man with ${option.variants.man.phrase}\\.`));
+    expect(facialHair[1].prompt).toMatch(new RegExp(`^An adult person with ${option.variants.person.phrase}\\.`));
   });
 
   it("gives every appearance entry a tile keyed by its existing id", () => {
@@ -135,10 +183,16 @@ describe("tile path scheme and variants", () => {
                 },
               ],
             },
+          ],
+        },
+        {
+          id: "environment",
+          title: "Environment",
+          categories: [
             {
-              id: "subject-hair-colour",
-              title: "Hair colour",
-              options: [{ id: "subject-hair-colour-red", title: "Red", phrase: "copper-red hair", tag: "red hair", image: "/prompt-builder/custom/red.png" }],
+              id: "environment-setting",
+              title: "Setting",
+              options: [{ id: "environment-setting-beach", title: "Beach", phrase: "on a beach", tag: "beach", image: "/prompt-builder/custom/beach.png" }],
             },
           ],
         },
@@ -156,17 +210,24 @@ describe("tile path scheme and variants", () => {
       "subject/man/subject-age-thirties.webp",
       "subject/person/subject-age-thirties.webp",
     ]);
-    expect(tiles[2].prompt).toContain("of a man, a man in his thirties");
-    expect(tiles[3].prompt).toContain("of an adult person, an adult in their thirties");
+    expect(tiles[2].prompt).toMatch(/^A man in his thirties\. Head-and-shoulders portrait/);
+    expect(tiles[3].prompt.startsWith(`An adult in their thirties. ${PERSON_NEUTRAL} Head-and-shoulders portrait`)).toBe(true);
+  });
+
+  it("refuses a variant-free category in a variant step rather than giving every variant one tile", () => {
+    const shared = {
+      steps: [{ id: "pose", categories: [{ id: "pose-gaze", options: [{ id: "up", phrase: "looking up", image: null }] }] }],
+    };
+    expect(() => enumerateTiles(shared)).toThrow(/pose-gaze in step pose does not depend on the subject variant/);
   });
 
   it("skips a variant tile only when that variant's own image names another file", () => {
     // woman points at a custom file → skipped; person points at its own tile path → kept; the
-    // variant-free hair colour option points elsewhere → skipped.
+    // variant-free setting option points elsewhere → skipped.
     const keys = enumerateTiles(resolved).map((tile) => tile.key);
     expect(keys).not.toContain("subject/woman/subject-age-thirties");
     expect(keys).toContain("subject/person/subject-age-thirties");
-    expect(keys.some((key) => key.includes("hair-colour"))).toBe(false);
+    expect(keys.some((key) => key.includes("beach"))).toBe(false);
   });
 
   it("never lets an option-level image suppress the man and woman tiles", () => {
@@ -201,64 +262,154 @@ describe("tile path scheme and variants", () => {
 });
 
 describe("tilePrompt", () => {
-  const NEUTRAL_OUTFIT = "Fully clothed in a plain grey crew-neck t-shirt and dark full-length trousers.";
+  const STUDIO = "Plain light-grey studio backdrop, soft even lighting, photorealistic, sharp focus.";
 
-  it("frames people by category and keeps the setup fixed", () => {
+  it("leads with the option's phrase on the subject, then the category's framing, clothing and studio", () => {
+    const stocky = tilePrompt({
+      stepId: "subject",
+      categoryId: "subject-build",
+      phrase: "a short, solid, stocky build",
+      variant: "woman",
+    });
+    expect(stocky).toBe(
+      `An adult woman with a short, solid, stocky build. ${FRAMINGS.build.text.replace("{phrase}", "a short, solid, stocky build")} ${FRAMINGS.build.outfit} ${STUDIO}`,
+    );
+    // The arm framing names the tattoos again: without it the dev-Mac run drew a plain bare arm.
+    const tattoos = tilePrompt({
+      stepId: "subject",
+      categoryId: "subject-skin-detail",
+      optionId: "subject-skin-tattoos",
+      phrase: "a sleeve of fine-line tattoos down one arm",
+      variant: "man",
+    });
+    expect(tattoos).toContain("held relaxed at the side, showing a sleeve of fine-line tattoos down one arm, the dark tattoo ink");
     const hair = tilePrompt({ stepId: "subject", categoryId: "subject-hair", phrase: "full, springy curls" });
-    expect(hair).toMatch(/^Head-and-shoulders portrait photograph of an adult person, full, springy curls\./);
-    const outfit = tilePrompt({ stepId: "clothing", categoryId: "clothing-outfit", phrase: "wearing a yellow raincoat" });
-    expect(outfit).toMatch(/^Full-body photograph of an adult person, wearing a yellow raincoat\./);
-  });
-
-  it("dresses every Subject and Pose person fully clothed, in every variant", () => {
-    for (const [stepId, categoryId] of [
-      ["subject", "subject-build"],
-      ["subject", "subject-age"],
-      ["pose", "pose-body"],
-      ["pose", "pose-expression"],
-    ]) {
-      for (const variant of ["man", "woman", "person"]) {
-        expect(tilePrompt({ stepId, categoryId, phrase: "a lean frame", variant })).toContain(NEUTRAL_OUTFIT);
-      }
+    expect(hair).toBe(
+      `An adult person with full, springy curls. ${PERSON_NEUTRAL} ${FRAMINGS.portrait.text} ${FRAMINGS.portrait.outfit} ${STUDIO}`,
+    );
+    // Only a Person tile asks for an androgynous face; man and woman do not.
+    for (const variant of ["man", "woman"]) {
+      expect(tilePrompt({ stepId: "subject", categoryId: "subject-hair", phrase: "curls", variant })).not.toContain(PERSON_NEUTRAL);
     }
   });
 
-  it("keeps the neutral full outfit on footwear and headwear tiles", () => {
-    const footwear = tilePrompt({ stepId: "clothing", categoryId: "clothing-footwear", phrase: "white canvas sneakers", variant: "woman" });
-    expect(footwear).toBe(
-      `Full-body photograph of a woman, wearing white canvas sneakers. ${NEUTRAL_OUTFIT} ` +
-        "Plain light-grey studio backdrop, soft even lighting, photorealistic, sharp focus.",
+  it("joins each phrase shape to the subject grammatically", () => {
+    expect(subjectWithPhrase("subject", "an adult man", "a man in his early twenties")).toBe("a man in his early twenties");
+    expect(subjectWithPhrase("subject", "an adult man", "of East Asian heritage")).toBe("an adult man of East Asian heritage");
+    expect(subjectWithPhrase("pose", "an adult woman", "standing upright, her shoulders relaxed")).toBe(
+      "an adult woman standing upright, her shoulders relaxed",
     );
-    const headwear = tilePrompt({ stepId: "clothing", categoryId: "clothing-headwear", phrase: "a wide-brimmed straw hat", variant: "man" });
-    expect(headwear).toMatch(/^Head-and-shoulders portrait photograph of a man, wearing a wide-brimmed straw hat\./);
-    expect(headwear).toContain(NEUTRAL_OUTFIT);
+    expect(subjectWithPhrase("pose", "an adult woman", "seen in side profile")).toBe("an adult woman seen in side profile");
+    expect(subjectWithPhrase("pose", "an adult woman", "arms folded across the chest")).toBe(
+      "an adult woman with arms folded across the chest",
+    );
+    expect(subjectWithPhrase("clothing", "an adult man", "white canvas sneakers")).toBe("an adult man wearing white canvas sneakers");
+    expect(subjectWithPhrase("clothing", "an adult man", "wearing teal medical scrubs")).toBe("an adult man wearing teal medical scrubs");
   });
 
-  it("drops the neutral outfit only where the option is the outfit (swimwear)", () => {
+  it("frames each person category by its trait: head, close-up, whole body, hands or feet", () => {
+    const expected = {
+      portrait: [
+        "subject-age",
+        "subject-skin",
+        "subject-hair",
+        "subject-hair-colour",
+        "subject-facial-hair",
+        "subject-ethnicity",
+        "pose-expression",
+        "pose-gaze",
+        "clothing-headwear",
+        "clothing-eyewear",
+      ],
+      // Close-ups: these traits did not show at 256 px in a portrait or full length (SW-7482 review).
+      mouth: ["subject-lips"],
+      eyes: ["subject-eyes"],
+      face: ["subject-skin-detail"],
+      waist: ["clothing-belts"],
+      bag: ["clothing-bags"],
+      build: ["subject-build"],
+      // Waist-up cut the head off every tile of the second SW-7482 sample, so there is none.
+      fullBody: ["pose-body", "pose-orientation", "pose-hands", "pose-legs", "clothing-scarves"],
+      outfit: ["clothing-outfit"],
+      jewelry: ["clothing-jewelry"],
+      hands: ["clothing-gloves", "clothing-watches"],
+      feet: ["clothing-footwear"],
+    };
+    // An option whose trait sits elsewhere than its category's framing has its own.
+    const byOption = {
+      "subject-skin-tattoos": ["subject-skin-detail", "arm"],
+      "clothing-jewelry-stud-earrings": ["clothing-jewelry", "ear"],
+      "clothing-jewelry-hoop-earrings": ["clothing-jewelry", "ear"],
+      "clothing-jewelry-nose-stud": ["clothing-jewelry", "nose"],
+      "clothing-jewelry-signet-ring": ["clothing-jewelry", "hands"],
+      "clothing-jewelry-stacked-rings": ["clothing-jewelry", "hands"],
+      "clothing-jewelry-bangles": ["clothing-jewelry", "hands"],
+      "clothing-jewelry-beaded-bracelet": ["clothing-jewelry", "hands"],
+    };
+    for (const [framing, categories] of Object.entries(expected)) {
+      for (const categoryId of categories) expect([categoryId, personFraming(categoryId)]).toEqual([categoryId, framing]);
+    }
+    expect(Object.keys(OPTION_FRAMING).sort()).toEqual(Object.keys(byOption).sort());
+    for (const [optionId, [categoryId, framing]] of Object.entries(byOption)) {
+      expect([optionId, personFraming(categoryId, optionId)]).toEqual([optionId, framing]);
+      expect(PROMPT_BUILDER_CATALOG.categoryById.get(categoryId).options.some((option) => option.id === optionId)).toBe(true);
+    }
+    expect(personFraming("clothing-jewelry", "clothing-jewelry-pearls")).toBe("jewelry");
+    expect(tilePrompt({ stepId: "clothing", categoryId: "clothing-jewelry", optionId: "clothing-jewelry-nose-stud", phrase: "a tiny silver nose stud", variant: "woman" })).toContain(
+      FRAMINGS.nose.text,
+    );
+    // Every framing that shows the head puts the whole head in frame with room above it; full
+    // length also keeps the feet in. Below the shoulders the face is named, or the model crops it
+    // off like a clothing mock-up (the first SW-7482 sample), and the figure wears no bare t-shirt.
+    for (const name of ["portrait", "jewelry", "fullBody", "build", "outfit"]) {
+      expect(FRAMINGS[name].text).toMatch(/above the top of the head|clear space above the head/);
+    }
+    for (const name of ["fullBody", "build", "outfit"]) {
+      expect(FRAMINGS[name].text).toMatch(/from the top of the head to the feet, the face clearly visible/);
+    }
+    for (const name of ["fullBody", "build"]) expect(FRAMINGS[name].outfit).not.toMatch(/t-shirt/);
+    expect(Object.keys(FRAMINGS).sort()).toEqual([...new Set([...Object.keys(expected), ...Object.values(byOption).map(([, framing]) => framing)])].sort());
+    expect(FRAMINGS.build.text).toContain("{phrase}");
+    // A frame that ends above the waist names no trousers (they pulled the SW-7481 sample's
+    // portraits down to the torso).
+    for (const name of ["portrait", "jewelry", "hands"]) expect(FRAMINGS[name].outfit).not.toMatch(/trousers/);
+  });
+
+  it("gives every person category of the shipped catalog a framing, and refuses one without", () => {
+    for (const step of PROMPT_BUILDER_CATALOG.steps.filter((item) => ["subject", "pose", "clothing"].includes(item.id))) {
+      for (const category of step.categories) expect(FRAMINGS[personFraming(category.id)]).toBeDefined();
+    }
+    expect(() => tilePrompt({ stepId: "pose", categoryId: "pose-new", phrase: "x" })).toThrow(/no tile framing.*pose-new/);
+  });
+
+  it("dresses every person fully clothed, except where the option is the outfit", () => {
+    for (const variant of ["man", "woman", "person"]) {
+      for (const categoryId of ["subject-build", "subject-age", "pose-body", "pose-expression", "clothing-footwear", "clothing-watches"]) {
+        const stepId = categoryId.split("-")[0];
+        expect(tilePrompt({ stepId, categoryId, phrase: "a lean frame", variant })).toContain("Fully clothed");
+      }
+    }
     const swimwear = tilePrompt({
       stepId: "clothing",
-      categoryId: "clothing-swimwear",
-      phrase: "wearing a navy one-piece swimsuit",
+      categoryId: "clothing-outfit",
+      phrase: "wearing a classic navy one-piece swimsuit",
       variant: "woman",
     });
-    expect(swimwear).toBe(
-      "Full-body photograph of a woman, wearing a navy one-piece swimsuit. " +
-        "Plain light-grey studio backdrop, soft even lighting, photorealistic, sharp focus.",
-    );
+    expect(swimwear).toBe(`An adult woman wearing a classic navy one-piece swimsuit. ${FRAMINGS.outfit.text} ${STUDIO}`);
     expect(swimwear).not.toContain("t-shirt");
   });
 
-  it("renders environments empty and camera/light options on one reference scene", () => {
+  it("leads environments and camera/light tiles with the option too", () => {
     expect(tilePrompt({ stepId: "environment", categoryId: "environment-setting", phrase: "in a quiet library" })).toContain(
       "empty scene in a quiet library, no people",
     );
-    expect(tilePrompt({ stepId: "environment", categoryId: "environment-weather", phrase: "in light rain" })).toContain(
-      "empty village square",
+    expect(tilePrompt({ stepId: "environment", categoryId: "environment-weather", phrase: "in light rain" })).toMatch(
+      /^In light rain\. Wide photograph of an empty village square/,
     );
-    const a = tilePrompt({ stepId: "camera-light", categoryId: "camera-angle", phrase: "low camera angle looking up" });
+    const a = tilePrompt({ stepId: "camera-light", categoryId: "camera-shot-size", phrase: "extreme close-up on the face" });
     const b = tilePrompt({ stepId: "camera-light", categoryId: "camera-film", phrase: "Dense blues and reds." });
-    expect(a.split(". ")[0]).toBe(b.split(". ")[0]);
-    expect(a).toMatch(/Low camera angle looking up\.$/);
+    expect(a).toMatch(/^Extreme close-up on the face\. Photograph of an adult person in a denim jacket standing still and facing the camera, the face clearly visible/);
+    expect(a.slice(a.indexOf("Photograph"))).toBe(b.slice(b.indexOf("Photograph")));
   });
 });
 
@@ -280,7 +431,13 @@ describe("selectTiles", () => {
       selectTiles(tiles, {
         ids: ["pose-expression-laughing", "subject/woman/subject-age-young-adult", "appearance/film-kodak-portra-400"],
       }).map((t) => t.key),
-    ).toEqual(["subject/woman/subject-age-young-adult", "pose/pose-expression-laughing", "appearance/film-kodak-portra-400"]);
+    ).toEqual([
+      "subject/woman/subject-age-young-adult",
+      "pose/man/pose-expression-laughing",
+      "pose/woman/pose-expression-laughing",
+      "pose/person/pose-expression-laughing",
+      "appearance/film-kodak-portra-400",
+    ]);
     // An option id selects the tile of every variant the option exists in.
     expect(selectTiles(tiles, { ids: ["subject-facial-hair-stubble"] }).map((t) => t.variant)).toEqual(["man", "person"]);
     expect(selectTiles(tiles, { limit: 3 })).toEqual(tiles.slice(0, 3));
@@ -314,6 +471,18 @@ describe("runTiles (resumable loop, API stubbed)", () => {
     expect(calls.get(tiles[1].key)).toBe(3);
     expect(calls.get(tiles[2].key)).toBe(2);
     expect(rendered).toEqual([tiles[2].key, tiles[3].key]);
+  });
+
+  it("re-renders an existing tile listed as stale, and skips the rest", async () => {
+    const records = await runTiles(tiles.slice(0, 2), {
+      out: "/out",
+      stale: new Set([tiles[1].key]),
+      exists: () => true,
+      sizeKB: () => 1,
+      log: quiet,
+      render: async () => ({ kb: 9, seconds: 1 }),
+    });
+    expect(records.map((record) => record.status)).toEqual(["skipped", "rendered"]);
   });
 
   it("re-renders existing tiles with force", async () => {
@@ -483,6 +652,63 @@ describe("parseArgs", () => {
       force: false,
     });
     expect(opts.out.endsWith("apps/web/public/prompt-builder")).toBe(true);
+    expect(opts.masters).toBeUndefined();
+  });
+
+  it("renders seed candidates beside the tiles, never over them", () => {
+    expect(parseArgs(["--candidates", "4", "--out", "c"], {}).candidates).toBe(4);
+    // Without an explicit --out the candidates would land in the bundled tile folder.
+    expect(() => parseArgs(["--candidates", "4"], {})).toThrow(/--candidates needs an explicit --out/);
+    expect(() => parseArgs(["--candidate-ids", "a", "--out", "c"], {})).toThrow(/--candidate-ids needs --candidates/);
+    expect(parseArgs(["--candidates", "2", "--candidate-ids", "a, b/c", "--out", "c"], {}).candidateIds).toEqual(["a", "b/c"]);
+    const [plain, reseeded] = [
+      { key: "pose/pose-legs-crossed", path: "pose/pose-legs-crossed.webp", seed: null },
+      { key: "camera-light/camera-angle-low", path: "camera-light/camera-angle-low.webp", seed: 20240721 },
+    ];
+    expect(seedCandidates([plain], {})).toEqual([plain]);
+    expect(seedCandidates([plain, reseeded], { candidates: 2, seed: 7 }).map((tile) => [tile.key, tile.seed, tile.path])).toEqual([
+      ["pose/pose-legs-crossed@s8", 8, "candidates/pose/pose-legs-crossed.s8.webp"],
+      ["pose/pose-legs-crossed@s9", 9, "candidates/pose/pose-legs-crossed.s9.webp"],
+      ["camera-light/camera-angle-low@s20240722", 20240722, "candidates/camera-light/camera-angle-low.s20240722.webp"],
+      ["camera-light/camera-angle-low@s20240723", 20240723, "candidates/camera-light/camera-angle-low.s20240723.webp"],
+    ]);
+    // With candidate ids, every tile renders and only the named ones (option id or key) get candidates.
+    const lips = { key: "subject/man/subject-lips-full", optionId: "subject-lips-full", path: "subject/man/subject-lips-full.webp", seed: null };
+    expect(
+      seedCandidates([plain, reseeded, lips], { candidates: 1, candidateIds: ["subject-lips-full", "camera-light/camera-angle-low"], seed: 7 }).map(
+        (tile) => tile.key,
+      ),
+    ).toEqual(["pose/pose-legs-crossed", "camera-light/camera-angle-low", "camera-light/camera-angle-low@s20240722", "subject/man/subject-lips-full", "subject/man/subject-lips-full@s8"]);
+  });
+
+  it("re-renders a resumed tile whose prompt or seed differs from the previous run's report", () => {
+    const tiles = [
+      { key: "a", prompt: "same", seed: null },
+      { key: "b", prompt: "new wording", seed: null },
+      { key: "c", prompt: "same", seed: 9 },
+      { key: "d", prompt: "same", seed: null },
+      { key: "e", prompt: "same", seed: null },
+      { key: "f", prompt: "same", seed: null },
+    ];
+    const previous = {
+      seed: 7,
+      tiles: [
+        { key: "a", prompt: "same", status: "rendered" },
+        { key: "b", prompt: "old wording", status: "rendered" },
+        { key: "c", prompt: "same", status: "skipped" },
+        { key: "d", prompt: "same", seed: 8, status: "rendered" },
+        { key: "e", prompt: "same", status: "failed" },
+      ],
+    };
+    // a matches (both on the run seed 7); b changed wording; c and d changed seed; e failed; f is new.
+    expect([...staleTiles(tiles, previous, { seed: 7 })].sort()).toEqual(["b", "c", "d", "e", "f"]);
+    expect([...staleTiles(tiles.slice(0, 1), previous, { seed: 8 })]).toEqual(["a"]);
+    expect(parseArgs(["--previous-report", "r.json"], {}).previousReport).toBe(resolve("r.json"));
+  });
+
+  it("takes a masters folder, whose files share the tile paths with .png", () => {
+    expect(parseArgs(["--masters", "m"], {}).masters).toBe(resolve("m"));
+    expect(masterRelativePath("subject/woman/subject-build-stocky.webp")).toBe("subject/woman/subject-build-stocky.png");
   });
 
   it("parses selection, output and projection flags", () => {

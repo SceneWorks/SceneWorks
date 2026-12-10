@@ -22,10 +22,12 @@ async function compile(specifier) {
 }
 
 /**
- * Load the codecs. Resolves to `{ name, version, encodePng, encodeRgba }` or rejects with one
- * clear error naming the package that failed, so a caller can stop before rendering anything.
- * `encodePng(pngBytes, { tile, quality })` and `encodeRgba({ data, width, height }, { tile, quality })`
- * both return the WebP bytes of a `tile`×`tile` image.
+ * Load the codecs. Resolves to `{ name, version, encodePng, encodeRgba, encodePngWithMaster }` or
+ * rejects with one clear error naming the package that failed, so a caller can stop before
+ * rendering anything. `encodePng(pngBytes, { tile, quality })` and
+ * `encodeRgba({ data, width, height }, { tile, quality })` both return the WebP bytes of a
+ * `tile`×`tile` image; `encodePngWithMaster` returns `{ webp, master }`, master being the same
+ * resized pixels as a lossless PNG.
  */
 export async function loadTileEncoder() {
   let step = ENCODER_NAME;
@@ -36,23 +38,35 @@ export async function loadTileEncoder() {
     await webp.init(await compile("@jsquash/webp/codec/enc/webp_enc_simd.wasm"));
     step = "@jsquash/png";
     const png = await import("@jsquash/png/decode.js");
-    await png.init(await compile("@jsquash/png/codec/pkg/squoosh_png_bg.wasm"));
+    const pngModule = await compile("@jsquash/png/codec/pkg/squoosh_png_bg.wasm");
+    await png.init(pngModule);
+    const pngEncoder = await import("@jsquash/png/encode.js");
+    await pngEncoder.init(pngModule);
     step = "@jsquash/resize";
     const resizer = await import("@jsquash/resize/lib/resize/pkg/squoosh_resize.js");
     await resizer.default(await compile("@jsquash/resize/lib/resize/pkg/squoosh_resize_bg.wasm"));
     const { version } = require("@jsquash/webp/package.json");
 
-    const encodeRgba = async (image, { tile, quality }) => {
-      let pixels = image;
-      if (image.width !== tile || image.height !== tile) {
-        // lanczos3 (index 3), premultiplied alpha, linear-light: @jsquash/resize's defaults.
-        const data = resizer.resize(new Uint8Array(image.data.buffer, image.data.byteOffset, image.data.byteLength), image.width, image.height, tile, tile, 3, true, true);
-        pixels = { data: new Uint8ClampedArray(data.buffer, data.byteOffset, data.byteLength), width: tile, height: tile };
-      }
-      return new Uint8Array(await webp.default(pixels, { quality, method: WEBP_METHOD }));
+    const resizeTo = (image, tile) => {
+      if (image.width === tile && image.height === tile) return image;
+      // lanczos3 (index 3), premultiplied alpha, linear-light: @jsquash/resize's defaults.
+      const data = resizer.resize(new Uint8Array(image.data.buffer, image.data.byteOffset, image.data.byteLength), image.width, image.height, tile, tile, 3, true, true);
+      return { data: new Uint8ClampedArray(data.buffer, data.byteOffset, data.byteLength), width: tile, height: tile };
     };
+    const encodeRgba = async (image, { tile, quality }) =>
+      new Uint8Array(await webp.default(resizeTo(image, tile), { quality, method: WEBP_METHOD }));
     const encodePng = async (pngBytes, options) => encodeRgba(await png.decode(pngBytes), options);
-    return { name: ENCODER_NAME, version, encodePng, encodeRgba };
+    // The tile plus its master: the same resized pixels as a lossless PNG, so a later change of
+    // codec or quality can re-encode from them instead of from the lossy tile (SW-7482).
+    const encodePngWithMaster = async (pngBytes, { tile, quality }) => {
+      const pixels = resizeTo(await png.decode(pngBytes), tile);
+      const [tileBytes, master] = await Promise.all([
+        webp.default(pixels, { quality, method: WEBP_METHOD }),
+        pngEncoder.default(pixels),
+      ]);
+      return { webp: new Uint8Array(tileBytes), master: new Uint8Array(master) };
+    };
+    return { name: ENCODER_NAME, version, encodePng, encodeRgba, encodePngWithMaster };
   } catch (error) {
     throw new Error(
       `The WebP tile encoder could not load (${step}: ${error.message}). Run \`npm ci\` in apps/web; the codecs are WebAssembly devDependencies and need no host tool.`,

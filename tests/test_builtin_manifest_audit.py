@@ -3526,7 +3526,7 @@ def test_prompt_builder_schema_rejects_a_category_with_both_options_and_a_refere
 
 def test_prompt_builder_schema_requires_option_phrase_and_tag():
     manifest = _load_prompt_builder_manifest()
-    category = _prompt_builder_category(manifest, "subject-hair-colour")
+    category = _prompt_builder_category(manifest, "environment-time")
     del category["options"][0]["tag"]
     errors = _schema_errors(manifest, PROMPT_BUILDER_SCHEMA_PATH)
     assert any(error.validator == "required" and "tag" in error.validator_value for error in errors)
@@ -3580,13 +3580,15 @@ def test_prompt_builder_variant_categories_live_only_in_subject_pose_and_clothin
         if category.get("subjectVariants")
     }
     assert variant_steps == PROMPT_BUILDER_VARIANT_STEPS
-    # Variant-free categories are allowed in those steps too: not every category depends on it.
-    assert any(
-        not category.get("subjectVariants")
+    # SW-7482: every authored category of those steps depends on the variant, so each variant has
+    # its own wording and preview tile and none falls back to a shared one.
+    assert [
+        category["id"]
         for step in manifest["steps"]
         if step["id"] in PROMPT_BUILDER_VARIANT_STEPS
         for category in step["categories"]
-    )
+        if "options" in category and not category.get("subjectVariants")
+    ] == []
     # Some option exists in only some variants (for example facial hair).
     assert any(
         set(option["variants"]) != {"man", "woman", "person"}
@@ -3608,6 +3610,18 @@ def test_prompt_builder_schema_rejects_a_variant_category_outside_subject_pose_a
     assert [(error.validator, list(error.absolute_path)) for error in errors] == [
         ("not", ["steps", 4, "categories", 0])
     ]
+
+
+def test_prompt_builder_schema_rejects_a_variant_free_category_in_subject_pose_or_clothing():
+    for category_id in ("subject-hair-colour", "pose-gaze", "clothing-jewelry"):
+        manifest = _load_prompt_builder_manifest()
+        category = _prompt_builder_category(manifest, category_id)
+        del category["subjectVariants"]
+        category["options"] = [{"id": "shared", "title": "Shared", "phrase": "a shared phrase", "tag": "shared"}]
+        errors = _schema_errors(manifest, PROMPT_BUILDER_SCHEMA_PATH)
+        assert any(
+            error.validator == "required" and "subjectVariants" in error.validator_value for error in errors
+        ), category_id
 
 
 def test_prompt_builder_schema_rejects_subject_variants_on_a_reference_category():
@@ -3638,7 +3652,7 @@ def test_prompt_builder_schema_checks_variant_option_shape():
     }
     assert _schema_errors(manifest, PROMPT_BUILDER_SCHEMA_PATH)
     manifest = _load_prompt_builder_manifest()
-    _prompt_builder_category(manifest, "subject-hair-colour")["options"][0] = {
+    _prompt_builder_category(manifest, "environment-time")["options"][0] = {
         "id": "variant", "title": "Variant", "variants": {"man": {"phrase": "v", "tag": "v"}}
     }
     assert _schema_errors(manifest, PROMPT_BUILDER_SCHEMA_PATH)

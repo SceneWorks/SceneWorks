@@ -2,8 +2,24 @@
 // the real app, for .github/workflows/prompt-builder-tiles.yml. Asset generation and measurement
 // only: dispatch-only, gates nothing, never part of ordinary CI.
 //
-// What one run does, in order:
-//   1. refuses anything but an Apple-silicon Mac, any runner but nax-macos-2, or a tile script
+// PB_TILES_BACKEND chooses the host: `mlx` (default; nax-macos-2, steps 1-6 below) or `cuda` (the
+// Windows real-weights CUDA listeners cuda-windows / cuda-windows-2, physical GPU1). On cuda:
+//   - `--check` (first workflow step) validates the host, options and paths and dry-runs one tile
+//     (catalog + WebP encoder), printing the plan; it builds nothing and runs no model;
+//   - `--build-only` builds sceneworks-rust-api with the backend-candle feature (workflow step under
+//     vcvars, outside the GPU lease);
+//   - the render run itself refuses to start unless scripts/ci/windows_cuda_execution.py holds the
+//     physical-GPU lease around it (SW_CI_CUDA_EXECUTION_ACTIVE), reuses that build, starts the API
+//     and one Candle GPU worker with Candle on and MLX off, and guards the worker's host working
+//     set (PB_TILES_WORKER_CAP_GIB, default 64) by sampling it every 5 s. Both app processes watch a
+//     sentinel's PID (SCENEWORKS_PARENT_PID); the stop ends the sentinel, which is their graceful
+//     shutdown on Windows, and only a process still alive after the grace is force-stopped.
+// Steps 4 and 5 (model install through the ordinary download job, the tile script) and the output
+// layout (tiles/, masters/, report.json, report.md, host.json, worker-guard.txt, progress.log,
+// logs/) are the same on both backends.
+//
+// What one MLX run does, in order:
+//   1. refuses anything but an Apple-silicon Mac, any runner but the target's Mac, or a tile script
 //      that cannot load the catalog and its WebAssembly WebP encoder (a dry run of one tile) —
 //      before the build, so a wrong host or a missing `npm ci` costs seconds;
 //   2. builds the release sceneworks-rust-api from this exact checkout;
@@ -32,28 +48,122 @@
 // (default 80: run 48348776406's worker peaked at 49.8 GiB phys_footprint rendering z_image_turbo at
 // 1024 px on nax-macos-2 and the old 40 GiB cap stopped it after the first tile; the run still
 // refuses to start with less than cap + 10 GiB free), CARGO_TARGET_DIR (default ~/sceneworks-prompt-builder-tiles-target).
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 import { enterMacMetalExecution, metalChildOptions } from "../../lib/apple-metal-execution-lock.mjs";
 
 export const MODEL_ID = "z_image_turbo";
-// The only host this job may run on. The dev Mac (nax-macos) is never a target.
-export const RUNNER_NAMES = Object.freeze({ secondary: "nax-macos-2" });
+// The Macs this job may run on: nax-macos-2 (`secondary`, the default) and, only when a dispatch
+// names `primary`, the dev Mac nax-macos (Michael's machine, used on an explicit loan; its workflow
+// label is `signing`, which only it carries).
+export const RUNNER_NAMES = Object.freeze({ secondary: "nax-macos-2", primary: "nax-macos" });
+// The dev Mac shares its 128 GiB with Michael's own apps, so its worker cap is lower: 64 GiB still
+// clears the 49.8 GiB peak measured in run 48348776406, and the run needs cap + 10 GiB free to start.
+const PRIMARY_MLX_CAP_GIB = 64;
+// The Windows listeners that carry the real-weights label (the workflow's runs-on). The interactive
+// DevWorks listener is never a target.
+export const CUDA_RUNNERS = Object.freeze(["cuda-windows", "cuda-windows-2"]);
+export const BACKENDS = Object.freeze(["mlx", "cuda"]);
+// Physical GPU the CUDA lane binds (CUDA_VISIBLE_DEVICES and the lease's --require-physical-index).
+export const CUDA_PHYSICAL_GPU = "1";
+const WORKER_CAP_GIB = Object.freeze({ mlx: 80, cuda: 64 });
 
-const INT_OPTIONS = { sample: "--sample", limit: "--limit", projected_tiles: "--projected-tiles" };
-const LIST_OPTIONS = { steps: "--steps", ids: "--ids" };
+/** PB_TILES_BACKEND, `mlx` when unset; anything else is refused. */
+export function tileBackend(env) {
+  const backend = env.PB_TILES_BACKEND || "mlx";
+  if (!BACKENDS.includes(backend)) throw new Error(`PB_TILES_BACKEND must be mlx or cuda, got "${backend}"`);
+  return backend;
+}
+
+/** Refuse the wrong OS/CPU for the backend, and any runner the backend does not name. */
+export function assertHost({ backend, target, runnerName, platform, arch }) {
+  if (backend === "mlx") {
+    if (platform !== "darwin" || arch !== "arm64") throw new Error("Apple-silicon macOS required (MLX worker)");
+    assertRunnerTarget(target, runnerName);
+    return;
+  }
+  if (platform !== "win32" || arch !== "x64") throw new Error("Windows x64 required (Candle CUDA worker)");
+  if (!CUDA_RUNNERS.includes(runnerName)) {
+    throw new Error(`the cuda backend runs only on ${CUDA_RUNNERS.join(" or ")}, landed on ${runnerName ?? "unknown"}`);
+  }
+}
+
+/**
+ * Everything a run decides before it builds or renders: backend, paths, build command, worker cap
+ * and GPU. Pure (platform passed in), so the routing is testable off the host; `--check` prints it.
+ */
+export function planRun(env, { platform = process.platform, arch = process.arch, root, home = os.homedir() } = {}) {
+  const p = platform === "win32" ? path.win32 : path.posix;
+  const backend = tileBackend(env);
+  const target = env.PB_TILES_RUNNER_TARGET || "secondary";
+  assertHost({ backend, target, runnerName: env.RUNNER_NAME, platform, arch });
+  if (!env.PB_TILES_OUTPUT || !env.RUNNER_TEMP) throw new Error("PB_TILES_OUTPUT must be set and lie under RUNNER_TEMP");
+  const output = p.resolve(env.PB_TILES_OUTPUT);
+  const relative = p.relative(p.resolve(env.RUNNER_TEMP), output);
+  if (!relative || relative.startsWith("..") || p.isAbsolute(relative)) {
+    throw new Error("PB_TILES_OUTPUT must be set and lie under RUNNER_TEMP");
+  }
+  const targetDir = env.CARGO_TARGET_DIR || p.join(home, "sceneworks-prompt-builder-tiles-target");
+  const exe = platform === "win32" ? "sceneworks-rust-api.exe" : "sceneworks-rust-api";
+  const defaultCap = backend === "mlx" && target === "primary" ? PRIMARY_MLX_CAP_GIB : WORKER_CAP_GIB[backend];
+  const capGiB = Number(env.PB_TILES_WORKER_CAP_GIB || defaultCap);
+  if (!Number.isFinite(capGiB) || capGiB <= 0) throw new Error("PB_TILES_WORKER_CAP_GIB must be a positive number");
+  return {
+    backend,
+    target,
+    tileArgs: tileArgs(env.PB_TILES_OPTIONS),
+    output,
+    tiles: p.join(output, "tiles"),
+    masters: p.join(output, "masters"),
+    report: p.join(output, "report.json"),
+    tileScript: p.join(root, "apps", "web", "scripts", "generate-prompt-builder-tiles.mjs"),
+    targetDir,
+    binary: p.join(targetDir, "release", exe),
+    build: [
+      "build", "--release", "--locked", "-p", "sceneworks-rust-api",
+      ...(backend === "cuda" ? ["--features", "backend-candle"] : []),
+      "--bin", "sceneworks-rust-api",
+    ],
+    capGiB,
+    gpu: backend === "cuda" ? CUDA_PHYSICAL_GPU : "mlx",
+    hfCacheFrom: hfCacheSource(env),
+  };
+}
+
+/**
+ * The GPU worker's environment on top of the API's: the worker-only switch, the API it serves, its
+ * id and GPU. On cuda, Candle on and MLX off; the sentinel PID is the shutdown signal.
+ */
+export function workerEnv(baseEnv, { backend, url, workerId, parentPid = null }) {
+  const out = {
+    ...baseEnv,
+    SCENEWORKS_WORKER_ONLY: "1",
+    SCENEWORKS_API_URL: url,
+    SCENEWORKS_WORKER_ID: workerId,
+    SCENEWORKS_GPU_ID: backend === "cuda" ? CUDA_PHYSICAL_GPU : "mlx",
+    SCENEWORKS_RUN_UTILITY_INPROCESS: "0",
+  };
+  if (parentPid != null) out.SCENEWORKS_PARENT_PID = String(parentPid);
+  return out;
+}
+
+const INT_OPTIONS = { sample: "--sample", limit: "--limit", projected_tiles: "--projected-tiles", candidates: "--candidates" };
+const LIST_OPTIONS = { steps: "--steps", ids: "--ids", candidate_ids: "--candidate-ids" };
 const ID = /^[a-z0-9][a-z0-9/-]*$/;
 
 /**
- * Translate the dispatch options JSON into tile-script flags. Accepted keys: sample, limit,
+ * Translate the dispatch options JSON into tile-script flags. Accepted keys: sample, limit, candidates,
  * projected_tiles (positive integers), projected_tiles_by_step (object of step id → positive
- * integer), steps, ids (comma string or string array), force (boolean). `{}` selects every
- * catalog tile. Unknown keys and wrong types are refused.
+ * integer), steps, ids, candidate_ids (comma string or string array), force (boolean),
+ * resume_from_run (the run whose tiles artifact seeds this run; handled by the workflow, and its
+ * report reaches the tile script as --previous-report, see main). `{}` selects every catalog tile.
+ * Unknown keys and wrong types are refused.
  */
 export function tileArgs(optionsJson) {
   let options;
@@ -85,6 +195,10 @@ export function tileArgs(optionsJson) {
     } else if (key === "force") {
       if (typeof value !== "boolean") throw new Error("force must be a boolean");
       if (value) args.push("--force");
+    } else if (key === "resume_from_run") {
+      // The workflow seeds the output with that run's tiles, masters and report before this runs;
+      // main passes the report as --previous-report, so it needs no flag here.
+      if (!Number.isInteger(value) || value < 1) throw new Error("resume_from_run must be a run id (positive integer)");
     } else {
       throw new Error(`unknown tile option "${key}"`);
     }
@@ -92,9 +206,15 @@ export function tileArgs(optionsJson) {
   return args;
 }
 
-/** Refuse every target but `secondary`, and every runner but the one it names. */
+/** `--previous-report <file>` when the workflow seeded this run from an earlier one, else nothing. */
+export function previousReportArgs(output, exists = existsSync) {
+  const file = path.join(output, "previous-report.json");
+  return exists(file) ? ["--previous-report", file] : [];
+}
+
+/** Refuse every target but `secondary` or `primary`, and every runner but the one it names. */
 export function assertRunnerTarget(target, runnerName) {
-  if (!Object.hasOwn(RUNNER_NAMES, target)) throw new Error(`runner target must be secondary, got "${target}"`);
+  if (!Object.hasOwn(RUNNER_NAMES, target)) throw new Error(`runner target must be secondary or primary, got "${target}"`);
   if (runnerName !== RUNNER_NAMES[target]) {
     throw new Error(`runner target ${target} requires ${RUNNER_NAMES[target]}, landed on ${runnerName ?? "unknown"}`);
   }
@@ -130,7 +250,7 @@ export function boundApiUrl(logText) {
  * plus isolated state. An explicit `hfHome` replaces the runner's HF cache settings; without one
  * the app resolves its model library exactly as it does for a user.
  */
-export function apiEnv(env, { state, hfHome = null }) {
+export function apiEnv(env, { state, hfHome = null, backend = "mlx", parentPid = null }) {
   const out = {};
   for (const [key, value] of Object.entries(env)) {
     if (key.startsWith("SCENEWORKS_")) continue;
@@ -149,10 +269,13 @@ export function apiEnv(env, { state, hfHome = null }) {
     SCENEWORKS_RUST_WORKER_GPU_ID: "cpu",
     SCENEWORKS_TRUST_LOOPBACK: "1",
     RUST_LOG: "info",
+    ...(backend === "cuda" ? { SCENEWORKS_BACKEND_MLX_ENABLED: "false", SCENEWORKS_BACKEND_CANDLE_ENABLED: "true" } : {}),
+    ...(parentPid != null ? { SCENEWORKS_PARENT_PID: String(parentPid) } : {}),
   };
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const execFileAsync = promisify(execFile);
 
 /** A timestamped progress line to stdout and appended to `file` (the artifact's progress.log). */
 export function progressLine(file, message, { now = new Date(), write = (line) => console.log(line), append = appendFileSync } = {}) {
@@ -389,104 +512,255 @@ export function watchTileRun(tileRun, alive, { everyMs = 1000, onGone = () => {}
   });
 }
 
-async function main(env = process.env) {
-  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-  const output = path.resolve(env.PB_TILES_OUTPUT ?? "");
-  if (!env.PB_TILES_OUTPUT || !env.RUNNER_TEMP || path.relative(path.resolve(env.RUNNER_TEMP), output).startsWith("..")) {
-    throw new Error("PB_TILES_OUTPUT must be set and lie under RUNNER_TEMP");
+const gib = (bytes) => (bytes / 2 ** 30).toFixed(1);
+
+/** One sample of a Windows process's working set and peak working set, in bytes (Get-Process). */
+export async function windowsWorkingSet(pid) {
+  const script = `$p = Get-Process -Id ${Number(pid)} -ErrorAction Stop; "$($p.WorkingSet64) $($p.PeakWorkingSet64)"`;
+  const { stdout } = await execFileAsync("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], {
+    timeout: 15_000,
+    windowsHide: true,
+  });
+  const [workingSet, peak] = stdout.trim().split(/\s+/).map(Number);
+  if (!Number.isFinite(workingSet) || !Number.isFinite(peak)) throw new Error(`unreadable working-set sample: ${stdout.trim()}`);
+  return { workingSet, peak };
+}
+
+/**
+ * The Candle worker's host-memory guard (the Windows counterpart of tree_guard.py's footprint cap):
+ * sample its working set every `everyMs`, keep the peak, and once a sample is above `capBytes`
+ * write the reason to `file` and call `onExceed` (which stops the app gracefully) exactly once.
+ * `stop()` records the peak in `file` and returns it.
+ */
+export function startWorkingSetGuard(
+  pid,
+  { capBytes, file, onExceed, everyMs = 5000, sample = windowsWorkingSet, append = appendFileSync },
+) {
+  let peak = 0;
+  let errors = 0;
+  let tripped = false;
+  let busy = false;
+  const tick = async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      const s = await sample(pid);
+      peak = Math.max(peak, s.peak, s.workingSet);
+      if (!tripped && s.workingSet > capBytes) {
+        tripped = true;
+        append(file, `worker working set ${gib(s.workingSet)} GiB exceeded the cap ${gib(capBytes)} GiB; stopping the app\n`);
+        onExceed(s.workingSet);
+      }
+    } catch {
+      errors += 1;
+    } finally {
+      busy = false;
+    }
+  };
+  const timer = setInterval(() => void tick(), everyMs);
+  return {
+    tick,
+    stop() {
+      clearInterval(timer);
+      append(file, `peak working set ${gib(peak)} GiB (cap ${gib(capBytes)} GiB), ${errors} failed samples\n`);
+      return { peakBytes: peak, tripped, errors };
+    },
+  };
+}
+
+const taskkill = (pid) =>
+  execFileAsync("taskkill", ["/PID", String(pid), "/T", "/F"], { timeout: 20_000, windowsHide: true }).catch(() => {});
+
+/**
+ * Stop the Windows app gracefully: end the sentinel both processes watch (SCENEWORKS_PARENT_PID, the
+ * app's parent-death shutdown), give the worker `waitMs` and the API `apiWaitMs` to exit, and only
+ * then force-stop a survivor's process tree. Returns what happened to each, for the log.
+ */
+export async function stopWindowsApp(
+  { sentinel, worker, api },
+  { waitMs = WORKER_STOP_SECONDS * 1000, apiWaitMs = 30_000, log = console.log, forceStop = taskkill } = {},
+) {
+  const started = Date.now();
+  try {
+    sentinel?.stdin?.end();
+  } catch {
+    // already gone
   }
-  const target = env.PB_TILES_RUNNER_TARGET || "secondary";
-  const args = tileArgs(env.PB_TILES_OPTIONS);
-  const capGiB = Number(env.PB_TILES_WORKER_CAP_GIB || 80);
+  const results = {};
+  for (const [name, child, ms] of [
+    ["worker", worker, waitMs],
+    ["api", api, apiWaitMs],
+  ]) {
+    if (!child) continue;
+    let forced = false;
+    if (!(await waitForExit(child, ms))) {
+      forced = true;
+      await forceStop(child.pid);
+      await waitForExit(child, 15_000);
+    }
+    results[name] = { forced, seconds: Math.round((Date.now() - started) / 1000) };
+    log(`${name} ${forced ? "force-stopped (taskkill /T /F) after the grace" : "exited"} ${results[name].seconds}s after the stop`);
+  }
+  if (sentinel && sentinel.exitCode === null && sentinel.signalCode === null) sentinel.kill();
+  return results;
+}
+
+/** The parts of the host record that differ between the Mac and the Windows CUDA box. */
+function hostFacts(backend) {
+  if (backend === "mlx") {
+    return {
+      model: execFileSync("sysctl", ["-n", "hw.model"], { encoding: "utf8" }).trim(),
+      macos: execFileSync("sw_vers", ["-productVersion"], { encoding: "utf8" }).trim(),
+      unifiedMemoryGiB: Math.round(os.totalmem() / 2 ** 30),
+    };
+  }
+  let gpu = null;
+  try {
+    gpu = execFileSync(
+      "nvidia-smi",
+      [`--id=${CUDA_PHYSICAL_GPU}`, "--query-gpu=name,memory.total,driver_version", "--format=csv,noheader"],
+      { encoding: "utf8", windowsHide: true, timeout: 30_000 },
+    ).trim();
+  } catch {
+    // recorded as null
+  }
+  return {
+    windows: os.release(),
+    gpu,
+    physicalGpu: CUDA_PHYSICAL_GPU,
+    hostMemoryGiB: Math.round(os.totalmem() / 2 ** 30),
+    freeHostMemoryGiB: Math.round(os.freemem() / 2 ** 30),
+  };
+}
+
+const cargoBuild = (plan, root, env) => {
+  const build = spawnSync("cargo", plan.build, { cwd: root, env: { ...env, CARGO_TARGET_DIR: plan.targetDir }, stdio: "inherit" });
+  if (build.status !== 0) throw new Error("cargo build failed");
+};
+
+async function main(env = process.env, argv = process.argv.slice(2)) {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
+  // 1. Host refusals (OS, CPU, runner, output under RUNNER_TEMP, tile options), before the build.
+  const plan = planRun(env, { root });
+  const { backend, output, capGiB, tileScript } = plan;
+  const args = plan.tileArgs;
   const hfHome = env.PB_TILES_HF_HOME ? path.resolve(env.PB_TILES_HF_HOME) : null;
-  const tileScript = path.join(root, "apps/web/scripts/generate-prompt-builder-tiles.mjs");
   mkdirSync(output, { recursive: true });
   const progressLog = path.join(output, "progress.log");
   const progress = (message) => progressLine(progressLog, message);
 
-  // 1. Host refusals, before the build.
-  if (process.platform !== "darwin" || process.arch !== "arm64") throw new Error("Apple-silicon macOS required (MLX worker)");
-  assertRunnerTarget(target, env.RUNNER_NAME);
-  // A one-tile dry run loads the catalog and the WebAssembly encoder and checks the tile options.
-  const probe = spawnSync(process.execPath, [tileScript, "--dry-run", ...args, "--limit", "1"], {
+  if (argv.includes("--build-only")) {
+    cargoBuild(plan, root, env);
+    progress(`built ${path.basename(plan.binary)} (${backend})`);
+    return 0;
+  }
+  // A one-tile dry run loads the catalog and the WebAssembly encoder and checks the tile options. It
+  // names the run's --out, as the render does: the tile script refuses --candidates without one.
+  const probe = spawnSync(process.execPath, [tileScript, "--dry-run", "--out", plan.tiles, ...args, "--limit", "1"], {
     cwd: path.join(root, "apps/web"),
     encoding: "utf8",
   });
   if (probe.status !== 0) {
     throw new Error(`tile script dry run failed (run npm ci in apps/web?): ${(probe.stderr || probe.stdout).trim()}`);
   }
-  const memGiB = Math.round(os.totalmem() / 2 ** 30);
   const sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+  if (argv.includes("--check")) {
+    // Metadata only: parsed options, routing and paths. No build, no app, no model.
+    const lines = probe.stdout.trim().split("\n");
+    console.log(JSON.stringify({ check: "ok", sourceSha: sha, runner: env.RUNNER_NAME ?? null, ...plan, dryRun: lines.slice(-3) }, null, 2));
+    return 0;
+  }
   // No host name, home path or user name: the runner name identifies the host.
   const host = {
     runner: env.RUNNER_NAME ?? null,
-    runnerTarget: target,
-    model: execFileSync("sysctl", ["-n", "hw.model"], { encoding: "utf8" }).trim(),
+    backend,
+    runnerTarget: plan.target,
     cpu: os.cpus()[0]?.model ?? "unknown",
-    macos: execFileSync("sw_vers", ["-productVersion"], { encoding: "utf8" }).trim(),
-    unifiedMemoryGiB: memGiB,
+    ...hostFacts(backend),
     workerCapGiB: capGiB,
-    hfCacheFrom: hfCacheSource(env),
+    hfCacheFrom: plan.hfCacheFrom,
     encoder: /^encoder: (.+) \(loaded\)$/m.exec(probe.stdout)?.[1] ?? null,
     sourceSha: sha,
     tileArgs: args,
   };
 
-  // 2. Build.
-  const targetDir = env.CARGO_TARGET_DIR || path.join(os.homedir(), "sceneworks-prompt-builder-tiles-target");
-  const build = spawnSync(
-    "cargo",
-    ["build", "--release", "--locked", "-p", "sceneworks-rust-api", "--bin", "sceneworks-rust-api"],
-    { cwd: root, env: { ...env, CARGO_TARGET_DIR: targetDir }, stdio: "inherit" },
-  );
-  if (build.status !== 0) throw new Error("cargo build failed");
-  const binary = path.join(targetDir, "release", "sceneworks-rust-api");
+  // 2. Build (MLX; a no-op the second time, under the lease), or reuse the CUDA --build-only build
+  // (made under vcvars, outside the GPU lease).
+  if (backend === "mlx") cargoBuild(plan, root, env);
+  else if (!existsSync(plan.binary)) throw new Error(`${plan.binary} is missing; the workflow builds it with --build-only first`);
+  const binary = plan.binary;
 
-  // 3. Metal lease (re-executes this script under it and returns true in the outer process), then
-  // the API and the guarded worker.
-  // The outer process only waits on the lease supervisor, which re-runs this script once it holds
-  // the lease; until the inner run logs "Metal lease held", the wait is for the lease itself.
-  if (!env.SCENEWORKS_METAL_EXECUTION_LOCK_FD) {
-    progress(`built; waiting for the host Metal lease (limit ${Number(env.PB_TILES_LEASE_WAIT_SECONDS || 7200)}s)`);
-    const leaseStarted = Date.now();
-    const leaseTimer = setInterval(() => {
-      const held = existsSync(progressLog) && readFileSync(progressLog, "utf8").includes("Metal lease held");
-      if (!held) progress(`still waiting for the host Metal lease, ${Math.round((Date.now() - leaseStarted) / 1000)}s`);
-      else clearInterval(leaseTimer);
-    }, 60_000);
-    try {
-      if (await enterMacMetalExecution(Number(env.PB_TILES_LEASE_WAIT_SECONDS || 7200))) return process.exitCode ?? 1;
-    } finally {
-      clearInterval(leaseTimer);
+  // 3. The GPU lease. CUDA: windows_cuda_execution.py must already hold the physical-GPU lease
+  // around this process. MLX: the host Metal lease (re-executes this script under it and returns
+  // true in the outer process), then the API and the guarded worker.
+  if (backend === "cuda") {
+    if (!env.SW_CI_CUDA_EXECUTION_ACTIVE) {
+      throw new Error("the cuda backend renders only under scripts/ci/windows_cuda_execution.py (no GPU lease held)");
     }
-  } else if (await enterMacMetalExecution(Number(env.PB_TILES_LEASE_WAIT_SECONDS || 7200))) {
-    return process.exitCode ?? 1;
-  }
-  progress("Metal lease held; starting the API and the MLX worker");
-  // Under the lease: other GPU work on this host has drained, so free memory now is what the
-  // worker gets. Refuse rather than start below the cap plus headroom.
-  host.freeGiBUnderLease = freeGiB(memGiB);
-  writeFileSync(path.join(output, "host.json"), `${JSON.stringify(host, null, 2)}\n`);
-  console.log(JSON.stringify(host, null, 2));
-  if (host.freeGiBUnderLease == null || host.freeGiBUnderLease < capGiB + 10) {
-    throw new Error(`${host.freeGiBUnderLease ?? "unknown"} GiB free unified memory < worker cap ${capGiB} + 10 GiB; not starting`);
+    progress(`CUDA lease held (physical GPU ${CUDA_PHYSICAL_GPU}); starting the API and the Candle worker`);
+    writeFileSync(path.join(output, "host.json"), `${JSON.stringify(host, null, 2)}\n`);
+    console.log(JSON.stringify(host, null, 2));
+  } else {
+    // The outer process only waits on the lease supervisor, which re-runs this script once it holds
+    // the lease; until the inner run logs "Metal lease held", the wait is for the lease itself.
+    if (!env.SCENEWORKS_METAL_EXECUTION_LOCK_FD) {
+      progress(`built; waiting for the host Metal lease (limit ${Number(env.PB_TILES_LEASE_WAIT_SECONDS || 7200)}s)`);
+      const leaseStarted = Date.now();
+      const leaseTimer = setInterval(() => {
+        const held = existsSync(progressLog) && readFileSync(progressLog, "utf8").includes("Metal lease held");
+        if (!held) progress(`still waiting for the host Metal lease, ${Math.round((Date.now() - leaseStarted) / 1000)}s`);
+        else clearInterval(leaseTimer);
+      }, 60_000);
+      try {
+        if (await enterMacMetalExecution(Number(env.PB_TILES_LEASE_WAIT_SECONDS || 7200))) return process.exitCode ?? 1;
+      } finally {
+        clearInterval(leaseTimer);
+      }
+    } else if (await enterMacMetalExecution(Number(env.PB_TILES_LEASE_WAIT_SECONDS || 7200))) {
+      return process.exitCode ?? 1;
+    }
+    progress("Metal lease held; starting the API and the MLX worker");
+    // Under the lease: other GPU work on this host has drained, so free memory now is what the
+    // worker gets. Refuse rather than start below the cap plus headroom.
+    host.freeGiBUnderLease = freeGiB(host.unifiedMemoryGiB);
+    writeFileSync(path.join(output, "host.json"), `${JSON.stringify(host, null, 2)}\n`);
+    console.log(JSON.stringify(host, null, 2));
+    if (host.freeGiBUnderLease == null || host.freeGiBUnderLease < capGiB + 10) {
+      throw new Error(`${host.freeGiBUnderLease ?? "unknown"} GiB free unified memory < worker cap ${capGiB} + 10 GiB; not starting`);
+    }
   }
   const state = path.join(output, "state");
   const logs = path.join(output, "logs");
   for (const dir of [path.join(state, "data"), path.join(state, "config"), logs]) mkdirSync(dir, { recursive: true });
-  const baseEnv = apiEnv(env, { state, hfHome });
+  // CUDA: both app processes watch this sentinel's PID; ending its stdin is their graceful stop.
+  const sentinel =
+    backend === "cuda"
+      ? spawn(process.execPath, ["-e", 'process.stdin.resume();process.stdin.on("end",()=>process.exit(0));'], {
+          stdio: ["pipe", "ignore", "ignore"],
+          windowsHide: true,
+        })
+      : null;
+  const baseEnv = apiEnv(env, { state, hfHome, backend });
   const apiLog = path.join(logs, "api.log");
   const apiFd = openSync(apiLog, "w");
-  const api = spawn(binary, [], { cwd: root, env: baseEnv, stdio: ["ignore", apiFd, apiFd] });
+  const api = spawn(binary, [], {
+    cwd: root,
+    env: sentinel ? { ...baseEnv, SCENEWORKS_PARENT_PID: String(sentinel.pid) } : baseEnv,
+    stdio: ["ignore", apiFd, apiFd],
+    windowsHide: true,
+  });
   closeSync(apiFd);
-  // For the workflow's always() stop step: on a cancel or job timeout this process gets no signal
+  // For the MLX workflow's always() stop step: on a cancel or job timeout this process gets no signal
   // (the lease supervisor runs it in its own session), so that step stops the worker gracefully and
   // then waits for the supervisor, which exits only once everything it owns has exited.
   const pidFile = path.join(output, "pids.json");
   const supervisor = env.SCENEWORKS_METAL_EXECUTION_LOCK_FD ? process.ppid : null;
-  writePids(pidFile, { api: api.pid, workerGuard: null, supervisor });
+  if (backend === "mlx") writePids(pidFile, { api: api.pid, workerGuard: null, supervisor });
   let worker = null;
-  const alive = appAlive(api, () => worker, path.join(output, "worker-guard.txt"));
+  let memoryGuard = null;
+  const guardFile = path.join(output, "worker-guard.txt");
+  const alive = appAlive(api, () => worker, guardFile);
+  const workerName = backend === "cuda" ? "Candle worker" : "MLX worker";
   let status = 1;
   try {
     const url = await waitFor(async () => boundApiUrl(readFileSync(apiLog, "utf8")), 180, "API port announcement", alive);
@@ -497,37 +771,42 @@ async function main(env = process.env) {
       alive,
     );
     const workerId = `prompt-builder-tiles-${env.GITHUB_RUN_ID ?? process.pid}`;
-    const guardFd = openSync(path.join(output, "worker-guard.txt"), "w");
-    worker = spawn(
-      "python3.12",
-      [
-        path.join(root, "scripts/ci/iris-mlx-real-weights/tree_guard.py"),
-        String(capGiB),
-        String(Number(env.PB_TILES_WORKER_WALL_SECONDS || 6 * 3600)),
-        path.join(logs, "worker.log"),
-        "--",
-        binary,
-      ],
-      metalChildOptions({
-        cwd: root,
-        env: {
-          ...baseEnv,
-          SCENEWORKS_WORKER_ONLY: "1",
-          SCENEWORKS_API_URL: url,
-          SCENEWORKS_WORKER_ID: workerId,
-          SCENEWORKS_GPU_ID: "mlx",
-          SCENEWORKS_RUN_UTILITY_INPROCESS: "0",
+    const environment = workerEnv(baseEnv, { backend, url, workerId, parentPid: sentinel?.pid ?? null });
+    if (backend === "cuda") {
+      const workerFd = openSync(path.join(logs, "worker.log"), "w");
+      worker = spawn(binary, [], { cwd: root, env: environment, stdio: ["ignore", workerFd, workerFd], windowsHide: true });
+      closeSync(workerFd);
+      writeFileSync(guardFile, "");
+      memoryGuard = startWorkingSetGuard(worker.pid, {
+        capBytes: capGiB * 2 ** 30,
+        file: guardFile,
+        onExceed: () => {
+          progress(`worker working set above the ${capGiB} GiB cap; stopping the app`);
+          sentinel.stdin.end();
         },
-        stdio: ["ignore", guardFd, guardFd],
-      }),
-    );
-    closeSync(guardFd);
-    writePids(pidFile, { api: api.pid, workerGuard: worker.pid, supervisor });
-    progress("API ready; waiting for the MLX worker to register");
+      });
+    } else {
+      const guardFd = openSync(guardFile, "w");
+      worker = spawn(
+        "python3.12",
+        [
+          path.join(root, "scripts/ci/iris-mlx-real-weights/tree_guard.py"),
+          String(capGiB),
+          String(Number(env.PB_TILES_WORKER_WALL_SECONDS || 6 * 3600)),
+          path.join(logs, "worker.log"),
+          "--",
+          binary,
+        ],
+        metalChildOptions({ cwd: root, env: environment, stdio: ["ignore", guardFd, guardFd] }),
+      );
+      closeSync(guardFd);
+      writePids(pidFile, { api: api.pid, workerGuard: worker.pid, supervisor });
+    }
+    progress(`API ready; waiting for the ${workerName} to register`);
     await waitFor(
       async () => (await requestJson(`${url}/api/v1/workers`)).some((w) => w.id === workerId && w.status === "idle"),
       300,
-      "MLX worker registration",
+      `${workerName} registration`,
       alive,
     );
 
@@ -589,12 +868,19 @@ async function main(env = process.env) {
         MODEL_ID,
         "--out",
         path.join(output, "tiles"),
+        // Lossless 256 px masters of every rendered tile, kept in the artifact so a codec or
+        // quality change can re-encode without a GPU (SW-7482).
+        "--masters",
+        path.join(output, "masters"),
         "--report",
         path.join(output, "report.json"),
         "--source-sha",
         sha,
         "--progress-log",
         progressLog,
+        // A resumed run (resume_from_run): the earlier run's report, so a seeded tile whose prompt
+        // or seed has changed since is rendered again instead of skipped.
+        ...previousReportArgs(output),
         ...args,
       ],
       { cwd: path.join(root, "apps/web"), env, stdio: "inherit" },
@@ -605,11 +891,17 @@ async function main(env = process.env) {
     status = watched.code;
     if (watched.gone) throw watched.gone;
   } finally {
-    // 6. Stop the worker first (SIGTERM only, the worker's graceful stop path, up to
-    // WORKER_STOP_SECONDS so an in-flight MLX command buffer can finish), then the API.
+    // 6. Stop the worker first, then the API. MLX: SIGTERM only, the worker's graceful stop path,
+    // up to WORKER_STOP_SECONDS so an in-flight MLX command buffer can finish. CUDA: end the
+    // sentinel (their parent-death shutdown) with the same grace, then force-stop only survivors.
     progress(`stopping the worker and the API (tile script exit ${status})`);
-    if (worker) await stopWorker(worker, { sampleFile: path.join(logs, "worker-stop-sample.txt"), log: progress });
-    await stopChild(api, "API", { killAfterMs: 30_000 });
+    if (backend === "cuda") {
+      await stopWindowsApp({ sentinel, worker, api }, { log: progress });
+      if (memoryGuard) progress(`worker memory guard: ${JSON.stringify(memoryGuard.stop())}`);
+    } else {
+      if (worker) await stopWorker(worker, { sampleFile: path.join(logs, "worker-stop-sample.txt"), log: progress });
+      await stopChild(api, "API", { killAfterMs: 30_000 });
+    }
     try {
       console.log(`worker guard: ${readFileSync(path.join(output, "worker-guard.txt"), "utf8").trim()}`);
     } catch {

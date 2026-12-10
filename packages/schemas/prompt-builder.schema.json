@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://sceneworks.local/schemas/prompt-builder.schema.json",
   "title": "SceneWorks Prompt Builder Catalog",
-  "description": "The Prompt Builder catalog (feature SW-F401, requirement E21): six steps in a fixed order, each holding categories of picture options. A category either authors its own options or references an existing catalog by its existing id: a style group in apps/web/src/data/styles.json, or an appearance axis in config/manifests/builtin.appearance.json. Referenced entries are never copied here. A Subject, Pose or Clothing category may set `subjectVariants` (E7): each of its options then carries its wording per subject variant (man, woman, person) and exists only in the variants it lists. Style, Environment and Camera and light never depend on the variant. `exclusions` (E13) declares, once per pair, two options or an option and a category that exclude each other. Every phrase is original SceneWorks text (E22). The web resolver (apps/web/src/screens/promptBuilder/catalog.js) and tests/test_builtin_manifest_audit.py check what this schema cannot: id uniqueness across the whole catalog and that every reference and exclusion id resolves.",
+  "description": "The Prompt Builder catalog (feature SW-F401, requirement E21): six steps in a fixed order, each holding categories of picture options. A category either authors its own options or references an existing catalog by its existing id: a style group in apps/web/src/data/styles.json, or an appearance axis in config/manifests/builtin.appearance.json. Referenced entries are never copied here. Every authored Subject, Pose or Clothing category sets `subjectVariants` (E7): each of its options carries its wording per subject variant (man, woman, person) and exists only in the variants it lists. Style, Environment and Camera and light never depend on the variant. `exclusions` (E13) declares, once per pair, two options or an option and a category that exclude each other. Every phrase is original SceneWorks text (E22). The web resolver (apps/web/src/screens/promptBuilder/catalog.js) and tests/test_builtin_manifest_audit.py check what this schema cannot: id uniqueness across the whole catalog and that every reference and exclusion id resolves.",
   "type": "object",
   "required": ["$schema", "schemaVersion", "steps"],
   "additionalProperties": false,
@@ -17,9 +17,9 @@
       "type": "array",
       "description": "The six steps, in the fixed order the builder shows them.",
       "prefixItems": [
-        { "$ref": "#/$defs/step", "properties": { "id": { "const": "subject" } } },
-        { "$ref": "#/$defs/step", "properties": { "id": { "const": "pose" } } },
-        { "$ref": "#/$defs/step", "properties": { "id": { "const": "clothing" } } },
+        { "$ref": "#/$defs/step", "properties": { "id": { "const": "subject" }, "categories": { "$ref": "#/$defs/variantCategories" } } },
+        { "$ref": "#/$defs/step", "properties": { "id": { "const": "pose" }, "categories": { "$ref": "#/$defs/variantCategories" } } },
+        { "$ref": "#/$defs/step", "properties": { "id": { "const": "clothing" }, "categories": { "$ref": "#/$defs/variantCategories" } } },
         { "$ref": "#/$defs/step", "properties": { "id": { "const": "style" }, "categories": { "$ref": "#/$defs/variantFreeCategories" } } },
         { "$ref": "#/$defs/step", "properties": { "id": { "const": "environment" }, "categories": { "$ref": "#/$defs/variantFreeCategories" } } },
         { "$ref": "#/$defs/step", "properties": { "id": { "const": "camera-light" }, "categories": { "$ref": "#/$defs/variantFreeCategories" } } }
@@ -55,6 +55,10 @@
         }
       }
     },
+    "variantCategories": {
+      "description": "Every authored Subject, Pose and Clothing category depends on the subject variant (E7): each option carries its own wording, and gets its own preview tile, per variant, so no variant falls back to a shared one (SW-7482).",
+      "items": { "if": { "required": ["options"] }, "then": { "required": ["subjectVariants"] } }
+    },
     "variantFreeCategories": {
       "description": "Style, Environment and Camera and light do not depend on the subject variant (E7).",
       "items": { "not": { "required": ["subjectVariants"] } }
@@ -75,7 +79,7 @@
         },
         "subjectVariants": {
           "const": true,
-          "description": "Options carry wording per subject variant (E7). Allowed on Subject, Pose and Clothing categories only."
+          "description": "Options carry wording per subject variant (E7). Required on authored Subject, Pose and Clothing categories, allowed nowhere else."
         },
         "options": { "type": "array", "minItems": 1 },
         "ref": { "$ref": "#/$defs/ref" }
