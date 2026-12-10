@@ -1437,9 +1437,8 @@ test("the candle SCAIL-2 rows plan the resident composition through the strategy
       parameters: {},
     }, key);
   }
-  // …and no other candle row overrides on contract grounds today: SenseNova's six ride the manifest
-  // exemption, and so do the two Iris-3B task routes (sc-25690: depth and restoration load no text
-  // encoder, so their manifest candle blocks declare staged residency structurally not applicable).
+  // The Ideogram 4.6 Dev cells use a resident base paired with their explicit optimized row.
+  // SenseNova and the two Iris-3B task routes use their manifest exemptions.
   const residentCandle = Object.keys(plan.anchors).filter((key) => key.endsWith(":candle") && plan.anchors[key].strategy?.rung === "resident").sort();
   const ridesManifestExemption = (key) =>
     key.startsWith("sensenova_u1_8b") || key.startsWith("iris_3b_depth:") || key.startsWith("iris_3b_restore:");
@@ -1449,6 +1448,8 @@ test("the candle SCAIL-2 rows plan the resident composition through the strategy
   assert.deepEqual(residentCandle.filter((key) => !ridesManifestExemption(key)), [
     "bernini:bf16:candle", "bernini:q4:candle", "bernini:q8:candle",
     "bernini_image:bf16:candle", "bernini_image:q4:candle", "bernini_image:q8:candle",
+    ...["bf16", "fp8", "int8-convrot", "nf4", "q4", "q8"]
+      .map(tier => `ideogram_4_6_dev:${tier}:candle`),
   ]);
 });
 
