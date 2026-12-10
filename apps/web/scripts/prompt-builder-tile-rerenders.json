@@ -41,9 +41,9 @@
       "reason": "Both framing samples cut off the top of the head at the shared seed."
     },
     "camera-light/camera-angle-low": {
-      "seed": 20240721,
+      "seed": 20240725,
       "append": "The whole head and face in frame.",
-      "reason": "In the full run 48387900152, the frame cut the head off again at seed 20240720."
+      "reason": "In the full run 48387900152, the frame cut the head off again at seed 20240720; the re-render 48432512026 still cut the head off; seed 20240725 picked from candidate run 48441722199."
     },
     "appearance/camera-contax-t2": {
       "seed": 20240721,
@@ -61,9 +61,9 @@
       "reason": "In the full run 48387900152, the face is a black blank."
     },
     "appearance/camera-holga": {
-      "seed": 20240721,
+      "seed": 20240723,
       "append": "The person's face clearly visible and natural, facing the camera.",
-      "reason": "In the full run 48387900152, the head is a yellow smiley mask."
+      "reason": "In the full run 48387900152, the head is a yellow smiley mask; the re-render 48432512026 drew a teddy-bear head; seed 20240723 picked from candidate run 48441722199."
     },
     "appearance/look-cool-muted": {
       "seed": 20240721,
@@ -86,9 +86,9 @@
       "reason": "In the full run 48387900152, the frame cut the face off at the nose."
     },
     "camera-light/camera-shot-medium-close-up": {
-      "seed": 20240721,
+      "seed": 20240725,
       "append": "The whole head and face in frame.",
-      "reason": "In the full run 48387900152, the frame cut the head off."
+      "reason": "In the full run 48387900152, the frame cut the head off; the re-render 48432512026 still cut the head off; seed 20240725 picked from candidate run 48441722199."
     },
     "camera-light/camera-shot-medium": {
       "seed": 20240721,
@@ -101,8 +101,9 @@
       "reason": "In the full run 48387900152, the face is a white blank."
     },
     "environment/environment-setting-cafe": {
+      "seed": 20240723,
       "append": "Every chalkboard is wiped clean and completely blank. No signs, no menus, no writing anywhere.",
-      "reason": "In the full run 48387900152, chalkboard menus carried garbled text."
+      "reason": "In the full run 48387900152, chalkboard menus carried garbled text; the blank-chalkboard prompt with seed 20240723 picked from candidate run 48441722199 shows no writing."
     },
     "clothing/woman/clothing-outfit-knitwear": {
       "append": "Worn with dark full-length trousers.",
@@ -137,8 +138,9 @@
       "reason": "In the full run 48387900152, the frame cut the head off."
     },
     "subject/person/subject-build-slender": {
+      "seed": 20240722,
       "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
-      "reason": "In the full run 48387900152, the frame cut the head off."
+      "reason": "In the full run 48387900152, the frame cut the head off; the re-render 48432512026 still cut the head off; seed 20240722 picked from candidate run 48441722199."
     },
     "subject/woman/subject-build-athletic": {
       "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
@@ -149,16 +151,17 @@
       "reason": "In the full run 48387900152, the frame cut the head off."
     },
     "clothing/person/clothing-outfit-kilt": {
-      "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
-      "reason": "In the full run 48387900152, the frame cut the head off."
+      "append": "A whole adult person wears the kilt with a plain white shirt: the head, face, shoulders, arms, kilt, socks and shoes are all in frame. The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
+      "reason": "In the full run 48387900152, the frame cut the head off; the far camera alone (re-render 48432512026, candidate run 48441722199) still drew the kilt with no person above the waist."
     },
     "clothing/clothing-bag-briefcase": {
       "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
       "reason": "In the full run 48387900152, the frame cut the head off."
     },
     "clothing/clothing-bag-clutch": {
+      "seed": 20240723,
       "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
-      "reason": "In the full run 48387900152, the frame cut the head off."
+      "reason": "In the full run 48387900152, the frame cut the head off; the re-render 48432512026 still cut the head off; seed 20240723 picked from candidate run 48441722199."
     },
     "clothing/clothing-bag-crossbody": {
       "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
@@ -173,28 +176,31 @@
       "reason": "In the full run 48387900152, the frame cut the head off."
     },
     "clothing/clothing-bag-tote": {
+      "seed": 20240721,
       "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
-      "reason": "In the full run 48387900152, the frame cut the head off."
+      "reason": "In the full run 48387900152, the frame cut the head off; the re-render 48432512026 still cut the head off; seed 20240721 picked from candidate run 48441722199."
     },
     "clothing/clothing-belt-canvas": {
+      "seed": 20240723,
       "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
-      "reason": "In the full run 48387900152, the frame cut the head off."
+      "reason": "In the full run 48387900152, the frame cut the head off; the re-render 48432512026 still cut the head off; seed 20240723 picked from candidate run 48441722199."
     },
     "clothing/clothing-belt-chain": {
-      "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
-      "reason": "In the full run 48387900152, the frame cut the head off."
+      "append": "The whole head and face in frame, above the sweater. The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
+      "reason": "In the full run 48387900152, the frame cut the head off; the far camera alone (re-render 48432512026, candidate run 48441722199) still cut it."
     },
     "clothing/clothing-belt-leather": {
-      "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
-      "reason": "In the full run 48387900152, the frame cut the head off."
+      "append": "The whole head and face in frame, above the sweater. The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
+      "reason": "In the full run 48387900152, the frame cut the head off; the far camera alone (re-render 48432512026, candidate run 48441722199) still cut it."
     },
     "clothing/clothing-belt-wide": {
       "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
       "reason": "In the full run 48387900152, the frame cut the head off."
     },
     "clothing/clothing-belt-woven": {
+      "seed": 20240723,
       "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
-      "reason": "In the full run 48387900152, the frame cut the head off."
+      "reason": "In the full run 48387900152, the frame cut the head off; the re-render 48432512026 still cut the head off; seed 20240723 picked from candidate run 48441722199."
     },
     "pose/pose-hands-at-sides": {
       "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
@@ -221,8 +227,9 @@
       "reason": "In the full run 48387900152, the frame cut the head off."
     },
     "subject/person/subject-build-soft": {
+      "seed": 20240722,
       "append": "Visibly plump and rounded, with a full, soft figure. The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
-      "reason": "In the full run 48387900152, the frame cut the head off and the build read as average."
+      "reason": "In the full run 48387900152, the frame cut the head off and the build read as average; the re-render 48432512026 still cut the head off; seed 20240722 picked from candidate run 48441722199."
     }
   }
 }
