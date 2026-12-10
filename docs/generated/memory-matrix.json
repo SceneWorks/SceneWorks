@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:b3f8f95d387467658bf192f260bf523220e563c5b4c558d5632012e7524392fe",
+    "sceneWorksRevision": "source-tree:132b4c50b9d7081dc01f133d62371589ecfae80ac29f6b36daaef8277b376066",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "6a50f4cabc9a0af012b322a87643cf79ebf04be540b0d0dadeada6a85d7c5d90"
+        "sha256": "7e0ccaee24a774e7df2d3a5e85878b3db274d6f92a9afd4ccd7bd880bdbadb89"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "c5c28d7924cc99cde1cd5591e3edc40174afac1167a058dae2e7d9daabd54918"
+        "sha256": "f4c224e045d970c2369927ca732af74eabf16b3ce0e1449c7973a13677dc1e77"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -262540,13 +262540,13 @@
       "decoder": null,
       "residentAnchorId": "z_image:mlx:bf16:base:base:z-image-mlx-independent-materialization-v4:imc-8420ac3786b1da520da9",
       "residentPeakBytes": 28950399510,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 8298278630,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#z_image:mlx:bf16:base:base:z-image-mlx-independent-materialization-v4:imc-8420ac3786b1da520da9",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "optimizedAnchorId": "regime:z_image:mlx:bf16:base:base:optimized:z-image-mlx-independent-materialization-v4:imc-09e85d470f81660d00ce",
+      "optimizedPeakBytes": 3519274208,
+      "minimumBytes": 3519274208,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:z_image:mlx:bf16:base:base:optimized:z-image-mlx-independent-materialization-v4:imc-09e85d470f81660d00ce",
+      "residentDerivedOptimizedBytes": 8298278630,
+      "residentDerivedGapBytes": 4779004422
     },
     {
       "modelQuantId": "z_image:mlx:q4",
