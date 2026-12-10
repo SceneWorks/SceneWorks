@@ -2119,7 +2119,7 @@ fn a_qwen38_tier_that_cannot_fit_is_refused_by_its_lane_floor() {
 
     let error = describer_fit_refusal(&QWEN38_27B_DESCRIBER, "q8", Some(38.0), Some(32.0))
         .expect_err("too big");
-    assert!(matches!(error, WorkerError::InvalidPayload(_)), "{error}");
+    assert!(matches!(error, WorkerError::AdmissionRefused(_)), "{error}");
     assert!(
         error.to_string().ends_with(
             "The q8 tier of the Qwen3.8 27B describer needs 38.0 GB of memory, but this worker \

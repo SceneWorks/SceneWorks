@@ -1,6 +1,7 @@
 import React, { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { click, mountRoot, unmountRoot } from "../testUtils/dom.js";
+import { waitForLazyScreenImports } from "../components/LazyScreen.jsx";
 import { createHelpShell } from "../testUtils/helpIconTarget.jsx";
 
 vi.mock("../api.js", async (importOriginal) => ({ ...(await importOriginal()), apiFetch: vi.fn(async () => ({})) }));
@@ -119,6 +120,10 @@ describe("Video Studio help icon (SW-7500)", () => {
     await render(context());
     await click(byText(container, "button", "Prompt guide"));
     expect(target()).toEqual({ topic: "video-studio", anchor: "prompt-guide" });
+    await act(async () => waitForLazyScreenImports());
+    const close = [...document.body.querySelectorAll('[role="dialog"] button')].find((node) => node.textContent.trim() === "Close");
+    await click(close);
+    expect(target()).toEqual({ topic: "video-studio", anchor: "model--output" });
   });
 
   it("links the empty batch and the missing-model gate to their sections", async () => {

@@ -4289,6 +4289,10 @@ fn worker_error_with_cleanup(error: WorkerError, cleanup: Option<String>) -> Wor
             code,
         },
         WorkerError::InvalidPayload(detail) => WorkerError::InvalidPayload(suffix(detail)),
+        WorkerError::AdmissionRefused(mut refusal) => {
+            refusal.message = suffix(refusal.message);
+            WorkerError::AdmissionRefused(refusal)
+        }
         WorkerError::ExternalLibraryUnavailable(detail) => {
             WorkerError::ExternalLibraryUnavailable(suffix(detail))
         }

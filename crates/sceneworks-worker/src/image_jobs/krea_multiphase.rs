@@ -528,7 +528,7 @@ fn phased_candle_host_and_warm_device_allowances_use_available_bytes() {
     assert!(check_candle_phase_host_memory(1024, Some(1024)).is_ok());
     assert!(matches!(
         check_candle_phase_host_memory(1024, Some(1023)),
-        Err(WorkerError::InvalidPayload(message)) if message.contains("host bytes")
+        Err(WorkerError::AdmissionRefused(refusal)) if refusal.message.contains("host bytes")
     ));
     assert!(check_candle_phase_host_memory(1024, None).is_ok());
 
@@ -540,7 +540,7 @@ fn phased_candle_host_and_warm_device_allowances_use_available_bytes() {
     assert!(check_warm_candle_krea_budget("Krea multi-phase", "gpu", available, budget).is_ok());
     assert!(matches!(
         check_warm_candle_krea_budget("Krea multi-phase", "gpu", available + 1, budget),
-        Err(WorkerError::InvalidPayload(message)) if message.contains("device bytes")
+        Err(WorkerError::AdmissionRefused(refusal)) if refusal.message.contains("device bytes")
     ));
 }
 

@@ -621,25 +621,27 @@ pub(crate) fn extraction_demand(peak: u64, host: u64, unified_memory: bool) -> (
 
 /// Refuse when the host-side bytes exceed the host RAM available right now (discrete-GPU hosts;
 /// unified memory prices them in the one pool instead).
-pub(crate) fn host_admission_decision(needed: u64, available: Option<u64>) -> Result<(), String> {
+pub(crate) fn host_admission_decision(
+    needed: u64,
+    available: Option<u64>,
+) -> Result<(), Box<crate::admission::AdmissionRefusal>> {
     const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
     let decision = crate::admission::utility::admit_refmod_host(needed, available);
     match decision {
         crate::admission::AdmissionDecision::Refuse(refusal) => {
-            if refusal.reason_code == "budget_probe_unavailable" {
-                Err(
-                    "available host RAM could not be read; refusing to decode the RefMod sources unbounded"
-                        .to_owned(),
-                )
+            let message = if refusal.reason_code == "budget_probe_unavailable" {
+                "available host RAM could not be read; refusing to decode the RefMod sources unbounded"
+                    .to_owned()
             } else {
-                Err(format!(
+                format!(
                     "decoding the RefMod sources needs about {:.1} GB of host RAM, but {:.1} GB is \
                      available. Use fewer or smaller sources, lower maxFrames or maxEdge, or free host \
                      memory and retry.",
                     needed as f64 / GIB,
                     available.unwrap_or(0) as f64 / GIB
-                ))
-            }
+                )
+            };
+            Err(Box::new(refusal.with_message(message)))
         }
         _ => Ok(()),
     }
@@ -759,7 +761,7 @@ pub(crate) fn clip_workspace_bytes(
 pub(crate) fn admission_decision(
     needed_bytes: u64,
     available_gb: Option<f64>,
-) -> Result<(), String> {
+) -> Result<(), Box<crate::admission::AdmissionRefusal>> {
     const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
     let backend = if cfg!(target_os = "macos") {
         "mlx"
@@ -770,20 +772,19 @@ pub(crate) fn admission_decision(
         crate::admission::utility::admit_refmod_device(backend, needed_bytes, available_gb);
     match decision {
         crate::admission::AdmissionDecision::Refuse(refusal) => {
-            if refusal.reason_code == "budget_probe_unavailable" {
-                Err(
-                    "the GPU memory budget is unavailable; refusing an unbounded RefMod extraction"
-                        .to_owned(),
-                )
+            let message = if refusal.reason_code == "budget_probe_unavailable" {
+                "the GPU memory budget is unavailable; refusing an unbounded RefMod extraction"
+                    .to_owned()
             } else {
                 let needed_gb = needed_bytes as f64 / GIB;
                 let available_gb = available_gb.unwrap_or(0.0);
-                Err(format!(
+                format!(
                     "RefMod extraction needs about {needed_gb:.1} GB (MiniMax-H3 video VAE encoder plus \
                      the encode working set), but {available_gb:.1} GB is available. Lower shortEdge, use \
                      fewer or shorter sources, or free GPU memory and retry."
-                ))
-            }
+                )
+            };
+            Err(Box::new(refusal.with_message(message)))
         }
         _ => Ok(()),
     }
@@ -824,7 +825,7 @@ pub(crate) struct ExtractionBudget {
 pub(crate) fn admit_price(
     price: &ExtractionPrice,
     budget: &ExtractionBudget,
-) -> Result<(), String> {
+) -> Result<(), Box<crate::admission::AdmissionRefusal>> {
     let (device, host) = extraction_demand(
         price.resident.saturating_add(price.working),
         price.host,
@@ -844,7 +845,7 @@ pub(crate) fn admit_batch(
 ) -> Vec<Result<(), String>> {
     prices
         .iter()
-        .map(|price| admit_price(price, budget))
+        .map(|price| admit_price(price, budget).map_err(|refusal| refusal.message))
         .collect()
 }
 
@@ -901,7 +902,8 @@ pub(crate) async fn admit_extraction(
 ) -> crate::WorkerResult<()> {
     let price = price_extraction(request).await?;
     let budget = read_extraction_budget(settings).await?;
-    admit_price(&price, &budget).map_err(crate::WorkerError::InvalidPayload)
+    admit_price(&price, &budget)
+        .map_err(|refusal| crate::admission::refusal_to_worker_error(*refusal))
 }
 
 #[cfg(test)]

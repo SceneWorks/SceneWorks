@@ -4,6 +4,7 @@
 import React, { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { click, mountRoot, settle, unmountRoot } from "../testUtils/dom.js";
+import { waitForLazyScreenImports } from "../components/LazyScreen.jsx";
 import { HelpActionsContext } from "../help/helpActions.js";
 import { helpIconTarget, testHelpActions } from "../testUtils/helpTarget.js";
 
@@ -128,6 +129,10 @@ describe("Audio Studio help sub-views (SW-7501)", () => {
     await render([KOKORO, MOSS, ACESTEP, OPENVOICE]);
     await click(buttonWithText(container, "Prompt guide"));
     expect(target()).toEqual({ topic: "audio-studio", anchor: "prompt-guide" });
+    await act(async () => waitForLazyScreenImports());
+    const close = [...document.body.querySelectorAll('[role="dialog"] button')].find((node) => node.textContent.trim() === "Close");
+    await click(close);
+    expect(target()).toEqual({ topic: "audio-studio", anchor: "speech" });
   });
 
   it("opens the page topic while the model gate covers the page", async () => {

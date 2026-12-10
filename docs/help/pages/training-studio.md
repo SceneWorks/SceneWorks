@@ -125,7 +125,7 @@ preview images.
 Depending on the target, notes and extra controls appear under the main settings:
 
 - **Memory floor** estimates the memory the run needs on this machine. A machine below the
-  floor is [refused before the model loads](help:memory-admission). On a Mac the floor must fit after the memory macOS
+  floor is [refused before the model loads](help:memory-admission#if-a-job-is-refused). On a Mac the floor must fit after the memory macOS
   and the app keep for themselves.
 - **Use LoRA instead** appears for Iris restoration, whose default is a full fine-tune. It
   switches the run to a lighter LoRA and shows that option's memory floor.
@@ -314,7 +314,8 @@ the [Queue](help:queue). Select a preview image to view it full size.
 When a run for a character's data set finishes, an offer headed **Training complete** asks
 whether to [attach the new LoRA to that character](help:characters-and-likeness#what-a-character-holds). Choose **Attach to** the character's name
 or **Not now**. The LoRA is already in your library either way; attaching links it to the
-character so the studios pick it up. See [Characters](help:characters).
+character, and the character's **Test** tab uses it. To use it in a studio, add it in that
+studio's LoRA picker. See [Characters](help:characters).
 
 ## Model settings
 

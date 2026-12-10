@@ -156,7 +156,7 @@ export function SimpleJobCard({ job, onCancel, onDismiss }) {
       </div>
       {!terminalStatuses.has(job.status) && job.message ? <p className="su-job-message">{job.message}</p> : null}
       {error ? <p className="su-job-error">{error}</p> : null}
-      {error ? <MemoryRefusalHelp className="su-job-help" message={error} /> : null}
+      {error ? <MemoryRefusalHelp className="su-job-help" job={job} /> : null}
       {showBar ? (
         <div
           className={[

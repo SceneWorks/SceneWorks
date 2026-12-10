@@ -137,6 +137,9 @@ impl JobRecord {
         });
         let mut result = JsonObject::new();
         result.insert("yue2".to_owned(), block);
+        if let WorkerError::AdmissionRefused(refusal) = error {
+            crate::error::record_admission_refusal(&mut result, refusal);
+        }
         result
     }
 }

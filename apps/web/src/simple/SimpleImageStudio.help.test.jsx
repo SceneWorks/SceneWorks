@@ -64,6 +64,7 @@ it("opens the Simple UI section for the open prompt helper or tab", async () => 
 it.each([
   ["model", (c) => [...c.querySelectorAll(".su-select")].find((node) => node.textContent.includes("Z Image")), "simple-settings-bar", "sheet=model"],
   ["Size & aspect", (c) => [...c.querySelectorAll(".su-select")].find((node) => !node.textContent.includes("Z Image")), "simple-settings-bar", "sheet=size"],
+  ["Add LoRA", (c) => c.querySelector(".su-lora-add"), "simple-settings-bar", "sheet=lora"],
   ["Prompt guide", () => button("Prompt guide"), "simple-prompt-helpers", "sheet=guide"],
 ])("opens the section for the open %s sheet", async (_name, opener, anchor, subView) => {
   const studioState = createStudioStateStore();

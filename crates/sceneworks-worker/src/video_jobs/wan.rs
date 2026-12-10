@@ -2484,8 +2484,8 @@ pub(super) fn apply_video_admission_outcome(
     request: &mut GenerationRequest,
     outcome: crate::video_admission::VideoAdmissionOutcome,
 ) -> WorkerResult<Option<gen_core::MemoryRunContext>> {
-    if let Some(refusal) = outcome.refusal {
-        return Err(WorkerError::InvalidPayload(refusal));
+    if let Some(error) = outcome.refusal_error() {
+        return Err(error);
     }
     request.memory = outcome.memory;
     Ok(outcome.context)

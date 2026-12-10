@@ -136,7 +136,7 @@ props and style consistent across shots. See
 **Plan** turns the brief into a candidate shot plan. It never overwrites your current plan on its
 own and never starts rendering.
 
-- **Planning provider** picks who writes the plan: [**Built-in prompt refiner (default)**](help:prompt-refinement#refine-my-prompt),
+- **Planning provider** picks who writes the plan: **Built-in prompt refiner (default)**,
   **Native Qwen3.8-27B (optional)** or **Saved OpenAI-compatible connection**. When Qwen3.8-27B is
   not installed, **Install Qwen3.8-27B (large download)** downloads it. See
   [Choose a planner](help:film-editor-guide#choose-a-planner).

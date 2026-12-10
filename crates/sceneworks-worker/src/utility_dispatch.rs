@@ -1259,7 +1259,9 @@ async fn handle_job_failure_with(
     // quarantined process recycles only after its active job's failure is persisted.
     let original_detail = error.to_string();
     let recovery_detail = match &error {
-        WorkerError::Canceled(_) | WorkerError::Validation(_) => None,
+        WorkerError::Canceled(_)
+        | WorkerError::Validation(_)
+        | WorkerError::AdmissionRefused(_) => None,
         error if crate::generation_lane::staging::is_attempt_conflict(error) => None,
         WorkerError::ProcessPoisoned(_) => Some(recovery.observe_process_fault(&original_detail)),
         _ if settings.gpu_id == "mlx" => recovery.observe(&original_detail),
@@ -1363,6 +1365,20 @@ async fn handle_job_failure_with(
                 1.0,
                 message,
                 Some(error.detail),
+                Some(result),
+                None,
+            );
+            let _ = update_job(api, &job.id, payload).await;
+        }
+        WorkerError::AdmissionRefused(refusal) => {
+            let mut result = job.result.clone();
+            crate::error::record_admission_refusal(&mut result, &refusal);
+            let payload = progress_payload(
+                JobStatus::Failed,
+                ProgressStage::Failed,
+                1.0,
+                message,
+                Some(refusal.message),
                 Some(result),
                 None,
             );
@@ -2158,4 +2174,74 @@ async fn cancel_barrier_409_finalizes_standalone_job_canceled_and_survives_idle_
     assert!(recovery.can_claim());
 
     server.abort();
+}
+
+/// SW-7505: a memory-admission refusal fails the job with its own message and records
+/// `result.admissionRefusal` (keeping the job's earlier result); an admission error that is not a
+/// memory refusal fails the job without it.
+#[cfg(test)]
+#[tokio::test]
+async fn memory_admission_refusal_records_admission_refusal_and_other_errors_do_not() {
+    let (base_url, posts) = crate::tests::spawn_no_user_cancel_capture_stub().await;
+    let mut settings = crate::tests::test_settings(base_url.clone(), None);
+    settings.api_url = base_url;
+    let api = ApiClient::new(&settings);
+    let job: JobSnapshot = serde_json::from_value(json!({
+        "id": "job-admission-refused", "type": "image_generate", "status": "running",
+        "projectId": null, "projectName": null, "payload": {}, "result": {"seed": 7},
+        "requestedGpu": "auto", "assignedGpu": null, "workerId": "test-worker",
+        "progress": 0.1, "stage": "running", "message": "running", "error": null,
+        "etaSeconds": null, "elapsedSeconds": null, "attempts": 1, "sourceJobId": null,
+        "duplicateOfJobId": null, "cancelRequested": false,
+        "createdAt": "2026-12-10T00:00:00Z", "updatedAt": "2026-12-10T00:00:00Z",
+        "startedAt": null, "completedAt": null, "canceledAt": null, "lastHeartbeatAt": null
+    }))
+    .expect("job snapshot deserializes");
+    let recovery = mlx_worker_recovery::MlxWorkerRecovery::new();
+    let shutdown = gen_core::CancelFlag::new();
+    let message = "flux_2_dev needs ~48 GB of unified memory but this machine has ~32 GB.";
+
+    for error in [
+        crate::admission::memory_refusal_gb(
+            crate::admission::BudgetDomain::UnifiedMemory,
+            "weights_residency",
+            48.0,
+            32.0,
+            message,
+        ),
+        WorkerError::InvalidPayload("SenseNova-U1 MLX admission was not prepared".to_owned()),
+    ] {
+        handle_job_failure_with(
+            &recovery,
+            &api,
+            &settings,
+            &job,
+            &shutdown,
+            "Image generation failed.",
+            error,
+        )
+        .await;
+    }
+
+    let posts = posts.lock().expect("posts lock");
+    assert_eq!(posts.len(), 2, "one terminal write per failure: {posts:?}");
+    assert_eq!(posts[0]["status"], "failed");
+    assert_eq!(posts[0]["error"], message);
+    assert_eq!(posts[0]["result"]["seed"], 7, "the earlier result is kept");
+    assert_eq!(
+        posts[0]["result"]["admissionRefusal"],
+        json!({
+            "reasonCode": "insufficient_memory",
+            "domain": "unified_memory",
+            "neededBytes": 48_u64 << 30,
+            "availableBytes": 32_u64 << 30,
+        })
+    );
+    assert_eq!(posts[1]["status"], "failed");
+    assert!(
+        posts[1]["result"].get("admissionRefusal").is_none(),
+        "a non-memory admission error carries no admissionRefusal: {}",
+        posts[1]
+    );
+    assert!(recovery.can_claim(), "a refusal never poisons the worker");
 }

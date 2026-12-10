@@ -218,12 +218,24 @@ mod plural {
             .collect())
     }
 
+    /// The accelerator pool of this build's video lane.
+    fn lane_domain() -> crate::admission::BudgetDomain {
+        match LANE {
+            VideoLane::Mlx => crate::admission::BudgetDomain::UnifiedMemory,
+            VideoLane::Candle => crate::admission::BudgetDomain::DeviceVram,
+        }
+    }
+
     pub(crate) async fn check_scail2_plural_package(
         gpu: &str,
         count: usize,
     ) -> crate::WorkerResult<()> {
         if count > 1 && hardware_witnesses(gpu, count).await?.is_empty() {
-            return Err(crate::WorkerError::InvalidPayload(format!("SCAIL-2 has no verified accelerator and host memory fit for {count} ordered character references on this device and runtime")));
+            return Err(crate::admission::memory_unpriced_refusal(
+                lane_domain(),
+                "scail2_plural",
+                format!("SCAIL-2 has no verified accelerator and host memory fit for {count} ordered character references on this device and runtime"),
+            ));
         }
         Ok(())
     }
@@ -364,7 +376,7 @@ mod plural {
         ) -> crate::WorkerResult<Self> {
             let geometry = reservation.plan.geometry();
             let missing = |reason: &str| {
-                crate::WorkerError::InvalidPayload(format!(
+                crate::admission::memory_unpriced_refusal(lane_domain(), "scail2_plural", format!(
                 "SCAIL-2 has no verified accelerator and host memory fit for {} ordered character references at {}x{} across {} frames on {}: {reason}",
                 geometry.reference_count, geometry.width, geometry.height, geometry.frames, LANE.as_key()
             ))

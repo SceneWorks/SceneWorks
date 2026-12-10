@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AppContext } from "../context/AppContext.js";
 import { NO_WORKER_CONNECTED } from "../deviceSummary.js";
 import { waitForLazyScreenImports } from "../components/LazyScreen.jsx";
-import { isMemoryFailure } from "../components/MemoryRefusalHelp.jsx";
+import { isAdmissionRefusal } from "../components/MemoryRefusalHelp.jsx";
 import { WorkerProgressCard } from "../components/WorkerProgressCard.jsx";
 import { DeviceTab } from "../screens/settings/DeviceTab.jsx";
 import { SimpleJobCard } from "../simple/SimpleJobCard.jsx";
@@ -19,15 +19,27 @@ import { findHelpTargets } from "./helpSourceChecks.js";
 const SRC = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const REFUSED = "#help/memory-admission/if-a-job-is-refused";
 
-// Real refusal wordings from the worker's admission and load checks.
-const MEMORY_MESSAGES = [
+// Failed jobs as the worker writes them. A memory-admission refusal carries
+// `result.admissionRefusal`; every other failure — including ones whose words mention admission
+// or memory — does not, and must not link.
+const failedJob = (error, result = {}) => ({ id: "job-1", type: "image_generate", status: "failed", error, payload: {}, result });
+const REFUSED_JOB = failedJob(
   "z_image (q8) refused at run admission in run (resident): needs 30000000000 B (27.94 GiB) but only 20000000000 B (18.63 GiB) is available after 2147483648 B (2.00 GiB) reserve",
-  "SenseNova-U1 q8 needs 41.0 GB of unified memory including headroom, but this Mac has 32.0 GB",
-  "MLX unified-memory budget is unavailable; refusing an unbounded request",
-  "the device ran out of memory",
-  "language model refused the request: request_resource_exhausted",
+  {
+    seed: 7,
+    admissionRefusal: { reasonCode: "insufficient_memory", domain: "unified_memory", neededBytes: 30000000000, availableBytes: 20000000000 },
+  },
+);
+const LLM_REFUSED_JOB = failedJob(
+  "prompt-refine generation failed: request requires an estimated 9000000000 bytes of native workspace but only 4000000000 bytes are available; reduce prompt/media length or max_new_tokens",
+  { admissionRefusal: { reasonCode: "insufficient_memory", domain: "unified_memory", neededBytes: 9000000000, availableBytes: 4000000000 } },
+);
+const OTHER_JOBS = [
+  failedJob("SenseNova-U1 MLX admission was not prepared"),
+  failedJob("CUDA VRAM snapshot around generator load failed: nvidia-smi exited 9"),
+  failedJob("candle flux load failed: backend op failed: DriverError(CUDA_ERROR_OUT_OF_MEMORY, \"out of memory\")"),
+  failedJob("download ended early", { seed: 7 }),
 ];
-const OTHER_MESSAGES = ["download ended early", "Prompt is empty.", "Worker stopped while the job was running."];
 
 describe("memory admission links (SW-7505)", () => {
   let root, container;
@@ -38,31 +50,40 @@ describe("memory admission links (SW-7505)", () => {
   afterEach(() => unmountRoot(root, container));
   const hrefs = () => [...container.querySelectorAll("a.help-link")].map((link) => link.getAttribute("href"));
 
-  it("recognises memory refusals and out-of-memory failures, and nothing else", () => {
-    for (const message of MEMORY_MESSAGES) expect(isMemoryFailure(message), message).toBe(true);
-    for (const message of OTHER_MESSAGES) expect(isMemoryFailure(message), message).toBe(false);
+  it("treats only a job carrying result.admissionRefusal as refused for memory", () => {
+    expect(isAdmissionRefusal(REFUSED_JOB)).toBe(true);
+    expect(isAdmissionRefusal(LLM_REFUSED_JOB)).toBe(true);
+    for (const job of OTHER_JOBS) expect(isAdmissionRefusal(job), job.error).toBe(false);
+    expect(isAdmissionRefusal({ id: "job-1", status: "failed", error: "x" })).toBe(false);
+    expect(isAdmissionRefusal(null)).toBe(false);
   });
 
   it("links a failed Advanced job card refused for memory, and no other failure", async () => {
     const context = { visibleWorkers: [], workersById: new Map() };
-    const card = (error) => (
+    const card = (job) => (
       <AppContext.Provider value={context}>
-        <WorkerProgressCard job={{ id: "job-1", type: "image_generate", status: "failed", error, payload: {} }} />
+        <WorkerProgressCard job={job} />
       </AppContext.Provider>
     );
-    await act(async () => root.render(card(MEMORY_MESSAGES[0])));
-    await act(async () => waitForLazyScreenImports());
-    expect(hrefs()).toContain(REFUSED);
-    await act(async () => root.render(card(OTHER_MESSAGES[0])));
-    expect(hrefs()).not.toContain(REFUSED);
+    for (const job of [REFUSED_JOB, LLM_REFUSED_JOB]) {
+      await act(async () => root.render(card(job)));
+      await act(async () => waitForLazyScreenImports());
+      expect(hrefs(), job.error).toContain(REFUSED);
+    }
+    for (const job of OTHER_JOBS) {
+      await act(async () => root.render(card(job)));
+      await act(async () => waitForLazyScreenImports());
+      expect(hrefs(), job.error).not.toContain(REFUSED);
+    }
   });
 
   it("links a failed Simple job card refused for memory, and no other failure", async () => {
-    const card = (error) => <SimpleJobCard job={{ id: "job-1", type: "image_generate", status: "failed", error, payload: {} }} />;
-    await act(async () => root.render(card(MEMORY_MESSAGES[1])));
+    await act(async () => root.render(<SimpleJobCard job={REFUSED_JOB} />));
     expect(hrefs()).toEqual([REFUSED]);
-    await act(async () => root.render(card(OTHER_MESSAGES[0])));
-    expect(hrefs()).toEqual([]);
+    for (const job of OTHER_JOBS) {
+      await act(async () => root.render(<SimpleJobCard job={job} />));
+      expect(hrefs(), job.error).toEqual([]);
+    }
   });
 
   it("links the Settings memory target to its section", async () => {

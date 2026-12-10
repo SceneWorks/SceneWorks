@@ -200,7 +200,8 @@ fn map_llm_load_error(load_error_context: &str, error: gen_core::core_llm::Error
         gen_core::core_llm::Error::Canceled => {
             WorkerError::Canceled(format!("{load_error_context}: {error}"))
         }
-        other => WorkerError::Engine(format!("{load_error_context}: {other}")),
+        other => crate::llm_admission_refusal(load_error_context, &other)
+            .unwrap_or_else(|| WorkerError::Engine(format!("{load_error_context}: {other}"))),
     }
 }
 

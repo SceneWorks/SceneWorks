@@ -91,7 +91,7 @@ with a preview.
 - **Export SVG** downloads the file.
 
 If the result cannot be found, the panel reads **SVG result unavailable**, which means the asset
-may have been [removed from the workspace](help:assets-and-trash#the-trashcan). If a job cannot be created, the page shows **Unable to
+may have been removed from the workspace. If a job cannot be created, the page shows **Unable to
 create SVG job** with the reason.
 
 ## Reusing a recipe

@@ -1857,15 +1857,26 @@ fn refusal(
         }
     }
     let evidence = Yue2Evidence::of(budget.backend()).sentence();
-    WorkerError::InvalidPayload(format!(
-        "{model}: this render needs ~{:.1} GB for {} at the {} tier on {} ({breakdown}), but \
-         {pool_text} — ~{:.1} GB short.{controls} {alternatives} ({evidence}.)",
-        gb(*needed),
+    let domain = match pool {
+        Pool::Unified => crate::admission::BudgetDomain::UnifiedMemory,
+        Pool::Device => crate::admission::BudgetDomain::DeviceVram,
+        Pool::Host => crate::admission::BudgetDomain::HostRam,
+    };
+    crate::admission::memory_refusal(
+        domain,
         stage.label(),
-        shape.tier.key(),
-        budget.backend().key(),
-        gb(needed.saturating_sub(*available)),
-    ))
+        *needed,
+        *available,
+        format!(
+            "{model}: this render needs ~{:.1} GB for {} at the {} tier on {} ({breakdown}), but \
+             {pool_text} — ~{:.1} GB short.{controls} {alternatives} ({evidence}.)",
+            gb(*needed),
+            stage.label(),
+            shape.tier.key(),
+            budget.backend().key(),
+            gb(needed.saturating_sub(*available)),
+        ),
+    )
 }
 
 /// What would fit instead: a lighter tier, a shorter song, a shorter plan.
@@ -2206,7 +2217,11 @@ impl Drop for TranscriptionLease {
     }
 }
 
-fn transcription_host_fit(needed: u64, budget: &Yue2Budget, other_live: u64) -> bool {
+fn transcription_host_fit(
+    needed: u64,
+    budget: &Yue2Budget,
+    other_live: u64,
+) -> Result<(), Box<crate::admission::AdmissionRefusal>> {
     let (domain, available) = match budget {
         Yue2Budget::Unified {
             capacity_bytes,
@@ -2235,8 +2250,8 @@ fn transcription_host_fit(needed: u64, budget: &Yue2Budget, other_live: u64) -> 
         needed,
         available,
     )
-    .admitted()
-    .is_some()
+    .into_result()
+    .map(|_| ())
 }
 
 /// The source pipeline retains the decoded WAV bytes while constructing the interleaved track,
@@ -2290,16 +2305,18 @@ pub(crate) async fn check_transcription(
         .sum::<u64>()
         .saturating_add(source_bytes);
     let budget = live_budget(gpu_id).await.ok_or_else(|| {
-        WorkerError::InvalidPayload(
-            "yue2: host memory budget is unavailable for transcription admission".into(),
+        crate::admission::memory_probe_refusal(
+            crate::admission::BudgetDomain::HostRam,
+            "transcription",
+            "yue2: host memory budget is unavailable for transcription admission",
         )
     })?;
     let (other_device, other_host) = live_residency_bytes();
-    if !transcription_host_fit(needed, &budget, other_device + other_host) {
-        return Err(WorkerError::InvalidPayload(format!(
+    if let Err(refusal) = transcription_host_fit(needed, &budget, other_device + other_host) {
+        return Err(crate::admission::refusal_to_worker_error((*refusal).with_message(format!(
                 "yue2: transcription needs {:.2} GiB of host memory for SheetSage2 + MERT-v2, one window and source buffers; the host pool cannot admit it",
                 gb(needed)
-            )));
+            ))));
     }
     static NEXT: AtomicU64 = AtomicU64::new(1 << 63);
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -2316,8 +2333,10 @@ pub(crate) async fn check_transcription(
 /// samples. The decoded format is re-priced before either allocation, including resampling.
 pub(crate) async fn transcription_unknown_decode_cap(gpu_id: &str) -> Result<u64, WorkerError> {
     let budget = live_budget(gpu_id).await.ok_or_else(|| {
-        WorkerError::InvalidPayload(
-            "yue2: host memory budget is unavailable for compressed recording admission".into(),
+        crate::admission::memory_probe_refusal(
+            crate::admission::BudgetDomain::HostRam,
+            "recording_decode",
+            "yue2: host memory budget is unavailable for compressed recording admission",
         )
     })?;
     let (device, host) = live_residency_bytes();
@@ -2335,9 +2354,10 @@ pub(crate) async fn transcription_unknown_decode_cap(gpu_id: &str) -> Result<u64
             ..
         } => host_available_bytes
             .ok_or_else(|| {
-                WorkerError::InvalidPayload(
-                    "yue2: host MemAvailable is unavailable for compressed recording admission"
-                        .into(),
+                crate::admission::memory_probe_refusal(
+                    crate::admission::BudgetDomain::HostRam,
+                    "recording_decode",
+                    "yue2: host MemAvailable is unavailable for compressed recording admission",
                 )
             })?
             .saturating_sub(device)
@@ -2345,8 +2365,12 @@ pub(crate) async fn transcription_unknown_decode_cap(gpu_id: &str) -> Result<u64
     };
     let cap = available / 2;
     if cap < (2 << 20) {
-        return Err(WorkerError::InvalidPayload(
-            "yue2: host memory budget cannot admit decoded recording buffers".into(),
+        return Err(crate::admission::memory_refusal(
+            crate::admission::BudgetDomain::HostRam,
+            "recording_decode",
+            (2 << 20) * 2,
+            available,
+            "yue2: host memory budget cannot admit decoded recording buffers",
         ));
     }
     Ok(cap)
@@ -2363,16 +2387,18 @@ pub(crate) async fn check_transcription_replay(
         .saturating_mul(3)
         .saturating_add(16 << 20);
     let budget = live_budget(gpu_id).await.ok_or_else(|| {
-        WorkerError::InvalidPayload(
-            "yue2: host memory budget is unavailable for transcription replay".into(),
+        crate::admission::memory_probe_refusal(
+            crate::admission::BudgetDomain::HostRam,
+            "transcription_replay",
+            "yue2: host memory budget is unavailable for transcription replay",
         )
     })?;
     let (other_device, other_host) = live_residency_bytes();
-    if !transcription_host_fit(needed, &budget, other_device + other_host) {
-        return Err(WorkerError::InvalidPayload(format!(
+    if let Err(refusal) = transcription_host_fit(needed, &budget, other_device + other_host) {
+        return Err(crate::admission::refusal_to_worker_error((*refusal).with_message(format!(
             "yue2: transcription replay needs {:.2} GiB of host memory; the host pool cannot admit it",
             gb(needed)
-        )));
+        ))));
     }
     static NEXT: AtomicU64 = AtomicU64::new(1 << 62);
     let id = NEXT.fetch_add(1, Ordering::Relaxed);

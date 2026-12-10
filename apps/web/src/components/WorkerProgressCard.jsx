@@ -952,9 +952,9 @@ export function WorkerProgressCard({
       {job.error ? (
         <p className="worker-progress-card__message error">{job.error}</p>
       ) : null}
-      {job.error ? (
+      {job.error && job.result?.admissionRefusal ? (
         <React.Suspense fallback={null}>
-          <MemoryRefusalHelp className="worker-progress-card__help" message={job.error} />
+          <MemoryRefusalHelp className="worker-progress-card__help" job={job} />
         </React.Suspense>
       ) : null}
       {/* sc-25908: which prompt path the render ran (cached / prefill) for a provider that prices
