@@ -2511,6 +2511,12 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         include_str!("../../../docs/calibration/sw-f398/realvisxl-bf16-mlx-evidence.json"),
     ),
     (
+        "docs/calibration/sw-f398/realvisxl-bf16-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/realvisxl-bf16-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
         "docs/calibration/sw-f398/realvisxl-lightning-bf16-candle-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/realvisxl-lightning-bf16-candle-evidence.json"),
     ),

@@ -30259,6 +30259,78 @@
       }
     },
     {
+      "id": "regime:realvisxl:mlx:bf16:base:base:optimized:sdxl-mlx-unet-shared-ladder-v5:imc-73a9ef9e873bbefa95aa",
+      "modelQuantId": "realvisxl:mlx:bf16",
+      "modelId": "realvisxl",
+      "modelFamily": "sdxl",
+      "route": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/realvisxl-bf16-mlx-optimized-evidence.json",
+        "sha256": "4a4f3a0fa2fb561e69db361942d114ba8f21f0b82ae304d0f56ba43b9fd7c15a",
+        "recordId": "imc-73a9ef9e873bbefa95aa",
+        "calibrationFingerprint": "sdxl-mlx-unet-shared-ladder-v5",
+        "loaderClosureDigest": "549e053146a6622f1bb27af5bd14687e9b0009db9ccd3a77b1e617f0f5f1f1ec"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 3127144562,
+        "denoise": 3127144562,
+        "decode": 4395365412
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 5161274400,
+        "denoise": 3127144562,
+        "decode": 4395365412
+      },
+      "overallAllocatorEnvelopeBytes": 6429495250,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 1596411748,
+        "transformer": 5344508896,
+        "decoder": 167772160
+      },
+      "modeComponentBytes": {
+        "character_image": 167772160,
+        "edit_image": 167772160,
+        "image_detail": 167772160,
+        "image_inpaint": 167772160
+      },
+      "architectureFacts": {
+        "headDim": 64,
+        "latentChannels": 4,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:realvisxl:mlx:q4:base:base:optimized:sdxl-mlx-unet-shared-ladder-v5:imc-932a7811a4b686b0f8ec",
       "modelQuantId": "realvisxl:mlx:q4",
       "modelId": "realvisxl",
