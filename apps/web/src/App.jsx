@@ -1862,6 +1862,10 @@ export function App() {
   const showSimpleShell = uiMode === SIMPLE_MODE && !shellGated;
   // Help is the page on screen in the shell being rendered.
   const helpShown = showSimpleShell ? simpleActiveScreen === "help" : activeView === "Help";
+  // A Sharing request is answered by the Settings page it opens, so it ends when that page goes:
+  // a later visit, Back from Help included, opens Settings as usual (SW-7510).
+  const settingsShown = showSimpleShell ? simpleActiveScreen === "settings" : activeView === "Settings";
+  useEffect(() => { if (!settingsShown) setSettingsSharingFocusRequest(0); }, [settingsShown]);
   // The sub-view reports of both shells, and the sub-views of the page Help opened over (enterHelp).
   // They stay while Help and then that page show, since parts of a page may mount after it does;
   // each is used once (useRestoredSubView), and all are dropped when another page shows.
