@@ -9,6 +9,9 @@ import { DatasetAddDialog } from "../components/DatasetAddDialog.jsx";
 import { assetUrl } from "../components/assetMedia.jsx";
 import { WorkPanel } from "../components/WorkPanel.jsx";
 import { appConfirm } from "../appConfirm.jsx";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView } from "../help/useHelpSubView.js";
+import { keyPointLibraryHelp } from "./keyPointLibrary.help.js";
 import {
   BUILTIN_DEFAULT_COLLECTION_ID,
   GLOBAL_KEYPOINTS_PROJECT_ID,
@@ -107,7 +110,8 @@ function KeypointLibraryPanel({ hidden, presets, loading, error, onDelete, delet
               </div>
             ) : (
               <div className="empty-panel">
-                No captured presets yet — add one from a photo in the Capture tab.
+                No captured presets yet — add one from a photo in the Capture tab.{" "}
+                <HelpLink anchor="capture" topic="key-point-library">How to capture a preset</HelpLink>
               </div>
             )}
           </div>
@@ -630,6 +634,7 @@ function stripExtension(filename) {
 export function KeyPointLibraryScreen() {
   React.useSyncExternalStore(subscribeMediaTicket, getMediaTicket, getMediaTicket);
   const [activeTab, setActiveTab] = useState("library");
+  useHelpSubView(keyPointLibraryHelp, { tab: activeTab });
   const [deleteError, setDeleteError] = useState("");
   const [deletingPresetId, setDeletingPresetId] = useState(null);
   const deletePendingRef = useRef(false);

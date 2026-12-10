@@ -88,4 +88,14 @@ describe("ModelAvailabilityGate", () => {
     expect(button.disabled).toBe(true);
     expect(button.textContent).toBe("downloading");
   });
+
+  it("links to the Models help section on model availability (SW-7503), but not while initializing", async () => {
+    await renderGate({ ready: false, title: "Image Studio needs a model", offers: [] });
+    const link = container.querySelector(".model-availability-gate a.help-link");
+    expect(link.textContent).toBe("How model downloads work");
+    expect(link.getAttribute("href")).toBe("#help/models/when-a-page-needs-a-model");
+
+    await renderGate({ ready: false, initializing: true, title: "Image Studio needs a model" });
+    expect(container.querySelector(".model-availability-gate a.help-link")).toBeNull();
+  });
 });

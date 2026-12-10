@@ -3,6 +3,7 @@ import { LoraPickerList } from "../../components/LoraPickerList.jsx";
 import { Icon } from "../../components/Icons.jsx";
 import { LORA_WEIGHT_MAX, LORA_WEIGHT_MIN, LORA_WEIGHT_STEP, MAX_PRESET_LORAS, loraMatchesModel } from "../../presetUtils.js";
 import { LoraKeywordSummary } from "../../components/LoraKeywordSummary.jsx";
+import { HelpLink } from "../../help/HelpLink.jsx";
 
 export function LorasSection({
   addLoraById,
@@ -90,6 +91,7 @@ export function LorasSection({
               <button onClick={onOpenModels} type="button">
                 Open Models
               </button>
+              <HelpLink anchor="import-lora" topic="models">How to add a LoRA</HelpLink>
             </div>
           ) : null}
 
