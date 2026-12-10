@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:4ffcf79f04154aa2a746aa62bfe6b7b2b54178231c9acc04388f2e2de1c88f8a",
+    "sceneWorksRevision": "source-tree:e2d663359b9dd365e2cf66afd79b447e4527ed3a927c311c1999557825633775",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "9c59901ab5bf9eea3d089a1a8d4fbe7c9e17094163366d1307a9fb976597430d"
+        "sha256": "0c1dea1578b2e86cf33fa0aaa5973ff0b7b3009b35adef7e8a03d50cd1cf09dd"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "72b6063b4cc4ed762ff0cefc5b4dde25736225fc4e0154bbc8bf6eec349d14b1"
+        "sha256": "7418e31dfdd9ece42abf109d0267b8cab8e16f9ce0063ff733804ed318d76966"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -267265,13 +267265,13 @@
       "decoder": null,
       "residentAnchorId": "sd3_5_large:mlx:q4:base:base:sd3-5-large-q4-mlx-shared-ladder-v1:imc-7493ab10e781e6a965e1",
       "residentPeakBytes": 23742177474,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 15685983109,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#sd3_5_large:mlx:q4:base:base:sd3-5-large-q4-mlx-shared-ladder-v1:imc-7493ab10e781e6a965e1",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "optimizedAnchorId": "regime:sd3_5_large:mlx:q4:base:base:optimized:sd3-5-large-q4-mlx-shared-ladder-v1:imc-8ba0efad7893f737495c",
+      "optimizedPeakBytes": 15719894214,
+      "minimumBytes": 15719894214,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:sd3_5_large:mlx:q4:base:base:optimized:sd3-5-large-q4-mlx-shared-ladder-v1:imc-8ba0efad7893f737495c",
+      "residentDerivedOptimizedBytes": 15685983109,
+      "residentDerivedGapBytes": -33911105
     },
     {
       "modelQuantId": "sd3_5_large:mlx:q8",

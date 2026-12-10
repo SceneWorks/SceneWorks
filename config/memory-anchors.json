@@ -30286,6 +30286,75 @@
       }
     },
     {
+      "id": "regime:sd3_5_large:mlx:q4:base:base:optimized:sd3-5-large-q4-mlx-shared-ladder-v1:imc-8ba0efad7893f737495c",
+      "modelQuantId": "sd3_5_large:mlx:q4",
+      "modelId": "sd3_5_large",
+      "modelFamily": "sd3",
+      "route": "sd3_5_large",
+      "provider": "sd3_5_large",
+      "backend": "mlx",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/sd3-5-large-q4-mlx-optimized-evidence.json",
+        "sha256": "721c9869fb552163b8787c328cef18ffc5b08f3e5ff02155abe76949a1533b6c",
+        "recordId": "imc-8ba0efad7893f737495c",
+        "calibrationFingerprint": "sd3-5-large-q4-mlx-shared-ladder-v1",
+        "loaderClosureDigest": "1d565bc967f1449fe6051d7181f76378dfe7b2c12642f2ca9b3d62bd6a56a8b6"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 15241148454,
+        "denoise": 15719894214,
+        "decode": 14252390006
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 15241149478,
+        "denoise": 28509738786,
+        "decode": 14252390006
+      },
+      "overallAllocatorEnvelopeBytes": 28509738786,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 15685983109,
+        "transformer": 11358815355,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 38,
+        "headDim": 64,
+        "transformerBlocks": 38,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
       "id": "regime:sd3_5_large_turbo:candle:bf16:base:base:resident:sd35-large-turbo-candle-resident-staged-v1:imc-79855d3e0e6b0b7720db",
       "modelQuantId": "sd3_5_large_turbo:candle:bf16",
       "modelId": "sd3_5_large_turbo",
