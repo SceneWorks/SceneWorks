@@ -26329,6 +26329,77 @@
       }
     },
     {
+      "id": "regime:qwen_image_edit_2511:candle:q8:base:base:optimized:qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-dcedcae767d21035eb02",
+      "modelQuantId": "qwen_image_edit_2511:candle:q8",
+      "modelId": "qwen_image_edit_2511",
+      "modelFamily": "qwen-image",
+      "route": "qwen_image_edit",
+      "provider": "qwen_image_edit",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "edit_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/qwen-image-edit-2511-q8-candle-optimized-evidence.json",
+        "sha256": "2f19c762dc72dab924899055756a816e2b6f670a8d673b96af778cefa4ecf340",
+        "recordId": "imc-dcedcae767d21035eb02",
+        "calibrationFingerprint": "qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
+        "loaderClosureDigest": "cf8a3e041aa8cebf0a5f97fc7445104292fdd2e247670b573fd7132a12e3f661"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 33276559360,
+        "denoise": 32404144128,
+        "decode": 6030360576
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 33276559360,
+        "denoise": 32404144128,
+        "decode": 6030360576
+      },
+      "overallAllocatorEnvelopeBytes": 33276559360,
+      "componentBytes": {
+        "conditioning": 13415298023,
+        "transformer": 24914124901,
+        "decoder": 254000000
+      },
+      "modeComponentBytes": {
+        "character_image": 650000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 60,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:qwen_image_edit_2511:candle:q8:base:base:resident:qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-4bb52c71070e953fd7a1",
       "modelQuantId": "qwen_image_edit_2511:candle:q8",
       "modelId": "qwen_image_edit_2511",
