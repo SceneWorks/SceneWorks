@@ -29250,6 +29250,78 @@
       }
     },
     {
+      "id": "regime:z_image_edit:mlx:bf16:base:base:optimized:z-image-mlx-independent-materialization-v4:imc-6a63fac022dcc10c5d27",
+      "modelQuantId": "z_image_edit:mlx:bf16",
+      "modelId": "z_image_edit",
+      "modelFamily": "z-image",
+      "route": "z_image_turbo",
+      "provider": "z_image_turbo",
+      "backend": "mlx",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "edit_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/z-image-edit-bf16-mlx-optimized-evidence.json",
+        "sha256": "3d79cb0fa28e04715a4de42e82329bd5a8337b0c8033465752fe4f3aed7fe7e7",
+        "recordId": "imc-6a63fac022dcc10c5d27",
+        "calibrationFingerprint": "z-image-mlx-independent-materialization-v4",
+        "loaderClosureDigest": "26fe43b4d9b4265d4159e4ea68b2e71afee618c10185cbc21bcb191e3190b06a"
+      },
+      "geometry": {
+        "width": 768,
+        "height": 768,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 1757687300,
+        "denoise": 6804868854,
+        "decode": 2644725058
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 1767017244,
+        "denoise": 6804868854,
+        "decode": 2644725058
+      },
+      "overallAllocatorEnvelopeBytes": 6814198798,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 7947578672,
+        "transformer": 12430828179,
+        "decoder": 160000000
+      },
+      "modeComponentBytes": {
+        "image_to_image": 160000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 30,
+        "headDim": 128,
+        "transformerBlocks": 30,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:z_image_turbo:candle:bf16:base:base:optimized:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-8506d568cfc4dcc51975",
       "modelQuantId": "z_image_turbo:candle:bf16",
       "modelId": "z_image_turbo",
