@@ -16,7 +16,10 @@ import { HelpActionsContext } from "./helpActions.js";
 // Several components of one page may each report facets with the same declaration; when two
 // give the same facet different values, the most recent report wins (a development warning
 // names the conflict).
-export function useHelpSubView(declaration, facets) {
+//
+// `kept` (optional) is page state Back hands back but Help does not resolve, such as the document
+// a page has open; the page reads it with useRestoredSubView(declaration) (no facet).
+export function useHelpSubView(declaration, facets, kept = null) {
   const actions = useContext(HelpActionsContext);
   const declared = declaration?.facets ?? {};
   const active = {};
@@ -42,11 +45,11 @@ export function useHelpSubView(declaration, facets) {
   useEffect(() => {
     const reports = actions?.reports;
     if (!reports || !declaration) return undefined;
-    const entry = { declaration, facets: JSON.parse(key) };
+    const entry = { declaration, facets: JSON.parse(key), kept };
     if (import.meta.env?.DEV) warnOnConflict(reports, entry);
     reports.add(entry);
     return () => { reports.delete(entry); };
-  }, [actions, declaration, key]);
+  }, [actions, declaration, key, kept]);
 }
 
 // The value `facet` had when Help opened over this page, or null (E4). Help replaces the page, so
@@ -63,18 +66,21 @@ export function useHelpSubView(declaration, facets) {
 // Only for lasting view state (tabs, modes). A dialog, sheet or open panel stays closed: Back
 // returns to the page, not to an overlay the user was in when they asked for help. A value is used
 // once, so a part of the page that mounts again later starts as usual.
-export function useRestoredSubView(declaration, facet) {
+//
+// Without a facet, returns the page's `kept` state (useHelpSubView), or null.
+export function useRestoredSubView(declaration, facet = null) {
   const actions = useContext(HelpActionsContext);
   const { mode, page } = declaration;
-  const id = `${mode}:${page}:${facet}`;
+  const id = `${mode}:${page}:${facet ?? ""}`;
   const [restored] = useState(() => {
     const returning = actions?.returning?.current;
     if (!returning || returning.used.has(id)) return null;
+    const read = (entry) => (facet == null ? entry.kept : entry.facets[facet]);
     // For one facet, the most recent report wins, as for the help icon (reportedSubViews).
-    const value = returning.reports
-      .findLast((entry) => entry.declaration.mode === mode && entry.declaration.page === page && entry.facets[facet] != null)
-      ?.facets[facet];
-    return value != null && declaration.facets?.[facet]?.includes(value) ? value : null;
+    const found = returning.reports
+      .findLast((entry) => entry.declaration.mode === mode && entry.declaration.page === page && read(entry) != null);
+    const value = found ? read(found) : null;
+    return value != null && (facet == null || declaration.facets?.[facet]?.includes(value)) ? value : null;
   });
   useEffect(() => {
     if (restored != null) actions?.returning?.current?.used.add(id);
