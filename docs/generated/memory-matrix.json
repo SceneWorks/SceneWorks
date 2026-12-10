@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:e6d215350a2a511030f5b1273ed785daa8583ef2183b27c306bbac168c0b011f",
+    "sceneWorksRevision": "source-tree:2ef9a5dfeeb028ead1b39e8025eaaeae38cbb4be3d73c37359b30926bb4035c2",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "1759b4638e2bfab0ba8c7fbb2f1eec5ac7cbb511a7685e04d4f3fdd97cc8dce4"
+        "sha256": "5d2385697ecd0828dfe7fc986f1cc3bbf54288f5e6c67845ae972ea7ab81aac8"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "5dcac7ef2f539d0e6b5dda2393d5ed1d331f9e80ec424210075196b6d014ead0"
+        "sha256": "7d0ae41bf404b08fb83414c7736114705e984cef1874be6973ca828fce125066"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -193,7 +193,7 @@
     "anchors": 240,
     "analyticOnlyCells": 91,
     "anchoredCells": 4224,
-    "staleAnchors": 35,
+    "staleAnchors": 34,
     "attestedAnchors": 0,
     "fullModels": 0
   },
@@ -5116,7 +5116,7 @@
       "cells": 6
     },
     {
-      "id": "flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-0be4aefad13dec909d8e",
+      "id": "flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-2133817772110baa407f",
       "modelId": "flux_schnell",
       "backend": "mlx",
       "tier": "bf16",
@@ -5128,8 +5128,8 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/flux-schnell-bf16-mlx-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/flux-schnell-bf16-mlx-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 7
     },
@@ -30254,10 +30254,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-0be4aefad13dec909d8e",
+        "id": "flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-2133817772110baa407f",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-0be4aefad13dec909d8e",
-        "current": false,
+        "source": "config/memory-anchors.json#flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-2133817772110baa407f",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -30275,7 +30275,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-0be4aefad13dec909d8e"
+            "source": "config/memory-anchors.json#flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-2133817772110baa407f"
           }
         ]
       }
@@ -30304,10 +30304,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-0be4aefad13dec909d8e",
+        "id": "flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-2133817772110baa407f",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-0be4aefad13dec909d8e",
-        "current": false,
+        "source": "config/memory-anchors.json#flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-2133817772110baa407f",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -30325,7 +30325,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-0be4aefad13dec909d8e"
+            "source": "config/memory-anchors.json#flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-2133817772110baa407f"
           }
         ]
       }
@@ -30369,10 +30369,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-0be4aefad13dec909d8e",
+        "id": "flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-2133817772110baa407f",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-0be4aefad13dec909d8e",
-        "current": false,
+        "source": "config/memory-anchors.json#flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-2133817772110baa407f",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -30390,7 +30390,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-0be4aefad13dec909d8e"
+            "source": "config/memory-anchors.json#flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-2133817772110baa407f"
           }
         ]
       }
@@ -30430,10 +30430,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-0be4aefad13dec909d8e",
+        "id": "flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-2133817772110baa407f",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-0be4aefad13dec909d8e",
-        "current": false,
+        "source": "config/memory-anchors.json#flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-2133817772110baa407f",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -30451,7 +30451,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-0be4aefad13dec909d8e"
+            "source": "config/memory-anchors.json#flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-2133817772110baa407f"
           }
         ]
       }
@@ -30503,10 +30503,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-0be4aefad13dec909d8e",
+        "id": "flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-2133817772110baa407f",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-0be4aefad13dec909d8e",
-        "current": false,
+        "source": "config/memory-anchors.json#flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-2133817772110baa407f",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -30524,7 +30524,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-0be4aefad13dec909d8e"
+            "source": "config/memory-anchors.json#flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-2133817772110baa407f"
           }
         ]
       }
@@ -30553,10 +30553,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-0be4aefad13dec909d8e",
+        "id": "flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-2133817772110baa407f",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-0be4aefad13dec909d8e",
-        "current": false,
+        "source": "config/memory-anchors.json#flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-2133817772110baa407f",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -30574,7 +30574,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-0be4aefad13dec909d8e"
+            "source": "config/memory-anchors.json#flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-2133817772110baa407f"
           }
         ]
       }
@@ -30603,10 +30603,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-0be4aefad13dec909d8e",
+        "id": "flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-2133817772110baa407f",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-0be4aefad13dec909d8e",
-        "current": false,
+        "source": "config/memory-anchors.json#flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-2133817772110baa407f",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -30624,7 +30624,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-0be4aefad13dec909d8e"
+            "source": "config/memory-anchors.json#flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-2133817772110baa407f"
           }
         ]
       }
@@ -263771,8 +263771,8 @@
       "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": "flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-0be4aefad13dec909d8e",
-      "residentPeakBytes": 49005872720,
+      "residentAnchorId": "flux_schnell:mlx:bf16:base:base:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-2133817772110baa407f",
+      "residentPeakBytes": 49074842162,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
       "minimumBytes": null,
