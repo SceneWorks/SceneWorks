@@ -162,8 +162,8 @@ use catalogs::{
 mod assets;
 use assets::{
     delete_asset, get_asset, get_asset_poster, import_asset, list_assets, move_asset_to_character,
-    move_asset_to_library, purge_asset, sweep_stale_asset_uploads, update_asset_status,
-    update_asset_tags, write_upload_field_to_temp_file,
+    move_asset_to_library, purge_asset, purge_assets, sweep_stale_asset_uploads,
+    update_asset_status, update_asset_tags, write_upload_field_to_temp_file,
 };
 mod workflows;
 use workflows::{get_asset_workflow, inspect_workflow, max_inspect_multipart_body_bytes};
@@ -226,10 +226,10 @@ mod tickets;
 use tickets::{create_media_ticket, EventTicketContext, TicketResponse, TicketStore};
 mod dto;
 use dto::{
-    AccessResponse, AssetPurgeQuery, AssetsQuery, AudioJobRequest, CatalogDeleteQuery,
-    CharacterCreateRequest, CharacterLookRequest, CharacterLookUpdateRequest, CharacterLoraRequest,
-    CharacterLoraUpdateRequest, CharacterReferenceRequest, CharacterReferenceUpdateRequest,
-    CharacterTestRequest, CharacterUpdateRequest, CharactersQuery,
+    AccessResponse, AssetBatchPurgeBody, AssetPurgeQuery, AssetsQuery, AudioJobRequest,
+    CatalogDeleteQuery, CharacterCreateRequest, CharacterLookRequest, CharacterLookUpdateRequest,
+    CharacterLoraRequest, CharacterLoraUpdateRequest, CharacterReferenceRequest,
+    CharacterReferenceUpdateRequest, CharacterTestRequest, CharacterUpdateRequest, CharactersQuery,
     ConditionalComponentsDownloadRequest, CreateEventTicketRequest, DatasetAnalysisJobRequest,
     DatasetBatchDescribeJobRequest, DatasetEmbeddingsBody, DatasetFaceAnalysisJobRequest,
     DatasetFaceRecordsBody, DatasetImageFixBody, DatasetParquetImportJobRequest,

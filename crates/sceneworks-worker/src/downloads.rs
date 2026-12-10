@@ -1285,6 +1285,29 @@ pub(crate) async fn verify_file_sha256_attested(
 pub(crate) static VERIFY_FILE_HASHES: std::sync::Mutex<Vec<PathBuf>> =
     std::sync::Mutex::new(Vec::new());
 
+/// Test-only hook run on the blocking pool just before [`sha256_file`] hashes a path whose text
+/// contains the registered marker (a test's own temp-dir name, so parallel tests never see it).
+/// Consumed by the first matching hash. A test uses it to hold a hash open until the keepalive has
+/// ticked, which makes "a heartbeat fires mid-verify" deterministic instead of load-dependent.
+#[cfg(test)]
+pub(crate) type VerifyHashGate = Box<dyn FnOnce() + Send>;
+
+#[cfg(test)]
+pub(crate) static VERIFY_HASH_GATES: std::sync::Mutex<Vec<(String, VerifyHashGate)>> =
+    std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+fn take_verify_hash_gate(path: &Path) -> Option<VerifyHashGate> {
+    let text = path.to_string_lossy();
+    let mut gates = VERIFY_HASH_GATES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let index = gates
+        .iter()
+        .position(|(marker, _)| text.contains(marker.as_str()))?;
+    Some(gates.swap_remove(index).1)
+}
+
 pub(crate) async fn sha256_file(
     api: &ApiClient,
     settings: &Settings,
@@ -1294,7 +1317,13 @@ pub(crate) async fn sha256_file(
     let path = path.to_path_buf();
     #[cfg(test)]
     VERIFY_FILE_HASHES.lock().unwrap().push(path.clone());
+    #[cfg(test)]
+    let gate = take_verify_hash_gate(&path);
     let handle = crate::load_progress::spawn_blocking(move || -> WorkerResult<String> {
+        #[cfg(test)]
+        if let Some(gate) = gate {
+            gate();
+        }
         sceneworks_core::hashing::sha256_file(&path).map_err(WorkerError::Io)
     });
     heartbeat_while_blocking(api, settings, job_id, "sha256 verify", handle).await

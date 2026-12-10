@@ -238,9 +238,11 @@ const REQUEST_MEMORY_STRATEGY_KEYS = [
 // SW-F397 adds the Gemma 4 31B, Gemma 4 26B-A4B, and Gemma 4 31B assistant listings (192 keys).
 // SW-F392 replaces SceneWorks/qwen3.8-27b-dflash2@9030fabf… with the distilled Apache-2.0 draft
 // SceneWorks/qwen3.8-27b-dflash2-domain@7e2ad844… (192 keys; every other row is unchanged).
+// Qwen4 DFlash2 follow-up replaces RadixArk/Qwen4-35B-A3B-Dflash2@cb9d9b21… with the distilled
+// Apache-2.0 draft SceneWorks/qwen4-35b-a3b-dflash2-domain@8852177e… (192 keys; every other row unchanged).
 // The digest moves with any honest re-record; what it guards is a HAND EDIT of the evidence file,
 // which is why it is pinned here rather than recomputed.
-const CURRENT_DOWNLOAD_EVIDENCE_SHA256 = "f0e245850661d7500c52d515fc5f2b4119e7a9f401ad4c34e2a318d1c9784f4e";
+const CURRENT_DOWNLOAD_EVIDENCE_SHA256 = "d7414c7e54a368a2cd14e1bcb9afbd3db231d4a8ec0fb4bba4a39b97d0d19f68";
 const LEGACY_DOWNLOAD_EVIDENCE_SHA256 = "9eda09eeacb9386167ca4a080b4805b9c7dd3cd5134ca037ce342ad434b17e0b";
 const SCAIL2_REFERENCE_DELTA_FLOOR = 1e-6;
 

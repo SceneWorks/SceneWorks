@@ -73,9 +73,14 @@ export function useShellHydration({
     // cursor would silently skip every unchanged Character Studio asset.
     const scope = routeCatalogScopeRef.current === "all" || held?.scope === "all" ? "all" : "library";
     const since = held?.scope === scope ? held.cursor : "";
-    const changes = normalizeAssetChanges(
-      await assetsApi.summaryChangesIncludingHidden(projectId, since, token, options, { scope }),
-    );
+    const payload = await assetsApi.summaryChangesIncludingHidden(projectId, since, token, options, { scope });
+    // The endpoint always answers with a change set. Anything else (an empty or unreadable body)
+    // would otherwise normalize to an empty RESET: it would blank the catalog and drop its
+    // cursor, so the next refresh re-reads everything.
+    if (payload === null || typeof payload !== "object") {
+      throw new Error("The asset list response was empty or incomplete");
+    }
+    const changes = normalizeAssetChanges(payload);
     const items = changes.reset ? changes.assets : mergeAssetChanges(loadedAssetsRef.current, changes);
     loadCursorsRef.current.set(items, changes.cursor ? { projectId, cursor: changes.cursor, scope } : null);
     return items;
@@ -247,6 +252,10 @@ export function useShellHydration({
 
   const refreshAssets = useProjectScopedList({
     token, activeProject, activeProjectRef, resident: residentDomains.has("assets"), scopeKey: assetScope,
+    // Each job image asks for a refresh. A large project's first (full) read takes longer than
+    // that cadence, so aborting it for each newer refresh meant it never committed its change
+    // cursor and every refresh re-read the whole catalog. Let it land, then follow up from it.
+    coalesce: true,
     load: (projectId, token, options) => queueAssetsRoute
       ? loadQueueAssets(projectId, token, options, jobsRef.current, loadedAssetsRef.current)
       : loadCatalogAssets(projectId, token, options),
@@ -262,6 +271,10 @@ export function useShellHydration({
       // Queue loads (and any result without a cursor) leave no cursor: the next catalog load is
       // a full read.
       catalogCursorRef.current = loadCursorsRef.current.get(items) ?? null;
+      // A coalesced follow-up starts as soon as this load settles, before React renders it: it
+      // must already see this catalog as held, or it would read the whole catalog again.
+      loadedAssetsRef.current = items;
+      loadedAssetsProjectIdRef.current = projectId;
       setCommittedCatalogScope({ projectId, scope: catalogCursorRef.current?.scope ?? null });
       setLoadedAssetsProjectId(projectId);
       setSelectedAssetId((current) => reconcileSelectedAssetId(items, current));

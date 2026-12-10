@@ -1248,3 +1248,134 @@ fn materializer_rejects_a_source_subpath_junction_without_touching_external_byte
     );
     junction.remove();
 }
+
+/// Publishes a derived entry (a saved runtime quantization, say) whose single output holds
+/// `bytes`, and returns its metadata.
+fn publish_derived(
+    store: &ResolvedCacheStore,
+    input: &Path,
+    bytes: &[u8],
+) -> ResolvedCacheMetadata {
+    let identity = ArtifactIdentity::pinned(
+        "sceneworks-weight-quantization/projection",
+        REV_A,
+        "derived",
+    )
+    .unwrap();
+    let member = ResolvedBundleMember {
+        role: ArtifactMemberRole::Primary,
+        component_id: None,
+        source: identity.clone(),
+        tier: None,
+        source_subpath: PathBuf::new(),
+        destination: PathBuf::new(),
+        files: vec![ArtifactFile::new("weights.bin").unwrap()],
+    };
+    let plan = DerivedArtifactPlan::new(identity, vec![member]).unwrap();
+    let reservation = match store
+        .reserve_derived(&plan, input, "fixture/dit.safetensors", "fixture:model")
+        .unwrap()
+    {
+        ReservationOutcome::Acquired(reservation) => *reservation,
+        _ => panic!("fixture derived reservation must acquire"),
+    };
+    reservation.prepare_for_materialization().unwrap();
+    std::fs::write(reservation.staging_path().join("weights.bin"), bytes).unwrap();
+    reservation.publish_produced(&plan).unwrap();
+    store
+        .lookup_complete(&plan.cache_key().unwrap())
+        .unwrap()
+        .unwrap()
+}
+
+/// Schedules `candidate` against a limit one byte short of holding it beside `held_bytes`, and
+/// returns the idle outcome plus the candidate's size.
+fn promote_one_byte_short(
+    store: &ResolvedCacheStore,
+    source: PathBuf,
+    candidate: &PromotionCandidate,
+    held_bytes: u64,
+) -> (IdlePromotionOutcome, u64, u64) {
+    let candidate_bytes = std::fs::metadata(source.join(format!(
+        "models--SceneWorks--model/snapshots/{REV_B}/model.safetensors"
+    )))
+    .unwrap()
+    .len();
+    let max_bytes = held_bytes + candidate_bytes - 1;
+    let scheduler = ResolvedCachePromotionScheduler::new(
+        sized_policy(max_bytes),
+        ResolvedCacheMaterializer::new(store.clone()),
+        2,
+    )
+    .unwrap();
+    scheduler
+        .schedule(candidate.clone(), source, "image:candidate".to_owned())
+        .unwrap();
+    (
+        scheduler.run_next_if_idle(true).unwrap(),
+        candidate_bytes,
+        max_bytes,
+    )
+}
+
+/// Retention evicts every source copy before a derived entry, so a copy that does not fit beside
+/// the derived entries would push them out (to be rebuilt at full compute cost on the next load)
+/// and then be evicted itself. Promotion therefore counts them, unpinned as they are.
+///
+/// Failing mutation: drop `is_derived()` from `bytes_kept_ahead_of_a_copy` and the candidate is
+/// published.
+#[test]
+fn a_candidate_that_cannot_fit_beside_the_derived_entries_is_declined() {
+    let scratch = TempDir::new().unwrap();
+    let second = TempDir::new().unwrap();
+    let (source, candidate) = flat_fixture_at_revision(&second, REV_B);
+    let store = ResolvedCacheStore::open(&scratch.path().join("data")).unwrap();
+    let input = scratch.path().join("input");
+    std::fs::create_dir(&input).unwrap();
+    let derived = publish_derived(&store, &input, b"derived-weights");
+    assert!(!derived.effective_pin);
+
+    let (outcome, candidate_bytes, max_bytes) =
+        promote_one_byte_short(&store, source, &candidate, derived.verified_bytes);
+    assert_eq!(
+        outcome,
+        IdlePromotionOutcome::Declined(PromotionDeclineReason::ExceedsSizeLimit {
+            candidate_bytes,
+            protected_bytes: derived.verified_bytes,
+            max_bytes,
+        })
+    );
+    assert!(store
+        .lookup_complete(&candidate.cache_key)
+        .unwrap()
+        .is_none());
+}
+
+/// A source copy whose library no longer holds its bytes is held by retention as
+/// `SourceUnverified` (it may be the only copy left), so it occupies the cache exactly like a pin.
+///
+/// Failing mutation: drop the `probe_source_reachable` arm from `bytes_kept_ahead_of_a_copy` and
+/// the candidate is published.
+#[test]
+fn a_copy_whose_source_is_gone_counts_against_a_promotion() {
+    let scratch = TempDir::new().unwrap();
+    let (held_source, held) = flat_fixture(&scratch);
+    let second = TempDir::new().unwrap();
+    let (source, candidate) = flat_fixture_at_revision(&second, REV_B);
+    let store = ResolvedCacheStore::open(&scratch.path().join("data")).unwrap();
+    let held_metadata = publish(&store, &held, &held_source, "image:held");
+    assert!(!held_metadata.effective_pin);
+    // The library is still configured; the held model's snapshot is gone.
+    std::fs::remove_dir_all(held_source.join("models--SceneWorks--model")).unwrap();
+
+    let (outcome, candidate_bytes, max_bytes) =
+        promote_one_byte_short(&store, source, &candidate, held_metadata.verified_bytes);
+    assert_eq!(
+        outcome,
+        IdlePromotionOutcome::Declined(PromotionDeclineReason::ExceedsSizeLimit {
+            candidate_bytes,
+            protected_bytes: held_metadata.verified_bytes,
+            max_bytes,
+        })
+    );
+}

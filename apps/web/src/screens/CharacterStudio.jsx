@@ -250,6 +250,7 @@ export function CharacterStudio() {
     setActiveView,
     deleteAsset,
     purgeAsset,
+    purgeAssets,
     imageModels,
     models = [],
     modelCatalogStatus = "ready",
@@ -918,6 +919,7 @@ export function CharacterStudio() {
                 onPreview={onPreview}
                 projectId={activeProject?.id}
                 purgeAsset={purgeAsset}
+                purgeAssets={purgeAssets}
                 selectedCharacter={selectedCharacter}
                 updateAssetStatus={updateAssetStatus}
               />
@@ -1048,6 +1050,7 @@ export function CharacterStudio() {
                 latestAssets={latestAssets}
                 onPreview={onPreview}
                 purgeAsset={purgeAsset}
+                purgeAssets={purgeAssets}
                 selectedCharacter={selectedCharacter}
                 setTestCount={setTestCount}
                 setTestLookId={setTestLookId}

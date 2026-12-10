@@ -477,7 +477,7 @@ impl ProjectStore {
         let project_path = self.find_project_path(project_id)?;
         #[cfg(test)]
         run_ensure_ready_before_lock_hook(&project_path);
-        let _project_guard = lock_project_files(&project_path);
+        let project_guard = lock_project_files(&project_path);
         let mut connection = connect_project_db_ready_locked(&project_path)?;
         let total = connection.query_row("select count(*) from assets", [], |row| {
             row.get::<_, i64>(0)
@@ -577,10 +577,14 @@ impl ProjectStore {
             Some(from) => {
                 // Every journaled id after the cursor: still-visible rows are
                 // returned, everything else (purged, or no longer matching the
-                // filter) is reported for removal.
+                // filter) is reported for removal. Only a row that is returned
+                // builds its envelope: after a rebuild a stale cursor journals the
+                // whole catalog, and building (and sorting) the envelope of every
+                // hidden row too cost seconds and ~70 MB on an 18k-asset project.
                 let mut statement = transaction.prepare(&format!(
                     "
-                    select changes.asset_id, assets.sidecar_path, {envelope},
+                    select changes.asset_id, assets.sidecar_path,
+                           case when assets.id is not null and {visible} then {envelope} end,
                            assets.id is not null and {visible}
                       from asset_changes changes
                       left join assets on assets.id = changes.asset_id
@@ -618,6 +622,12 @@ impl ProjectStore {
             }
         };
         transaction.finish()?;
+        drop(connection);
+        // Everything below parses rows already read from one snapshot. Holding the
+        // project lock through it made every trash, purge, move, poster and asset
+        // read on the project (and every concurrent listing) wait out the parse of
+        // the whole catalog.
+        drop(project_guard);
         let mut assets = Vec::with_capacity(rows.len());
         for (row_id, asset) in hydrate_indexed_rows(project_id, &project_path, rows) {
             match asset {

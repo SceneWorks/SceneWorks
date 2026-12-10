@@ -439,6 +439,47 @@ pub(crate) async fn purge_asset(
     ))
 }
 
+/// One asset's outcome in a batch purge response. `status` is `purged`,
+/// `trash_unavailable` (the OS trash refused it; nothing was removed, so the client
+/// may confirm and retry with `permanent`), `not_found`, or `failed` with `detail`.
+#[derive(serde::Serialize)]
+pub(crate) struct AssetBatchPurgeResult {
+    id: String,
+    status: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    detail: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct AssetBatchPurgeResponse {
+    results: Vec<AssetBatchPurgeResult>,
+}
+
+pub(crate) async fn purge_assets(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+    ApiJson(body): ApiJson<AssetBatchPurgeBody>,
+) -> Result<Json<AssetBatchPurgeResponse>, ApiError> {
+    let outcomes = project_call(state, move |store| {
+        store.purge_assets(&project_id, &body.asset_ids, body.permanent)
+    })
+    .await?;
+    let results = outcomes
+        .into_iter()
+        .map(|(id, outcome)| {
+            let status = outcome.status();
+            let detail = match outcome {
+                sceneworks_core::project_store::AssetPurgeOutcome::Failed(error) => {
+                    Some(ApiError::from(error).detail)
+                }
+                _ => None,
+            };
+            AssetBatchPurgeResult { id, status, detail }
+        })
+        .collect();
+    Ok(Json(AssetBatchPurgeResponse { results }))
+}
+
 #[cfg(test)]
 mod character_filter_tests {
     use super::asset_matches_character;
