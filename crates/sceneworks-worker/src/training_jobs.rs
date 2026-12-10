@@ -2971,6 +2971,9 @@ impl TrainerLoadInputs {
     pub(crate) fn load_spec(self, engine_id: &str, train_dtype: &str) -> LoadSpec {
         let load_precision = training_load_precision(engine_id, train_dtype);
         let mut spec = LoadSpec::new(WeightsSource::Dir(self.weights_dir));
+        if engine_id == sceneworks_core::training::ideogram::BASE_ID {
+            spec = spec.with_resolved_route(engine_id);
+        }
         spec.precision = load_precision;
         spec.quantize = self.quantize;
         // LTX-2.3's bundled Gemma-3 TE (sc-9989); `None` for every other family.
@@ -8897,6 +8900,20 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[cfg(native_lane)]
+    #[test]
+    fn ideogram_training_load_spec_names_the_registered_dev_route() {
+        let model = sceneworks_core::training::ideogram::BASE_ID;
+        let spec = TrainerLoadInputs {
+            weights_dir: PathBuf::from("ideogram-dev-snapshot"),
+            text_encoder: None,
+            components: Default::default(),
+            quantize: None,
+        }
+        .load_spec(model, "bf16");
+        assert_eq!(spec.resolved_route.as_deref(), Some(model));
     }
 
     #[cfg(native_lane)]
