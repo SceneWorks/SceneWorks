@@ -61,9 +61,10 @@ asks you to acknowledge it before you can start.
 preset default. It holds the finer settings, depending on the target: **Requested GPU**,
 **Rank**, **Alpha**, **Batch size**, **Gradient accumulation**, **Network type**, **Base
 tier**, **Optimizer**, **Learning rate** and **LR scheduler**. Some targets add loss and
-masking options, and **Resolution buckets**, where each row trains the images at one
-resolution. Choose **Use width × height buckets** (or **Use square buckets**) to switch the
-row format.
+masking options, and **Multi-resolution buckets**, which opens **Resolution buckets**. Square
+rows train every image at each listed resolution; width × height rows, offered for MOSS
+targets, train each image only in the row closest to its shape. Choose **Use width × height
+buckets** (or **Use square buckets**) to switch the row format.
 
 ### Dataset Doctor
 
@@ -81,6 +82,11 @@ and you can cancel from there or from the [Queue](help:queue).
 When a run for a character's data set finishes, an offer headed **Training complete** asks
 whether to attach the new LoRA to that character. Choose **Attach to** the character's name
 or **Not now**. See [Characters](help:characters).
+
+## Model settings
+
+[Training Studio settings](help:training-model-settings) explains each training setting:
+what it does, its range and default, and which training targets offer it.
 
 ## Continue training
 

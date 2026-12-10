@@ -45,13 +45,16 @@ disabled until there is something to say or describe. The run is queued, and you
 The settings bar sits under the prompt. It always has a **Model** picker, which lists the
 installed models for the current mode. The other fields depend on the mode and the model.
 
-- **Voice** and **Language** choose the speaker for **Speech** models that offer a voice bank.
+- **Voice** chooses the speaker for **Speech** models that offer a voice bank.
+- **Language** sets the language of your text, for **Speech**, **Sound FX** and **Music**
+  models that list languages.
 - **Length (s)** sets how long the clip is, for **Speech**, **Sound FX** and **Music**. Voice
-  Clone follows the length of the reference recording.
+  Clone follows the length of the reference recording, and song models follow their lyrics
+  and **Sections** instead.
 - **BPM** and **Key** guide **Music** models that accept them.
 - **Lyrics** appears for models that sing.
-- **Quant tier** appears when a song model has more than one installed weight tier. Higher
-  precision uses more memory.
+- **Sections** and a **Quant tier** picker appear for song models. Tiers you have not
+  downloaded are listed but cannot be picked. Higher precision uses more memory.
 
 ### Source track (extend / edit)
 
@@ -80,11 +83,18 @@ model can do. The text "cleared values → model default" reminds you that a cle
 back to the model default. Fields appear only when the model supports them:
 
 - **Seed** repeats a result.
-- **Steps**, **Guidance scale** and **Schedule shift** control the sampling.
+- **Steps**, **Guidance (CFG)** and **Schedule shift** control the sampling. Song models
+  have a **Guidance (CFG)** switch and a **Guidance scale** instead.
 - **Negative prompt** says what to avoid.
 - **Max tokens per section** and **Repetition penalty** apply to song models.
 - **Output limiter** chooses how loud peaks are handled: **Model default (clamp)**, **Clamp —
   hard-clip peaks** or **Rescale — normalize the whole stem**.
+
+## Model settings
+
+[Audio Studio model settings](help:audio-model-settings) explains each setting in the settings
+bar, the source track band and **Advanced**: what it does, its range and default, and which
+models offer it.
 
 ## Takes and results
 
@@ -109,7 +119,7 @@ controls. **See all in Assets** opens your Assets. When there is nothing yet, th
 **Song Lab** is the experimental screen for YuE2, a song model that is separate from the
 standard Music mode. It is noncommercial, and the tab appears only when the model is present.
 It opens with a licence screen: read the terms, then choose **Enable the experimental Song
-Lab**. **Withdraw licence acceptance** turns it off again,. If the weights are not installed yet, the lab offers to
+Lab**. **Withdraw licence acceptance** turns it off again. If the weights are not installed yet, the lab offers to
 install them.
 
 The top of the lab holds **Prompt guide**, the generation settings and a **Presets** strip.
