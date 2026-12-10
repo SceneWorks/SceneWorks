@@ -528,7 +528,7 @@ export function PromptBuilderScreen({ launch, onClose, catalog = PROMPT_BUILDER_
   const target = [launch?.studioLabel, launch?.model?.name].filter(Boolean).join(" · ");
 
   return (
-    <Modal className="prompt-builder" labelledBy="prompt-builder-title" onClose={requestExit}>
+    <Modal className="prompt-builder" help="prompt-builder" labelledBy="prompt-builder-title" onClose={requestExit}>
       <header className="prompt-builder-header">
         <div className="prompt-builder-heading">
           <h2 id="prompt-builder-title">Prompt Builder</h2>

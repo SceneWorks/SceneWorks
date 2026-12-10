@@ -4,7 +4,7 @@ title: Video Studio
 kind: page
 summary: Make video clips from a prompt, still images or existing clips, and swap or animate people.
 keywords: [video, text to video, image to video, first last frame, reference to video, extend, bridge, video to video, multi-clip, replace person, animate character, upscale video, clip, render clip, motion, refine, settings tabs, sampling, continue clip]
-related: [video-model-settings, models, presets, characters, refmods-guide, prompt-guides, queue, assets, video-editor, image-studio]
+related: [video-model-settings, models, presets, characters, refmods-guide, prompt-guides, queue, assets, video-editor, image-studio, prompt-builder]
 appliesTo:
   - advanced:Video
   - advanced:Video/dialog=guide#prompt-guide
@@ -274,6 +274,13 @@ current choice instead of replaying the old one.
 **Saved presets** opens the [Presets](help:presets) page, where you manage the [presets](help:how-presets-work) that
 [Style & look](#style--look) applies.
 
+### Prompt Builder
+
+**Prompt Builder**, first in the row under the prompt box, opens the
+[Prompt Builder](help:prompt-builder) for the selected model. Models that need no prompt do not
+show it. A [Batch Roulette](help:prompt-builder#batch-roulette) list from the builder renders one
+clip per prompt, with a **Batch Roulette** progress line under the prompt box.
+
 ## Settings tabs
 
 The tab strip under the inputs groups the settings: **Model & output**, **Character & LoRAs**,
@@ -454,8 +461,8 @@ person, the From video modes, **Upscale video** and the settings tabs are in the
 see [Simple and Advanced UI](help:simple-and-advanced-ui) for how to switch.
 
 - The top switch has **Text → Video** and **Image → Video**.
-- **Prompt** holds your description. **Refine** opens the [rewrite panel](help:prompt-refinement#refine-my-prompt), and **Prompt guide**
-  opens writing tips.
+- **Prompt** holds your description. **Refine** opens the [rewrite panel](help:prompt-refinement#refine-my-prompt), **Prompt guide**
+  opens writing tips, and **Prompt Builder** opens the [Prompt Builder](help:prompt-builder).
 - The settings bar holds the model picker, **Size & aspect**, a row of durations in seconds, and
   the [LoRAs](help:loras). A note under the durations explains a model's limits when it has some.
 - The **Style** strip picks a [style](help:styles) from the catalog, or **None**.

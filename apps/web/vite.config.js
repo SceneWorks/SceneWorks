@@ -66,8 +66,9 @@ export default defineConfig(() => ({
     if (/\/src\/help\/HelpLink\.jsx$/.test(id)) return "help-link";
     // SW-7474: imagePromptLimit (~0.5 KB brotli) is shared by Image Studio and the lazy Prompt
     // Builder's length meter, which both already load studio-shared. Grouped here it costs neither
-    // first paint nor an extra chunk boundary on the Image Studio route.
-    if (/\/src\/(?:components\/(?:BatchConfirm|generationStudio|StudioFields|WorkPanel|FitModeControl|InfoTip|LoraPickerList|ModelAvailabilityGate|RefinePromptControl|RequiredModelsNotice)|hooks\/(?:useSamplerControls|useHostMemory)|(?:samplerOptions|lossyAttention|studioDefaults|recipeFields|styleComposer|fitMode|imagePromptLimit))\.[jt]sx?$/.test(id)) return "studio-shared";
+    // first paint nor an extra chunk boundary on the Image Studio route. submitShortcut (Image,
+    // Video and Audio Studio's Generate shortcut label) joins for the same reason (SW-F404).
+    if (/\/src\/(?:components\/(?:BatchConfirm|generationStudio|StudioFields|WorkPanel|FitModeControl|InfoTip|LoraPickerList|ModelAvailabilityGate|RefinePromptControl|RequiredModelsNotice|submitShortcut)|hooks\/(?:useSamplerControls|useHostMemory)|(?:samplerOptions|lossyAttention|studioDefaults|recipeFields|styleComposer|fitMode|imagePromptLimit))\.[jt]sx?$/.test(id)) return "studio-shared";
     // SW-7473: the studio side of the Prompt Builder (button, launch hooks, prompt return) is shared
     // by every studio; one chunk instead of four keeps their boundaries out of each studio route.
     if (/\/src\/(?:screens\/promptBuilder\/(?:PromptBuilderButton|usePromptBuilderLaunch|returnPrompt)|hooks\/useStudioLaunchOnce)\.[jt]sx?$/.test(id)) return "prompt-builder-launch";

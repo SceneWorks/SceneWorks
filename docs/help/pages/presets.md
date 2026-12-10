@@ -4,7 +4,7 @@ title: Presets
 kind: page
 summary: Save a model, a prompt scaffold, defaults and LoRAs as a reusable setup, then apply it in a studio in one click.
 keywords: [preset, presets, template, prompt prefix, defaults, loras, global, project, general preset, model preset, duplicate, archive]
-related: [image-studio, video-studio, models, workspaces]
+related: [image-studio, video-studio, models, workspaces, prompt-builder]
 appliesTo:
   - advanced:Presets
   - advanced:Presets/view=list#preset-list
@@ -40,8 +40,9 @@ preset:
 
 - **Search presets** matches the name, ID, model, description and prompt text.
 - **Scope** is **All**, **This project** or **Global**.
-- **Type** is **All types**, **General**, or one workflow: **Text**, **Edit**, **Character**,
-  **Text → Video**, **Image → Video**, **First–Last Frame** or **Reference → Video**.
+- **Type** is **All types**, **General**, one workflow (**Text**, **Edit**, **Character**,
+  **Text → Video**, **Image → Video**, **First–Last Frame** or **Reference → Video**), or
+  **Saved builds**, which shows only the [saved builds](#saved-builds).
 
 Under **Saved presets**, a count shows how many presets match and how many of them are global.
 **Sort presets** orders them by **Recently used**, **Recently updated**, **Name** or **Scope**.
@@ -49,6 +50,15 @@ When nothing matches, the list says **No presets match these filters.**, or **No
 if you have none, with a **New preset** button.
 
 A message above the list confirms a duplicate or archive, or says why it failed.
+
+### Saved builds
+
+**Saved builds**, under the presets, lists the builds you kept with **Save build** in the
+[Prompt Builder](help:prompt-builder#save-build-and-load-build). They are global, so the **This
+project** scope hides them; **Search presets** matches their names, and **Sort presets** orders
+them too. Each card shows the name and a summary of its picks. **Rename** (the pencil) edits the
+name in place: **Save name** keeps it, **Cancel** or Esc drops it. **Delete** (the bin) asks
+first, then removes the build from the Prompt Builder's **Load build** list.
 
 ### Preset cards
 

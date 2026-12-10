@@ -9,8 +9,6 @@ import {
   parsePromptResolution,
   splitPromptLines,
 } from "../promptBatch.js";
-import { fromPromptBatchImport, serializePromptBatchExport } from "../promptBatchIO.js";
-import { saveExportFile } from "../saveExportFile.js";
 import { Icon } from "./Icons.jsx";
 import { parseAssetTags } from "../assetTags.js";
 
@@ -140,13 +138,19 @@ export default function BatchPromptPanel({
     lastValues: Object.fromEntries(variables.map((variable) => [variable.key, variable.values])),
   });
 
+  // Export and Import load the file layer on first use, so it stays off Image Studio's route
+  // (SW-F404 bundle budget).
   const handleExport = async () => {
     setIoError("");
     const slug = (name || "prompt-batch").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
-    const file = new File([serializePromptBatchExport(currentExport())], `${slug || "prompt-batch"}.json`, {
-      type: "application/json",
-    });
     try {
+      const [{ serializePromptBatchExport }, { saveExportFile }] = await Promise.all([
+        import("../promptBatchIO.js"),
+        import("../saveExportFile.js"),
+      ]);
+      const file = new File([serializePromptBatchExport(currentExport())], `${slug || "prompt-batch"}.json`, {
+        type: "application/json",
+      });
       await saveExportFile(file);
     } catch (error) {
       setIoError(`Export failed: ${error?.message ?? String(error)}`);
@@ -159,6 +163,7 @@ export default function BatchPromptPanel({
     event.target.value = ""; // allow re-importing the same file
     if (!file) return;
     try {
+      const { fromPromptBatchImport } = await import("../promptBatchIO.js");
       const payload = fromPromptBatchImport(await file.text());
       onImport(payload);
     } catch (importError) {

@@ -226,7 +226,8 @@ describe("ImageStudio Save as Preset", () => {
     const file = new File([imported], "batch.json", { type: "application/json" });
     file.text = async () => imported;
     await act(async () => setFileInput(container.querySelector(".batch-file-input"), [file]));
-    expect(container.querySelector(".batch-tags").value).toBe('"red, wavy", "say ""hello""", reference');
+    // Import loads its file layer on first use (BatchPromptPanel), so the tags land after that load.
+    await vi.waitFor(() => expect(container.querySelector(".batch-tags").value).toBe('"red, wavy", "say ""hello""", reference'));
     await click([...container.querySelectorAll(".batch-save button")].find((button) => button.textContent.includes("Save")));
     expect(createPromptBatch).toHaveBeenCalledWith(expect.objectContaining({ tags }));
     await click([...container.querySelectorAll("button")].find((button) => button.textContent.includes("Run batch")));

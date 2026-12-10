@@ -4,7 +4,7 @@ title: Image Studio
 kind: page
 summary: Generate still images from a prompt, edit an existing image, or make new images of a character.
 keywords: [image, text to image, generate, edit image, character, batch, sampling, upscale, LoRA, style, prompt tools, structure, pose, image reference, dataset batch]
-related: [models, presets, characters, queue, assets, glossary, image-editor, refmods-guide, prompt-guides]
+related: [models, presets, characters, queue, assets, glossary, image-editor, refmods-guide, prompt-guides, prompt-builder]
 appliesTo:
   - advanced:Image
   - advanced:Image/dialog=guide#prompt-guide
@@ -166,6 +166,14 @@ example prompts and common mistakes. See [Prompt guides](help:prompt-guides) for
 
 **Saved presets** opens the [Presets](help:presets) page, where you manage the [presets](help:how-presets-work) you
 saved with **Save as preset** in [Style & look](#style--look).
+
+### Prompt Builder
+
+**Prompt Builder**, first in the row under the prompt box, opens the
+[Prompt Builder](help:prompt-builder) for the selected model: pick picture tiles step by step,
+then **Replace prompt** or **Append to prompt** sends the result here. Its
+[Batch Roulette](help:prompt-builder#batch-roulette) fills **Batch** with a list of rolled
+prompts and runs it, in Text and With character modes.
 
 ### Structured prompt builder
 
@@ -476,7 +484,9 @@ edit controls follow.
 
 Enter your text in **Prompt**. **Prompt guide**, beside the label, opens a sheet of four
 general tips for writing a prompt (lead with the subject, be concrete, name the look, describe
-what you want) and an example to try. It is the same for every model; the model's own prompt
+what you want) and an example to try. **Prompt Builder**, beside it, opens the
+[Prompt Builder](help:prompt-builder); a [Batch Roulette](help:prompt-builder#batch-roulette) run
+from it shows its progress under **Generate**. It is the same for every model; the model's own prompt
 guide is in the Advanced UI. Tiles under the prompt open prompt helpers: **Refine** ([AI-rewrite your prompt](help:prompt-refinement#refine-my-prompt)), and, for models that have them,
 **Qwen rewriter** and **Expand prompt**. Each shows its rewrite for you to apply or ignore.
 

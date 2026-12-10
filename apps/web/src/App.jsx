@@ -2150,15 +2150,20 @@ export function App() {
             simpleDefault={simpleUiDefault}
             workspaceSwitcher={workspaceSwitcher}
             /* App-level overlays render inside the Simple shell, so a help link in them opens
-               Simple Help; opening Help closes them (SW-7493). */
+               Simple Help; opening Help closes them (SW-7493). SW-7473: so does a builder opened
+               from this shell (a Simple studio or its navigation entry); the page exit that opens
+               Help closes it, and the Simple shell's own confirm host answers its discard question. */
             onOpenHelp={enterHelp}
-            overlays={<>{workflowEmbedNotice}{modelLibraryOverlays}</>}
+            overlays={(
+              <>
+                {workflowEmbedNotice}
+                {modelLibraryOverlays}
+                {promptBuilderShown ? (
+                  <PromptBuilderScreen launch={promptBuilderShown} onClose={closePromptBuilder} />
+                ) : null}
+              </>
+            )}
           />
-          {/* SW-7473: a builder opened from this shell (a Simple studio or its navigation entry).
-              The Simple shell's own confirm host answers its discard question. */}
-          {promptBuilderShown ? (
-            <PromptBuilderScreen launch={promptBuilderShown} onClose={closePromptBuilder} />
-          ) : null}
         </AppLiveContext.Provider>
       </AppStaticContext.Provider>,
     );

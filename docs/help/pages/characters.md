@@ -4,7 +4,7 @@ title: Characters
 kind: page
 summary: Build a character from reference images, looks and LoRAs, then generate angle sets, poses and test images that keep its appearance.
 keywords: [character, reference, identity, angle set, pose, look, LoRA, likeness, archive]
-related: [image-studio, data-sets, training-studio, pose-library, models, assets]
+related: [image-studio, data-sets, training-studio, pose-library, models, assets, prompt-builder]
 appliesTo:
   - advanced:Characters
   - advanced:Characters/tab=character#character
@@ -194,6 +194,13 @@ conditioning is not active in this test.
 **Show this character's images** reveals the character's images, with **Images** and
 **Trashcan** views and **Empty Trash**. **Approve as Reference** on a result adds it to the
 approved set.
+
+### Prompt Builder
+
+**Prompt Builder**, under the prompt on **Test**, **Angles** and **Poses**, opens the
+[Prompt Builder](help:prompt-builder) for that tab's model, and the result goes into that tab's
+prompt. A [Batch Roulette](help:prompt-builder#batch-roulette) list runs with the tab's current
+settings and shows a **Batch Roulette** progress line on the tab.
 
 ## Model settings
 
