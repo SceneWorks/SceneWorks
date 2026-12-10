@@ -30,7 +30,8 @@ import { AccentPicker } from "./components/AccentPicker.jsx";
 import { Icon } from "./components/Icons.jsx";
 import { InteractionLoadError, lazyInteraction, lazyScreen } from "./components/LazyScreen.jsx";
 import { AccessGate } from "./components/AccessGate.jsx";
-import { useHelpNavigation } from "./help/useHelpNavigation.js";
+import { useHelpAddress, useHelpNavigation } from "./help/useHelpNavigation.js";
+import { readHelpAddress } from "./help/helpAddress.js";
 import { HELP_GATE_PAGES } from "./help/helpPages.js";
 import { Logo } from "./components/Logo.jsx";
 import { StatusDot } from "./components/StatusDot.jsx";
@@ -264,15 +265,19 @@ export function App() {
   // true = no wizard needed (web, or already completed), false = show the wizard.
   const [setupCompleted, setSetupCompleted] = useState(isDesktopShell ? null : true);
   const [activeProject, setActiveProject] = useState(null);
-  const [activeView, setActiveView] = useState("Library");
+  // A help address (`#help/<topic>/<anchor>`, SW-7492) opens Help at load, in either UI.
+  const [helpAddressAtLoad] = useState(() => readHelpAddress(window.location.hash));
+  const [activeView, setActiveView] = useState(helpAddressAtLoad ? "Help" : "Library");
   const [navigationHydrated, setNavigationHydrated] = useState(false);
   // Bumped when the durable studio snapshot is seeded into the localStorage cache (sc-15425).
   // Part of the studios' React key, so a studio that mounted before the seed landed
   // remounts and re-reads it. See the seed call in the ui-preferences effect.
   const [studioRestoreEpoch, setStudioRestoreEpoch] = useState(0);
-  const [simpleActiveScreen, setSimpleActiveScreen] = useState("image");
+  const [simpleActiveScreen, setSimpleActiveScreen] = useState(helpAddressAtLoad ? "help" : "image");
   // Help's open topic, section and return-to page (SW-7491), shared by both shells.
-  const help = useHelpNavigation();
+  const help = useHelpNavigation(helpAddressAtLoad);
+  // The page each UI showed before Help, where the browser's Back out of Help returns (SW-7492).
+  const pageBeforeHelpRef = useRef({ advanced: "Library", simple: "image" });
   const [jobs, setStoredJobs] = useState([]);
   const jobsRef = useRef([]);
   const pageJobPolicyRef = useRef({ route: "Library", simple: false, projectId: null });
@@ -1222,6 +1227,11 @@ export function App() {
   }, [activeView]);
 
   useEffect(() => {
+    if (activeView !== "Help") pageBeforeHelpRef.current.advanced = activeView;
+    if (simpleActiveScreen !== "help") pageBeforeHelpRef.current.simple = simpleActiveScreen;
+  }, [activeView, simpleActiveScreen]);
+
+  useEffect(() => {
     if (!navigationHydrated) return;
     persistNavigationPreferences({ activeView });
   }, [activeView, navigationHydrated]);
@@ -1339,7 +1349,11 @@ export function App() {
           }
         }
         const persistedView = prefs?.activeView;
-        if (navSections.some((section) => section.items.some((item) => item.id === persistedView))) {
+        // A help address in the bar (SW-7492) wins over the remembered page.
+        if (
+          !readHelpAddress(window.location.hash) &&
+          navSections.some((section) => section.items.some((item) => item.id === persistedView))
+        ) {
           setActiveView(persistedView);
         }
       })
@@ -1766,6 +1780,16 @@ export function App() {
   const returnFromHelp = useCallback(() => {
     if (help.origin) navTo(help.origin.page);
   }, [help.origin, navTo]);
+  // The address bar mirrors Help in whichever shell shows it (SW-7492). Back/forward onto a
+  // help address opens Help; off one, returns to the page shown before Help. The Advanced
+  // side goes through navTo, so the page leave guard applies.
+  useHelpAddress(help, {
+    open: showSimpleShell ? simpleActiveScreen === "help" : onHelp,
+    onOpen: () => (showSimpleShell ? setSimpleActiveScreen("help") : navTo("Help")),
+    onLeave: () => (showSimpleShell
+      ? setSimpleActiveScreen(pageBeforeHelpRef.current.simple)
+      : navTo(pageBeforeHelpRef.current.advanced)),
+  });
 
   // sc-1651 Phase B: shared primitives screens read via useAppContext() instead of
   // drilled props. Screens build any screen-specific wrappers from these (e.g. a
@@ -2126,7 +2150,7 @@ export function App() {
         ) : null}
 
         {onHelp ? (
-          <HelpScreen help={help} mode={ADVANCED_MODE} onBack={returnFromHelp} />
+          <HelpScreen help={help} mode={ADVANCED_MODE} onBack={returnFromHelp} onOpenPage={navTo} />
         ) : showSetupWizard ? (
           <SetupWizard
             token={token}

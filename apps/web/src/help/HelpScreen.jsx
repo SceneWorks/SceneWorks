@@ -2,15 +2,19 @@ import React, { useCallback, useEffect, useId, useMemo, useRef } from "react";
 import { topics, contexts } from "virtual:help-topics";
 import { Icon } from "../components/Icons.jsx";
 import { Markdown } from "../components/Markdown.jsx";
-import { helpHref, parseHelpLink, resolveHelpTarget } from "./helpContext.js";
+import { helpHref, parseAppLink, parseHelpLink, resolveHelpTarget } from "./helpContext.js";
+import { HelpSearch } from "./HelpSearch.jsx";
 import { headingAnchor, helpAnchorId } from "./helpSlug.js";
 import { GETTING_STARTED_TOPIC, HELP_GROUPS } from "./topicFormat.js";
 import "./help.css";
 
-// The Help page (SW-7491): Help home (topic tree + Getting started) and the topic reader.
-// Lazy-loaded through the app's screen path with the whole topic corpus, so none of it is in
-// the initial bundle. Navigation state lives in App (useHelpNavigation); this screen reads it
-// and calls back into it.
+// The Help page (SW-7491): Help home (topic tree + Getting started) and the topic reader, with
+// the search box above both (SW-7492). Lazy-loaded through the app's screen path with the whole
+// topic corpus and the search engine, so none of it is in the initial bundle. Navigation state
+// lives in App (useHelpNavigation); this screen reads it and calls back into it.
+//
+// `onOpenPage(pageId)` follows an `app:<pageId>` link (an Advanced `navSections` id); each
+// shell routes it through its own navigation, so the page leave guard still applies.
 
 const TOPICS = new Map(topics.map((topic) => [topic.id, topic]));
 const GROUPS = HELP_GROUPS.map((group) => ({
@@ -49,7 +53,7 @@ function TopicTree({ current, onOpen, withSummaries = false }) {
   );
 }
 
-export function HelpScreen({ help, mode = "advanced", onBack }) {
+export function HelpScreen({ help, mode = "advanced", onBack, onOpenPage }) {
   const titleId = useId();
   const rootRef = useRef(null);
   const { context, showTopic, settle } = help;
@@ -64,9 +68,11 @@ export function HelpScreen({ help, mode = "advanced", onBack }) {
   }, [context, help.topic, help.anchor]);
   const topic = target.topic ? TOPICS.get(target.topic) : null;
 
+  // Commit what is shown: a resolved context, or the correction of a topic or section that
+  // does not exist (an old address), so the address bar never names a missing topic.
   useEffect(() => {
-    if (context) settle(target.topic, target.anchor);
-  }, [context, settle, target]);
+    if (context || help.topic !== target.topic || help.anchor !== target.anchor) settle(target.topic, target.anchor);
+  }, [context, settle, target, help.topic, help.anchor]);
 
   // Every navigation moves focus (and the view) to what it opened: the section heading, the
   // topic title, or the Help home title.
@@ -83,6 +89,16 @@ export function HelpScreen({ help, mode = "advanced", onBack }) {
 
   const link = useCallback(
     (href) => {
+      const page = parseAppLink(href);
+      if (page) {
+        return {
+          href: "#",
+          onClick: (event) => {
+            event.preventDefault();
+            onOpenPage?.(page);
+          },
+        };
+      }
       const parsed = parseHelpLink(href);
       if (!parsed) return undefined;
       const id = parsed.topic || topic?.id;
@@ -94,7 +110,7 @@ export function HelpScreen({ help, mode = "advanced", onBack }) {
         },
       };
     },
-    [showTopic, topic],
+    [onOpenPage, showTopic, topic],
   );
 
   const origin = help.origin?.mode === mode ? help.origin : null;
@@ -108,8 +124,9 @@ export function HelpScreen({ help, mode = "advanced", onBack }) {
 
   return (
     <section className={topic ? "page-frame help-screen help-screen--topic" : "page-frame help-screen"} ref={rootRef}>
-      {/* SW-7492 mounts the help search box in this slot. */}
-      <div className="help-search" data-help-search-slot="" />
+      <div className="help-search" data-help-search-slot="">
+        <HelpSearch onChoose={showTopic} topics={topics} />
+      </div>
       {topic ? (
         <div className="help-layout">
           <aside className="help-rail">

@@ -23,7 +23,7 @@
 // so every file stays valid YAML and GitHub renders its front matter as a table.
 
 import { headingAnchor } from "./helpSlug.js";
-import { isTopicId, parseAppliesTo, parseHelpLink } from "./helpContext.js";
+import { isTopicId, parseAppLink, parseAppliesTo, parseHelpLink } from "./helpContext.js";
 
 export const HELP_KINDS = Object.freeze(["concept", "page", "sub-view", "task", "reference"]);
 
@@ -203,11 +203,18 @@ export function parseHelpTopic(text, path) {
     else appliesTo.push(parsed);
   }
   const helpLinks = [];
+  const appLinks = [];
   for (const link of links) {
+    const where = `${file}:${bodyLine + link.line}`;
+    if (link.href.startsWith("app:")) {
+      const page = parseAppLink(link.href);
+      if (!page) errors.push(`${where}: malformed app link "${link.href}" (use app:<page id>)`);
+      else appLinks.push({ page, href: link.href, where });
+      continue;
+    }
     const isHelp = link.href.startsWith("help:") || link.href.startsWith("#");
     if (!isHelp) continue;
     const parsed = parseHelpLink(link.href);
-    const where = `${file}:${bodyLine + link.line}`;
     if (!parsed) errors.push(`${where}: malformed help link "${link.href}" (use help:<topic>#<anchor>)`);
     else helpLinks.push({ ...parsed, href: link.href, where });
   }
@@ -227,12 +234,14 @@ export function parseHelpTopic(text, path) {
     anchors,
     body: body.replace(/^\n+/, ""),
   };
-  return { topic, errors, appliesTo, helpLinks, file };
+  return { topic, errors, appliesTo, helpLinks, appLinks, file };
 }
 
 // Every topic file -> `{ topics, contexts, errors }`. `files` is `[{ path, text }]` with paths
 // relative to docs/help/. `contexts` maps each claimed context key to `{ topic, anchor }`.
-export function buildHelpCorpus(files) {
+// `appPages`, when given, lists the page ids an `app:<page>` link may open (the Advanced
+// `navSections` ids); the integrity test passes them, the build only checks the link syntax.
+export function buildHelpCorpus(files, { appPages } = {}) {
   const parsed = [...files]
     .sort((a, b) => a.path.localeCompare(b.path))
     .map(({ path, text }) => parseHelpTopic(text, path));
@@ -269,6 +278,9 @@ export function buildHelpCorpus(files) {
       else if (link.anchor && !target.anchors.includes(link.anchor)) {
         errors.push(`${link.where}: help link "${link.href}" points at missing anchor "${link.anchor}" in "${target.id}"`);
       }
+    }
+    for (const link of appPages ? entry.appLinks : []) {
+      if (!appPages.includes(link.page)) errors.push(`${link.where}: app link "${link.href}" points at unknown page "${link.page}"`);
     }
   }
   const topics = parsed.map((entry) => entry.topic);

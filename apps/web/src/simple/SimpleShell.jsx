@@ -86,6 +86,19 @@ export const SIMPLE_SCREENS = [
 
 const SCREEN_BY_ID = new Map(SIMPLE_SCREENS.flatMap((group) => group.items).map((item) => [item.id, item]));
 
+// Advanced page id -> the Simple screen that does the same job (help `app:` links, SW-7492).
+const SIMPLE_SCREEN_FOR_PAGE = Object.freeze({
+  Image: "image",
+  Video: "video",
+  Audio: "audio",
+  Library: "assets",
+  Models: "models",
+  Queue: "queue",
+  Settings: "settings",
+  Help: "help",
+  Licenses: "licenses",
+});
+
 const TOAST_MS = 1900;
 // How long the studios go quiet before their settings are written through to the durable
 // store. Long enough that typing a prompt is one write, short enough that a hard quit a
@@ -351,6 +364,12 @@ export function SimpleShell({
   const returnFromHelp = () => {
     if (help.origin && SCREEN_BY_ID.has(help.origin.page)) goTo(help.origin.page);
   };
+  // An `app:<page>` link in a topic (SW-7492) names an Advanced page: open the Simple screen
+  // for it, or hand the page to the Advanced workspace like any other Simple control does.
+  const openPageFromHelp = (page) => {
+    if (Object.hasOwn(SIMPLE_SCREEN_FOR_PAGE, page)) goTo(SIMPLE_SCREEN_FOR_PAGE[page]);
+    else openInAdvanced(page);
+  };
   const queueCount = useMemo(
     () => jobs.filter((job) => !terminalStatuses.has(job.status)).length,
     [jobs],
@@ -532,7 +551,7 @@ export function SimpleShell({
               {screen === "licenses" ? <SimpleLicenses /> : null}
               {screen === "help" ? (
                 <div className="su-screen">
-                  <HelpScreen help={help} mode={SIMPLE_MODE} onBack={returnFromHelp} />
+                  <HelpScreen help={help} mode={SIMPLE_MODE} onBack={returnFromHelp} onOpenPage={openPageFromHelp} />
                 </div>
               ) : null}
             </div>
