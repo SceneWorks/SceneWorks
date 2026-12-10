@@ -29515,6 +29515,72 @@
       }
     },
     {
+      "id": "regime:realvisxl_lightning:mlx:q8:base:base:optimized:sdxl-mlx-unet-shared-ladder-v5:imc-bab3d950661595912e64",
+      "modelQuantId": "realvisxl_lightning:mlx:q8",
+      "modelId": "realvisxl_lightning",
+      "modelFamily": "sdxl",
+      "route": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/realvisxl-lightning-q8-mlx-optimized-evidence.json",
+        "sha256": "ebf978162d9ef58dc62e113774cbd007fe7a25aacab1e7fda4b25e0d64852108",
+        "recordId": "imc-bab3d950661595912e64",
+        "calibrationFingerprint": "sdxl-mlx-unet-shared-ladder-v5",
+        "loaderClosureDigest": "a660921770c5a61f4e197a7e888a542e060de16e117b126ec89bf090ba1179e5"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 5772549520,
+        "denoise": 5772680592,
+        "decode": 4395496484
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 9840417878,
+        "denoise": 5772680592,
+        "decode": 4395496484
+      },
+      "overallAllocatorEnvelopeBytes": 9840548950,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 1200156461,
+        "transformer": 4017915108,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "headDim": 64,
+        "latentChannels": 4,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:sana_1600m:mlx:bf16:base:base:optimized:sana-base-bf16-mlx-full-ladder-v1-resident:imc-384542fcae6d847718f3",
       "modelQuantId": "sana_1600m:mlx:bf16",
       "modelId": "sana_1600m",
