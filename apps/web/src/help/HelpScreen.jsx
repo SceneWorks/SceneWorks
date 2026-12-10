@@ -155,7 +155,8 @@ export function HelpScreen({ help, mode = "advanced", onBack, onOpenPage }) {
   // The address bar shows what Help shows (SW-7492, E11): `#help/<topic>/<anchor>`. A new
   // topic (or arriving in Help) pushes a history entry, so back/forward move between topics; a
   // section of the same topic, or the correction of an address naming a missing topic, replaces
-  // it. Back/forward arrive in useHelpHistory (App).
+  // it. Back/forward arrive in useHelpHistory (App), which also clears the address when Help
+  // closes.
   useEffect(() => {
     const { history, location } = window;
     const current = readHelpAddress(location.hash);
@@ -163,12 +164,6 @@ export function HelpScreen({ help, mode = "advanced", onBack, onOpenPage }) {
     const replace = current && (current.topic === target.topic || (current.topic && !TOPICS.has(current.topic)));
     history[replace ? "replaceState" : "pushState"](history.state, "", helpHref(target.topic, target.anchor));
   }, [target.topic, target.anchor]);
-  // Leaving Help for a page pushes an entry without the hash, so the last topic keeps its own
-  // entry and Back returns to it. (Leaving by Back lands on an entry without one: no write.)
-  useEffect(() => () => {
-    const { history, location } = window;
-    if (readHelpAddress(location.hash)) history.pushState(null, "", location.pathname + location.search);
-  }, []);
 
   // Pinned below the Advanced sticky top bar: the topic rail sticks at its bottom edge, which
   // follows the bar's height (`--help-pinned-top`, help.css). Simple pins nothing: 0.

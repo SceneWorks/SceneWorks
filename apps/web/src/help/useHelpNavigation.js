@@ -72,4 +72,16 @@ export function useHelpHistory(showTopic, { open, onOpen, onLeave }) {
     window.addEventListener("popstate", arrive);
     return () => window.removeEventListener("popstate", arrive);
   }, [showTopic]);
+  // Leaving Help for a page pushes an entry without the hash, so the last topic keeps its own
+  // entry and Back returns to it. (Leaving by Back lands on an entry without one: no write.)
+  // This follows Help closing, not the Help screen unmounting: a shell swap (desktop to phone
+  // width or back) remounts the screen in the other shell with Help still open, and its history
+  // must stay as it was.
+  const wasOpen = useRef(open);
+  useEffect(() => {
+    const left = wasOpen.current && !open;
+    wasOpen.current = open;
+    const { history, location } = window;
+    if (left && readHelpAddress(location.hash)) history.pushState(null, "", location.pathname + location.search);
+  }, [open]);
 }

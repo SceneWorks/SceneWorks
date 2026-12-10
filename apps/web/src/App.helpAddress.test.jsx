@@ -377,6 +377,38 @@ it("returns to the last topic read when Back follows leaving Help for a page", a
   expect(window.location.hash).toBe("");
 });
 
+// Codex review on PR #3661: a width change swaps the shell, which remounts the Help screen with
+// Help still open. History stays as it was, so Back returns to the previous topic, not out of Help.
+it.each([
+  ["desktop to phone", 1440, 375, null, ".su-root"],
+  ["phone to desktop", 375, 1440, ".su-root", null],
+])("keeps Help's topic history across a shell swap from %s", async (_name, before, after, shellBefore, shellAfter) => {
+  window.innerWidth = before;
+  await renderApp("/#help/getting-started");
+  const shell = (selector) => (selector ? container.querySelector(selector) !== null : container.querySelector(".su-root") === null);
+  expect(shell(shellBefore)).toBe(true);
+  expect(topicTitle()).toBe("Getting started");
+  await click(treeItem("Queue"));
+  expect(topicTitle()).toBe("Queue");
+  expect(window.location.hash).toBe("#help/queue");
+
+  window.innerWidth = after;
+  await act(async () => window.dispatchEvent(new window.Event("resize")));
+  await settle();
+  await settle();
+  expect(shell(shellAfter)).toBe(true);
+  expect(topicTitle()).toBe("Queue");
+  expect(window.location.hash).toBe("#help/queue");
+
+  await travel(-1);
+  expect(topicTitle()).toBe("Getting started");
+  expect(window.location.hash).toBe("#help/getting-started");
+  await travel(1);
+  expect(topicTitle()).toBe("Queue");
+  expect(window.location.hash).toBe("#help/queue");
+  expect(shell(shellAfter)).toBe(true);
+});
+
 it("asks the page leave guard before back/forward reopens Help, and drops the address on cancel", async () => {
   await renderApp();
   await click(navItem("Help"));
