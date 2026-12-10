@@ -108,12 +108,12 @@ async function openStudio(models, label) {
   await act(async () => root.render(<App />));
   await settle();
   await click([...container.querySelectorAll(".nav-item")].find((button) => button.textContent === label));
-  await settle({ lazy: true });
+  await settle();
 }
 
 async function openBuilder() {
   await click(container.querySelector('button[data-tool="promptBuilder"]'));
-  await settle({ lazy: true });
+  await settle();
   expect(builder()).not.toBeNull();
 }
 
@@ -131,7 +131,7 @@ async function pickTile(title, step) {
 
 async function returnWith(action) {
   await click(buttonByText(builder(), action));
-  await settle({ lazy: true });
+  await settle();
   expect(builder()).toBeNull();
 }
 
@@ -183,7 +183,7 @@ describe("Batch Roulette in the target model's format (SW-7478 with SW-7474)", (
 
   const generate = async () => {
     await click([...builder().querySelectorAll(".prompt-builder-batch button")].find((button) => button.textContent.startsWith("Generate")));
-    await settle({ lazy: true });
+    await settle();
   };
 
   it("adds the entries' negative phrases to the model's default negative prompt, and each job sends it", async () => {
@@ -191,7 +191,7 @@ describe("Batch Roulette in the target model's format (SW-7478 with SW-7474)", (
     await act(async () => root.render(<App />));
     await settle();
     await click([...container.querySelectorAll(".nav-item")].find((button) => button.textContent === "Image"));
-    await settle({ lazy: true });
+    await settle();
     await rollPinned("Pier");
     await generate();
     expect(builder()).toBeNull();
@@ -207,7 +207,7 @@ describe("Batch Roulette in the target model's format (SW-7478 with SW-7474)", (
     await act(async () => root.render(<App />));
     await settle();
     await click([...container.querySelectorAll(".nav-item")].find((button) => button.textContent === "Image"));
-    await settle({ lazy: true });
+    await settle();
     const items = await rollPinned("Long");
     expect(items).toHaveLength(2);
     for (const item of items) {
@@ -221,7 +221,7 @@ describe("Batch Roulette in the target model's format (SW-7478 with SW-7474)", (
     await act(async () => root.render(<App />));
     await settle();
     await click([...container.querySelectorAll(".nav-item")].find((button) => button.textContent === "Image"));
-    await settle({ lazy: true });
+    await settle();
     await rollPinned("Pier");
     await generate();
     const entry = "Subject: a person in their thirties\nEnvironment: on a wooden pier";
@@ -357,7 +357,7 @@ describe("Prompt Builder negative phrases in the Simple shell (SW-7474 AC2)", ()
     await act(async () => root.render(<App />));
     await settle();
     await click(buttonByText(container.querySelector(".sidebar-footer"), "Simple"));
-    await settle({ lazy: true });
+    await settle();
   }
 
   it("Simple Image Studio writes its negative prompt box", async () => {
@@ -378,12 +378,12 @@ describe("Prompt Builder from the main navigation (SW-7474)", () => {
     await act(async () => root.render(<App />));
     await settle();
     await click([...container.querySelectorAll(".nav-item")].find((button) => button.textContent === "Prompt Builder"));
-    await settle({ lazy: true });
+    await settle();
     const picker = document.querySelector(".prompt-builder-target[role='dialog']");
     await click([...picker.querySelectorAll('input[type="radio"]')].find((input) => input.parentElement.textContent.trim() === "Image Studio"));
     await changeField(picker.querySelector("select"), "ideogram_4");
     await click(buttonByText(picker, "Open Prompt Builder"));
-    await settle({ lazy: true });
+    await settle();
     expect(builder().querySelector(".prompt-builder-heading p").textContent).toBe("For Image Studio · Ideogram 4");
 
     await pickTile("Thirties");
@@ -403,12 +403,12 @@ describe("Prompt Builder from the main navigation (SW-7474)", () => {
     await act(async () => root.render(<App />));
     await settle();
     await click([...container.querySelectorAll(".nav-item")].find((button) => button.textContent === "Prompt Builder"));
-    await settle({ lazy: true });
+    await settle();
     const picker = document.querySelector(".prompt-builder-target[role='dialog']");
     await click([...picker.querySelectorAll('input[type="radio"]')].find((input) => input.parentElement.textContent.trim() === "Image Studio"));
     await changeField(picker.querySelector("select"), modelId);
     await click(buttonByText(picker, "Open Prompt Builder"));
-    await settle({ lazy: true });
+    await settle();
     for (const [title, step] of tiles) await pickTile(title, step);
     await returnWith("Replace prompt");
     await openSettingsTab("Sampling");

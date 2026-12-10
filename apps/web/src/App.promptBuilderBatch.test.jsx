@@ -70,13 +70,13 @@ const batchToggle = () => container.querySelector(".batch-toggle");
 
 async function navigate(label) {
   await click([...container.querySelectorAll(".nav-item")].find((button) => button.textContent === label));
-  await settle({ lazy: true });
+  await settle();
 }
 
 async function openBuilder(button) {
   expect(button).toBeTruthy();
   await click(button);
-  await settle({ lazy: true });
+  await settle();
   expect(builder()).not.toBeNull();
 }
 
@@ -106,7 +106,7 @@ describe("Batch Roulette end to end (SW-7478)", () => {
     await openBuilder(container.querySelector('button[data-tool="promptBuilder"]'));
     const prompts = await rollFour();
     await click(generateButton());
-    await settle({ lazy: true });
+    await settle();
 
     expect(builder()).toBeNull();
     expect(savedBatches).toHaveLength(1);
@@ -122,13 +122,13 @@ describe("Batch Roulette end to end (SW-7478)", () => {
     await act(async () => root.render(<App />));
     await settle();
     await click([...container.querySelectorAll(".nav-item")].find((button) => button.textContent === "Prompt Builder"));
-    await settle({ lazy: true });
+    await settle();
     const picker = document.querySelector(".prompt-builder-target[role='dialog']");
     await click(buttonByText(picker, "Open Prompt Builder"));
-    await settle({ lazy: true });
+    await settle();
     const prompts = await rollFour();
     await click(generateButton());
-    await settle({ lazy: true });
+    await settle();
 
     expect(builder()).toBeNull();
     expect(container.querySelector(".image-studio")).not.toBeNull();
@@ -144,15 +144,15 @@ describe("Batch Roulette end to end (SW-7478)", () => {
     await settle();
     await navigate("Image");
     await click([...container.querySelectorAll(".nav-item")].find((button) => button.textContent === "Prompt Builder"));
-    await settle({ lazy: true });
+    await settle();
     const picker = document.querySelector(".prompt-builder-target[role='dialog']");
     const select = picker.querySelector("select");
     await changeField(select, "flux_klein");
     await click(buttonByText(picker, "Open Prompt Builder"));
-    await settle({ lazy: true });
+    await settle();
     const prompts = await rollFour();
     await click(generateButton());
-    await settle({ lazy: true });
+    await settle();
 
     await vi.waitFor(() => expect(imageJobs).toHaveLength(4));
     expect(imageJobs.map((job) => job.prompt)).toEqual(prompts);
@@ -187,9 +187,9 @@ describe("Batch Roulette end to end (SW-7478)", () => {
     await click([...container.querySelectorAll("button")].find((button) => button.textContent.includes("Run batch")));
     await settle();
     await click([...container.querySelectorAll(".nav-item")].find((button) => button.textContent === "Prompt Builder"));
-    await settle({ lazy: true });
+    await settle();
     await click(buttonByText(document.querySelector(".prompt-builder-target[role='dialog']"), "Open Prompt Builder"));
-    await settle({ lazy: true });
+    await settle();
     await rollFour();
     expect(generateButton().disabled).toBe(true);
     expect(builder().querySelector("#prompt-builder-batch-generate-note").textContent).toMatch(/^Image Studio is still running a batch/);
@@ -214,7 +214,7 @@ describe("Batch Roulette end to end (SW-7478)", () => {
     await openBuilder(container.querySelector('button[data-tool="promptBuilder"]'));
     const first = await rollFour();
     await click(generateButton());
-    await settle({ lazy: true });
+    await settle();
     expect(builder()).toBeNull();
 
     // The job API has not answered: the studio shows the first batch queueing when the builder opens.
@@ -230,7 +230,7 @@ describe("Batch Roulette end to end (SW-7478)", () => {
     await vi.waitFor(() => expect(imageJobs).toHaveLength(4));
     await vi.waitFor(() => expect(generateButton().disabled).toBe(false));
     await click(generateButton());
-    await settle({ lazy: true });
+    await settle();
 
     expect(builder()).toBeNull();
     await vi.waitFor(() => expect(imageJobs).toHaveLength(8));
@@ -284,9 +284,9 @@ describe("a Batch Roulette discarded while its save is pending", () => {
     await leave();
     await settle();
     await click(buttonByText(document.querySelector(".app-confirm-modal"), "Discard"));
-    await settle({ lazy: true });
+    await settle();
     await act(async () => releaseSave());
-    await settle({ lazy: true });
+    await settle();
     // Give a stray delivery every chance to queue jobs.
     await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
   }
@@ -319,10 +319,10 @@ describe("a Batch Roulette discarded while its save is pending", () => {
     await act(async () => root.render(<App />));
     await settle();
     await click(navItem("Prompt Builder"));
-    await settle({ lazy: true });
+    await settle();
     const picker = document.querySelector(".prompt-builder-target[role='dialog']");
     await click(buttonByText(picker, "Open Prompt Builder"));
-    await settle({ lazy: true });
+    await settle();
     await generateThenDiscard(() => click(navItem("Video")));
 
     // The user went where they asked, and the builder closed; the saved batch did not move them to

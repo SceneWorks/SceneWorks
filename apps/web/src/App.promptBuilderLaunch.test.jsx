@@ -88,24 +88,24 @@ async function renderApp() {
 
 async function navigate(label) {
   await click([...container.querySelectorAll(".nav-item")].find((button) => button.textContent === label));
-  await settle({ lazy: true });
+  await settle();
 }
 
 async function switchToSimple() {
   await click(buttonByText(container.querySelector(".sidebar-footer"), "Simple"));
-  await settle({ lazy: true });
+  await settle();
   expect(container.querySelector(".su-root")).not.toBeNull();
 }
 
 async function simpleNavigate(label) {
   await click([...container.querySelectorAll(".su-nav-item")].find((button) => button.textContent.trim() === label));
-  await settle({ lazy: true });
+  await settle();
 }
 
 async function openBuilderFrom(button) {
   expect(button).toBeTruthy();
   await click(button);
-  await settle({ lazy: true });
+  await settle();
   expect(builder()).not.toBeNull();
 }
 
@@ -116,7 +116,7 @@ async function pickSubjectTile() {
 
 async function returnWith(action) {
   await click(buttonByText(builder(), action));
-  await settle({ lazy: true });
+  await settle();
 }
 
 async function exitDiscarding() {
@@ -243,7 +243,7 @@ describe("Prompt Builder lifetime across shells (SW-7473)", () => {
     await settle();
     expect(confirmDialog().textContent).toContain("Discard this prompt build?");
     await click(confirmDialog().querySelector(".danger-action"));
-    await settle({ lazy: true });
+    await settle();
     expect(container.querySelector("main.app")).not.toBeNull();
     expect(builder()).toBeNull();
 
@@ -262,7 +262,7 @@ describe("Prompt Builder lifetime across shells (SW-7473)", () => {
     await navigate("Video");
     await openBuilderFrom(builderButton(container.querySelector(".video-studio")));
     await click(buttonByText(container.querySelector(".sidebar-footer"), "Simple"));
-    await settle({ lazy: true });
+    await settle();
     expect(container.querySelector(".su-root")).not.toBeNull();
     expect(builder()).toBeNull();
   });
@@ -272,7 +272,7 @@ async function openNavEntry(navButton) {
   expect(navButton).toBeTruthy();
   expect(navButton.getAttribute("aria-haspopup")).toBe("dialog");
   await click(navButton);
-  await settle({ lazy: true });
+  await settle();
   expect(picker()).not.toBeNull();
 }
 
@@ -293,7 +293,7 @@ async function chooseTarget(studio, modelName) {
     await changeField(select, option.value);
   }
   await click(buttonByText(picker(), "Open Prompt Builder"));
-  await settle({ lazy: true });
+  await settle();
   expect(picker()).toBeNull();
   expect(builder()).not.toBeNull();
 }
@@ -376,7 +376,7 @@ describe("Prompt Builder from the main navigation (SW-7473)", () => {
 
     await returnWith("Replace prompt");
     await click(buttonByText(confirmDialog(), "Discard"));
-    await settle({ lazy: true });
+    await settle();
     expect(builder()).toBeNull();
     expect(container.querySelector('textarea[aria-label="Prompt"]').value).toBe(subjectPhrase);
   });
@@ -495,7 +495,7 @@ describe("Prompt Builder from the main navigation (SW-7473)", () => {
     await openNavEntry(advancedNavEntry());
     await chooseTarget("Image Studio");
     await click(buttonByText(container.querySelector(".sidebar-footer"), "Simple"));
-    await settle({ lazy: true });
+    await settle();
     expect(container.querySelector(".su-root")).not.toBeNull();
     expect(builder()).toBeNull();
   });

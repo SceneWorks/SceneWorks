@@ -138,19 +138,19 @@ async function renderApp() {
 
 async function navigate(label) {
   await click([...container.querySelectorAll(".nav-item, .su-nav-item")].find((button) => button.textContent.trim() === label));
-  await settle({ lazy: true });
+  await settle();
 }
 
 async function switchToSimple() {
   await click(buttonByText(container.querySelector(".sidebar-footer"), "Simple"));
-  await settle({ lazy: true });
+  await settle();
   expect(container.querySelector(".su-root")).not.toBeNull();
 }
 
 async function openBuilder(button) {
   expect(button).toBeTruthy();
   await click(button);
-  await settle({ lazy: true });
+  await settle();
   expect(builder()).not.toBeNull();
 }
 
@@ -163,7 +163,7 @@ async function openFromNavigation(studio, modelName) {
     await changeField(select, [...select.options].find((option) => option.textContent === modelName).value);
   }
   await click(buttonByText(picker(), "Open Prompt Builder"));
-  await settle({ lazy: true });
+  await settle();
   expect(builder()).not.toBeNull();
 }
 
@@ -186,7 +186,7 @@ async function generate() {
   // A studio with no prompt-batch list: no "replaces the batch list" note.
   expect(builder().querySelector("#prompt-builder-batch-replaces-note")).toBeNull();
   await click(generateButton());
-  await settle({ lazy: true });
+  await settle();
   expect(builder()).toBeNull();
 }
 
@@ -253,9 +253,9 @@ describe("Batch Roulette from Video Studio (SW-7479 AC1)", () => {
   it("Simple: N = 4 queues 4 video jobs with the studio's model, each its own prompt, with progress and cancel", async () => {
     await renderApp();
     await click(buttonByText(container.querySelector(".sidebar-footer"), "Simple"));
-    await settle({ lazy: true });
+    await settle();
     await click([...container.querySelectorAll(".su-nav-item")].find((button) => button.textContent.trim() === "Video"));
-    await settle({ lazy: true });
+    await settle();
     await openBuilder(container.querySelector('button[data-tool="promptBuilder"]'));
     const prompts = await rollFour();
     await generate();
@@ -420,7 +420,7 @@ describe("Batch Roulette from Simple Image Studio (SW-7479, E18)", () => {
     const select = picker().querySelector("select");
     await changeField(select, "wide_image");
     await click(buttonByText(picker(), "Open Prompt Builder"));
-    await settle({ lazy: true });
+    await settle();
     const prompts = await rollFour();
     await generate();
 
@@ -620,7 +620,7 @@ describe("Batch Roulette alongside the studios' other rules (SW-7479)", () => {
     await click([...picker().querySelectorAll('input[type="radio"]')].find((input) => input.parentElement.textContent.trim() === "Video Studio"));
     await changeField(picker().querySelector("select"), "ltx_2_3");
     await click(buttonByText(picker(), "Open Prompt Builder"));
-    await settle({ lazy: true });
+    await settle();
     const prompts = await rollFour();
     await generate();
 

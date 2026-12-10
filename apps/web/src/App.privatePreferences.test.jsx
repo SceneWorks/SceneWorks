@@ -99,7 +99,7 @@ describe.each([
   it("shows and writes no workspace prompt before sign-in, then restores it after sign-in", async () => {
     stubServer({ authRequired: true, simpleUi });
     await act(async () => root.render(<App />));
-    await settle({ lazy: true });
+    await settle();
     expect(document.body.querySelector("#token")).not.toBeNull();
     expect(requests.some((request) => request.path === PUBLIC_PATH && request.method === "GET")).toBe(true);
     expect(privateReads()).toEqual([]);
@@ -109,7 +109,7 @@ describe.each([
 
     await changeField(document.body.querySelector("#token"), "remote-token");
     await click(buttonInside(document.body, "Unlock"));
-    await settle({ lazy: true });
+    await settle();
     await waitForPrompt(shell, shell === "simple" ? SIMPLE_PROMPT : ADVANCED_PROMPT);
     expect(privateReads().length).toBeGreaterThan(0);
     expect(privateReads().every((request) => request.token === "remote-token")).toBe(true);
@@ -119,7 +119,7 @@ describe.each([
   it("restores without a token when none is configured", async () => {
     stubServer({ authRequired: false, simpleUi });
     await act(async () => root.render(<App />));
-    await settle({ lazy: true });
+    await settle();
     await waitForPrompt(shell, shell === "simple" ? SIMPLE_PROMPT : ADVANCED_PROMPT);
     expect(privateReads().length).toBeGreaterThan(0);
     expectNoWriteDroppedThePrompt(shell);
@@ -128,14 +128,14 @@ describe.each([
   it("writes nothing over the server's copy until the private read lands", async () => {
     stubServer({ authRequired: false, simpleUi, holdPrivateRead: true });
     await act(async () => root.render(<App />));
-    await settle({ lazy: true });
+    await settle();
     // The public read has settled, so the shell is up; the studio settings are still unknown.
     expect(privateReads().length).toBeGreaterThan(0);
     await act(async () => new Promise((resolve) => setTimeout(resolve, 600)));
     expect(studioWrites()).toEqual([]);
 
     await act(async () => releasePrivateRead());
-    await settle({ lazy: true });
+    await settle();
     await waitForPrompt(shell, shell === "simple" ? SIMPLE_PROMPT : ADVANCED_PROMPT);
     expectNoWriteDroppedThePrompt(shell);
   });

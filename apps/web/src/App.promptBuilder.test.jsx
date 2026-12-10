@@ -68,7 +68,7 @@ async function openImageStudio() {
 
 async function openBuilder() {
   await click(container.querySelector('button[data-tool="promptBuilder"]'));
-  await settle({ lazy: true });
+  await settle();
   expect(builder()).not.toBeNull();
 }
 
@@ -302,9 +302,9 @@ describe("Prompt Builder from the main navigation and app navigation (SW-7473)",
     await act(async () => root.render(<App />));
     await settle();
     await click(navItem("Prompt Builder"));
-    await settle({ lazy: true });
+    await settle();
     await click(buttonByText(document.querySelector(".prompt-builder-target[role='dialog']"), "Open Prompt Builder"));
-    await settle({ lazy: true });
+    await settle();
     expect(builder()).not.toBeNull();
   }
 
@@ -315,7 +315,7 @@ describe("Prompt Builder from the main navigation and app navigation (SW-7473)",
     await settle();
     expect(document.querySelector(".app-confirm-modal").textContent).toContain("Discard this prompt build?");
     await click(buttonByText(document.querySelector(".app-confirm-modal"), "Discard"));
-    await settle({ lazy: true });
+    await settle();
     expect(builder()).toBeNull();
     expect(currentPage()).toBe("Video");
   });
@@ -326,7 +326,7 @@ describe("Prompt Builder from the main navigation and app navigation (SW-7473)",
     await click(navItem("Video"));
     await settle();
     await click(buttonByText(document.querySelector(".app-confirm-modal"), "Keep building"));
-    await settle({ lazy: true });
+    await settle();
     expect(builder()).not.toBeNull();
     expect(currentPage()).toBe("Assets");
   });
@@ -334,7 +334,7 @@ describe("Prompt Builder from the main navigation and app navigation (SW-7473)",
   it("with nothing to discard, the navigation closes the builder without asking", async () => {
     await openFromNavigation();
     await click(navItem("Video"));
-    await settle({ lazy: true });
+    await settle();
     expect(document.querySelector(".app-confirm-modal")).toBeNull();
     expect(builder()).toBeNull();
     expect(currentPage()).toBe("Video");
@@ -589,7 +589,7 @@ describe("Prompt Builder lifetime behind the access gate (SW-7472)", () => {
 
     await changeField(document.body.querySelector("#token"), "remote-token");
     await click(buttonInside(document.body, "Unlock"));
-    await settle({ lazy: true });
+    await settle();
 
     // A fresh studio mounts; the old launch is gone rather than reappearing empty with a return
     // into the dead studio's prompt state.
@@ -645,7 +645,7 @@ describe("Prompt Builder sessions behind the access gate (SW-7477)", () => {
     // This browser's cache holds an older build for Image Studio than the server's.
     localStorage.setItem("sceneworks-prompt-builder-sessions", JSON.stringify({ "advanced-image": session("woman", 100) }));
     await act(async () => root.render(<App />));
-    await settle({ lazy: true });
+    await settle();
     expect(document.body.querySelector("#token")).not.toBeNull();
     // The public read happened; the sessions were neither read nor reconciled against it.
     expect(requests.some((request) => request.path.endsWith("/ui-preferences") && request.method === "GET")).toBe(true);
@@ -654,7 +654,7 @@ describe("Prompt Builder sessions behind the access gate (SW-7477)", () => {
 
     await changeField(document.body.querySelector("#token"), "remote-token");
     await click(buttonInside(document.body, "Unlock"));
-    await settle({ lazy: true });
+    await settle();
     await vi.waitFor(() => expect(JSON.parse(localStorage.getItem("sceneworks-prompt-builder-sessions"))["advanced-image"].variant).toBe("man"));
     expect(requests.filter((request) => request.path === SESSIONS_PATH).every((request) => request.token === "remote-token")).toBe(true);
     // The cached build was older than the server's, so nothing went back.
@@ -670,12 +670,12 @@ describe("Prompt Builder sessions behind the access gate (SW-7477)", () => {
     const cached = session("woman", 100);
     localStorage.setItem("sceneworks-prompt-builder-sessions", JSON.stringify({ "simple-video": cached }));
     await act(async () => root.render(<App />));
-    await settle({ lazy: true });
+    await settle();
     expect(sessionPuts()).toEqual([]);
 
     await changeField(document.body.querySelector("#token"), "remote-token");
     await click(buttonInside(document.body, "Unlock"));
-    await settle({ lazy: true });
+    await settle();
     await vi.waitFor(() => expect(sessionPuts()).toHaveLength(1));
     expect(sessionPuts()[0]).toMatchObject({ token: "remote-token", body: { promptBuilderSessions: { "simple-video": cached } } });
     expect(JSON.parse(localStorage.getItem("sceneworks-prompt-builder-sessions"))).toEqual({
