@@ -166,7 +166,7 @@ import { useImageReferenceStatus } from "../hooks/useImageReferenceStatus.js";
 import { useDatasetSourceAssets } from "../hooks/useDatasetSourceAssets.js";
 import { useImageRefMods } from "./imageStudio/useImageRefMods.js";
 import { applyBuiltPrompt, mergeNegativePhrases, PROMPT_FORMAT_DIRECTIVES } from "./promptBuilder/returnPrompt.js";
-import { promptBuilderSupportsModel, useLaunchOutsidePromptBuilder, usePromptBuilderLaunch, usePromptBuilderStudioLaunch } from "./promptBuilder/usePromptBuilderLaunch.js";
+import { promptBuilderSupportsModel, useLaunchOutsidePromptBuilder, usePromptBuilderLaunch, usePromptBuilderReturn, usePromptBuilderStudioLaunch } from "./promptBuilder/usePromptBuilderLaunch.js";
 import { jobPresetId } from "../hooks/useRefModPreset.js";
 import { useH3Expander } from "../minimaxH3ImageExpand.js";
 import { usePortableBatchFeedback, usePortableFeedback } from "../hooks/usePortableFeedback.js";
@@ -1043,12 +1043,13 @@ export function ImageStudio() {
     }
     if (negative && !batch) setNegativePrompt((draft) => mergeNegativePhrases(draft ?? defaultNegativeFor(target), negative));
   };
+  const onPromptBuilderReturn = usePromptBuilderReturn(applyPromptBuilderResult);
   const onOpenPromptBuilder = launchPromptBuilder && promptBuilderSupportsModel(selectedModel)
     ? () => launchPromptBuilder({
       studio: "image",
       studioLabel: "Image Studio",
       model: selectedModel,
-      onReturn: applyPromptBuilderResult,
+      onReturn: onPromptBuilderReturn,
       // Whether this mode runs a Batch Roulette, and the batch list it would replace (batchRoulette.js).
       batch: mode !== "edit_image",
       batchText: batchPromptsText,

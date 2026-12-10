@@ -62,7 +62,7 @@ import {
 
 import { loadStudioSettings } from "../hooks/useStudioSettings.js";
 import { applyBuiltPrompt, mergeNegativePhrases } from "./promptBuilder/returnPrompt.js";
-import { promptBuilderSupportsModel, useLaunchOutsidePromptBuilder, usePromptBuilderLaunch, usePromptBuilderStudioLaunch } from "./promptBuilder/usePromptBuilderLaunch.js";
+import { promptBuilderSupportsModel, useLaunchOutsidePromptBuilder, usePromptBuilderLaunch, usePromptBuilderReturn, usePromptBuilderStudioLaunch } from "./promptBuilder/usePromptBuilderLaunch.js";
 
 import { stepsMenuFromModel } from "../samplerOptions.js";
 import { minStepsForModel, normalizeRefModSelections, referenceCaps } from "../videoModelLimits.js";
@@ -339,12 +339,13 @@ export function VideoStudio() {
   // The builder opens only for models that take a prompt, so a promptless model (SVD) never offers
   // Generate. Video Studio has no prompt-batch list, so Generate saves none (`batchList: false`);
   // settings the option check refuses turn Generate off with its reason (promptBatchLaunch).
+  const onPromptBuilderReturn = usePromptBuilderReturn(applyPromptBuilderResult);
   const onOpenPromptBuilder = launchPromptBuilder && promptBuilderSupportsModel(selectedModel)
     ? () => launchPromptBuilder({
       studio: "video",
       studioLabel: "Video Studio",
       model: selectedModel,
-      onReturn: applyPromptBuilderResult,
+      onReturn: onPromptBuilderReturn,
       ...promptBatchLaunch(portableBatchRefusal(portableFeedback)),
     })
     : null;

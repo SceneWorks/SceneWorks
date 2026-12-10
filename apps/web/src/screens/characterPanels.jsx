@@ -30,7 +30,7 @@ import { datasetCoverAsset } from "../training/datasetPaths.js";
 import { ValidationSummary } from "../validation/Validation.jsx";
 import { PromptBuilderButton } from "./promptBuilder/PromptBuilderButton.jsx";
 import { applyBuiltPrompt, mergeNegativePhrases } from "./promptBuilder/returnPrompt.js";
-import { promptBuilderSupportsModel } from "./promptBuilder/usePromptBuilderLaunch.js";
+import { promptBuilderSupportsModel, usePromptBuilderReturn } from "./promptBuilder/usePromptBuilderLaunch.js";
 import { isPromptBatchResult, portableBatchRefusal, promptBatchLaunch, usePromptBatchRun } from "../hooks/usePromptBatchRun.js";
 import { PromptBatchStatus } from "../components/PromptBatchStatus.jsx";
 import { issue } from "../validation/issues.js";
@@ -83,18 +83,20 @@ const CHARACTER_PANEL_BASE_DIMENSION = 1024;
 // its own settings. Character Studio has no prompt-batch list, so Generate saves none; settings the
 // panel option check refuses turn Generate off with that reason (`batchReason`).
 function CharacterPromptBuilderAction({ launchPromptBuilder, model, setPrompt, setNegativePrompt = null, promptBatch, batchReason = "" }) {
+  // The panel's newest batch run and negative box answer the return (usePromptBuilderReturn).
+  const onReturn = usePromptBuilderReturn((result) => {
+    if (isPromptBatchResult(result)) return promptBatch?.queue(result);
+    const { prompt: built, negative, format, mode } = result;
+    setPrompt((current) => applyBuiltPrompt(current, built, mode, format));
+    if (negative && setNegativePrompt) setNegativePrompt((current) => mergeNegativePhrases(current, negative));
+  });
   if (typeof launchPromptBuilder !== "function" || !promptBuilderSupportsModel(model)) return null;
   const open = () => launchPromptBuilder({
     studio: "character",
     studioLabel: "Character Studio",
     model,
     ...(promptBatch ? promptBatchLaunch(batchReason) : {}),
-    onReturn: (result) => {
-      if (isPromptBatchResult(result)) return promptBatch?.queue(result);
-      const { prompt: built, negative, format, mode } = result;
-      setPrompt((current) => applyBuiltPrompt(current, built, mode, format));
-      if (negative && setNegativePrompt) setNegativePrompt((current) => mergeNegativePhrases(current, negative));
-    },
+    onReturn,
   });
   return (
     <div className="detail-actions">

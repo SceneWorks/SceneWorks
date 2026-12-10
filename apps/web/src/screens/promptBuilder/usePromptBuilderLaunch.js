@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useStudioLaunchOnce } from "../../hooks/useStudioLaunchOnce.js";
 
 // SW-7472: how a studio opens the full-window Prompt Builder. The launch carries an owner token
@@ -11,6 +11,18 @@ export function usePromptBuilderLaunch({ openPromptBuilder, releasePromptBuilder
   useEffect(() => () => releasePromptBuilder?.(owner), [releasePromptBuilder, owner]);
   if (typeof openPromptBuilder !== "function") return null;
   return (launch) => openPromptBuilder({ ...launch, owner });
+}
+
+// The `onReturn` a studio puts in its launch. App keeps the launch it was given while the studio
+// under the builder goes on rendering: a batch finishes queueing, the model's negative-prompt
+// support or the settings change. A return made then must be judged against the studio as it is
+// now, so this hands the launch one stable function that calls the studio's newest `onReturn`.
+export function usePromptBuilderReturn(onReturn) {
+  const latest = useRef(onReturn);
+  useLayoutEffect(() => {
+    latest.current = onReturn;
+  });
+  return useCallback((result) => latest.current(result), []);
 }
 
 // SW-7473: the one rule for which models get the Prompt Builder button (and which models the

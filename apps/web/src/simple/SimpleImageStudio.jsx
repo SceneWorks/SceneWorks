@@ -16,6 +16,7 @@ import { applyBuiltPrompt, mergeNegativePhrases } from "../screens/promptBuilder
 import {
   promptBuilderSupportsModel,
   usePromptBuilderLaunch,
+  usePromptBuilderReturn,
   usePromptBuilderStudioLaunch,
 } from "../screens/promptBuilder/usePromptBuilderLaunch.js";
 import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
@@ -242,12 +243,13 @@ export function SimpleImageStudio() {
     setPrompt((current) => applyBuiltPrompt(current, built, returnMode, format));
     if (negative) setNegativePrompt((current) => mergeNegativePhrases(current, negative));
   };
+  const onPromptBuilderReturn = usePromptBuilderReturn(applyPromptBuilderResult);
   const onOpenPromptBuilder = launchPromptBuilder && promptBuilderSupportsModel(selectedModel)
     ? () => launchPromptBuilder({
       studio: "image",
       studioLabel: "Image Studio",
       model: selectedModel,
-      onReturn: applyPromptBuilderResult,
+      onReturn: onPromptBuilderReturn,
       // MOSS edit runs its own ordered prompt list, so Generate is off there with that reason.
       ...promptBatchLaunch(mossEdit ? MOSS_EDIT_BATCH : portableBatchRefusal(portableFeedback)),
     })

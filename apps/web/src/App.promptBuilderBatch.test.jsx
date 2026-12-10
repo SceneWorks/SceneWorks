@@ -45,6 +45,7 @@ beforeEach(() => {
       savedBatches.push(batch);
       return response(batch);
     }
+    if (path.endsWith("/prompt-batches")) return response(savedBatches);
     if (path.endsWith("/image/jobs") && options.method === "POST") {
       const payload = JSON.parse(options.body);
       imageJobs.push(payload);
@@ -194,6 +195,48 @@ describe("Batch Roulette end to end (SW-7478)", () => {
     expect(builder().querySelector("#prompt-builder-batch-generate-note").textContent).toMatch(/^Image Studio is still running a batch/);
     expect(savedBatches).toEqual([]);
     release();
+  });
+
+  it("Generate in a builder opened while Image Studio's last batch was queueing starts the new batch once that one has queued", async () => {
+    // App keeps the launch the studio opened the builder with; the return must reach the studio as
+    // it is when Generate is pressed, not as it was when the builder opened (PR #3658 review).
+    let release;
+    const hold = new Promise((resolve) => { release = resolve; });
+    const fallback = globalThis.fetch.getMockImplementation();
+    globalThis.fetch.mockImplementation(async (url, options = {}) => {
+      if (new URL(url).pathname.endsWith("/image/jobs") && options.method === "POST") await hold;
+      return fallback(url, options);
+    });
+    await act(async () => root.render(<App />));
+    await settle();
+    await navigate("Image");
+    await click(batchToggle());
+    await openBuilder(container.querySelector('button[data-tool="promptBuilder"]'));
+    const first = await rollFour();
+    await click(generateButton());
+    await settle({ lazy: true });
+    expect(builder()).toBeNull();
+
+    // The job API has not answered: the studio shows the first batch queueing when the builder opens.
+    await vi.waitFor(() => expect(container.querySelector(".batch-run-progress").textContent).toContain("Processed 0/4"));
+    await openBuilder(container.querySelector('button[data-tool="promptBuilder"]'));
+    await click(buttonByText(builder(), "Batch Roulette"));
+    await click(buttonByText(builder(), "Roll batch"));
+    const second = listed();
+    expect(second).toHaveLength(4);
+    expect(generateButton().disabled).toBe(true);
+
+    release();
+    await vi.waitFor(() => expect(imageJobs).toHaveLength(4));
+    await vi.waitFor(() => expect(generateButton().disabled).toBe(false));
+    await click(generateButton());
+    await settle({ lazy: true });
+
+    expect(builder()).toBeNull();
+    await vi.waitFor(() => expect(imageJobs).toHaveLength(8));
+    expect(imageJobs.map((job) => job.prompt)).toEqual([...first, ...second]);
+    expect(container.querySelector('textarea[aria-label="Batch prompts"]').value).toBe(second.join("\n"));
+    expect(container.textContent).not.toContain("Batch Roulette did not start");
   });
   // SW-7479 gave Video and Character Studio a batch mode: App.promptBuilderBatch.studios.test.jsx.
 });

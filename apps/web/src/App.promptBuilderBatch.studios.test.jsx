@@ -707,3 +707,75 @@ describe("Batch Roulette with an empty prompt box (SW-7479)", () => {
     expect(studio().querySelector(".prompt-batch-status").textContent).toContain("First enqueue error: This prompt is too long for the model.");
   });
 });
+
+// PR #3658 review: App keeps the launch a studio opened the builder with, while the studio goes on
+// rendering underneath. A builder opened while the studio's last batch was still queueing must start
+// its batch once that run has finished queueing, without being reopened: the return reaches the
+// studio as it is then, not as it was when the builder opened.
+describe("Batch Roulette started after the studio's previous batch finished queueing", () => {
+  const cases = [
+    { label: "Video Studio", open: () => navigate("Video"), scope: () => container.querySelector(".video-studio"), suffix: "/video/jobs" },
+    {
+      label: "Simple Video Studio",
+      open: async () => {
+        await switchToSimple();
+        await navigate("Video");
+      },
+      scope: () => container.querySelector(".su-root"),
+      suffix: "/video/jobs",
+    },
+    {
+      label: "Character Studio (Test)",
+      open: async () => {
+        await navigate("Characters");
+        await click(container.querySelector("#character-tab-test"));
+      },
+      scope: () => container.querySelector("#character-panel-test"),
+      suffix: "/test-jobs",
+    },
+    {
+      label: "Simple Image Studio",
+      open: async () => {
+        await switchToSimple();
+        await navigate("Image");
+      },
+      scope: () => container.querySelector(".su-root"),
+      suffix: "/image/jobs",
+    },
+  ];
+  for (const { label, open, scope, suffix } of cases) {
+    it(`${label}: Generate in a builder opened while the last batch was queueing starts the new batch`, async () => {
+      let release;
+      const hold = new Promise((resolve) => { release = resolve; });
+      const fallback = globalThis.fetch.getMockImplementation();
+      globalThis.fetch.mockImplementation(async (url, options = {}) => {
+        if (new URL(url).pathname.endsWith(suffix) && options.method === "POST") await hold;
+        return fallback(url, options);
+      });
+      await renderApp();
+      await open();
+      await openBuilder(scope().querySelector('button[data-tool="promptBuilder"]'));
+      await rollFour();
+      await generate();
+
+      // The job API has not answered: the studio shows the first batch queueing when the builder opens.
+      await vi.waitFor(() => expect(scope().querySelector(".prompt-batch-status").textContent).toContain("Batch Roulette: Processed 0/4"));
+      await openBuilder(scope().querySelector('button[data-tool="promptBuilder"]'));
+      await click(buttonByText(builder(), "Batch Roulette"));
+      await click(buttonByText(builder(), "Roll batch"));
+      const prompts = listed();
+      expect(prompts).toHaveLength(4);
+      expect(generateButton().disabled).toBe(true);
+
+      // The first batch finishes queueing while the builder stays open.
+      release();
+      await vi.waitFor(() => expect(posted(suffix)).toHaveLength(4));
+      await vi.waitFor(() => expect(generateButton().disabled).toBe(false));
+      await generate();
+
+      await vi.waitFor(() => expect(posted(suffix)).toHaveLength(8));
+      expect(posted(suffix).slice(4).map((job) => job.prompt)).toEqual(prompts);
+      expect(scope().textContent).not.toContain("did not start");
+    });
+  }
+});

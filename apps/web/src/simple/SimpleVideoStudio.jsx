@@ -7,6 +7,7 @@ import { applyBuiltPrompt } from "../screens/promptBuilder/returnPrompt.js";
 import {
   promptBuilderSupportsModel,
   usePromptBuilderLaunch,
+  usePromptBuilderReturn,
   usePromptBuilderStudioLaunch,
 } from "../screens/promptBuilder/usePromptBuilderLaunch.js";
 import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
@@ -116,12 +117,13 @@ export function SimpleVideoStudio() {
     const { prompt: built, format, mode: returnMode } = result;
     setPrompt((current) => applyBuiltPrompt(current, built, returnMode, format));
   };
+  const onPromptBuilderReturn = usePromptBuilderReturn(applyPromptBuilderResult);
   const onOpenPromptBuilder = launchPromptBuilder && promptBuilderSupportsModel(selectedModel)
     ? () => launchPromptBuilder({
       studio: "video",
       studioLabel: "Video Studio",
       model: selectedModel,
-      onReturn: applyPromptBuilderResult,
+      onReturn: onPromptBuilderReturn,
       ...promptBatchLaunch(portableBatchRefusal(portableFeedback)),
     })
     : null;
