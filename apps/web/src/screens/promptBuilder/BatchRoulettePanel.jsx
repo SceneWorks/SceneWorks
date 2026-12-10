@@ -6,6 +6,7 @@ import { joinPromptLines } from "../../promptBatch.js";
 import {
   BATCH_ROULETTE_DEFAULT,
   BATCH_ROULETTE_MAX,
+  DISTINCT_ATTEMPTS,
   batchCount,
   batchCountProblem,
   batchResult,
@@ -130,7 +131,7 @@ function generateBlocker({ entries, batch, batchReason, studio, running, noProje
   if (batch === false) {
     return `${studio} cannot run a prompt batch in its current mode. Image Studio runs them in Text to image and Character mode; its Edit batch runs one prompt over a dataset.`;
   }
-  if (batch !== true) return `${studio} has no batch mode yet. Return one prompt at a time with Replace or Append.`;
+  if (batch !== true) return `${studio} has no batch mode. Return one prompt at a time with Replace or Append.`;
   if (running) return `${studio} is still running a batch. Generate turns on when it has finished queueing.`;
   if (noProject) return `${studio} has no project open. Open a project to generate.`;
   if (!entries.length) return "Roll a batch to review its prompts first.";
@@ -244,9 +245,11 @@ export function BatchRoulettePanel({ id, state, launch, onGenerate }) {
         <p className="prompt-builder-batch-status">{state.status}</p>
         {duplicates ? (
           <p className="prompt-builder-batch-duplicates">
-            <Icon.Warning size={14} /> {duplicates} of {entries.length} prompts repeat an earlier one: the pinned,
-            edited and Off choices leave too few combinations for that many different prompts. Unpin something
-            or set more categories to Roll, then reroll.
+            {/* The roll stops trying after DISTINCT_ATTEMPTS, so this states what happened, not why:
+                the pins may leave too few combinations, or the tries were unlucky (SW-7483). */}
+            <Icon.Warning size={14} /> {duplicates} of {entries.length} prompts repeat an earlier one:{" "}
+            {DISTINCT_ATTEMPTS} rolls each found no different prompt. Reroll them, or unpin something or set
+            more categories to Roll for more combinations.
           </p>
         ) : null}
       </div>

@@ -135,7 +135,12 @@ describe("Batch Roulette in the Prompt Builder (SW-7478)", () => {
     await setCount("3");
     await click(buttonByText("Roll batch"));
     expect(new Set(listed()).size).toBe(1);
-    expect(builder().querySelector(".prompt-builder-batch-duplicates").textContent).toContain("2 of 3 prompts repeat an earlier one");
+    const warning = builder().querySelector(".prompt-builder-batch-duplicates").textContent;
+    expect(warning).toContain("2 of 3 prompts repeat an earlier one");
+    // It says what happened (every try repeated) without claiming the pins are the cause, which a
+    // run of unlucky rolls can also produce (SW-7483).
+    expect(warning).toContain("12 rolls each found no different prompt");
+    expect(warning).not.toContain("leave too few combinations");
   });
 
   it("AC2: Generate saves the list as a prompt batch and returns it to the studio, each entry its own prompt", async () => {
@@ -243,7 +248,7 @@ describe("Batch Roulette in the Prompt Builder (SW-7478)", () => {
     expect(listed()).toHaveLength(4);
     expect(generateButton().disabled).toBe(true);
     const note = builder().querySelector(`#${generateButton().getAttribute("aria-describedby")}`);
-    expect(note.textContent).toBe("Video Studio has no batch mode yet. Return one prompt at a time with Replace or Append.");
+    expect(note.textContent).toBe("Video Studio has no batch mode. Return one prompt at a time with Replace or Append.");
     await act(async () => unmountRoot(root, container));
     ({ root, container } = mountRoot());
     await renderBuilder({ batch: false });
