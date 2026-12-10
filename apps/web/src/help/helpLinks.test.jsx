@@ -9,27 +9,29 @@ import { dirname, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { InfoTip } from "../components/InfoTip.jsx";
 import { click, mountRoot, unmountRoot } from "../testUtils/dom.js";
-import { HelpActionsContext, useHelpShell } from "./helpActions.js";
+import { HelpActionsContext, useHelpActions } from "./helpActions.js";
 import { helpHref, resolveHelpTarget } from "./helpContext.js";
 import { HelpLink } from "./HelpLink.jsx";
-import { useHelpSubView } from "./useHelpSubView.js";
+import { reportedSubViews, useHelpSubView } from "./useHelpSubView.js";
 
 const PAGE = { mode: "advanced", page: "Studio", facets: { tool: ["crop", "move"], mode: ["text", "edit"] } };
 
-let root, container, shell, shellRenders, openTopic;
+let root, container, shell, shellRenders, open;
 beforeEach(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   ({ root, container } = mountRoot());
   shellRenders = 0;
-  openTopic = vi.fn();
+  open = vi.fn();
 });
 afterEach(() => { unmountRoot(root, container); vi.restoreAllMocks(); });
 
 function Shell({ children }) {
   shellRenders += 1;
-  shell = useHelpShell(openTopic);
-  return <HelpActionsContext.Provider value={shell.actions}>{children}</HelpActionsContext.Provider>;
+  shell = useHelpActions(open);
+  return <HelpActionsContext.Provider value={shell}>{children}</HelpActionsContext.Provider>;
 }
+// What the help icon would hand Help: the reports for one mode and page.
+const subViewsFor = (mode, page) => reportedSubViews({ mode, page, reports: [...shell.reports] });
 
 let setFacets;
 function Page({ declaration = PAGE, initial }) {
@@ -48,7 +50,7 @@ describe("HelpLink", () => {
     expect(link.textContent).toBe("Device settings");
     expect(link.getAttribute("href")).toBe("#help/settings/device");
     await click(link);
-    expect(openTopic).toHaveBeenCalledWith("settings", "device");
+    expect(open).toHaveBeenCalledWith({ topic: "settings", anchor: "device" });
   });
 
   it("uses the same address as helpHref", async () => {
@@ -65,7 +67,7 @@ describe("HelpLink", () => {
     expect(inShell.getAttribute("href")).toBe("#help/queue");
     const modified = new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: true });
     await act(async () => inShell.dispatchEvent(modified));
-    expect(openTopic).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
     expect(modified.defaultPrevented).toBe(false);
     expect(outside.textContent).toBe("Read more");
     const plain = new MouseEvent("click", { bubbles: true, cancelable: true });
@@ -94,6 +96,8 @@ describe("InfoTip help target", () => {
     expect(link.textContent).toBe("Learn more");
     expect(link.getAttribute("href")).toBe("#help/settings/device");
     expect(link.closest("[aria-hidden='true']")).toBeNull();
+    // Each "Learn more" is told apart by the tip it belongs to.
+    expect(link.getAttribute("aria-describedby")).toBe(text.id);
     expect(withHelp.classList.contains("info-tip--help")).toBe(true);
   });
 
@@ -105,7 +109,7 @@ describe("InfoTip help target", () => {
     await act(async () => more().dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));
     expect(tip().classList.contains("pinned")).toBe(true);
     await click(more());
-    expect(openTopic).toHaveBeenCalledWith("settings", "device");
+    expect(open).toHaveBeenCalledWith({ topic: "settings", anchor: "device" });
     // The click never reaches the labelled checkbox.
     expect(container.querySelector("input").checked).toBe(false);
   });
@@ -117,7 +121,7 @@ describe("InfoTip help target", () => {
     expect(document.activeElement).toBe(more());
     // Enter on a focused link fires a click.
     await click(more());
-    expect(openTopic).toHaveBeenCalledWith("queue", null);
+    expect(open).toHaveBeenCalledWith({ topic: "queue", anchor: null });
   });
 
   it("styles the bubble to stay open under the pointer and while the link has focus", () => {
@@ -137,26 +141,26 @@ describe("useHelpSubView", () => {
     "advanced:Studio/mode=edit": { topic: "studio", anchor: "edit" },
   };
   const topics = { studio: { id: "studio", anchors: ["crop", "edit"] } };
-  const resolve = () => resolveHelpTarget({ contexts, topics }, { mode: "advanced", page: "Studio", subView: shell.subViewsFor("advanced", "Studio") });
+  const resolve = () => resolveHelpTarget({ contexts, topics }, { mode: "advanced", page: "Studio", subView: subViewsFor("advanced", "Studio") });
 
   it("reports every active facet, most specific first, and resolves to the mapped section", async () => {
     await render(<Shell><Page initial={{ mode: "edit", tool: "crop" }} /></Shell>);
-    expect(shell.subViewsFor("advanced", "Studio")).toEqual(["tool=crop", "mode=edit"]);
+    expect(subViewsFor("advanced", "Studio")).toEqual(["tool=crop", "mode=edit"]);
     expect(resolve()).toEqual({ topic: "studio", anchor: "crop" });
     // An unmapped value falls back to the next facet, then to the page topic.
     await act(async () => setFacets({ mode: "edit", tool: "move" }));
     expect(resolve()).toEqual({ topic: "studio", anchor: "edit" });
     await act(async () => setFacets({ mode: "text", tool: null }));
-    expect(shell.subViewsFor("advanced", "Studio")).toEqual(["mode=text"]);
+    expect(subViewsFor("advanced", "Studio")).toEqual(["mode=text"]);
     expect(resolve()).toEqual({ topic: "studio", anchor: null });
   });
 
   it("reports nothing for another page or mode, and drops undeclared values", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     await render(<Shell><Page initial={{ tool: "lasso", mode: "edit", extra: "x" }} /></Shell>);
-    expect(shell.subViewsFor("advanced", "Studio")).toEqual(["mode=edit"]);
-    expect(shell.subViewsFor("simple", "Studio")).toEqual([]);
-    expect(shell.subViewsFor("advanced", "Other")).toEqual([]);
+    expect(subViewsFor("advanced", "Studio")).toEqual(["mode=edit"]);
+    expect(subViewsFor("simple", "Studio")).toEqual([]);
+    expect(subViewsFor("advanced", "Other")).toEqual([]);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("tool=lasso, facet extra"));
   });
 
@@ -166,23 +170,37 @@ describe("useHelpSubView", () => {
       return null;
     }
     await render(<Shell><Page initial={{ mode: "edit" }} /><Tool /></Shell>);
-    expect(shell.subViewsFor("advanced", "Studio")).toEqual(["tool=crop", "mode=edit"]);
+    expect(subViewsFor("advanced", "Studio")).toEqual(["tool=crop", "mode=edit"]);
+  });
+
+  it("lets the most recent report win a same-facet conflict, with a development warning", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    function Tool({ tool }) {
+      useHelpSubView(PAGE, { tool });
+      return null;
+    }
+    await render(<Shell><Page initial={{ tool: "crop" }} /><Tool tool="move" /></Shell>);
+    expect(subViewsFor("advanced", "Studio")).toEqual(["tool=move"]);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("report tool=crop and tool=move; the most recent report (move) wins"));
+    // A later change on the first reporter makes it the most recent.
+    await act(async () => setFacets({ tool: "crop", mode: "edit" }));
+    expect(subViewsFor("advanced", "Studio")).toEqual(["tool=crop", "mode=edit"]);
   });
 
   it("withdraws the report on unmount, so the next page never sees a stale sub-view", async () => {
     await render(<Shell><Page initial={{ tool: "crop" }} /></Shell>);
-    expect(shell.subViewsFor("advanced", "Studio")).toEqual(["tool=crop"]);
+    expect(subViewsFor("advanced", "Studio")).toEqual(["tool=crop"]);
     await render(<Shell>{null}</Shell>);
-    expect(shell.subViewsFor("advanced", "Studio")).toEqual([]);
+    expect(subViewsFor("advanced", "Studio")).toEqual([]);
     expect(resolve()).toEqual({ topic: "studio", anchor: null });
   });
 
   it("never re-renders the shell or changes its context value when the sub-view changes", async () => {
     await render(<Shell><Page initial={{ tool: "crop" }} /></Shell>);
-    const { actions } = shell;
+    const actions = shell;
     const before = shellRenders;
     for (const tool of ["move", "crop", "move", null]) await act(async () => setFacets({ tool }));
     expect(shellRenders).toBe(before);
-    expect(shell.actions).toBe(actions);
+    expect(shell).toBe(actions);
   });
 });

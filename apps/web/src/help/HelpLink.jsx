@@ -20,13 +20,13 @@ export function HelpLink({ topic, anchor = null, children, label = "Learn more",
     <a
       {...rest}
       className={className ? `help-link ${className}` : "help-link"}
-      href={`#help/${topic}${anchor ? `/${anchor}` : ""}`}
+      href={`#help${topic ? `/${topic}${anchor ? `/${anchor}` : ""}` : ""}`}
       onClick={(event) => {
         onClick?.(event);
         if (event.defaultPrevented || !actions) return;
         if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
-        actions.openTopic(topic, anchor);
+        actions.open({ topic, anchor });
       }}
     >
       {children ?? label}

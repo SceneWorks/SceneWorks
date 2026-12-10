@@ -2,16 +2,22 @@ import React, { useCallback, useEffect, useId, useMemo, useRef } from "react";
 import { topics, contexts } from "virtual:help-topics";
 import { Icon } from "../components/Icons.jsx";
 import { Markdown } from "../components/Markdown.jsx";
-import { helpHref, parseHelpLink, resolveHelpTarget } from "./helpContext.js";
+import { helpHref, parseAppLink, parseHelpLink, resolveHelpTarget } from "./helpContext.js";
+import { clearHelpAddress, readHelpAddress } from "./helpAddress.js";
+import { HelpSearch } from "./HelpSearch.jsx";
+import { reportedSubViews } from "./useHelpSubView.js";
 import { headingAnchor, helpAnchorId } from "./helpSlug.js";
 import { PromptGuideList } from "./PromptGuideList.jsx";
 import { GETTING_STARTED_TOPIC, HELP_GROUPS } from "./topicFormat.js";
 import "./help.css";
 
-// The Help page (SW-7491): Help home (topic tree + Getting started) and the topic reader.
-// Lazy-loaded through the app's screen path with the whole topic corpus, so none of it is in
-// the initial bundle. Navigation state lives in App (useHelpNavigation); this screen reads it
-// and calls back into it.
+// The Help page (SW-7491): Help home (topic tree + Getting started) and the topic reader, with
+// the search box above both (SW-7492). Lazy-loaded through the app's screen path with the whole
+// topic corpus and the search engine, so none of it is in the initial bundle. Navigation state
+// lives in App (useHelpNavigation); this screen reads it and calls back into it.
+//
+// `onOpenPage(pageId)` follows an `app:<pageId>` link (an Advanced `navSections` id); each
+// shell routes it through its own navigation, so the page leave guard still applies.
 
 const TOPICS = new Map(topics.map((topic) => [topic.id, topic]));
 const GROUPS = HELP_GROUPS.map((group) => ({
@@ -24,6 +30,24 @@ const GROUP_LABEL = new Map(HELP_GROUPS.map((group) => [group.folder, group.labe
 // The topic whose body is followed by the generated list of every prompt guide (SW-7494).
 const PROMPT_GUIDES_TOPIC = "prompt-guides";
 const headingId = (text) => helpAnchorId(headingAnchor(text));
+const SCROLL_GAP = 12;
+
+// Scroll the Help screen's scroll container so a section heading sits just below whatever is
+// pinned at the container's top (the Advanced top bar is `position: sticky` inside the
+// `.workspace` scroller), or, with no section, so the top of the Help screen (search, Back,
+// title) shows. A plain scrollIntoView put the heading under the sticky top bar.
+function scrollHelpView(root, section) {
+  const view = root.ownerDocument.defaultView;
+  let scroller = root.parentElement;
+  while (scroller && !/^(auto|scroll)$/.test(view.getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+  scroller ??= root.ownerDocument.scrollingElement;
+  if (!scroller) return;
+  const pinned = [...scroller.children]
+    .filter((child) => !child.contains(root) && view.getComputedStyle(child).position === "sticky")
+    .reduce((height, child) => height + child.getBoundingClientRect().height, 0);
+  const top = (section ?? root).getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+  scroller.scrollTop = Math.max(0, top - pinned - SCROLL_GAP);
+}
 
 function TopicTree({ current, onOpen, withSummaries = false }) {
   return (
@@ -52,27 +76,43 @@ function TopicTree({ current, onOpen, withSummaries = false }) {
   );
 }
 
-export function HelpScreen({ help, mode = "advanced", onBack }) {
+export function HelpScreen({ help, mode = "advanced", onBack, onOpenPage }) {
   const titleId = useId();
   const rootRef = useRef(null);
   const { context, showTopic, settle } = help;
 
-  // A pending help-icon context resolves here, where the topic index is loaded. Fallback:
-  // sub-view -> page -> Help home; never a missing topic or anchor.
+  // A pending context resolves here, where the topic index is loaded (SW-7493): a HelpLink's
+  // `{ topic, anchor }`, or the help icon's page with the sub-views it reported, falling back
+  // sub-view -> page -> Help home. Never a missing topic or anchor.
   const target = useMemo(() => {
-    if (context) return resolveHelpTarget({ contexts, topics: TOPICS }, context);
-    const topic = help.topic && TOPICS.get(help.topic);
+    const wanted = context && !("topic" in context)
+      ? resolveHelpTarget({ contexts, topics: TOPICS }, { ...context, subView: reportedSubViews(context) })
+      : context ?? help;
+    const topic = wanted.topic && TOPICS.get(wanted.topic);
     if (!topic) return { topic: null, anchor: null };
-    return { topic: topic.id, anchor: help.anchor && topic.anchors.includes(help.anchor) ? help.anchor : null };
-  }, [context, help.topic, help.anchor]);
+    return { topic: topic.id, anchor: wanted.anchor && topic.anchors.includes(wanted.anchor) ? wanted.anchor : null };
+  }, [context, help]);
   const topic = target.topic ? TOPICS.get(target.topic) : null;
 
   useEffect(() => {
     if (context) settle(target.topic, target.anchor);
   }, [context, settle, target]);
 
+  // The address bar shows what Help shows (SW-7492, E11): `#help/<topic>/<anchor>`. A new
+  // topic (or arriving in Help) pushes a history entry, so back/forward move between topics; a
+  // section of the same topic, or the correction of an address naming a missing topic, replaces
+  // it. Leaving Help clears the address. Back/forward arrive in useHelpHistory (App).
+  useEffect(() => {
+    const { history, location } = window;
+    const current = readHelpAddress(location.hash);
+    if (current?.topic === target.topic && current.anchor === target.anchor) return;
+    const replace = current && (current.topic === target.topic || (current.topic && !TOPICS.has(current.topic)));
+    history[replace ? "replaceState" : "pushState"](history.state, "", helpHref(target.topic, target.anchor));
+  }, [target.topic, target.anchor]);
+  useEffect(() => clearHelpAddress, []);
+
   // Every navigation moves focus (and the view) to what it opened: the section heading, the
-  // topic title, or the Help home title.
+  // topic title, or the Help home title. Focus never scrolls by itself (scrollHelpView does).
   useEffect(() => {
     const root = rootRef.current;
     if (!root) return;
@@ -80,12 +120,22 @@ export function HelpScreen({ help, mode = "advanced", onBack }) {
     const element = (section && root.contains(section) ? section : null) || root.querySelector("[data-help-focus]");
     if (!element) return;
     if (!element.hasAttribute("tabindex")) element.setAttribute("tabindex", "-1");
-    element.scrollIntoView?.({ block: "start" });
+    scrollHelpView(root, element === section ? section : null);
     element.focus({ preventScroll: true });
   }, [help.request, target.topic, target.anchor]);
 
   const link = useCallback(
     (href) => {
+      const page = parseAppLink(href);
+      if (page) {
+        return {
+          href: "#",
+          onClick: (event) => {
+            event.preventDefault();
+            onOpenPage?.(page);
+          },
+        };
+      }
       const parsed = parseHelpLink(href);
       if (!parsed) return undefined;
       const id = parsed.topic || topic?.id;
@@ -97,7 +147,7 @@ export function HelpScreen({ help, mode = "advanced", onBack }) {
         },
       };
     },
-    [showTopic, topic],
+    [onOpenPage, showTopic, topic],
   );
 
   const origin = help.origin?.mode === mode ? help.origin : null;
@@ -111,8 +161,9 @@ export function HelpScreen({ help, mode = "advanced", onBack }) {
 
   return (
     <section className={topic ? "page-frame help-screen help-screen--topic" : "page-frame help-screen"} ref={rootRef}>
-      {/* SW-7492 mounts the help search box in this slot. */}
-      <div className="help-search" data-help-search-slot="" />
+      <div className="help-search" data-help-search-slot="">
+        <HelpSearch onChoose={showTopic} topics={topics} />
+      </div>
       {topic ? (
         <div className="help-layout">
           <aside className="help-rail">

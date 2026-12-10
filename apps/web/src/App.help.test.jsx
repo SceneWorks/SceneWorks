@@ -32,7 +32,8 @@ beforeEach(() => {
     return response([]);
   }));
 });
-afterEach(() => { unmountRoot(root, container); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+// Opening Help writes `#help/...` to the address (SW-7492); start each test without it.
+afterEach(() => { unmountRoot(root, container); window.history.replaceState(null, "", "/"); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 const navItem = (label) => [...container.querySelectorAll(".nav-item")].find((button) => button.textContent === label);
 const topbarTitle = () => container.querySelector(".topbar-title h1").textContent;

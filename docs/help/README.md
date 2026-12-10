@@ -188,9 +188,22 @@ must test that it resolves.
 | `[Quant tiers](help:quant-tiers)` | Another topic, at the top. |
 | `[Quant tier](help:models#quant-tier)` | Another topic, at a section. |
 | `[below](#simple-ui)` or `[below](help:#simple-ui)` | A section of this topic. |
+| `[Settings](app:Settings)` | An app page, by its Advanced `navSections` id, through the page leave guard. In the Simple UI it opens the matching Simple screen, or switches to the Advanced page when there is none. |
 | `[Docs](https://example.com)` | An external page, in a new window. |
 
-A help link to a missing topic or anchor fails the build and the integrity test.
+A help link to a missing topic or anchor fails the build and the integrity test. An `app:`
+link to a page that is not in `navSections` fails the integrity test.
+
+## Search and addresses
+
+Search (`helpSearch.js`, MiniSearch) indexes each topic as sections: the text before the first
+heading (with the title, summary and keywords) and one section per heading. A result opens its
+topic at that heading, so name sections after the controls they explain. Nothing to register:
+a new topic or heading is searchable once it is in `docs/help/`.
+
+While Help is open the address is `#help`, `#help/<topic>` or `#help/<topic>/<anchor>`
+(`helpHref` writes it, `readHelpAddress` reads it); loading it opens that topic, and
+back/forward move between visited topics. No other page uses the address.
 
 ## The integrity test
 
@@ -200,13 +213,17 @@ and fails when:
 - an Advanced sidebar page, a Simple screen or a first-run screen has no topic;
 - a topic id is used twice;
 - a help link or `appliesTo` anchor points at a missing topic or anchor;
+- an `app:` link names a page that is not in the Advanced sidebar;
 - a required front-matter field is missing or malformed;
 - a literal `HelpLink` target or `InfoTip` `help` target in `apps/web/src` points at a missing
-  topic or anchor;
-- a `*.help.js` declaration is malformed, names an unknown page, or repeats a mode and page
-  another file already declares;
-- an `appliesTo` sub-view names a value no `*.help.js` file declares, or a declared sub-view's
-  claim points at a missing anchor. A declared sub-view without a claim is fine: it falls back.
+  topic or anchor, or a file passes a computed target or forwards `HelpLink`/`InfoTip` without
+  an entry in the test's reviewed list;
+- a `*.help.js` declaration is malformed, names an unknown page, repeats a mode and page
+  another file already declares, or is not passed to any `useHelpSubView` call; or a
+  `useHelpSubView` call passes something other than a declaration imported from a `*.help.js`
+  file;
+- a declared sub-view value has no `appliesTo` claim, an `appliesTo` sub-view names a value no
+  `*.help.js` file declares, or a claim points at a missing anchor.
 
 Adding a sidebar page or a Simple screen therefore needs a topic in the same change.
 
@@ -218,14 +235,17 @@ All under `apps/web/src/help/` unless noted.
 |---|---|
 | `topicFormat.js` | Front-matter parser and corpus validator (`buildHelpCorpus`), shared by the build and the integrity test. |
 | `helpSlug.js` | The anchor rule: `helpSlug`, `headingAnchor`, and `helpAnchorId` (the DOM id `help-<anchor>`). |
-| `helpContext.js` | Context grammar (`helpContextKey`, `parseAppliesTo`), links (`parseHelpLink`, `helpHref`), and `resolveHelpTarget({ contexts, topics }, { mode, page, subView })`. `subView` may be one id or a list, most specific first. |
+| `helpContext.js` | Context grammar (`helpContextKey`, `parseAppliesTo`), links (`parseHelpLink`, `parseAppLink`, `helpHref`), and `resolveHelpTarget({ contexts, topics }, { mode, page, subView })`. `subView` may be one id or a list, most specific first. |
+| `useHelpNavigation.js` | App-level Help state `{ topic, anchor, context, origin, request }` (`useHelpNavigation(start)`, `start` = the address at load) and its actions `openHome()`, `openFor(context, origin)`, `showTopic(topic, anchor)`, `settle(topic, anchor)`; `useHelpHistory(showTopic, { open, onOpen, onLeave })` handles back/forward. In the initial bundle; holds no content. |
+| `helpAddress.js` | `readHelpAddress(hash)` and `clearHelpAddress()`. In the initial bundle. |
+| `helpSearch.js` | `searchHelp(topics, query)` -> ranked section results with a snippet; the index is built on first search. |
+| `HelpSearch.jsx` | The search box (combobox + listbox). |
+| `helpActions.js` | `HelpActionsContext` and `useHelpActions(open)`, the shell side. Each shell provides `{ open(target), reports }`: `open()` is the help icon, `open({ topic, anchor })` a HelpLink, and `reports` holds the mounted `useHelpSubView` entries. In the initial bundle: keep it tiny. |
+| `useHelpSubView.js` | `useHelpSubView(declaration, facets)`, the page side of sub-view reporting, and `reportedSubViews(context)`, which the Help screen uses to resolve them. |
 | `HelpLink.jsx` | The `HelpLink` component. It ships in the `studio-shared` chunk with `components/InfoTip.jsx`. Most pages load that chunk already; on Licenses (both UIs) and the setup wizard a `HelpLink` adds it (about 29 KB gzip). |
-| `useHelpSubView.js` | `useHelpSubView(declaration, facets)`, the page side of sub-view reporting. |
-| `helpActions.js` | `HelpActionsContext` and `useHelpShell(openTopic)`, the shell side: each shell provides `{ openTopic, report }` and asks `subViewsFor(mode, page)` when the help icon is pressed. In the initial bundle. |
-| `helpSourceChecks.js` | Node-only checks of help targets and `*.help.js` declarations, used by the integrity test. |
-| `useHelpNavigation.js` | App-level Help state `{ topic, anchor, context, origin, request }` and its actions `openHome()`, `openFor(context, origin)`, `openTopic(topic, anchor, origin)`, `showTopic(topic, anchor)`, `settle(topic, anchor)`. In the initial bundle; holds no content. |
+| `helpSourceChecks.js` | Node-only checks of help targets, `*.help.js` declarations and `useHelpSubView` calls, used by the integrity test. |
 | `helpPages.js` | `HELP_GATE_PAGES`: the first-run page ids `SetupWizard` and `FirstWorkspace`. |
-| `HelpScreen.jsx` | The lazy Help page. Imports `virtual:help-topics` (`topics`, `contexts`) and renders topics with `components/Markdown.jsx`. |
+| `HelpScreen.jsx` | The lazy Help page. Imports `virtual:help-topics` (`topics`, `contexts`) and renders topics with `components/Markdown.jsx`. Props: `help`, `mode`, `onBack`, and `onOpenPage(pageId)` for `app:` links. Writes the address while mounted and clears it on unmount. |
 | `apps/web/vite-plugin-editor-guides.js` | Builds `virtual:help-topics` and fails the build on any topic error. |
 
 ## Writing the content
