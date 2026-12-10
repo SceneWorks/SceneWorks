@@ -24,7 +24,9 @@ timeline.**
 The **Guides** button, next to the mode switch, opens a dialog with the written guides that ship
 with the app. Choose **Write a script & run your first test** or **Film Editor operator guide** to
 read it, and **Close** to leave. The first guide helps you write a small first scene; the
-second is the full walk-through of Film mode.
+second is the full walk-through of Film mode. Both are also topics here:
+[Write a script & run your first test](help:film-script-writing-guide) and
+[Film Editor operator guide](help:film-editor-guide).
 
 ## Starting out
 

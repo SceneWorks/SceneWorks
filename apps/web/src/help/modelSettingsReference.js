@@ -1,30 +1,37 @@
 // Model settings reference (SW-7495): builds one help topic per studio from the generated option
-// panel schemas (apps/web/src/optionPanels/*PanelSchema.json), the native model catalog fixture
-// (apps/web/src/testUtils/catalogBaseline/candidate-catalog.json, what /api/v1/models serves)
-// and hand-written explanations (docs/help/reference/explanations/<studio>.json).
+// panel schemas (apps/web/src/optionPanels/*PanelSchema.json), the studio panel sources, the native
+// model catalog fixture (apps/web/src/testUtils/catalogBaseline/candidate-catalog.json, what
+// /api/v1/models serves) and hand-written explanations (docs/help/reference/explanations/<studio>.json).
 //
 // Pure: the inputs are passed in. `npm run gen:help-reference` writes the topics
 // (apps/web/scripts/generate-model-settings-reference.mjs) and modelSettingsReference.test.js
-// fails when the committed topics are stale or a "complete" studio lacks an explanation.
+// fails when the committed topics are stale, a "complete" studio lacks an explanation, or a
+// control's model list cannot be worked out.
 //
-// A control is one schema entry, identified by its option id (`advanced.steps`), however many
-// models show it. A studio lists:
-//   - entries of its own schema list (`image`, `document`, ...) that a panel places: the entry has
-//     a `ui.group` (the settings tab it sits in), or it is a top-level entry drawn by a custom
-//     renderer (a dedicated editor such as the pose editor). With `select: "fields"`, for schema
-//     slices that carry no groups (Character Test, Training), every settable field counts: each
-//     leaf entry, and each custom-renderer editor, but not an object container itself;
-//   - entries of the `shared` list that are placed in one of the studio's own groups (or, with
-//     `sharedEditors`, drawn by a top-level custom renderer) and that at least one of the studio's
-//     models exposes.
-// Entries with `intent: "context"` are bookkeeping the app fills in (project id, versions,
-// hashes), never controls. Sub-fields of a control are explained inside its parent's section.
+// A control is one option id (`advanced.steps`), however many models show it. A studio lists the
+// option ids its panel files draw (`panels`), read from their source:
+//   - `id: "<option id>"` items of a GeneratedOptionPanel (a `skipPredicate: true` item bypasses
+//     the option's `appliesWhen`);
+//   - `<REGISTRY>.require("<option id>")` / `.byId(...)` lookups, drawn straight through
+//     GeneratedOptionControl, which never tests `appliesWhen`;
+//   - template lookups (`require(`training.advanced.${field}`)`): each option id the template
+//     spells with values the same file names, as a string literal (`field="saveEvery"`,
+//     `["nan_loss_tolerance", ...]`) or another template string (`${prefix}Weight`);
+//   - `handRendered` ids (studioControlGates.js): fields a studio builds by hand for an option id.
+// The schema's `intent` does not decide anything: an entry a panel draws is a control even when the
+// schema calls it context. A field drawn inside a custom-renderer editor is explained in the
+// editor's section, and an object container gives way to the fields drawn for it.
 //
-// A model exposes a control when its catalog entry satisfies the entry's `appliesWhen` predicate,
-// evaluated with the shipped panel evaluator (optionPanels/predicates.js) for some operation.
+// A control's model list: for a control drawn through its `appliesWhen`, the models that satisfy it
+// (the shipped evaluator, optionPanels/predicates.js, for some operation), narrowed by the studio
+// gate when there is one; for a control drawn without it, the studio gate alone
+// (studioControlGates.js). A bypassed control without a gate, a gate for a control the studio no
+// longer draws, and a control no model shows are all errors.
 
 import { evaluatePredicate } from "../optionPanels/predicates.js";
+import { CHARACTER_UI_ONLY_SPECS } from "../optionPanels/characterUiSpecs.js";
 import { headingAnchor } from "./helpSlug.js";
+import { STUDIO_CONTROL_GATES } from "./studioControlGates.js";
 
 const IMAGE_MODEL = (model) => model.type === "image" && !model.componentOnly && !model.hidden;
 
@@ -37,12 +44,20 @@ export const MODEL_SETTINGS_STUDIOS = Object.freeze([
     pageName: "Image Studio",
     subject: "Image Studio setting",
     populationName: "Image Studio models",
-    schema: "imagePanelSchema.json",
+    schemas: ["imagePanelSchema.json"],
     lists: ["shared", "image"],
+    panels: [
+      "screens/ImageStudio.jsx",
+      "screens/imageStudio/ImageModelSettings.jsx",
+      "screens/imageStudio/ImageSamplingSettings.jsx",
+      "screens/imageStudio/ImageFinishSettings.jsx",
+      "screens/imageStudio/ImageLookSettings.jsx",
+      "screens/imageStudio/ImagePromptComposer.jsx",
+      "components/ControlPanel.jsx",
+    ],
     groups: { model: "Model & output", sampling: "Sampling", finish: "Upscale & finish" },
     otherGroup: "Model-specific editors",
-    select: "placed",
-    sharedEditors: true,
+    sectionOf: (id) => (/^image\.(upscale|hiresFix)\./.test(id) ? "finish" : undefined),
     population: IMAGE_MODEL,
     keywords: ["image settings", "sampling", "steps", "guidance", "sampler", "scheduler", "seed", "upscale", "hires fix"],
     order: 110,
@@ -55,28 +70,30 @@ export const MODEL_SETTINGS_STUDIOS = Object.freeze([
     pageName: "Document Studio",
     subject: "Document Studio setting",
     populationName: "Document Studio models",
-    schema: "documentPanelSchema.json",
+    schemas: ["documentPanelSchema.json"],
     lists: ["shared", "document"],
-    groups: { document: null },
-    select: "placed",
+    panels: ["screens/DocumentStudio.jsx"],
+    groups: {},
     population: (model) => (model.capabilities ?? []).includes("interleave") && !model.hidden,
-    keywords: ["document settings", "interleave", "max images", "system prompt", "reference guidance"],
+    keywords: ["document settings", "interleave", "max images", "size", "system prompt", "reference guidance"],
     order: 120,
   },
   {
     studio: "character",
     topicId: "character-model-settings",
-    title: "Character test settings",
+    title: "Characters model settings",
     pageTopic: "characters",
     pageName: "Characters",
-    subject: "character test setting",
+    subject: "Characters model setting",
     populationName: "image models",
-    schema: "characterPanelSchema.json",
-    lists: ["character"],
-    groups: {},
-    select: "fields",
+    schemas: ["characterPanelSchema.json", "imagePanelSchema.json"],
+    lists: ["character", "shared", "image"],
+    extraSpecs: CHARACTER_UI_ONLY_SPECS,
+    panels: ["screens/characterPanels.jsx", "components/CharacterAdvancedOptions.jsx"],
+    groups: { test: "Test tab", generation: "Angle set and pose generation" },
+    sectionOf: (id) => (id.startsWith("characterTest.") ? "test" : "generation"),
     population: IMAGE_MODEL,
-    keywords: ["character test", "test character", "look", "count", "resolution"],
+    keywords: ["character test", "angle set", "pose", "reference strength", "identity structure", "resolution"],
     order: 130,
   },
   {
@@ -87,12 +104,19 @@ export const MODEL_SETTINGS_STUDIOS = Object.freeze([
     pageName: "Video Studio",
     subject: "Video Studio setting",
     populationName: "Video Studio models",
-    schema: "videoPanelSchema.json",
+    schemas: ["videoPanelSchema.json"],
     lists: ["shared", "video"],
+    panels: [
+      "screens/videoStudio/VideoModelOutputSettings.jsx",
+      "screens/videoStudio/VideoSamplingSettings.jsx",
+      "screens/videoStudio/VideoStyleSettings.jsx",
+      "screens/videoStudio/VideoCharacterLoraSettings.jsx",
+      "screens/ReplacePersonPanel.jsx",
+      "screens/VideoUpscalePanel.jsx",
+    ],
     groups: { model: "Model & output", sampling: "Sampling", simpleVideo: "Simple UI settings", upscale: "Upscale" },
     otherGroup: "Model-specific editors",
-    select: "placed",
-    sharedEditors: true,
+    sectionOf: (id) => (["video.seed", "video.quality"].includes(id) ? "sampling" : id.startsWith("videoUpscale.") ? "upscale" : undefined),
     population: (model) => model.type === "video" && !model.componentOnly && !model.hidden,
     keywords: ["video settings", "sampling", "steps", "guidance", "duration", "frames"],
     order: 140,
@@ -105,11 +129,16 @@ export const MODEL_SETTINGS_STUDIOS = Object.freeze([
     pageName: "Audio Studio",
     subject: "Audio Studio setting",
     populationName: "Audio Studio models",
-    schema: "audioPanelSchema.json",
+    schemas: ["audioPanelSchema.json"],
     lists: ["audio"],
+    panels: [
+      "screens/AudioStudio.jsx",
+      "screens/audioStudio/AudioGenerationSettings.jsx",
+      "screens/audioStudio/AudioAdvancedPanel.jsx",
+      "screens/audioYueControls.jsx",
+    ],
     groups: { simpleAudio: "Main settings", audio: "Music and edit", audioAdvanced: "Advanced" },
     otherGroup: "Model-specific editors",
-    select: "placed",
     population: (model) => model.type === "audio" && !model.componentOnly && !model.hidden,
     keywords: ["audio settings", "speech", "music", "steps", "guidance", "lyrics"],
     order: 150,
@@ -122,15 +151,88 @@ export const MODEL_SETTINGS_STUDIOS = Object.freeze([
     pageName: "Training Studio",
     subject: "Training Studio setting",
     populationName: "training targets",
-    schema: "trainingPanelSchema.json",
+    schemas: ["trainingPanelSchema.json"],
     lists: ["training"],
+    panels: [
+      "screens/training/ConfigureJobPanel.jsx",
+      "screens/training/IrisTaskOptions.jsx",
+      "screens/training/IrisTrainingOptions.jsx",
+      "screens/training/IrisCurriculaOptions.jsx",
+    ],
     groups: {},
-    select: "fields",
     trainingTargets: true,
     keywords: ["training settings", "LoRA training", "learning rate", "rank", "optimizer"],
     order: 160,
   },
 ]);
+
+// Source files that draw generated options but belong to no studio topic above, with the reason.
+// modelSettingsReference.test.js fails on a file that draws options and is in neither list.
+export const OTHER_OPTION_SURFACES = Object.freeze({
+  "screens/CharacterStudio.jsx": "the character details form (name, type, identity, notes), not model settings",
+  "screens/PresetManagerScreen.jsx": "the Presets page",
+  "screens/presets/PresetAdvancedSection.jsx": "the Presets page",
+  "components/editor/FilmRenderOptions.jsx": "the film editor's render options",
+  "components/WorkflowDropPanel.jsx": "the workflow import panel",
+  "components/IrisRestoreControls.jsx": "inside the `image.upscale.scale` Iris restore editor",
+  "components/MossImageEditControls.jsx": "inside the `advanced.mossImageEdit` editor",
+  "screens/imageStudio/imageOptionRenderers.jsx": "Image Studio's custom-renderer editors",
+  "screens/yue2Lab/Yue2GenerationSettings.jsx": "inside the `yue2.kind` Song Lab editor",
+  "screens/yue2Lab/Yue2AdvancedPanel.jsx": "inside the `yue2.kind` Song Lab editor",
+  "simple/SimpleImageStudio.jsx": "the Simple UI, which shows a subset of Image Studio's controls",
+  "simple/SimpleVideoStudio.jsx": "the Simple UI, which shows a subset of Video Studio's controls",
+  "simple/SimpleAudioStudio.jsx": "the Simple UI, which shows a subset of Audio Studio's controls",
+});
+
+// Whether a source file draws generated options (the files OTHER_OPTION_SURFACES and the studio
+// `panels` lists must between them cover).
+export function drawsGeneratedOptions(text) {
+  return /\b(GeneratedOptionPanel|GeneratedOptionControl)\b|[A-Z_]+_OPTION_REGISTRY\b/.test(text);
+}
+
+// The option ids a panel source draws: `Map<id, { bypass }>`, plus its template lookups.
+export function scanPanelSource(text) {
+  const ids = new Map();
+  const note = (id, bypass) => ids.set(id, { bypass: Boolean(ids.get(id)?.bypass || bypass) });
+  for (const match of text.matchAll(/\bid:\s*"([^"]+)"/g)) {
+    const rest = text.slice(match.index + match[0].length, match.index + match[0].length + 800);
+    const stop = rest.search(/\bbinding:|\bid:\s*"|\brender:/);
+    note(match[1], /\bskipPredicate:\s*true/.test(stop >= 0 ? rest.slice(0, stop) : rest));
+  }
+  for (const match of text.matchAll(/OPTION_REGISTRY\.(?:require|byId)\(\s*"([^"]+)"\s*\)/g)) note(match[1], true);
+  const templates = [...text.matchAll(/OPTION_REGISTRY\.(?:require|byId)\(\s*`([^`]+)`\s*\)/g)].map((match) => match[1]);
+  // What a template lookup's `${...}` can stand for: the file's string literals and its other
+  // template strings (`${prefix}Weight` stands for every "...Weight" key).
+  const literals = new Set([...text.matchAll(/"([^"\n]*)"|'([^'\n]*)'/g)].map((match) => match[1] ?? match[2]));
+  const patterns = [...text.matchAll(/`([^`\n]*\$\{[^`\n]*)`/g)]
+    .map((match) => match[1])
+    .filter((template) => !templates.includes(template) && template.replace(/\$\{[^}]*\}/g, "").length > 0)
+    .map((template) => new RegExp(`^${templateParts(template).map(escapeRegExp).join(".+")}$`));
+  const names = (value) => literals.has(value) || patterns.some((pattern) => pattern.test(value));
+  return { ids, templates, names };
+}
+
+const templateParts = (template) => template.split(/\$\{[^}]*\}/);
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// Every way `template` spells `id`, as the list of values its `${...}` holes take.
+function templateSplits(template, id) {
+  const parts = templateParts(template);
+  const splits = [];
+  const walk = (rest, index, values) => {
+    if (index === parts.length - 1) {
+      if (rest === "") splits.push(values);
+      return;
+    }
+    const next = parts[index + 1];
+    for (let end = 1; end <= rest.length; end += 1) {
+      const after = rest.slice(end);
+      if (after.startsWith(next)) walk(after.slice(next.length), index + 1, [...values, rest.slice(0, end)]);
+    }
+  };
+  if (id.startsWith(parts[0])) walk(id.slice(parts[0].length), 0, []);
+  return splits;
+}
 
 // The operations a predicate tests, so exposure means "for some operation".
 function predicateOperations(predicate, out = new Set()) {
@@ -166,11 +268,6 @@ function isInside(id, parent) {
   return parent !== id && (id.startsWith(`${parent}.`) || id.startsWith(`${parent}[]`));
 }
 
-function isNestedIn(id, ids) {
-  for (const parent of ids) if (isInside(id, parent)) return true;
-  return false;
-}
-
 // Where an entry sits in the request: its id, unless the schema gives an explicit `location`
 // (`training.advanced.baseTier` lives at `training.config.advanced.baseTier`).
 function pathOf(entry) {
@@ -183,50 +280,104 @@ export function studioPopulation(config, catalog) {
   return (catalog.models ?? []).filter(config.population);
 }
 
-// The studio's controls, in schema order: `[{ id, entry, list, group, models, modelsFrom }]`.
-// `models` are display names of the studio models that expose the control; when none does,
-// `modelsFrom: "catalog"` lists other catalog models whose entry turns it on (an upscaler, say).
-export function selectStudioControls(config, schema, catalog) {
-  const custom = new Set(schema.customRenderers ?? []);
-  const lists = config.lists.map((list) => ({ list, entries: schema[list] ?? [] }));
-  const all = lists.flatMap(({ entries }) => entries);
-  const paths = new Set(all.map(pathOf));
-  const editors = all.filter((entry) => custom.has(entry.ui?.renderer)).map(pathOf);
-  const settable = all.filter((entry) => entry.intent !== "context").map(pathOf);
-  const population = studioPopulation(config, catalog);
-  const groups = config.groups ?? {};
-  const controls = [];
-  for (const { list, entries } of lists) {
-    for (const entry of entries) {
-      if (entry.intent === "context") continue;
-      const path = pathOf(entry);
-      const nested = isNestedIn(path, paths);
-      const group = entry.ui?.group ?? "";
-      const isEditor = custom.has(entry.ui?.renderer);
-      const editor = !nested && isEditor;
-      let selected;
-      if (list === "shared") selected = Object.hasOwn(groups, group) || (!group && editor && Boolean(config.sharedEditors));
-      else if (config.select === "fields") {
-        // Every settable field: a leaf, or a dedicated editor; containers give way to their
-        // fields, and an editor's own fields are explained in its section.
-        const insideEditor = editors.some((parent) => isInside(path, parent));
-        const container = settable.some((child) => isInside(child, path));
-        selected = Boolean(group) || (!insideEditor && (isEditor || !container));
-      } else selected = Boolean(group) || editor;
-      if (!selected) continue;
-      const exposing = population.filter((item) => exposes(entry, item, config.trainingTargets));
-      if (list === "shared" && exposing.length === 0) continue;
-      let models = exposing.map(modelDisplayName).sort(byName);
-      const excluded = population.filter((item) => !exposing.includes(item)).map(modelDisplayName).sort(byName);
-      let modelsFrom = "studio";
-      if (!models.length && !config.trainingTargets) {
-        models = (catalog.models ?? []).filter((model) => exposes(entry, model, false)).map(modelDisplayName).sort(byName);
-        modelsFrom = "catalog";
+// The option entries a studio can draw, in schema order, the first occurrence of an id winning.
+function studioSpecs(config, schemas) {
+  const specs = new Map();
+  const custom = new Set();
+  for (const file of config.schemas) {
+    const schema = schemas[file] ?? {};
+    for (const renderer of schema.customRenderers ?? []) custom.add(renderer);
+    for (const list of config.lists) for (const entry of schema[list] ?? []) if (!specs.has(entry.id)) specs.set(entry.id, entry);
+  }
+  for (const entry of config.extraSpecs ?? []) if (!specs.has(entry.id)) specs.set(entry.id, entry);
+  return { specs, custom };
+}
+
+// A control's studio gate: its own entry, else the studio's `match` rule for a family of ids.
+export function gateFor(gates, id) {
+  return gates?.gates?.[id] ?? gates?.match?.(id);
+}
+
+// Whether a gate shows the control for `item` in some env of the studio.
+export function gateShows(gates, gate, item, catalog) {
+  return (gates.envs ?? [{}]).some(
+    (env) => (gate.standalone || !gates.available || gates.available(item, env)) && gate(item, { ...env, catalog }),
+  );
+}
+
+// The studio's controls, in schema order, `[{ id, entry, group, bypass, models, excluded,
+// populationSize }]`, and the `errors` found working them out.
+export function selectStudioControls(config, { schemas, catalog, panelSources, gates = STUDIO_CONTROL_GATES[config.studio] }) {
+  const errors = [];
+  const { specs, custom } = studioSpecs(config, schemas);
+  const isEditor = (entry) => custom.has(entry.ui?.renderer);
+  const lastKey = (id) => id.split(".").pop();
+
+  const drawn = new Map();
+  const draw = (id, bypass) => drawn.set(id, { bypass: Boolean(drawn.get(id)?.bypass || bypass) });
+  for (const file of config.panels) {
+    const source = panelSources?.[file];
+    if (typeof source !== "string") {
+      errors.push(`${config.studio}: panel source apps/web/src/${file} is missing`);
+      continue;
+    }
+    const { ids, templates, names } = scanPanelSource(source);
+    for (const [id, { bypass }] of ids) if (specs.has(id)) draw(id, bypass);
+    // A key the file also draws by its full id (`id: "training.outputScope"`) is that control, not
+    // a second one reached through a template.
+    const explicitKeys = [...ids.keys()].filter((id) => specs.has(id)).map(lastKey);
+    for (const template of templates) {
+      for (const entry of specs.values()) {
+        const named = templateSplits(template, entry.id).some((values) => values.every(names));
+        if (named && !explicitKeys.includes(lastKey(entry.id))) draw(entry.id, true);
       }
-      controls.push({ id: entry.id, entry, list, group, models, excluded, modelsFrom, populationSize: population.length });
     }
   }
-  return controls;
+  for (const id of Object.keys(gates?.handRendered ?? {})) {
+    if (specs.has(id)) draw(id, true);
+    else errors.push(`${config.studio}: hand-rendered control "${id}" is not an option of this studio`);
+  }
+
+  const chosen = [...specs.values()].filter((entry) => drawn.has(entry.id));
+  const chosenPaths = chosen.map(pathOf);
+  const editorPaths = chosen.filter(isEditor).map(pathOf);
+  const kept = chosen.filter((entry) => {
+    const path = pathOf(entry);
+    if (editorPaths.some((parent) => isInside(path, parent))) return false;
+    return isEditor(entry) || !chosenPaths.some((child) => isInside(child, path));
+  });
+
+  const population = studioPopulation(config, catalog);
+  const controls = [];
+  for (const entry of kept) {
+    const { bypass } = drawn.get(entry.id);
+    const gate = gateFor(gates, entry.id);
+    if (bypass && !gate) {
+      errors.push(`${config.studio}: "${entry.id}" is drawn without its appliesWhen; add its studio gate to apps/web/src/help/studioControlGates.js`);
+    }
+    const shows = (item) => {
+      if (!bypass && !exposes(entry, item, Boolean(config.trainingTargets))) return false;
+      return gate ? gateShows(gates, gate, item, catalog) : true;
+    };
+    const exposing = population.filter(shows);
+    const modelsText = gate?.modelsText;
+    if (!exposing.length && !modelsText) errors.push(`${config.studio}: none of the ${config.populationName} shows "${entry.id}"; check its gate or appliesWhen`);
+    controls.push({
+      id: entry.id,
+      entry,
+      group: config.sectionOf?.(entry.id) ?? entry.ui?.group ?? "",
+      bypass,
+      modelsText,
+      models: exposing.map(modelDisplayName).sort(byName),
+      excluded: population.filter((item) => !exposing.includes(item)).map(modelDisplayName).sort(byName),
+      populationSize: population.length,
+    });
+  }
+  const selected = new Set(kept.map((entry) => entry.id));
+  for (const id of Object.keys(gates?.gates ?? {})) {
+    if (!selected.has(id)) errors.push(`${config.studio}: studioControlGates.js has a gate for "${id}", which the studio does not draw`);
+  }
+  return { controls, errors };
 }
 
 // ---- Markdown -------------------------------------------------------------------------------
@@ -292,12 +443,8 @@ function describeChoices(shape) {
 }
 
 function describeModels(control, config) {
+  if (control.modelsText) return control.modelsText;
   const count = control.models.length;
-  if (control.modelsFrom === "catalog") {
-    return count
-      ? `none of the ${config.populationName} turns this on by itself; it follows ${control.models.map(prose).join(", ")}.`
-      : `no model in the current catalog turns this on.`;
-  }
   if (count === control.populationSize) return `all ${count} ${config.populationName}.`;
   // Name the shorter side, so a control nearly every model has reads as its exceptions.
   if (count > control.populationSize / 2) {
@@ -362,11 +509,12 @@ function controlSection(control, heading, level, { explanations, config, modelNa
   return lines;
 }
 
-// One studio's topic text and the facts the checks need.
-export function buildStudioReference(config, { schema, catalog, explanations }) {
-  const controls = selectStudioControls(config, schema, catalog);
+// One studio's topic text and the facts the checks need. `inputs` are those of
+// selectStudioControls plus the studio's `explanations`.
+export function buildStudioReference(config, inputs) {
+  const { catalog, explanations } = inputs;
+  const { controls, errors } = selectStudioControls(config, inputs);
   const controlIds = new Set(controls.map((control) => control.id));
-  const errors = [];
   for (const id of Object.keys(explanations?.controls ?? {})) {
     if (!controlIds.has(id)) errors.push(`docs/help/reference/explanations/${config.studio}.json: "${id}" is not one of the ${config.pageName} controls (renamed or removed?)`);
     const value = explanations.controls[id];
@@ -400,6 +548,7 @@ export function buildStudioReference(config, { schema, catalog, explanations }) 
     path: `reference/model-settings/${config.studio}.md`,
     text,
     controls: ordered.map((control) => control.id),
+    details: ordered,
     anchors,
     missing,
     complete: explanations?.complete === true,
@@ -407,10 +556,11 @@ export function buildStudioReference(config, { schema, catalog, explanations }) 
   };
 }
 
-// Every studio's reference. `schemas` maps schema file name -> parsed JSON; `explanations` maps
-// studio -> parsed explanations file (or undefined).
-export function buildModelSettingsReference({ schemas, catalog, explanations }) {
+// Every studio's reference. `schemas` maps schema file name -> parsed JSON, `panelSources` maps
+// a path under apps/web/src -> source text, and `explanations` maps studio -> parsed explanations
+// file (or undefined).
+export function buildModelSettingsReference({ schemas, catalog, panelSources, explanations }) {
   return MODEL_SETTINGS_STUDIOS.map((config) =>
-    buildStudioReference(config, { schema: schemas[config.schema], catalog, explanations: explanations[config.studio] }),
+    buildStudioReference(config, { schemas, catalog, panelSources, explanations: explanations[config.studio] }),
   );
 }

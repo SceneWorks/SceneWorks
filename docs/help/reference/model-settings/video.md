@@ -19,6 +19,12 @@ This reference lists the settings Video Studio draws from each model's option sc
 - **Models:** all 13 Video Studio models.
 - **Setting key:** `advanced.resolution`
 
+### Enhance prompt
+
+- **Default:** off
+- **Models:** LTX-2.5 on a Mac, through its separately downloaded stock enhancer, and any other video model once SceneWorks finds an installed text encoder that fits it.
+- **Setting key:** `advanced.enhancePrompt`
+
 ### Flash attention
 
 - **Models:** all 13 Video Studio models.
@@ -32,19 +38,19 @@ This reference lists the settings Video Studio draws from each model's option sc
 ### Quant tier
 
 - **Default:** chosen by the model runtime (available checkpoint tiers)
-- **Models:** all 13 Video Studio models.
+- **Models:** 10 of 13, all except LTX-2.3 10Eros, Stable Video Diffusion, Wan2.2 VACE-Fun (A14B).
 - **Setting key:** `advanced.quantTier`
 
 ### Text encoder model
 
 - **Default:** chosen by the model runtime (bundled text encoder)
-- **Models:** all 13 Video Studio models.
+- **Models:** depends on this machine: the field appears when SceneWorks finds an installed text encoder that fits the selected model.
 - **Setting key:** `advanced.textEncoderModel`
 
 ### Quantization
 
 - **Default:** `auto`
-- **Models:** all 13 Video Studio models.
+- **Models:** none of the catalog's video models on this version: the Wan 2.2 models that list torch quantization variants use the quality tier picker instead. It appears on Windows or Linux for a video model that lists torch quantization variants but ships no Windows or Linux tier downloads, such as an imported checkpoint.
 - **Setting key:** `advanced.quantization`
 
 ### Model
@@ -70,14 +76,14 @@ This reference lists the settings Video Studio draws from each model's option sc
 ### Scheduler
 
 - **Default:** the selected model's default (`defaults.scheduler`)
-- **Models:** 9 of 13, all except LTX-2.3, LTX-2.3 10Eros, LTX-2.5, Stable Video Diffusion.
+- **Models:** all 13 Video Studio models.
 - **Setting key:** `advanced.scheduler`
 
 ### Schedule shift
 
 - **Default:** the selected model's default (`defaults.schedulerShift`)
 - **Range:** 0 or more
-- **Models:** 9 of 13, all except LTX-2.3, LTX-2.3 10Eros, LTX-2.5, Stable Video Diffusion.
+- **Models:** all 13 Video Studio models.
 - **Setting key:** `advanced.schedulerShift`
 
 ### Steps
@@ -95,57 +101,57 @@ This reference lists the settings Video Studio draws from each model's option sc
 ### LTX pipeline
 
 - **Default:** `auto`
-- **Models:** 2 of 13: LTX-2.3, LTX-2.3 10Eros.
+- **Models:** 1 of 13: LTX-2.3.
 - **Setting key:** `advanced.ltxPipeline`
 
 ### Distilled variant
 
 - **Default:** `1.1`
-- **Models:** 2 of 13: LTX-2.3, LTX-2.3 10Eros.
+- **Models:** 1 of 13: LTX-2.3.
 - **Setting key:** `advanced.distilledVariant`
 
 ### Precision
 
 - **Default:** `fp8`
-- **Models:** 2 of 13: LTX-2.3, LTX-2.3 10Eros.
+- **Models:** 1 of 13: LTX-2.3.
 - **Setting key:** `advanced.precision`
 
 ### Transformer
 
 - **Default:** `distilled`
 - **Choices:** `distilled`, `dev`
-- **Models:** no model in the current catalog turns this on.
+- **Models:** 1 of 13: LTX-2.5.
 - **Setting key:** `advanced.transformerVariant`
 
 ### VAE decoder
 
 - **Default:** `conv`
 - **Choices:** `conv`, `diffusion`
-- **Models:** no model in the current catalog turns this on.
+- **Models:** 1 of 13: LTX-2.5.
 - **Setting key:** `advanced.vaeDecoder`
 
 ### Choose duration from the prompt
 
 - **Default:** off
-- **Models:** no model in the current catalog turns this on.
+- **Models:** 1 of 13: LTX-2.5.
 - **Setting key:** `advanced.autoDuration`
 
 ### Auto duration minimum (seconds)
 
 - **Range:** 4 to 15, in steps of 1
-- **Models:** no model in the current catalog turns this on.
+- **Models:** 1 of 13: LTX-2.5.
 - **Setting key:** `advanced.autoDurationMinSeconds`
 
 ### Auto duration maximum (seconds)
 
 - **Range:** 4 to 15, in steps of 1
-- **Models:** no model in the current catalog turns this on.
+- **Models:** 1 of 13: LTX-2.5.
 - **Setting key:** `advanced.autoDurationMaxSeconds`
 
 ### Temporal upsampling
 
 - **Default:** `0`
-- **Models:** no model in the current catalog turns this on.
+- **Models:** 1 of 13: LTX-2.5.
 - **Setting key:** `advanced.temporalUpsampleRounds`
 
 ### Lightning (fast 4-step)
@@ -157,26 +163,26 @@ This reference lists the settings Video Studio draws from each model's option sc
 ### Video CFG
 
 - **Range:** 0 to 30, in steps of 0.1
-- **Models:** 3 of 13: LTX-2.3, LTX-2.3 10Eros, LTX-2.5.
+- **Models:** 2 of 13: LTX-2.3, LTX-2.3 10Eros.
 - **Setting key:** `advanced.videoCfgGuidanceScale`
 
 ### Video STG
 
 - **Range:** 0 or more, in steps of 0.1
-- **Models:** 3 of 13: LTX-2.3, LTX-2.3 10Eros, LTX-2.5.
+- **Models:** 2 of 13: LTX-2.3, LTX-2.3 10Eros.
 - **Setting key:** `advanced.videoStgGuidanceScale`
 
 ### Video rescale
 
 - **Range:** 0 to 2, in steps of 0.05
-- **Models:** 3 of 13: LTX-2.3, LTX-2.3 10Eros, LTX-2.5.
+- **Models:** 2 of 13: LTX-2.3, LTX-2.3 10Eros.
 - **Setting key:** `advanced.videoRescaleScale`
 
 ### Clip strength
 
 - **Default:** `1`
 - **Range:** 0 to 1, in steps of 0.05
-- **Models:** 9 of 13, all except SCAIL-2, Stable Video Diffusion, Wan2.2 14B (T2V), Wan2.2 VACE-Fun (A14B).
+- **Models:** 8 of 13, all except Bernini, SCAIL-2, Stable Video Diffusion, Wan2.2 14B (T2V), Wan2.2 VACE-Fun (A14B).
 - **Setting key:** `advanced.videoConditioningStrength`
 
 ### Right clip strength
@@ -194,8 +200,19 @@ This reference lists the settings Video Studio draws from each model's option sc
 ### Negative prompt
 
 - **Default:** empty
-- **Models:** all 13 Video Studio models.
+- **Models:** 9 of 13, all except Krea Realtime 14B, MiniMax-H3, MiniMax-H3 References, Stable Video Diffusion.
 - **Setting key:** `video.negativePrompt`
+
+### Quality
+
+- **Default:** `balanced`
+- **Models:** 1 of 13: Stable Video Diffusion.
+- **Setting key:** `video.quality`
+
+### Seed
+
+- **Models:** all 13 Video Studio models.
+- **Setting key:** `video.seed`
 
 ## Simple UI settings
 
@@ -220,3 +237,14 @@ This reference lists the settings Video Studio draws from each model's option sc
 
 - **Models:** all 13 Video Studio models.
 - **Setting key:** `advanced.appearance`
+
+### Person track id
+
+- **Models:** 6 of 13: LTX-2.3, LTX-2.3 10Eros, LTX-2.5, SCAIL-2, Wan2.2, Wan2.2 VACE-Fun (A14B).
+- **Setting key:** `video.personTrackId`
+
+### Replacement mode
+
+- **Default:** `face_only`
+- **Models:** 5 of 13: LTX-2.3, LTX-2.3 10Eros, LTX-2.5, Wan2.2, Wan2.2 VACE-Fun (A14B).
+- **Setting key:** `video.replacementMode`

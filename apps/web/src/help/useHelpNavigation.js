@@ -1,8 +1,9 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { clearHelpAddress, readHelpAddress } from "./helpAddress.js";
 
 // Help navigation state (SW-7491). App owns one instance and hands it to both shells, so the
-// open topic, its section and the page to return to survive a remount of the Help screen and
-// can later be mirrored to the address bar (`#help/<topic>/<anchor>`, SW-7492).
+// open topic, its section and the page to return to survive a remount of the Help screen. The
+// Help screen mirrors them to the browser address (`#help/<topic>/<anchor>`, SW-7492).
 //
 // State:
 //   topic    the open topic id, or null for Help home
@@ -18,8 +19,9 @@ import { useCallback, useMemo, useState } from "react";
 
 const HOME = Object.freeze({ topic: null, anchor: null, context: null, origin: null, request: 0 });
 
-export function useHelpNavigation() {
-  const [state, setState] = useState(HOME);
+// `start` is `{ topic, anchor }` from the address the app loaded at (readHelpAddress), or null.
+export function useHelpNavigation(start) {
+  const [state, setState] = useState(() => ({ ...HOME, ...start }));
 
   // The sidebar's Help item: Help home, with no page to go back to.
   const openHome = useCallback(() => {
@@ -28,11 +30,12 @@ export function useHelpNavigation() {
 
   // The top-bar help icon: open the topic for `context`, remembering `origin` for Back.
   const openFor = useCallback((context, origin) => {
-    setState((current) => ({ topic: null, anchor: null, context, origin: origin ?? null, request: current.request + 1 }));
+    setState((current) => ({ ...HOME, context, origin: origin ?? null, request: current.request + 1 }));
   }, []);
 
-  // Navigation inside Help (tree, links, related topics). Keeps the origin, so Back still
-  // returns to the page the user came from. `showTopic(null)` shows Help home.
+  // Navigation inside Help (tree, links, search, related topics, back/forward). Keeps the
+  // origin, so Back still returns to the page the user came from. `showTopic(null)` shows
+  // Help home.
   const showTopic = useCallback((topic, anchor = null) => {
     setState((current) => ({ ...current, topic: topic ?? null, anchor: topic ? anchor ?? null : null, context: null, request: current.request + 1 }));
   }, []);
@@ -46,4 +49,27 @@ export function useHelpNavigation() {
     () => ({ ...state, openHome, openFor, showTopic, settle }),
     [state, openHome, openFor, showTopic, settle],
   );
+}
+
+// Back/forward (and an edited address) while the app runs (SW-7492, E11). A help address
+// shows that topic, calling `onOpen` first when Help is closed (the address is dropped again if
+// the page leave guard refuses); any other address while Help is open calls `onLeave`. The Help
+// screen writes the address itself (HelpScreen.jsx), so this is all the initial bundle carries.
+export function useHelpHistory(showTopic, { open, onOpen, onLeave }) {
+  const latest = useRef();
+  latest.current = { open, onOpen, onLeave };
+  useEffect(() => {
+    const arrive = () => {
+      const address = readHelpAddress(window.location.hash);
+      const { open: isOpen, onOpen: openHelp, onLeave: leaveHelp } = latest.current;
+      if (address) {
+        showTopic(address.topic, address.anchor);
+        if (!isOpen) Promise.resolve(openHelp()).then((opened) => opened === false && clearHelpAddress());
+      } else if (isOpen) {
+        leaveHelp();
+      }
+    };
+    window.addEventListener("popstate", arrive);
+    return () => window.removeEventListener("popstate", arrive);
+  }, [showTopic]);
 }

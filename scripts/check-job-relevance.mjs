@@ -63,9 +63,13 @@ export function checkDecision(files, { embeddedRust = new Set(), uncertain = fal
       result.web = result.scaffold = true;
     } else if (/^docs\/(?:calibration\/|generated\/)/.test(file)) {
       result.rust = result.scaffold = result.history = true;
+    } else if (file.startsWith("docs/help/")) {
+      // The in-app Help content (topics, explanations, guide index): read only by the web app's
+      // help tests and build.
+      result.web = true;
     } else if (file.startsWith("docs/") && file.endsWith(".md")) {
       // Real source/build readers, not all Markdown. New non-documentation roots fail open below.
-      if (/^docs\/(?:film-script-writing|film-editor|workflow-share-envelope)\.md$/.test(file)) result.web = true;
+      if (/^docs\/(?:film-script-writing|film-editor|refmods|workflow-share-envelope)\.md$/.test(file)) result.web = true;
       // fs::read_to_string and pytest runtime reads are not include macros.
       if (["docs/workflow-share-envelope.md", "docs/sc-17139-minimax-h3-hosting-layout.md"].includes(file)) result.rust = true;
       if (file === "docs/epic-20738-terminal-cuda.md") result.scaffold = true;

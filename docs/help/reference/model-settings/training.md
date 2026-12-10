@@ -29,12 +29,48 @@ The dataset whose images and captions the run trains on. The run also records wh
 - **Targets:** all 26 training targets.
 - **Setting key:** `training.datasetId`
 
+## Preset
+
+A saved set of starting values for the selected **Target**, such as rank, learning rate, steps and resolution. Choosing a preset refills the form; a target without presets shows **Target defaults**. The run records which preset and preset version it started from.
+
+- **Targets:** all 26 training targets.
+- **Setting key:** `training.presetId`
+
+## LoRA name
+
+The name the trained result is saved under; it is required. The label reads **Base checkpoint name** for a full fine-tune and **Control branch name** for a ControlNet target. The Studio suggests the dataset's name followed by the output kind.
+
+- **Default:** required (no default)
+- **Targets:** all 26 training targets.
+- **Setting key:** `training.outputName`
+
+## Output scope
+
+Where the trained adapter is stored: in this project only (`project`) or in the global library, available in every project (`global`). A full fine-tune always goes to the global model library, so the Studio replaces the choice with a note for those targets.
+
+- **Targets:** 24 of 26, all except Iris 3B Depth, Iris 3B Restoration.
+- **Setting key:** `training.outputScope`
+
+## Requested GPU
+
+Which GPU the run should use. `auto` lets SceneWorks choose; the other choices (**GPU 0**, **GPU 1** and so on) ask for that specific GPU.
+
+- **Targets:** all 26 training targets.
+- **Setting key:** `training.requestedGpu`
+
+## Quality
+
+Switches between sibling versions of the chosen preset, such as **Balanced**, **Conservative** or **Low VRAM**; each carries its own rank, learning rate, steps and resolution. Most presets have only one quality level. The run records the choice, but the values that matter are the ones the preset fills into the form.
+
+- **Targets:** all 26 training targets.
+- **Setting key:** `training.qualityPreset`
+
 ## Rank
 
 The size of a LoRA adapter. A LoRA (low-rank adaptation) leaves the base model untouched and learns a small add-on made of two thin matrices per adapted layer; rank is their shared inner width. A higher rank gives the adapter more trainable values to learn with and makes a larger file.
 
 - **Default:** the training target's default (`defaults.rank`)
-- **Targets:** all 26 training targets.
+- **Targets:** 25 of 26, all except Iris 3B Depth.
 - **Setting key:** `training.config.rank`
 
 ## Alpha
@@ -42,7 +78,7 @@ The size of a LoRA adapter. A LoRA (low-rank adaptation) leaves the base model u
 Scales how strongly the LoRA adapter's output is added to the base model: the adapter's contribution is multiplied by alpha ÷ rank. With alpha equal to **Rank** the factor is 1; raising alpha relative to rank makes the adapter's effect stronger.
 
 - **Default:** the training target's default (`defaults.alpha`)
-- **Targets:** all 26 training targets.
+- **Targets:** 25 of 26, all except Iris 3B Depth.
 - **Setting key:** `training.config.alpha`
 
 ## Learning rate
@@ -82,15 +118,23 @@ How many steps' gradients are added together before the optimizer makes one upda
 The training size in pixels. Most trainers keep each image's own aspect ratio and resize it to about this many pixels squared (1024 means about 1024 × 1024 pixels of area), never enlarging a smaller image; an image more elongated than 4:1 is cropped to 4:1 first. Higher resolutions keep more detail but need more memory and time per step.
 
 - **Default:** the training target's default (`defaults.resolution`)
-- **Targets:** all 26 training targets.
+- **Targets:** 25 of 26, all except Iris 3B Depth.
 - **Setting key:** `training.config.resolution`
+
+## Checkpoint cadence
+
+How often the run saves an intermediate checkpoint, counted in steps; 0 saves none before the end. Checkpoints let a stopped run be resumed and let you compare earlier states of the adapter.
+
+- **Default:** the training target's default (`defaults.saveEvery`)
+- **Targets:** all 26 training targets.
+- **Setting key:** `training.config.saveEvery`
 
 ## Seed
 
 The starting number for the trainer's random choices, such as the noise added to each image and the noise level picked for each step. The same seed with the same settings and dataset repeats the same run. The Studio shows it only for MOSS targets, where it must be a whole number of 0 or more and has a **Randomize** button; other targets use their preset's seed.
 
 - **Default:** the training target's default (`defaults.seed`)
-- **Targets:** all 26 training targets.
+- **Targets:** 2 of 26: MOSS-Image Base LoRA / LoKr, MOSS-Image SFT LoRA / LoKr.
 - **Setting key:** `training.config.seed`
 
 ## Optimizer
@@ -106,7 +150,7 @@ The method that turns gradients into weight updates. `adamw` is the standard cho
 A word or phrase the run teaches the model to link with your subject or style. It is added to the start of every caption ("trigger, caption") unless the caption already contains it, ignoring case, and it is saved in the finished model's metadata. Use the same phrase in your prompts to bring out what the run learned.
 
 - **Default:** the training target's default (`defaults.triggerWord`)
-- **Targets:** all 26 training targets.
+- **Targets:** 24 of 26, all except Iris 3B Depth, Iris 3B Restoration.
 - **Setting key:** `training.config.triggerWord`
 
 ## Base tier
@@ -146,7 +190,7 @@ How many steps the learning rate takes to ramp up from a small fraction to its f
 What the run trains. `lora` learns a small low-rank add-on, `lokr` learns a LoKr add-on (built from a Kronecker product of two small matrices), and `full` fine-tunes the base model's own weights and produces a new base checkpoint instead of an adapter. A full fine-tune needs much more memory and cannot use the extra losses below.
 
 - **Default:** the training target's default (`defaults.advanced.networkType`)
-- **Targets:** all 26 training targets.
+- **Targets:** 18 of 26, all except FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA, Iris 3B Depth, Krea 2 ControlNet, LTX-2.3 Video LoRA, LTX-2.5 Video LoRA, Wan2.2 14B I2V Video LoRA, Wan2.2 Video LoRA.
 - **Setting key:** `training.advanced.networkType`
 
 ## LoKr factor
@@ -154,7 +198,7 @@ What the run trains. `lora` learns a small low-rank add-on, `lokr` learns a LoKr
 How a LoKr adapter splits each layer into its two Kronecker factors. `-1` lets the trainer pick the largest factor automatically; per the Studio's guidance, larger values trade adapter size for capacity. Plain LoRA ignores it.
 
 - **Default:** the training target's default (`defaults.advanced.decomposeFactor`)
-- **Targets:** all 26 training targets.
+- **Targets:** 18 of 26, all except FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA, Iris 3B Depth, Krea 2 ControlNet, LTX-2.3 Video LoRA, LTX-2.5 Video LoRA, Wan2.2 14B I2V Video LoRA, Wan2.2 Video LoRA.
 - **Setting key:** `training.advanced.decomposeFactor`
 
 ## MOSS target modules
@@ -162,7 +206,7 @@ How a LoKr adapter splits each layer into its two Kronecker factors. `-1` lets t
 Which layers of the model receive an adapter. Leave it empty to use the trainer's own selection of supported projections. The Studio shows this list only for MOSS targets, where each entry must be an exact, case-sensitive native layer path; other targets use their preset's list.
 
 - **Default:** the training target's default (`defaults.advanced.loraTargetModules`)
-- **Targets:** all 26 training targets.
+- **Targets:** 2 of 26: MOSS-Image Base LoRA / LoKr, MOSS-Image SFT LoRA / LoKr.
 - **Setting key:** `training.advanced.loraTargetModules`
 
 ## Timestep type
@@ -170,7 +214,7 @@ Which layers of the model receive an adapter. Leave it empty to use the trainer'
 How the trainer picks the noise level for each training example, from 0 (clean) to 1 (pure noise). `sigmoid` favors the middle of the range, `uniform` and `linear` pick every level equally often, and `weighted` averages the two. Some targets offer their own types, such as `shift` and `moss_stage3_v1` for MOSS or `logit_normal` for SD3 and FLUX.3.
 
 - **Default:** the training target's default (`defaults.advanced.timestepType`)
-- **Targets:** all 26 training targets.
+- **Targets:** 24 of 26, all except Iris 3B Depth, Iris 3B Restoration.
 - **Setting key:** `training.advanced.timestepType`
 
 ## Timestep bias
@@ -178,7 +222,7 @@ How the trainer picks the noise level for each training example, from 0 (clean) 
 Tilts the chosen noise levels after **Timestep type**. `high_noise` trains more often on noisy steps (it takes the square root of each level), `low_noise` trains more often on nearly clean steps (it squares each level), and `balanced` leaves them as drawn.
 
 - **Default:** the training target's default (`defaults.advanced.timestepBias`)
-- **Targets:** all 26 training targets.
+- **Targets:** 24 of 26, all except Iris 3B Depth, Iris 3B Restoration.
 - **Setting key:** `training.advanced.timestepBias`
 
 ## Loss type
@@ -202,7 +246,7 @@ The number format the model's computations run in during training. `bf16` roughl
 Saves memory by recomputing parts of the model during the backward pass instead of keeping them from the forward pass. The training result is the same; each step takes longer. On CUDA it is always on for Z-Image-Turbo, Krea 2, Krea 2 ControlNet, LTX-2.3, Wan2.2 14B and Qwen Image 2.1.
 
 - **Default:** the training target's default (`defaults.advanced.gradientCheckpointing`)
-- **Targets:** all 26 training targets.
+- **Targets:** 22 of 26, all except FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA, Iris 3B, LTX-2.5 Video LoRA.
 - **Setting key:** `training.advanced.gradientCheckpointing`
 
 ## Cache VAE latents
@@ -210,7 +254,7 @@ Saves memory by recomputing parts of the model during the backward pass instead 
 Encodes every training image with the VAE (the model's image encoder) once and keeps the results in memory for the whole run. Turned off, images are encoded again each time they are used, which keeps the VAE loaded and adds work to every step. The Studio shows this toggle only for MOSS targets.
 
 - **Default:** the training target's default (`defaults.advanced.cacheLatents`)
-- **Targets:** all 26 training targets.
+- **Targets:** 2 of 26: MOSS-Image Base LoRA / LoKr, MOSS-Image SFT LoRA / LoKr.
 - **Setting key:** `training.advanced.cacheLatents`
 
 ## Cache text embeddings
@@ -218,219 +262,64 @@ Encodes every training image with the VAE (the model's image encoder) once and k
 Encodes every caption with the text encoder once and keeps the results in memory, so the text encoder does not have to stay loaded while training. Turned off, captions are encoded on demand during training. The Studio shows this toggle only for MOSS targets.
 
 - **Default:** the training target's default (`defaults.advanced.cacheTextEmbeddings`)
-- **Targets:** all 26 training targets.
+- **Targets:** 2 of 26: MOSS-Image Base LoRA / LoKr, MOSS-Image SFT LoRA / LoKr.
 - **Setting key:** `training.advanced.cacheTextEmbeddings`
 
-## Control type
+## Sample cadence
 
-The kind of guide image a ControlNet learns to follow. Krea 2 ControlNet offers only `pose`: SceneWorks renders a pose image from each training image and trains the ControlNet to reproduce the image from it. The Studio names the type in its ControlNet note rather than offering a choice.
+How often the run renders preview images from **Sample prompts** to show what the model has learned, counted in steps. 0 turns previews off, even when sample prompts are set.
 
-- **Default:** the training target's default (`defaults.advanced.controlType`)
-- **Targets:** 1 of 26: Krea 2 ControlNet.
-- **Setting key:** `training.advanced.controlType`
-
-## Memory limit (bytes)
-
-An optional cap, in bytes, on the GPU or unified memory the trainer plans to use. It can only lower the budget the trainer finds on the device, never raise it. The Studio has no control for it.
-
+- **Default:** the training target's default (`defaults.advanced.sampleEvery`)
 - **Targets:** all 26 training targets.
-- **Setting key:** `training.advanced.memoryLimitBytes`
+- **Setting key:** `training.advanced.sampleEvery`
 
-## Memory limit (fraction)
+## Sample steps
 
-An optional cap on training memory as a fraction, above 0 and up to 1, of the selected device's total memory (not its free memory). The Studio has no control for it.
+How many denoising steps each preview image uses. More steps take longer per preview; on MOSS SFT, 8 steps uses the fast DMD route with guidance 1, while 30 or 50 with guidance 3 suits ordinary checkpoint checks.
 
-- **Targets:** all 26 training targets.
-- **Setting key:** `training.advanced.memoryLimitFraction`
+- **Default:** the training target's default (`defaults.advanced.sampleSteps`)
+- **Targets:** 24 of 26, all except Iris 3B Depth, Iris 3B Restoration.
+- **Setting key:** `training.advanced.sampleSteps`
 
-## Requested GPU
+## Guidance scale
 
-Which GPU the run should use. `auto` lets SceneWorks choose; the other choices (**GPU 0**, **GPU 1** and so on) ask for that specific GPU.
+How strongly preview images follow their prompt (classifier-free guidance). Models distilled to run without guidance, such as Z-Image-Turbo, ignore it and render at their fixed schedule.
 
-- **Default:** the training target's default (`defaults.advanced.requestedGpu`)
-- **Targets:** all 26 training targets.
-- **Setting key:** `training.advanced.requestedGpu`
+- **Default:** the training target's default (`defaults.advanced.sampleGuidanceScale`)
+- **Targets:** 24 of 26, all except Iris 3B Depth, Iris 3B Restoration.
+- **Setting key:** `training.advanced.sampleGuidanceScale`
 
-## Person gate
+## Sample count
 
-For Krea 2 ControlNet, skips training images in which a person detector finds no person, so a pose ControlNet is not trained on empty pose images. Off by default; the Studio has no control for it.
+How many of the **Sample prompts** are rendered at each preview; the target sets the most it allows.
 
-- **Default:** off
-- **Targets:** 1 of 26: Krea 2 ControlNet.
-- **Setting key:** `training.advanced.personGate`
+- **Default:** the training target's default (`defaults.advanced.sampleCount`)
+- **Targets:** 24 of 26, all except Iris 3B Depth, Iris 3B Restoration.
+- **Setting key:** `training.advanced.sampleCount`
 
-## Prodigy d coefficient
+## Sample prompts
 
-A Prodigy optimizer setting carried by one built-in Prodigy preset (set to 1.0). The SceneWorks native trainers do not read it, so it has no effect, and the Studio has no control for it.
+The prompts for preview images, one per line. Left blank, the Studio uses default prompts built from the **Trigger phrase**. On Iris 3B, **Use Iris' seven built-in validation prompts** replaces them.
 
-- **Targets:** all 26 training targets.
-- **Setting key:** `training.advanced.optimizerDCoef`
+- **Default:** the training target's default (`defaults.advanced.samplePrompts`)
+- **Targets:** 24 of 26, all except Iris 3B Depth, Iris 3B Restoration.
+- **Setting key:** `training.advanced.samplePrompts`
 
-## Frames per item
+## MOSS caption dropout
 
-The number of frames each training item holds for the video targets. Their presets set it to 1, so each image trains as a one-frame clip. The Studio has no control for it.
+For MOSS targets, the fraction of training examples, from 0 to 1, that train with their caption left out, so 0.05 means 5%.
 
-- **Default:** the training target's default (`defaults.advanced.numFrames`)
-- **Targets:** 5 of 26: LTX-2.3 Video LoRA, LTX-2.5 Video LoRA, Wan2.2 14B I2V Video LoRA, Wan2.2 14B T2V Video LoRA, Wan2.2 Video LoRA.
-- **Setting key:** `training.advanced.numFrames`
-
-## VAE posterior (MOSS)
-
-How a MOSS trainer turns the VAE's output into training latents. The only accepted value is `posterior_mean_v1`, which uses the mean of the VAE's encoding; MOSS trainers refuse any other value. The Studio has no control for it.
-
-- **Default:** `posterior_mean_v1`
+- **Default:** the training target's default (`defaults.advanced.modelOptions`)
 - **Targets:** 2 of 26: MOSS-Image Base LoRA / LoKr, MOSS-Image SFT LoRA / LoKr.
-- **Setting key:** `training.advanced.modelOptions.vae_posterior`
+- **Setting key:** `training.advanced.modelOptions`
 
-## FLUX.3 mode
+## Source options (JSON)
 
-Which FLUX.3 recipe the run follows: `captioned` (also `text_to_image`) learns from captioned images, and `edit` (also `image_to_image`) learns from pairs of one reference image and a result. It must match the dataset: a dataset where every item has exactly one reference image is an edit dataset, otherwise a captioned one. It is set as a key in the **Source options (JSON)** box shown for FLUX.3 targets.
+A JSON object of FLUX.3 trainer options, shown for FLUX.3 targets; any key outside this list is refused. `mode` is `captioned` (also `text_to_image`) or `edit` (also `image_to_image`) and must match the dataset: every item with exactly one reference image makes an edit dataset. `caption_dropout` (0 to 1) trains that share of examples with an empty prompt, `max_sequence_length` caps caption tokens (512 by default), `center_crop` crops from the center instead of a seeded random spot, and `random_flip` mirrors half the images. `weighting_scheme` chooses how noise levels are picked and weighted: `logit_normal` and `mode` pick some levels more often (shaped by `logit_mean`, `logit_std` and `mode_scale`), `sigma_sqrt` and `cosmap` reweight the loss per level, and `none` treats all levels alike; when absent it follows **Timestep type**. `max_grad_norm` clips the gradient size (1 by default). `lr_scheduler` adds `constant_with_warmup`, `cosine_with_restarts` (with `lr_num_cycles`) and `polynomial` (with `lr_power`) to the usual schedules and otherwise follows **LR scheduler**. `with_prior_preservation`, `use_rslora` and `use_dora` set to true, a nonzero `lora_dropout`, or a nonempty `rank_pattern` or `alpha_pattern` are refused, because the trainer does not implement them.
 
-- **Default:** the training target's default (`defaults.advanced.flux3.mode`)
+- **Default:** the training target's default (`defaults.advanced.flux3`)
 - **Targets:** 2 of 26: FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA.
-- **Setting key:** `training.advanced.flux3.mode`
-
-## FLUX.3 caption dropout
-
-The chance, from 0 to 1, that a training example uses an empty prompt instead of its caption, which keeps the model able to generate without a prompt. 0 turns it off. It is set as a key in the **Source options (JSON)** box shown for FLUX.3 targets.
-
-- **Default:** `0`
-- **Targets:** 2 of 26: FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA.
-- **Setting key:** `training.advanced.flux3.caption_dropout`
-
-## FLUX.3 max sequence length
-
-The most caption tokens (word pieces) the text encoder reads per prompt; must be a positive whole number. It is set as a key in the **Source options (JSON)** box shown for FLUX.3 targets.
-
-- **Default:** `512`
-- **Targets:** 2 of 26: FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA.
-- **Setting key:** `training.advanced.flux3.max_sequence_length`
-
-## FLUX.3 center crop
-
-Crops each image from its center to the training size; off, the crop position is picked at random (repeatably, from the seed). It is set as a key in the **Source options (JSON)** box shown for FLUX.3 targets.
-
-- **Default:** off
-- **Targets:** 2 of 26: FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA.
-- **Setting key:** `training.advanced.flux3.center_crop`
-
-## FLUX.3 random flip
-
-Mirrors each training image left to right half the time, which adds variety. Leave it off when left and right matter, such as for text or asymmetric designs. It is set as a key in the **Source options (JSON)** box shown for FLUX.3 targets.
-
-- **Default:** off
-- **Targets:** 2 of 26: FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA.
-- **Setting key:** `training.advanced.flux3.random_flip`
-
-## FLUX.3 weighting scheme
-
-How noise levels are chosen and weighted. `logit_normal` and `mode` pick some noise levels more often than others (shaped by **FLUX.3 logit mean**, **FLUX.3 logit std** and **FLUX.3 mode scale**); `sigma_sqrt` and `cosmap` pick levels evenly but weight the loss differently at each level; `none` picks evenly with equal weight. When it is not given, it follows **Timestep type**. It is set as a key in the **Source options (JSON)** box shown for FLUX.3 targets.
-
-- **Default:** inherits the training.advanced.timestepType
-- **Targets:** 2 of 26: FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA.
-- **Setting key:** `training.advanced.flux3.weighting_scheme`
-
-## FLUX.3 logit mean
-
-With the `logit_normal` weighting scheme, shifts where the chosen noise levels cluster: positive values favor noisier steps, negative values cleaner ones. It is set as a key in the **Source options (JSON)** box shown for FLUX.3 targets.
-
-- **Default:** `0`
-- **Targets:** 2 of 26: FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA.
-- **Setting key:** `training.advanced.flux3.logit_mean`
-
-## FLUX.3 logit std
-
-With the `logit_normal` weighting scheme, sets how widely the chosen noise levels spread around **FLUX.3 logit mean**; must be 0 or more. It is set as a key in the **Source options (JSON)** box shown for FLUX.3 targets.
-
-- **Default:** `1`
-- **Targets:** 2 of 26: FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA.
-- **Setting key:** `training.advanced.flux3.logit_std`
-
-## FLUX.3 mode scale
-
-With the `mode` weighting scheme, sets how strongly the chosen noise levels lean away from an even spread. It is set as a key in the **Source options (JSON)** box shown for FLUX.3 targets.
-
-- **Default:** `1.29`
-- **Targets:** 2 of 26: FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA.
-- **Setting key:** `training.advanced.flux3.mode_scale`
-
-## FLUX.3 max gradient norm
-
-Caps the overall size of each update: when the combined length (norm) of all gradients exceeds this value, they are scaled down to it. Must be 0 or more. It is set as a key in the **Source options (JSON)** box shown for FLUX.3 targets.
-
-- **Default:** `1`
-- **Targets:** 2 of 26: FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA.
-- **Setting key:** `training.advanced.flux3.max_grad_norm`
-
-## FLUX.3 LR scheduler
-
-The FLUX.3 learning-rate schedule: `constant`, `constant_with_warmup`, `linear`, `cosine`, `cosine_with_restarts` or `polynomial`. When it is not given, it follows **LR scheduler**. It is set as a key in the **Source options (JSON)** box shown for FLUX.3 targets.
-
-- **Default:** inherits the training.advanced.lrScheduler
-- **Targets:** 2 of 26: FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA.
-- **Setting key:** `training.advanced.flux3.lr_scheduler`
-
-## FLUX.3 LR cycles
-
-With the `cosine_with_restarts` schedule, how many times the learning rate falls along a cosine curve and jumps back up over the run. Other schedules ignore it. It is set as a key in the **Source options (JSON)** box shown for FLUX.3 targets.
-
-- **Default:** `1`
-- **Targets:** 2 of 26: FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA.
-- **Setting key:** `training.advanced.flux3.lr_num_cycles`
-
-## FLUX.3 LR power
-
-With the `polynomial` schedule, the curve of the decay from the full learning rate to a final 0.0000001: 1 is a straight line, higher values drop faster early. Other schedules ignore it; must be 0 or more. It is set as a key in the **Source options (JSON)** box shown for FLUX.3 targets.
-
-- **Default:** `1`
-- **Targets:** 2 of 26: FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA.
-- **Setting key:** `training.advanced.flux3.lr_power`
-
-## FLUX.3 prior preservation
-
-Prior preservation mixes in generic class images to keep the base model's general knowledge. The FLUX.3 trainer does not implement it and refuses the run rather than substitute something else, so leave it at its default. It is set as a key in the **Source options (JSON)** box shown for FLUX.3 targets.
-
-- **Default:** off
-- **Targets:** 2 of 26: FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA.
-- **Setting key:** `training.advanced.flux3.with_prior_preservation`
-
-## FLUX.3 rsLoRA
-
-rsLoRA scales the adapter by alpha ÷ the square root of rank instead of alpha ÷ rank. The FLUX.3 trainer does not implement it and refuses the run rather than substitute something else, so leave it at its default. It is set as a key in the **Source options (JSON)** box shown for FLUX.3 targets.
-
-- **Default:** off
-- **Targets:** 2 of 26: FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA.
-- **Setting key:** `training.advanced.flux3.use_rslora`
-
-## FLUX.3 DoRA
-
-DoRA splits each adapted weight into a size and a direction and trains them separately. The FLUX.3 trainer does not implement it and refuses the run rather than substitute something else, so leave it at its default. It is set as a key in the **Source options (JSON)** box shown for FLUX.3 targets.
-
-- **Default:** off
-- **Targets:** 2 of 26: FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA.
-- **Setting key:** `training.advanced.flux3.use_dora`
-
-## FLUX.3 LoRA dropout
-
-LoRA dropout randomly switches off parts of the adapter during training; only 0 is accepted. The FLUX.3 trainer does not implement it and refuses the run rather than substitute something else, so leave it at its default. It is set as a key in the **Source options (JSON)** box shown for FLUX.3 targets.
-
-- **Default:** `0`
-- **Targets:** 2 of 26: FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA.
-- **Setting key:** `training.advanced.flux3.lora_dropout`
-
-## FLUX.3 rank pattern
-
-A rank pattern gives chosen layers their own **Rank**; only an empty pattern is accepted. The FLUX.3 trainer does not implement it and refuses the run rather than substitute something else, so leave it at its default. It is set as a key in the **Source options (JSON)** box shown for FLUX.3 targets.
-
-- **Targets:** 2 of 26: FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA.
-- **Setting key:** `training.advanced.flux3.rank_pattern`
-
-## FLUX.3 alpha pattern
-
-An alpha pattern gives chosen layers their own **Alpha**; only an empty pattern is accepted. The FLUX.3 trainer does not implement it and refuses the run rather than substitute something else, so leave it at its default. It is set as a key in the **Source options (JSON)** box shown for FLUX.3 targets.
-
-- **Targets:** 2 of 26: FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA.
-- **Setting key:** `training.advanced.flux3.alpha_pattern`
+- **Setting key:** `training.advanced.flux3`
 
 ## Weight noise sigma
 
@@ -757,7 +646,7 @@ The body shape loss only counts on a step where the predicted body shape already
 Averages the surface normals loss over each image's subject mask only, so the background does not count. Every image needs a subject mask.
 
 - **Default:** the training target's default (`defaults.advanced.normalRestrictToSubject`)
-- **Targets:** 16 of 26, all except FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA, Iris 3B, Iris 3B Depth, Iris 3B Restoration, Krea 2 ControlNet, MiniMax-H3-Image Edit LoRA, MiniMax-H3-Image LoRA, MOSS-Image Base LoRA / LoKr, MOSS-Image SFT LoRA / LoKr.
+- **Targets:** 15 of 26, all except FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA, Iris 3B, Iris 3B Depth, Iris 3B Restoration, Krea 2 ControlNet, LTX-2.5 Video LoRA, MiniMax-H3-Image Edit LoRA, MiniMax-H3-Image LoRA, MOSS-Image Base LoRA / LoKr, MOSS-Image SFT LoRA / LoKr.
 - **Setting key:** `training.advanced.normalRestrictToSubject`
 
 ## Identity gate (min similarity)
@@ -784,68 +673,12 @@ Which Depth Anything V2 model judges depth for **Depth anchoring**: `small` (fas
 - **Targets:** 16 of 26, all except FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA, Iris 3B, Iris 3B Depth, Iris 3B Restoration, Krea 2 ControlNet, MiniMax-H3-Image Edit LoRA, MiniMax-H3-Image LoRA, MOSS-Image Base LoRA / LoKr, MOSS-Image SFT LoRA / LoKr.
 - **Setting key:** `training.advanced.depthAnchoringModel`
 
-## Resolution (square bucket)
+## Multi-resolution buckets
 
-One row of **Multi-resolution buckets**: a training resolution, from those the target offers. With square rows every image trains at each listed resolution, so a mix of sizes teaches the model to work at all of them. Up to 8 rows; each resolution must be a multiple of 32.
+Trains each image at more than one size. With square rows (**Resolution** and **Repeats**) every image trains at each listed resolution, so repeats of 16, 4 and 1 at 512, 768 and 1024 give a 16:4:1 mix. With width × height rows (**Use width × height buckets**, offered for MOSS targets) each image trains only in the row closest to its shape, the first row winning a tie. Up to 8 rows; resolutions are multiples of 32 and repeats run from 1 to 100.
 
-- **Default:** required (no default)
 - **Targets:** 20 of 26, all except FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA, Iris 3B, Iris 3B Depth, Iris 3B Restoration, LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.resolutionBuckets[].resolution`
-
-## Width (width × height bucket)
-
-The width in pixels of one width × height bucket. With width × height rows each image trains only in the bucket whose shape is closest to its own; when two buckets are equally close, the first row wins. The Studio offers width × height rows only for MOSS targets (**Use width × height buckets**).
-
-- **Default:** required (no default)
-- **Targets:** 20 of 26, all except FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA, Iris 3B, Iris 3B Depth, Iris 3B Restoration, LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.resolutionBuckets[].width`
-
-## Height (width × height bucket)
-
-The height in pixels of one width × height bucket; see **Width (width × height bucket)**.
-
-- **Default:** required (no default)
-- **Targets:** 20 of 26, all except FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA, Iris 3B, Iris 3B Depth, Iris 3B Restoration, LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.resolutionBuckets[].height`
-
-## Repeats (bucket)
-
-How many times each image in this bucket is used per pass over the dataset, from 1 to 100. For square rows, repeats of 16, 4 and 1 at 512, 768 and 1024 train each image in a 16:4:1 mix of those sizes.
-
-- **Default:** required (no default)
-- **Targets:** 20 of 26, all except FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA, Iris 3B, Iris 3B Depth, Iris 3B Restoration, LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.resolutionBuckets[].repeats`
-
-## Width (aspect ratio bucket list)
-
-The width of one row in the separate aspect ratio bucket list, which works like width × height rows in **Multi-resolution buckets**. The Studio does not write this list; a request that sends both lists is refused.
-
-- **Default:** required (no default)
-- **Targets:** 20 of 26, all except FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA, Iris 3B, Iris 3B Depth, Iris 3B Restoration, LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.aspectRatioBuckets[].width`
-
-## Height (aspect ratio bucket list)
-
-The height of one row in the separate aspect ratio bucket list; see **Width (aspect ratio bucket list)**.
-
-- **Default:** required (no default)
-- **Targets:** 20 of 26, all except FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA, Iris 3B, Iris 3B Depth, Iris 3B Restoration, LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.aspectRatioBuckets[].height`
-
-## Repeats (aspect ratio bucket list)
-
-How many times each image assigned to this row of the aspect ratio bucket list is used per pass over the dataset.
-
-- **Default:** required (no default)
-- **Targets:** 20 of 26, all except FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA, Iris 3B, Iris 3B Depth, Iris 3B Restoration, LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.aspectRatioBuckets[].repeats`
-
-## De-distill adapter repository
-
-Which de-distill adapter the run uses, named by its Hugging Face repository; blank turns it off. A de-distill adapter is a frozen helper LoRA for a step-distilled (few-step) base model: the trainer trains against the base plus this adapter at full strength, then renders previews and saves your LoRA without it. Z-Image-Turbo uses ostris' adapter; MiniMax-H3-Image uses ostris' adapter by default and also accepts ShootTheSound's Fizgig adapter. The target's preset sets it; the Studio has no separate control for it.
-
-- **Targets:** 3 of 26: MiniMax-H3-Image Edit LoRA, MiniMax-H3-Image LoRA, Z-Image-Turbo LoRA.
-- **Setting key:** `training.advanced.trainingAdapterRepo`
+- **Setting key:** `training.advanced.resolutionBuckets`
 
 ## De-distill adapter
 
@@ -863,123 +696,29 @@ The LTX-2.5 task the LoRA learns, such as text-to-video, image-to-video, video o
 - **Targets:** 1 of 26: LTX-2.5 Video LoRA.
 - **Setting key:** `training.advanced.ltxWorkflow`
 
-## Generated (video)
+## Video conditions
 
-Shown as **generated** or **conditioning only** next to **Video**. A generated stream is one the model learns to produce and is scored on; a conditioning-only stream is given to the model clean, with no noise and no loss. The **Workflow** sets it and the trainer refuses any other value.
+The video stream of an LTX-2.5 **Workflow**: whether it is **generated** (the model learns to produce it) or **conditioning only** (given clean, with no loss), and its conditions, which mark parts of each example as clean input. `firstFrame` keeps the first frame, `prefix` and `suffix` keep the first or last **Temporal boundary** latent frames, `spatialCrop` keeps the **Spatial region** box (y1,x1,y2,x2 in pixels), `mask` keeps what a per-item mask marks, and `reference` adds a clean reference clip; `mask` and `reference` need a **Tensor key** naming the tensor in the prepared dataset. Each condition applies to an example with its **probability**. The workflow fills all of these in, and the trainer refuses any probability, boundary, region or generated setting that differs from the workflow's own; a reference's scale factors must be 32 (spatial) and 8 (temporal) and are filled in when blank.
 
-- **Default:** inherits the target.ui.ltxWorkflowPlans[ltxWorkflow].video.isGenerated
+- **Default:** inherits the target.ui.ltxWorkflowPlans[ltxWorkflow].video
 - **Targets:** 1 of 26: LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.ltxVideo.isGenerated`
+- **Setting key:** `training.advanced.ltxVideo`
 
-## Condition type (video)
+## Audio conditions
 
-The kind of one video condition: `firstFrame` keeps the first frame clean, `prefix` and `suffix` keep the first or last frames clean, `spatialCrop` keeps a region clean, `mask` keeps the areas a per-item mask marks clean, and `reference` adds a separate clean reference clip. The **Workflow** sets the conditions; they are not chosen separately.
+The audio stream of an LTX-2.5 **Workflow**: whether it is **generated** (the model learns to produce it) or **conditioning only** (given clean, with no loss), and its conditions, which mark parts of each example as clean input. `firstFrame` keeps the first frame, `prefix` and `suffix` keep the first or last **Temporal boundary** latent frames, `spatialCrop` keeps the **Spatial region** box (y1,x1,y2,x2 in pixels), `mask` keeps what a per-item mask marks, and `reference` adds a clean reference clip; `mask` and `reference` need a **Tensor key** naming the tensor in the prepared dataset. Each condition applies to an example with its **probability**. The workflow fills all of these in, and the trainer refuses any probability, boundary, region or generated setting that differs from the workflow's own; a reference's scale factors must be 1 (spatial) and 4 (temporal) and are filled in when blank.
 
-- **Default:** required (no default)
+- **Default:** inherits the target.ui.ltxWorkflowPlans[ltxWorkflow].audio
 - **Targets:** 1 of 26: LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.ltxVideo.conditions[].type`
+- **Setting key:** `training.advanced.ltxAudio`
 
-## Condition probability (video)
+## Validation recipe
 
-The chance that this condition is applied to a training example (its label starts with the condition's type). The trainer refuses any value other than the workflow's own, so leave it as the **Workflow** fills it.
+The settings of the validation video an LTX-2.5 run renders at each **Sample cadence**: width, height, frames, FPS, steps, video and audio CFG scales, video and audio STG scales with their **STG block**, guidance rescale, video and audio modality guidance, and **Generate validation audio**. The guidance terms stay separate because each is a different pass of the model in the LTX sampler. The target's preset fills them in.
 
-- **Default:** required (no default)
+- **Default:** the training target's default (`defaults.advanced.ltxValidation`)
 - **Targets:** 1 of 26: LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.ltxVideo.conditions[].probability`
-
-## Tensor key (video)
-
-For a `mask` or `reference` condition, the name of the tensor in the prepared dataset that holds the mask or the reference clip. It is required for those two types.
-
-- **Targets:** 1 of 26: LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.ltxVideo.conditions[].tensorKey`
-
-## Temporal boundary (video)
-
-For a `prefix` or `suffix` condition, how many latent frames (compressed frames) at the start or end are kept clean. The trainer refuses any value other than the workflow's own.
-
-- **Targets:** 1 of 26: LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.ltxVideo.conditions[].temporalBoundary`
-
-## Spatial region (y1,x1,y2,x2) (video)
-
-For a `spatialCrop` condition, the box kept clean, given in pixels as top, left, bottom, right (y1,x1,y2,x2). The trainer refuses any value other than the workflow's own.
-
-- **Targets:** 1 of 26: LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.ltxVideo.conditions[].spatialRegion`
-
-## Spatial scale factor (video)
-
-For a `reference` condition, the scale the trainer uses to place the reference's positions across the frame. It must equal the fixed value (32 for video) and is filled in when left blank.
-
-- **Targets:** 1 of 26: LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.ltxVideo.conditions[].spatialScaleFactor`
-
-## Temporal scale factor (video)
-
-For a `reference` condition, the scale the trainer uses to place the reference's positions in time. It must equal the fixed value (8 for video) and is filled in when left blank.
-
-- **Targets:** 1 of 26: LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.ltxVideo.conditions[].temporalScaleFactor`
-
-## Generated (audio)
-
-Shown as **generated** or **conditioning only** next to **Audio**. A generated stream is one the model learns to produce and is scored on; a conditioning-only stream is given to the model clean, with no noise and no loss. The **Workflow** sets it and the trainer refuses any other value.
-
-- **Default:** inherits the target.ui.ltxWorkflowPlans[ltxWorkflow].audio.isGenerated
-- **Targets:** 1 of 26: LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.ltxAudio.isGenerated`
-
-## Condition type (audio)
-
-The kind of one audio condition: `firstFrame` keeps the first frame clean, `prefix` and `suffix` keep the first or last frames clean, `spatialCrop` keeps a region clean, `mask` keeps the areas a per-item mask marks clean, and `reference` adds a separate clean reference clip. The **Workflow** sets the conditions; they are not chosen separately.
-
-- **Default:** required (no default)
-- **Targets:** 1 of 26: LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.ltxAudio.conditions[].type`
-
-## Condition probability (audio)
-
-The chance that this condition is applied to a training example (its label starts with the condition's type). The trainer refuses any value other than the workflow's own, so leave it as the **Workflow** fills it.
-
-- **Default:** required (no default)
-- **Targets:** 1 of 26: LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.ltxAudio.conditions[].probability`
-
-## Tensor key (audio)
-
-For a `mask` or `reference` condition, the name of the tensor in the prepared dataset that holds the mask or the reference clip. It is required for those two types.
-
-- **Targets:** 1 of 26: LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.ltxAudio.conditions[].tensorKey`
-
-## Temporal boundary (audio)
-
-For a `prefix` or `suffix` condition, how many latent frames (compressed frames) at the start or end are kept clean. The trainer refuses any value other than the workflow's own.
-
-- **Targets:** 1 of 26: LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.ltxAudio.conditions[].temporalBoundary`
-
-## Spatial region (y1,x1,y2,x2) (audio)
-
-For a `spatialCrop` condition, the box kept clean, given in pixels as top, left, bottom, right (y1,x1,y2,x2). The trainer refuses any value other than the workflow's own.
-
-- **Targets:** 1 of 26: LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.ltxAudio.conditions[].spatialRegion`
-
-## Spatial scale factor (audio)
-
-For a `reference` condition, the scale the trainer uses to place the reference's positions across the frame. It must equal the fixed value (1 for audio) and is filled in when left blank.
-
-- **Targets:** 1 of 26: LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.ltxAudio.conditions[].spatialScaleFactor`
-
-## Temporal scale factor (audio)
-
-For a `reference` condition, the scale the trainer uses to place the reference's positions in time. It must equal the fixed value (4 for audio) and is filled in when left blank.
-
-- **Targets:** 1 of 26: LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.ltxAudio.conditions[].temporalScaleFactor`
+- **Setting key:** `training.advanced.ltxValidation`
 
 ## Start from (Iris depth)
 
@@ -988,6 +727,13 @@ Chooses the weights an Iris 3B Depth run begins with. **Iris 3B Depth export (fi
 - **Default:** the training target's default (`defaults.advanced.depthInit`)
 - **Targets:** 1 of 26: Iris 3B Depth.
 - **Setting key:** `training.advanced.depthInit`
+
+## Resume a previous run
+
+Continues an earlier Iris run (generation, depth or restoration) from its newest saved checkpoint, picking up its saved training state and step count. **Start a new run** leaves it off. While resuming, **Data policy** chooses how the dataset continues.
+
+- **Targets:** 3 of 26: Iris 3B, Iris 3B Depth, Iris 3B Restoration.
+- **Setting key:** `training.advanced.resumeFromJobId`
 
 ## Start from a previous run's weights
 
@@ -1147,6 +893,14 @@ Optionally stops the run after this many full passes over the dataset, or at **S
 - **Targets:** 2 of 26: Iris 3B, Iris 3B Depth.
 - **Setting key:** `training.advanced.iris.num_epochs`
 
+## NaN-loss tolerance
+
+How many steps with a broken loss (NaN or infinite) the run skips before it stops with an error. The count covers the whole run, carries over a resume, and is 20 by default. Iris 3B and Iris 3B Depth.
+
+- **Default:** the training target's default (`defaults.advanced.iris.nan_loss_tolerance`)
+- **Targets:** 2 of 26: Iris 3B, Iris 3B Depth.
+- **Setting key:** `training.advanced.iris.nan_loss_tolerance`
+
 ## Caption field
 
 Chooses which caption each image trains on: `caption` is the item's ordinary caption, and the other choices are the named captions items in the active dataset carry. Every item must have the chosen field (or one of the ticked **Caption fields**), or the run is refused before it starts. It is in the **Captions** part of **Iris training options**.
@@ -1179,6 +933,30 @@ What happens when a caption is longer than the text encoder can read: **Warn and
 - **Targets:** 1 of 26: Iris 3B.
 - **Setting key:** `training.advanced.iris.text_conditioning`
 
+## Keep last checkpoints
+
+How many of the newest checkpoints to keep; older ones are deleted as new ones are saved. 0 (the default) keeps every checkpoint. A full-model checkpoint is large, about 48 GB on Iris 3B.
+
+- **Default:** the training target's default (`defaults.advanced.iris.keep_last_checkpoints`)
+- **Targets:** 2 of 26: Iris 3B, Iris 3B Depth.
+- **Setting key:** `training.advanced.iris.keep_last_checkpoints`
+
+## Milestone optimizer steps
+
+Optimizer steps (updates, not steps) whose checkpoints are always kept, whatever **Keep last checkpoints** says, entered as a comma-separated list such as 1000, 5000.
+
+- **Default:** the training target's default (`defaults.advanced.iris.milestone_steps`)
+- **Targets:** 2 of 26: Iris 3B, Iris 3B Depth.
+- **Setting key:** `training.advanced.iris.milestone_steps`
+
+## Data policy
+
+When resuming, `exact` (the default) continues the dataset exactly where the checkpoint left off; `new_phase` keeps the model, optimizer, schedule and step count but starts the current dataset from its first epoch, as a new curriculum stage does. Shown only while resuming.
+
+- **Default:** `exact`
+- **Targets:** 2 of 26: Iris 3B, Iris 3B Depth.
+- **Setting key:** `training.advanced.iris.resume_data_policy`
+
 ## Use this form's learning rate on resume
 
 When resuming a run, uses the **Learning rate** in this form instead of the one stored in the checkpoint. It is off by default, so a resumed run keeps its original learning rate. Shown only when **Resume a previous run** names a run; on Iris 3B the label reads **Use this form's learning rate instead of the checkpoint's**.
@@ -1186,6 +964,22 @@ When resuming a run, uses the **Learning rate** in this form instead of the one 
 - **Default:** off
 - **Targets:** 2 of 26: Iris 3B, Iris 3B Depth.
 - **Setting key:** `training.advanced.iris.override_lr_on_resume`
+
+## Preview weights
+
+Which weights render the preview images: `raw` (as last trained) or `ema` (the smoothed copy). **Trainer default** uses EMA for an Iris 3B full fine-tune with EMA on and raw weights for adapters and for Iris 3B Depth. `ema` needs the EMA turned on.
+
+- **Default:** chosen by the model runtime (`gen_core_iris::IrisTrainPlan::resolve / DepthTrainPlan::resolve: artifact and EMA selection`)
+- **Targets:** 2 of 26: Iris 3B, Iris 3B Depth.
+- **Setting key:** `training.advanced.iris.preview_weights`
+
+## Preview negative prompt
+
+A negative prompt for Iris 3B preview images: what the previews should steer away from. Empty by default.
+
+- **Default:** the training target's default (`defaults.advanced.iris.preview_negative_prompt`)
+- **Targets:** 1 of 26: Iris 3B.
+- **Setting key:** `training.advanced.iris.preview_negative_prompt`
 
 ## Export weights
 
@@ -1202,6 +996,15 @@ The number precision of the exported weights: `fp32` (full precision, the defaul
 - **Default:** the training target's default (`defaults.advanced.iris.export_dtype`)
 - **Targets:** 1 of 26: Iris 3B.
 - **Setting key:** `training.advanced.iris.export_dtype`
+
+## Use Iris' seven built-in validation prompts
+
+Renders the upstream Iris trainer's seven built-in validation prompts as previews instead of **Sample prompts**, which the Studio then disables. Previews still need a **Sample cadence** above 0.
+
+- **Default:** the training target's default (`defaults.advanced.iris.upstream_validation_prompts`)
+- **Choices:** `boolean or string list`
+- **Targets:** 1 of 26: Iris 3B.
+- **Setting key:** `training.advanced.iris.upstream_validation_prompts`
 
 ## Training size
 
@@ -1299,6 +1102,14 @@ How the new depth head (the 1×1 layer that turns the backbone's output into a s
 - **Targets:** 1 of 26: Iris 3B Depth.
 - **Setting key:** `training.advanced.iris.reducer_init`
 
+## Preview items
+
+For Iris 3B Depth, how many dataset images the run predicts depth for at each preview; previews show depth predictions, not prompts. The default is 4, capped by the dataset size.
+
+- **Default:** the training target's default (`defaults.advanced.iris.preview_items`)
+- **Targets:** 1 of 26: Iris 3B Depth.
+- **Setting key:** `training.advanced.iris.preview_items`
+
 ## Curriculum stage
 
 Names the curriculum stage this run is, such as the official `stage1_256`, `stage2_512`, `stage3_1024` or `sft_1024`, or your own name (up to 64 letters, digits, `_`, `-` or `.`). The name is recorded on the checkpoints and the run; when resuming, the checkpoint must come from this same stage or, with **Data policy** `new_phase`, from its **Parent stage**. Choosing a stage in **Official stage preset** loads that stage's settings. It is in the **Curriculum, alignment and ranks** disclosure.
@@ -1313,6 +1124,13 @@ The stage this run continues from. For an official stage it must be that stage's
 - **Default:** inherits the `gen_core_iris::train::upstream::stage_preset(stage).parent`
 - **Targets:** 1 of 26: Iris 3B.
 - **Setting key:** `training.advanced.iris.parent_stage`
+
+## Run name
+
+A name recorded in the run's state and metrics files, up to 200 characters, to help you tell runs apart. It does not change training.
+
+- **Targets:** 1 of 26: Iris 3B.
+- **Setting key:** `training.advanced.iris.run_name`
 
 ## Shape policy
 
@@ -1392,6 +1210,62 @@ When resuming, `full` (the default) restores the whole optimizer state; `core` r
 - **Default:** `full`
 - **Targets:** 1 of 26: Iris 3B.
 - **Setting key:** `training.advanced.iris.resume_optimizer`
+
+## Save every N epochs
+
+Also saves a checkpoint after every N full passes over the dataset, and after the last epoch when **Epochs** is set. 0 (the default) turns epoch saves off; **Checkpoint cadence** still applies.
+
+- **Default:** `0`
+- **Targets:** 1 of 26: Iris 3B.
+- **Setting key:** `training.advanced.iris.save_every_epochs`
+
+## Log every (optimizer steps)
+
+How often, in optimizer steps, the run writes its average loss, gradient size and learning rate to its metrics file and log. The default is 20.
+
+- **Default:** `20`
+- **Targets:** 1 of 26: Iris 3B.
+- **Setting key:** `training.advanced.iris.log_every`
+
+## Log per-block gradient norms
+
+Also logs the gradient size of each block of the model before clipping. Off by default.
+
+- **Default:** off
+- **Targets:** 1 of 26: Iris 3B.
+- **Setting key:** `training.advanced.iris.log_block_grad_norms`
+
+## Validate every (optimizer steps)
+
+How often, in optimizer steps, the run measures its loss on the dataset items marked as holdout, which it never trains on. The measurement uses a fixed set of noise levels, so results are comparable across steps and runs. 0 (the default) turns it off.
+
+- **Default:** `0`
+- **Targets:** 1 of 26: Iris 3B.
+- **Setting key:** `training.advanced.iris.val_every_steps`
+
+## Holdout samples per validation
+
+How many holdout items each validation measures, taken from the start of the holdout set (8192 by default); 0 measures all of them. Shown only when **Validate every (optimizer steps)** is above 0.
+
+- **Default:** `8192`
+- **Targets:** 1 of 26: Iris 3B.
+- **Setting key:** `training.advanced.iris.val_samples`
+
+## Also preview at step 1
+
+Also renders previews after the first optimizer step, as the upstream trainer does, so you have an early baseline to compare against.
+
+- **Default:** off
+- **Targets:** 1 of 26: Iris 3B.
+- **Setting key:** `training.advanced.iris.preview_at_step_one`
+
+## Preview solver order
+
+The order of the solver that renders Iris 3B previews (the upstream trainer's `sample.order`). The default is 2; it must be at least 1.
+
+- **Default:** `2`
+- **Targets:** 1 of 26: Iris 3B.
+- **Setting key:** `training.advanced.iris.preview_order`
 
 ## Pixel (L2) loss weight
 
@@ -1497,6 +1371,14 @@ How each image becomes the square training patch of **Resolution** size. `random
 - **Targets:** 1 of 26: Iris 3B Restoration.
 - **Setting key:** `training.advanced.iris_restore.crop`
 
+## Synthetic degradation overrides
+
+A JSON object that changes how an Iris 3B Restoration run damages clean images to make its training inputs; it applies only to datasets of clean images, and a dataset of aligned degraded/clean pairs accepts only `use_hflip`. The damage runs in two stages. Each stage blurs (`kernel_list`, `kernel_prob`, `sinc_prob`, `blur_sigma`, `betag_range`, `betap_range`; the second stage's keys end in `2` and its blur runs with `second_blur_prob`), resizes (`resize_prob` as up/down/keep odds, `resize_range`), adds Gaussian or Poisson noise (`gaussian_noise_prob`, `noise_range`, `poisson_scale_range`, `gray_noise_prob`) and compresses as JPEG (`jpeg_range`, quality 1 to 100). The image is shrunk overall by `stage2_scale`, may get a final ringing sinc filter (`final_sinc_prob`), and is scaled back up; `resize_back` must stay `true`. `use_hflip` adds left-right flips, `use_rot` adds top-bottom flips and transposes, and `use_sharpener` sharpens the clean target the restorer learns to produce.
+
+- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default`)
+- **Targets:** 1 of 26: Iris 3B Restoration.
+- **Setting key:** `training.advanced.iris_restore.degradation`
+
 ## Critic precision
 
 The number format the critic's large frozen image network runs in. `bf16` (the recipe) stores each value in half the bytes of `fp32`, so it uses less memory; choose `fp32` only if you want full precision and have the memory for it.
@@ -1520,6 +1402,38 @@ An optional cap on how many full passes the run makes over your dataset. The run
 - **Targets:** 1 of 26: Iris 3B Restoration.
 - **Setting key:** `training.advanced.iris_restore.num_epochs`
 
+## NaN-loss tolerance (restoration)
+
+How many steps with a broken loss (NaN or infinite) an Iris 3B Restoration run skips before it stops with an error. The count covers the whole run and carries over a resume.
+
+- **Default:** the training target's default (`defaults.advanced.iris_restore.nan_loss_tolerance`)
+- **Targets:** 1 of 26: Iris 3B Restoration.
+- **Setting key:** `training.advanced.iris_restore.nan_loss_tolerance`
+
+## Keep last checkpoints (restoration)
+
+How many of the newest restoration checkpoints to keep; older ones are deleted as new ones are saved. 0 keeps every checkpoint.
+
+- **Default:** the training target's default (`defaults.advanced.iris_restore.keep_last_checkpoints`)
+- **Targets:** 1 of 26: Iris 3B Restoration.
+- **Setting key:** `training.advanced.iris_restore.keep_last_checkpoints`
+
+## Milestone steps (restoration)
+
+Steps whose restoration checkpoints are always kept, whatever **Keep last checkpoints (restoration)** says, as a list of whole numbers.
+
+- **Default:** the training target's default (`defaults.advanced.iris_restore.milestone_steps`)
+- **Targets:** 1 of 26: Iris 3B Restoration.
+- **Setting key:** `training.advanced.iris_restore.milestone_steps`
+
+## Resume data policy (restoration)
+
+When resuming a restoration run, `exact` continues the dataset exactly where the checkpoint left off; `new_phase` keeps the model, optimizer, schedule and step count but starts the dataset from its first epoch. Shown only while resuming.
+
+- **Default:** `exact`
+- **Targets:** 1 of 26: Iris 3B Restoration.
+- **Setting key:** `training.advanced.iris_restore.resume_data_policy`
+
 ## Export weights (restoration)
 
 Which copy of the weights goes into the finished restoration model: `ema` (the smoothed running average, the default when **EMA** is on) or `raw` (the weights from the last training step). With **EMA** off, `ema` is unavailable and the export uses `raw`. The export is always a complete restoration model; a LoRA or LoKr run is merged into it.
@@ -1536,6 +1450,14 @@ The number format of the saved model file. `fp32` matches the released Iris expo
 - **Targets:** 1 of 26: Iris 3B Restoration.
 - **Setting key:** `training.advanced.iris_restore.export_dtype`
 
+## Preview weights (restoration)
+
+Which restorer weights render the preview images: `ema` (the smoothed copy, the default when **EMA** is on) or `raw` (as last trained). `ema` needs the EMA turned on.
+
+- **Default:** chosen by the model runtime (`gen_core_iris::restoration_train::RestoreTrainPlan::resolve.preview_weights`)
+- **Targets:** 1 of 26: Iris 3B Restoration.
+- **Setting key:** `training.advanced.iris_restore.preview_weights`
+
 ## Adapter init
 
 How a new LoRA adapter (a small add-on trained instead of the full weights, then merged into the export) gets its starting values. `gaussian` (HYPIR's choice) draws the adapter's first matrix from a normal distribution with spread 1/rank; `kaiming` uses the standard uniform draw; either way the adapter starts with no effect on the model. Shown only when **Network type** is `lora` or `lokr`, but only `lora` adapters use it.
@@ -1543,6 +1465,20 @@ How a new LoRA adapter (a small add-on trained instead of the full weights, then
 - **Default:** chosen by the model runtime (`gen_core_iris::restoration_train::RestoreTrainPlan::resolve.lora_init`)
 - **Targets:** 1 of 26: Iris 3B Restoration.
 - **Setting key:** `training.advanced.iris_restore.lora_init`
+
+## Tracking project
+
+A project name recorded with the run's state and metrics, up to 200 characters, for grouping runs. It does not change training.
+
+- **Targets:** 1 of 26: Iris 3B.
+- **Setting key:** `training.advanced.iris.tracking.project`
+
+## Tracking tags
+
+Labels recorded with the run's state and metrics, for grouping and finding runs. They do not change training.
+
+- **Targets:** 1 of 26: Iris 3B.
+- **Setting key:** `training.advanced.iris.tracking.tags`
 
 ## REPA weight
 
@@ -1711,267 +1647,3 @@ With hybrid **Sharding**, how many copies of the model the ranks form; 0 (the de
 - **Default:** `0`
 - **Targets:** 1 of 26: Iris 3B.
 - **Setting key:** `training.advanced.iris.dist.mesh.dp_replicate`
-
-## Final sinc filter probability (degradation)
-
-The chance that the second stage finishes with a sinc filter, a sharp cut-off filter that leaves ringing halos around edges like those from over-sharpening or compression. It runs at the small, downscaled size, before or after the second JPEG step in random order. Must be between 0 and 1. Set only by adding `"final_sinc_prob": ...` to the **Synthetic degradation overrides** JSON box in **Iris restoration options**; it applies only to clean-image datasets.
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.final_sinc_prob`
-
-## Random horizontal flip (degradation)
-
-Mirrors each training image left to right half the time, which adds variety without changing content. This is the only degradation key an aligned-pair dataset accepts; there the clean and degraded images flip together. Set it in the **Synthetic degradation overrides** JSON box in **Iris restoration options**.
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.use_hflip`
-
-## Random vertical flip and transpose (degradation)
-
-When on, each image is also flipped top to bottom half the time and mirrored across its diagonal (swapping width and height) half the time. Leave it off for images that have a clear up direction. Set only by adding `"use_rot": ...` to the **Synthetic degradation overrides** JSON box in **Iris restoration options**; it applies only to clean-image datasets.
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.use_rot`
-
-## Sharpen the target (degradation)
-
-Applies an unsharp-mask sharpening to the clean image before it is degraded, and the restorer learns to produce that sharpened version. Turn it off if you want results no sharper than your source images. Set only by adding `"use_sharpener": ...` to the **Synthetic degradation overrides** JSON box in **Iris restoration options**; it applies only to clean-image datasets.
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.use_sharpener`
-
-## Second blur probability (degradation)
-
-The chance that the second stage starts with another blur, drawn from the second-stage blur keys (`kernel_list2`, `blur_sigma2` and the others). Must be between 0 and 1. Set only by adding `"second_blur_prob": ...` to the **Synthetic degradation overrides** JSON box in **Iris restoration options**; it applies only to clean-image datasets.
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.second_blur_prob`
-
-## Total downscale factor (degradation)
-
-How far the degraded image is shrunk overall: the second stage brings it to the training patch size divided by this number, and it is then scaled back up for training. The default matches the restorer's 4x upscaling; larger values remove more detail and make the task harder. Must be at least 1, and a value too large for the **Resolution** is refused. Set only by adding `"stage2_scale": ...` to the **Synthetic degradation overrides** JSON box in **Iris restoration options**; it applies only to clean-image datasets.
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.stage2_scale`
-
-## Resize back to full size (degradation)
-
-Scales the degraded image back up to the clean image's size at the end. It must stay `true`: the run refuses `false`, because the restorer always enlarges its input to the output size first. Set only by adding `"resize_back": ...` to the **Synthetic degradation overrides** JSON box in **Iris restoration options**; it applies only to clean-image datasets.
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.resize_back`
-
-## First-stage blur kernel types (degradation)
-
-The blur shapes the first-stage blur can pick from: `iso` (round), `aniso` (stretched at a random angle), `generalized_iso` / `generalized_aniso` (the same with a softer or harder edge), and `plateau_iso` / `plateau_aniso` (flat-topped). Give the same number of entries, in the same order, as **First-stage blur kernel weights (degradation)**. Set only by adding `"kernel_list": ...` to the **Synthetic degradation overrides** JSON box in **Iris restoration options**; it applies only to clean-image datasets.
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.kernel_list`
-
-## First-stage blur kernel weights (degradation)
-
-Relative weights for picking each entry of **First-stage blur kernel types (degradation)**, in the same order and of the same length. They need not add up to 1, but must be 0 or more with a total above 0. Set only by adding `"kernel_prob": ...` to the **Synthetic degradation overrides** JSON box in **Iris restoration options**; it applies only to clean-image datasets.
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.kernel_prob`
-
-## First-stage sinc blur probability (degradation)
-
-The chance that the first-stage blur uses a sinc filter, which leaves ringing halos around edges, instead of a shape from **First-stage blur kernel types (degradation)**. Must be between 0 and 1. Set only by adding `"sinc_prob": ...` to the **Synthetic degradation overrides** JSON box in **Iris restoration options**; it applies only to clean-image datasets.
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.sinc_prob`
-
-## First-stage blur strength range (degradation)
-
-The `[low, high]` range the first-stage blur width (the Gaussian sigma, in pixels) is drawn from; higher values blur more. Stretched kernels draw the width separately for each axis. Set only by adding `"blur_sigma": ...` to the **Synthetic degradation overrides** JSON box in **Iris restoration options**; it applies only to clean-image datasets.
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.blur_sigma`
-
-## First-stage generalized blur shape range (degradation)
-
-The `[low, high]` range of the shape value for `generalized_*` kernels: below 1 gives a sharp peak with long soft tails, above 1 a flatter center with a harder edge. The range must include 1; half the draws come from below 1 and half from above. Set only by adding `"betag_range": ...` to the **Synthetic degradation overrides** JSON box in **Iris restoration options**; it applies only to clean-image datasets.
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.betag_range`
-
-## First-stage plateau blur shape range (degradation)
-
-The `[low, high]` range of the shape value for `plateau_*` kernels: higher values give a flatter top with a steeper drop-off. The range must include 1; half the draws come from below 1 and half from above. Set only by adding `"betap_range": ...` to the **Synthetic degradation overrides** JSON box in **Iris restoration options**; it applies only to clean-image datasets.
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.betap_range`
-
-## First-stage resize odds (degradation)
-
-Three relative weights `[up, down, keep]` for whether the first stage enlarges, shrinks or keeps the image size; this resize changes the image's actual size before the second stage. Each resize uses area, bilinear or bicubic resampling at random. Set only by adding `"resize_prob": ...` to the **Synthetic degradation overrides** JSON box in **Iris restoration options**; it applies only to clean-image datasets.
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.resize_prob`
-
-## First-stage resize scale range (degradation)
-
-The `[low, high]` scale factors for the first stage resize: a shrink draws between low and 1, an enlargement between 1 and high. The range must include 1. Set only by adding `"resize_range": ...` to the **Synthetic degradation overrides** JSON box in **Iris restoration options**; it applies only to clean-image datasets.
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.resize_range`
-
-## First-stage Gaussian noise probability (degradation)
-
-The first stage always adds noise: with this chance it is Gaussian noise (even grain everywhere), otherwise Poisson noise (shot noise that grows with brightness). Must be between 0 and 1. Set only by adding `"gaussian_noise_prob": ...` to the **Synthetic degradation overrides** JSON box in **Iris restoration options**; it applies only to clean-image datasets.
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.gaussian_noise_prob`
-
-## First-stage Gaussian noise strength range (degradation)
-
-The `[low, high]` range of Gaussian noise strength in the first stage, measured in 8-bit color levels (0 to 255); higher is grainier. Set only by adding `"noise_range": ...` to the **Synthetic degradation overrides** JSON box in **Iris restoration options**; it applies only to clean-image datasets.
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.noise_range`
-
-## First-stage Poisson noise strength range (degradation)
-
-The `[low, high]` range of the multiplier applied to Poisson (brightness-dependent) noise in the first stage; higher is noisier. Set only by adding `"poisson_scale_range": ...` to the **Synthetic degradation overrides** JSON box in **Iris restoration options**; it applies only to clean-image datasets.
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.poisson_scale_range`
-
-## First-stage gray noise probability (degradation)
-
-The chance that the first stage noise is the same in all three color channels (colorless grain) rather than separate colored speckles. It applies to both Gaussian and Poisson noise. Must be between 0 and 1. Set only by adding `"gray_noise_prob": ...` to the **Synthetic degradation overrides** JSON box in **Iris restoration options**; it applies only to clean-image datasets.
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.gray_noise_prob`
-
-## First-stage JPEG quality range (degradation)
-
-The first stage always compresses the image as JPEG at a quality drawn from this `[low, high]` range; lower quality gives more blocky compression artifacts. Values must lie between 1 and 100. Set only by adding `"jpeg_range": ...` to the **Synthetic degradation overrides** JSON box in **Iris restoration options**; it applies only to clean-image datasets.
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.jpeg_range`
-
-## Second-stage blur kernel types (degradation)
-
-The blur shapes the second-stage blur (used only when **Second blur probability (degradation)** fires) can pick from: `iso` (round), `aniso` (stretched at a random angle), `generalized_iso` / `generalized_aniso` (the same with a softer or harder edge), and `plateau_iso` / `plateau_aniso` (flat-topped). Give the same number of entries, in the same order, as **Second-stage blur kernel weights (degradation)**. Set only by adding `"kernel_list2": ...` to the **Synthetic degradation overrides** JSON box in **Iris restoration options**; it applies only to clean-image datasets.
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.kernel_list2`
-
-## Second-stage blur kernel weights (degradation)
-
-Relative weights for picking each entry of **Second-stage blur kernel types (degradation)**, in the same order and of the same length. They need not add up to 1, but must be 0 or more with a total above 0. Set only by adding `"kernel_prob2": ...` to the **Synthetic degradation overrides** JSON box in **Iris restoration options**; it applies only to clean-image datasets.
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.kernel_prob2`
-
-## Second-stage sinc blur probability (degradation)
-
-The chance that the second-stage blur uses a sinc filter, which leaves ringing halos around edges, instead of a shape from **Second-stage blur kernel types (degradation)**. Must be between 0 and 1. Set only by adding `"sinc_prob2": ...` to the **Synthetic degradation overrides** JSON box in **Iris restoration options**; it applies only to clean-image datasets.
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.sinc_prob2`
-
-## Second-stage blur strength range (degradation)
-
-The `[low, high]` range the second-stage blur width (the Gaussian sigma, in pixels) is drawn from; higher values blur more. Stretched kernels draw the width separately for each axis. Set only by adding `"blur_sigma2": ...` to the **Synthetic degradation overrides** JSON box in **Iris restoration options**; it applies only to clean-image datasets.
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.blur_sigma2`
-
-## Second-stage generalized blur shape range (degradation)
-
-The `[low, high]` range of the shape value for `generalized_*` kernels in the second stage: below 1 gives a sharp peak with long soft tails, above 1 a flatter center with a harder edge. The range must include 1; half the draws come from below 1 and half from above. Set only by adding `"betag_range2": ...` to the **Synthetic degradation overrides** JSON box in **Iris restoration options**; it applies only to clean-image datasets.
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.betag_range2`
-
-## Second-stage plateau blur shape range (degradation)
-
-The `[low, high]` range of the shape value for `plateau_*` kernels in the second stage: higher values give a flatter top with a steeper drop-off. The range must include 1; half the draws come from below 1 and half from above. Set only by adding `"betap_range2": ...` to the **Synthetic degradation overrides** JSON box in **Iris restoration options**; it applies only to clean-image datasets.
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.betap_range2`
-
-## Second-stage resize odds (degradation)
-
-Three relative weights `[up, down, keep]` for whether the second stage enlarges, shrinks or keeps the image size; this resize is applied to the downscaled image (training patch divided by **Total downscale factor (degradation)**), which is then resampled back to that size, adding resampling artifacts. Each resize uses area, bilinear or bicubic resampling at random. Set only by adding `"resize_prob2": ...` to the **Synthetic degradation overrides** JSON box in **Iris restoration options**; it applies only to clean-image datasets.
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.resize_prob2`
-
-## Second-stage resize scale range (degradation)
-
-The `[low, high]` scale factors for the second stage resize: a shrink draws between low and 1, an enlargement between 1 and high. The range must include 1. Set only by adding `"resize_range2": ...` to the **Synthetic degradation overrides** JSON box in **Iris restoration options**; it applies only to clean-image datasets.
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.resize_range2`
-
-## Second-stage Gaussian noise probability (degradation)
-
-The second stage always adds noise: with this chance it is Gaussian noise (even grain everywhere), otherwise Poisson noise (shot noise that grows with brightness). Must be between 0 and 1. Set only by adding `"gaussian_noise_prob2": ...` to the **Synthetic degradation overrides** JSON box in **Iris restoration options**; it applies only to clean-image datasets.
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.gaussian_noise_prob2`
-
-## Second-stage Gaussian noise strength range (degradation)
-
-The `[low, high]` range of Gaussian noise strength in the second stage, measured in 8-bit color levels (0 to 255); higher is grainier. Set only by adding `"noise_range2": ...` to the **Synthetic degradation overrides** JSON box in **Iris restoration options**; it applies only to clean-image datasets.
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.noise_range2`
-
-## Second-stage Poisson noise strength range (degradation)
-
-The `[low, high]` range of the multiplier applied to Poisson (brightness-dependent) noise in the second stage; higher is noisier. Set only by adding `"poisson_scale_range2": ...` to the **Synthetic degradation overrides** JSON box in **Iris restoration options**; it applies only to clean-image datasets.
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.poisson_scale_range2`
-
-## Second-stage gray noise probability (degradation)
-
-The chance that the second stage noise is the same in all three color channels (colorless grain) rather than separate colored speckles. It applies to both Gaussian and Poisson noise. Must be between 0 and 1. Set only by adding `"gray_noise_prob2": ...` to the **Synthetic degradation overrides** JSON box in **Iris restoration options**; it applies only to clean-image datasets.
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.gray_noise_prob2`
-
-## Second-stage JPEG quality range (degradation)
-
-The second stage always compresses the image as JPEG at a quality drawn from this `[low, high]` range; lower quality gives more blocky compression artifacts. Values must lie between 1 and 100. Set only by adding `"jpeg_range2": ...` to the **Synthetic degradation overrides** JSON box in **Iris restoration options**; it applies only to clean-image datasets.
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.jpeg_range2`

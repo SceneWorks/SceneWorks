@@ -41,11 +41,33 @@ A topic opened from the question-mark button shows **Back to** and the page name
 title, for example **Back to Image Studio**. It returns to that page. Your page settings are
 kept, and jobs you started keep running while you read.
 
+## Search help
+
+The **Search help** box sits at the top of Help home and above every topic. Type a word or a
+control's label, such as **Quant tier** or **Job cards**. The list under the box shows
+the matching sections, best match first: the topic, the section, and the text around the
+match. Search finds words you have only started typing and tolerates a one-letter typo. It
+reads the help bundled with SceneWorks, so it works without a network connection.
+
+Use the mouse, or the keyboard alone: **Down** and **Up** move through the results, **Enter**
+opens the highlighted result (the first one when none is highlighted), and **Escape** closes
+the list, then clears the box. A result opens its topic at that section.
+
 ## Reading a topic
 
 Each topic starts with a one-sentence summary. Links inside a topic open other topics or
-sections without leaving Help. **Related topics** at the end of a topic lists topics that
-cover nearby ground. The topic list beside the topic marks the topic you are reading.
+sections without leaving Help; a link to a page, such as [Settings](app:Settings), opens that
+page, asking first if the page you left holds unsaved work. **Related topics** at the end of
+a topic lists topics that cover nearby ground. The topic list beside the topic marks the
+topic you are reading.
+
+## Links to a topic
+
+When you use SceneWorks in a web browser, the address ends with the topic and section you are
+reading while Help is open, for example `#help/queue/job-cards`. Bookmark or share that
+address to come back to the same section; opening it starts SceneWorks in Help at that
+section. The browser's **Back** and **Forward** buttons move between the topics you visited.
+Leaving Help removes the topic from the address. Other pages do not change the address.
 
 ## Simple UI
 

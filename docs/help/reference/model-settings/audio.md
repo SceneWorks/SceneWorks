@@ -16,7 +16,7 @@ This reference lists the settings Audio Studio draws from each model's option sc
 ### Model
 
 - **Default:** Kokoro 82M (`kokoro_82m`)
-- **Models:** all 15 Audio Studio models.
+- **Models:** 13 of 15, all except Chatterbox Voice Encoder, YuE2 (Experimental).
 - **Setting key:** `audio.model`
 
 ### Voice
@@ -28,7 +28,7 @@ This reference lists the settings Audio Studio draws from each model's option sc
 ### Duration
 
 - **Default:** chosen by the model runtime (selected audio provider default; omission remains absent)
-- **Models:** 6 of 15: ACE-Step v1.5 XL Turbo, Chatterbox Clone-TTS, Kokoro 82M, MOSS SoundEffect v2, MOSS-TTS-Realtime (Streaming), MOSS-TTSD v0.5 (Multi-Speaker).
+- **Models:** 5 of 15: ACE-Step v1.5 XL Turbo, Kokoro 82M, MOSS SoundEffect v2, MOSS-TTS-Realtime (Streaming), MOSS-TTSD v0.5 (Multi-Speaker).
 - **Setting key:** `audio.targetDurationSecs`
 
 ## Music and edit
@@ -36,26 +36,26 @@ This reference lists the settings Audio Studio draws from each model's option sc
 ### Language
 
 - **Default:** chosen by the model runtime (selected audio provider default; omission remains absent)
-- **Models:** 12 of 15, all except Chatterbox Voice Encoder, OpenVoice V2, YuE2 (Experimental).
+- **Models:** 11 of 15, all except Chatterbox Clone-TTS, Chatterbox Voice Encoder, OpenVoice V2, YuE2 (Experimental).
 - **Setting key:** `audio.language`
 
 ### BPM
 
 - **Default:** chosen by the model runtime (selected audio provider default; omission remains absent)
 - **Range:** 1 or more, in steps of 1
-- **Models:** all 15 Audio Studio models.
+- **Models:** 1 of 15: ACE-Step v1.5 XL Turbo.
 - **Setting key:** `audio.bpm`
 
 ### Key
 
 - **Default:** chosen by the model runtime (selected audio provider default; omission remains absent)
-- **Models:** all 15 Audio Studio models.
+- **Models:** 1 of 15: ACE-Step v1.5 XL Turbo.
 - **Setting key:** `audio.musicalKey`
 
 ### Lyrics
 
 - **Default:** chosen by the model runtime (selected audio provider default; omission remains absent)
-- **Models:** all 15 Audio Studio models.
+- **Models:** 1 of 15: ACE-Step v1.5 XL Turbo.
 - **Setting key:** `audio.lyrics`
 
 ### Region start (s)
@@ -91,7 +91,7 @@ This reference lists the settings Audio Studio draws from each model's option sc
 ### Guidance (CFG) (audio.guidance)
 
 - **Default:** chosen by the model runtime (selected audio provider default; omission remains absent)
-- **Models:** 8 of 15, all except ACE-Step v1.5 XL Turbo, Chatterbox Clone-TTS, Chatterbox Voice Encoder, Kokoro 82M, MOSS-TTS-Realtime (Streaming), MOSS-TTSD v0.5 (Multi-Speaker), OpenVoice V2.
+- **Models:** 7 of 15: MOSS SoundEffect v2, YuE Chinese CoT, YuE Chinese ICL, YuE English CoT, YuE English ICL, YuE Japanese / Korean CoT, YuE Japanese / Korean ICL.
 - **Setting key:** `audio.guidance`
 
 ### Schedule shift
@@ -105,7 +105,7 @@ This reference lists the settings Audio Studio draws from each model's option sc
 
 - **Default:** chosen by the model runtime (selected audio provider default; omission remains absent)
 - **Range:** 1 or more, in steps of 1
-- **Models:** all 15 Audio Studio models.
+- **Models:** 2 of 15: ACE-Step v1.5 XL Turbo, MOSS SoundEffect v2.
 - **Setting key:** `audio.steps`
 
 ### Negative prompt
@@ -142,5 +142,26 @@ This reference lists the settings Audio Studio draws from each model's option sc
 
 ### Seed
 
-- **Models:** all 15 Audio Studio models.
+- **Models:** 13 of 15, all except Chatterbox Voice Encoder, YuE2 (Experimental).
 - **Setting key:** `audio.seed`
+
+## Model-specific editors
+
+### Icl start secs
+
+- **Default:** chosen by the model runtime (reference window; absent start 0, absent end uses provider window/clip end)
+- **Models:** 3 of 15: YuE Chinese ICL, YuE English ICL, YuE Japanese / Korean ICL.
+- **Setting key:** `audio.iclStartSecs`
+
+### Icl end secs
+
+- **Default:** chosen by the model runtime (reference window; absent start 0, absent end uses provider window/clip end)
+- **Models:** 3 of 15: YuE Chinese ICL, YuE English ICL, YuE Japanese / Korean ICL.
+- **Setting key:** `audio.iclEndSecs`
+
+### Kind
+
+- **Default:** required (no default)
+- **Choices:** `create`, `plan`, `fromPlan`, `cover`, `renderVersion`, `decode`, `transcribe`
+- **Models:** 1 of 15: YuE2 (Experimental).
+- **Setting key:** `yue2.kind`

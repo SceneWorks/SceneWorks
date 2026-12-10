@@ -13,7 +13,7 @@ SceneWorks offers two interfaces onto the same app. They share one workspace, on
 one set of models and assets, so you can switch at any time without losing anything.
 
 - The **Simple UI** shows one focused screen per task: Image, Video, Audio, Assets, Model
-  Manager, Queue, Settings and Licenses. Each screen keeps to the essential controls and uses
+  Manager, Queue, Settings, [Help](help:help) and Licenses. Each screen keeps to the essential controls and uses
   sheets for extras such as size and aspect or LoRAs.
 - The **Advanced UI** is the full workspace. It adds the other studios and tools, such as
   Characters, Document Studio, Training Studio, the Image Editor, Vector Studio and the Video

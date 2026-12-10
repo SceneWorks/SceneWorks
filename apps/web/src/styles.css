@@ -15179,6 +15179,16 @@ input.dataset-name-input.boxed:focus {
 }
 
 /* First-run gate: shown in the studio area until a workspace exists. */
+/* Holds a first-run screen so it can stay mounted, hidden, while Help is open (SW-7491).
+   `contents` keeps the screen laid out as a direct child of the workspace. */
+.first-run-host {
+  display: contents;
+}
+
+.first-run-host[hidden] {
+  display: none;
+}
+
 .first-run-gate {
   display: flex;
   align-items: center;

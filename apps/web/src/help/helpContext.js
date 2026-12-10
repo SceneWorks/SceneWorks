@@ -26,6 +26,7 @@ const ANCHOR = "[\\p{L}\\p{N}_-]+";
 const APPLIES_TO = new RegExp(`^(advanced|simple):(${PAGE})(?:/(${SUB_VIEW}))?(?:#(${ANCHOR}))?$`, "u");
 const TOPIC_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const HELP_LINK = new RegExp(`^help:([a-z0-9-]*)(?:#(${ANCHOR}))?$`, "u");
+const APP_LINK = new RegExp(`^app:(${PAGE})$`);
 
 export function isTopicId(value) {
   return TOPIC_ID.test(String(value));
@@ -54,10 +55,17 @@ export function parseHelpLink(href) {
   return { topic: match[1], anchor: match[2] ?? null };
 }
 
-// Where a topic lives as a browser address once Help has hash routing (E11). Links render with
-// this href so copying one already carries the right shape.
+// An `app:<page>` link (SW-7492, E9) -> the Advanced `navSections` page id it opens, or null
+// when it is not one. Whether the page exists is checked by buildHelpCorpus's `appPages`.
+export function parseAppLink(href) {
+  return APP_LINK.exec(String(href ?? "").trim())?.[1] ?? null;
+}
+
+// Help's browser address (E11, SW-7492): `#help`, `#help/<topic>` or `#help/<topic>/<anchor>`
+// (read back by help/helpAddress.js). Links render with this href, so copying one gives an
+// address that opens the same topic and section.
 export function helpHref(topic, anchor) {
-  return `#help/${topic}${anchor ? `/${anchor}` : ""}`;
+  return `#help${topic ? `/${topic}${anchor ? `/${anchor}` : ""}` : ""}`;
 }
 
 // Resolve a context to `{ topic, anchor }` with the fallback sub-view -> page -> Help home.
