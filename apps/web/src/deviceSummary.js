@@ -5,6 +5,9 @@
 //
 // An MLX worker means Apple Silicon unified memory; anything else is the discrete-GPU
 // (candle) lane. Unknown values read "Detecting…" rather than a fabricated placeholder.
+// The GPU line when no worker is running; the Settings screens link it to help (SW-7504).
+export const NO_WORKER_CONNECTED = "No worker connected";
+
 export function describeDevice(workers, macCapabilities) {
   const gpuWorkers = (workers ?? []).filter((worker) => worker?.gpuId && worker.gpuId !== "cpu");
   const mlx = gpuWorkers.find((worker) => worker.gpuId === "mlx");
@@ -17,7 +20,7 @@ export function describeDevice(workers, macCapabilities) {
         ? "MLX · Apple Silicon"
         : "Detecting…";
   if (!primary) {
-    return { engine, gpu: "No worker connected" };
+    return { engine, gpu: NO_WORKER_CONNECTED };
   }
   const totalMb = Number(primary.utilization?.memoryTotalMb);
   const memory = Number.isFinite(totalMb) && totalMb > 0 ? ` · ${(totalMb / 1024).toFixed(0)} GiB` : "";

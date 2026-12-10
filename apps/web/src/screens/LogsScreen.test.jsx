@@ -177,6 +177,31 @@ describe("LogsScreen", () => {
     logRows = [];
     await render();
     expect(container.textContent).toContain("No log entries yet");
+    // SW-7504: the empty state links to its help section.
+    expect(container.querySelector(".logs-empty a.help-link").getAttribute("href")).toBe("#help/logs/the-log-list");
+  });
+
+  it("says nothing matches, with Clear filters, when the search hides every entry (SW-7504)", async () => {
+    vi.useFakeTimers();
+    try {
+      await render();
+      await typeSearch(container.querySelector("input.logs-search"), "no-such-text");
+      await act(async () => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(container.textContent).toContain("No entries match these filters.");
+      expect(container.textContent).not.toContain("No log entries yet");
+      expect(container.querySelector(".logs-empty a.help-link").getAttribute("href")).toBe("#help/logs/filter-the-stream");
+
+      await act(async () => {
+        container.querySelector(".logs-clear-filters").click();
+      });
+      expect(container.querySelector("input.logs-search").value).toBe("");
+      expect(container.querySelectorAll(".logs-row").length).toBe(3);
+      expect(container.textContent).not.toContain("No entries match");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("filters client-side without issuing a fetch per keystroke (sc-8849)", async () => {
