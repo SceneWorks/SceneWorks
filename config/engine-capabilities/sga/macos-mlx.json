@@ -47051,6 +47051,961 @@
         ]
       }
     },
+    "ideogram_4_6_dev": {
+      "adapters": {
+        "install_policy": "forward_residual",
+        "supports_lokr": false,
+        "supports_lora": true,
+        "supports_per_phase": false
+      },
+      "backend": "mlx",
+      "capabilities": {
+        "allows_low_res_start_single_ref_img2img": false,
+        "approximation": {
+          "characterization_bound": false,
+          "denoise_feature_cache": {
+            "kind": "unsupported"
+          },
+          "token_pruning": {
+            "kind": "unsupported"
+          }
+        },
+        "audio_edit_modes": [],
+        "audio_languages": [],
+        "audio_sample_rates": [],
+        "audio_voices": [],
+        "component_precision_floors": [],
+        "conditioning": [
+          "reference",
+          "multiReference"
+        ],
+        "execution": {
+          "cfg_batching": {
+            "kind": "unsupported"
+          },
+          "ffn_chunk_rows": {
+            "kind": "unsupported"
+          },
+          "graph_eval_cadence_blocks": {
+            "kind": "unsupported"
+          },
+          "prefix_kv_cache": {
+            "kind": "unsupported"
+          }
+        },
+        "mac_only": true,
+        "max_audio_duration_secs": null,
+        "max_count": 8,
+        "max_enhance_tokens": 4096,
+        "max_prompt_tokens": 2048,
+        "max_size": 8192,
+        "max_speakers": null,
+        "max_temporal_upsample_rounds": 0,
+        "min_size": 256,
+        "pag": null,
+        "pass0_requirement": "noise_start_supported",
+        "request_memory_strategies": [],
+        "requires_sigma_shift": false,
+        "samplers": [],
+        "schedulers": [],
+        "size_floor": {
+          "kind": "resolved_downstream_explicit_grid",
+          "multiple": 16
+        },
+        "supported_family_extensions": [
+          "ideogram_4_6"
+        ],
+        "supported_guidance_methods": [],
+        "supported_quants": [
+          "q4",
+          "q8"
+        ],
+        "supported_steps": {
+          "kind": "unconstrained"
+        },
+        "supports_alpha_output": false,
+        "supports_ar_load_controls": false,
+        "supports_audio_artifacts": false,
+        "supports_auto_duration": false,
+        "supports_caption_overflow_policy": false,
+        "supports_cfg_interval": false,
+        "supports_conversation_history": false,
+        "supports_conversation_session": false,
+        "supports_diffusion_decoder": false,
+        "supports_generated_keyframes": false,
+        "supports_guidance": false,
+        "supports_h3_image_sampler": false,
+        "supports_hdr": false,
+        "supports_kv_cache": false,
+        "supports_lokr": false,
+        "supports_lora": true,
+        "supports_low_res_start": false,
+        "supports_multi_speaker": false,
+        "supports_negative_prompt": false,
+        "supports_output_limiter": false,
+        "supports_phases": false,
+        "supports_preview": false,
+        "supports_prompt_batch": false,
+        "supports_prompt_enhancement": true,
+        "supports_reference_region": false,
+        "supports_repetition_penalty": false,
+        "supports_segmented_lyrics": false,
+        "supports_sequential_offload": true,
+        "supports_song_cover": false,
+        "supports_song_plan_only": false,
+        "supports_streaming": false,
+        "supports_symbolic_song": false,
+        "supports_true_cfg": false,
+        "unconditionally_engages_staged_residency": false
+      },
+      "conditioning": {
+        "aligned": "geometry_free",
+        "control_kinds": null,
+        "kinds": [
+          "reference",
+          "multiReference"
+        ],
+        "low_res_start_forbids_reference_conditioning": false,
+        "modules": [],
+        "pass0_requirement": "noise_start_supported",
+        "supports_negative_prompt": false
+      },
+      "decoders": {
+        "alternate_decoder_ids": [],
+        "codec_id": "flux2_ae",
+        "normalization": "per_channel:ideogram_4_6_dev:ch=128",
+        "output_latent_space": null,
+        "pixel_stride": 16,
+        "supports_diffusion_decoder": false,
+        "tiling_law": {
+          "causal": false,
+          "codec_family": "kl2d_flux2",
+          "decode_override": "native_codec",
+          "encode_causal": false,
+          "quality_class": "exact_global_norm_halo",
+          "requires_global_group_norm": true,
+          "spatial_scale": 16,
+          "spatial_supported": true,
+          "temporal_scale": 1,
+          "temporal_supported": false
+        },
+        "token_width": 128
+      },
+      "defaults": {
+        "audio_language": null,
+        "audio_sample_rate": null,
+        "audio_voice": null,
+        "dimensions": null,
+        "guidance": null,
+        "sampler": null,
+        "schedule": null,
+        "shift": null,
+        "steps": 12,
+        "strength": null
+      },
+      "denoiser": {
+        "kind": "family_driver",
+        "name": "mlx_ideogram_4_6_euler",
+        "pag": null,
+        "supports_expert_switching": false,
+        "supports_geometry_change": false,
+        "supports_multiphase_denoise": false,
+        "supports_read_only_boundary_estimate": false,
+        "supports_renoise_from_clean": false
+      },
+      "family": "ideogram",
+      "features": [
+        {
+          "applicable": true,
+          "class": "equivalent",
+          "feature_id": "block_residency",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1,
+            "window_size": {
+              "default": 1,
+              "max": 34,
+              "min": 1,
+              "required": true,
+              "type": "integer_range"
+            }
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "streamable_block_layout"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
+          "applicable": true,
+          "class": "equivalent",
+          "feature_id": "bounded_attention",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "max_score_elements": {
+              "default": 67108864,
+              "max": 4294967295,
+              "min": 1,
+              "required": true,
+              "type": "integer_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "attention_op"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
+          "applicable": true,
+          "class": "equivalent",
+          "feature_id": "bounded_decode",
+          "hook_points": [
+            "phase_transition"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "overlap": {
+              "default": 0,
+              "max": 4095,
+              "min": 0,
+              "required": true,
+              "type": "integer_range"
+            },
+            "tile_edge": {
+              "default": 512,
+              "max": 4096,
+              "min": 16,
+              "required": true,
+              "type": "integer_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
+          "applicable": false,
+          "class": "recipe",
+          "feature_id": "cfg_zero_star",
+          "hook_points": [
+            "guidance_predictor"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1
+          },
+          "reasons": [
+            {
+              "code": "missing_render_plan",
+              "message": "route 'ideogram_4_6_dev' does not register a pre-load RenderPlan for cfg_zero_star"
+            },
+            {
+              "code": "missing_guidance_support",
+              "message": "route 'ideogram_4_6_dev' does not expose a guidance axis (supports_guidance == false)"
+            }
+          ],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "render_plan",
+              "diffusion_or_flow_denoiser",
+              "guidance"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
+          "applicable": false,
+          "class": "recipe",
+          "feature_id": "chained_denoise_passes",
+          "hook_points": [
+            "schedule_transform",
+            "phase_transition"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": true,
+            "retains_single_pass_schedule": false,
+            "transition_residency": "in_device_latent_renoise"
+          },
+          "parameter_schema": {
+            "passes": {
+              "denoise_max_inclusive": 1.0,
+              "denoise_min_exclusive": 0.0,
+              "min_passes": 1,
+              "min_steps_per_pass": 1,
+              "required": true,
+              "type": "pass_chain",
+              "whole_job_limits": {
+                "max_authored_passes": 16,
+                "max_endpoint_evaluations": 1024,
+                "max_executed_outer_steps": 16384,
+                "max_expanded_passes": 256,
+                "max_retained_output_bytes": 4294967296,
+                "max_solver_evaluations": 65536,
+                "max_total_passes_per_sample": 32,
+                "version": 1
+              }
+            },
+            "version": 1
+          },
+          "reasons": [
+            {
+              "code": "missing_render_plan",
+              "message": "route 'ideogram_4_6_dev' does not register a pre-load RenderPlan"
+            }
+          ],
+          "relations": {
+            "after": [],
+            "before": [
+              "low_res_start",
+              "wan_expert_switch",
+              "pag",
+              "inert_phase_split",
+              "hires_fix",
+              "bounded_decode",
+              "bounded_attention",
+              "head_chunked_attention",
+              "block_residency",
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [
+              "phases"
+            ],
+            "conflicts_with_features": [
+              "krea_multiphase"
+            ],
+            "requires_capabilities": [
+              "render_plan",
+              "diffusion_or_flow_denoiser"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
+          "applicable": true,
+          "class": "equivalent",
+          "feature_id": "head_chunked_attention",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "head_chunk_size": {
+              "default": 8,
+              "max": 256,
+              "min": 1,
+              "required": true,
+              "type": "integer_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "attention_op"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
+          "applicable": false,
+          "class": "recipe",
+          "feature_id": "hires_fix",
+          "hook_points": [
+            "conditioning_slot",
+            "phase_transition"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": true,
+            "retains_single_pass_schedule": false,
+            "transition_residency": "pixel_round_trip_produced_reference"
+          },
+          "parameter_schema": {
+            "steps": {
+              "default": 12,
+              "max": 1000,
+              "min": 1,
+              "required": true,
+              "type": "integer_range"
+            },
+            "strength": {
+              "default": 0.3,
+              "inclusive": true,
+              "max": 1.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "version": 1
+          },
+          "reasons": [
+            {
+              "code": "missing_render_plan",
+              "message": "route 'ideogram_4_6_dev' does not register a pre-load RenderPlan"
+            },
+            {
+              "code": "missing_produced_reference_support",
+              "message": "route 'ideogram_4_6_dev' does not accept a ProducedReference pass-1 input"
+            }
+          ],
+          "relations": {
+            "after": [
+              "low_res_start",
+              "wan_expert_switch"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "render_plan",
+              "packed_image_trajectory",
+              "produced_reference_multipass"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
+          "applicable": false,
+          "class": "equivalent",
+          "feature_id": "inert_phase_split",
+          "hook_points": [
+            "phase_transition"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": true,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "step": {
+              "default_executed_steps": 12,
+              "max": 11,
+              "max_exclusive": "executed_steps",
+              "min": 1,
+              "range": "1..executed_steps",
+              "required": true,
+              "type": "step_index"
+            },
+            "version": 1
+          },
+          "reasons": [
+            {
+              "code": "missing_render_plan",
+              "message": "route 'ideogram_4_6_dev' does not register a pre-load RenderPlan"
+            },
+            {
+              "code": "missing_packed_image_trajectory",
+              "message": "route 'ideogram_4_6_dev' does not compile a packed image trajectory"
+            }
+          ],
+          "relations": {
+            "after": [
+              "low_res_start",
+              "wan_expert_switch"
+            ],
+            "before": [
+              "hires_fix",
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [
+              "krea_multiphase"
+            ],
+            "requires_capabilities": [
+              "render_plan",
+              "packed_image_trajectory"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
+          "applicable": false,
+          "class": "recipe",
+          "feature_id": "krea_multiphase",
+          "hook_points": [
+            "schedule_transform",
+            "phase_transition",
+            "guidance_predictor"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": true,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "phases": {
+              "min_phases": 1,
+              "min_steps_per_phase": 1,
+              "required": true,
+              "type": "phase_list"
+            },
+            "version": 1
+          },
+          "reasons": [
+            {
+              "code": "missing_render_plan",
+              "message": "route 'ideogram_4_6_dev' does not register a pre-load RenderPlan"
+            },
+            {
+              "code": "missing_multiphase_denoise_support",
+              "message": "route 'ideogram_4_6_dev' does not support multi-phase denoise (phases)"
+            }
+          ],
+          "relations": {
+            "after": [],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [
+              "pass0_reference_conditioning",
+              "pass0_control_conditioning",
+              "pass0_edit_conditioning"
+            ],
+            "conflicts_with_features": [
+              "low_res_start",
+              "hires_fix",
+              "inert_phase_split"
+            ],
+            "requires_capabilities": [
+              "render_plan",
+              "multiphase_denoise"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
+          "applicable": false,
+          "class": "recipe",
+          "feature_id": "low_res_start",
+          "hook_points": [
+            "schedule_transform",
+            "phase_transition"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": true,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "in_device_latent_unpack_resize_repack"
+          },
+          "parameter_schema": {
+            "k": {
+              "default_executed_steps": 12,
+              "max": 11,
+              "max_exclusive": "executed_steps",
+              "min": 1,
+              "range": "1..executed_steps",
+              "required": true,
+              "type": "step_index"
+            },
+            "scale": {
+              "default": 0.5,
+              "inclusive": true,
+              "max": 0.9,
+              "min": 0.25,
+              "required": false,
+              "type": "float_range"
+            },
+            "version": 1
+          },
+          "reasons": [
+            {
+              "code": "missing_render_plan",
+              "message": "route 'ideogram_4_6_dev' does not register a pre-load RenderPlan"
+            },
+            {
+              "code": "missing_packed_image_trajectory",
+              "message": "route 'ideogram_4_6_dev' does not compile a pass-0 packed image trajectory"
+            },
+            {
+              "code": "missing_spatial_unpack_repack",
+              "message": "route 'ideogram_4_6_dev' does not declare a 2x2-packed spatial latent space supporting unpack/repack"
+            },
+            {
+              "code": "missing_clean_estimate_renoise_transition",
+              "message": "route 'ideogram_4_6_dev' does not support clean-estimate spatial resize and re-noise phase transitions"
+            }
+          ],
+          "relations": {
+            "after": [],
+            "before": [
+              "wan_expert_switch",
+              "hires_fix",
+              "pag",
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [
+              "phases",
+              "pass0_reference_conditioning",
+              "pass0_control_conditioning",
+              "pass0_edit_conditioning"
+            ],
+            "conflicts_with_features": [
+              "krea_multiphase"
+            ],
+            "requires_capabilities": [
+              "render_plan",
+              "packed_image_trajectory",
+              "spatial_unpack_repack",
+              "clean_estimate_renoise_transition",
+              "noise_start_pass0"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
+          "applicable": false,
+          "class": "recipe",
+          "feature_id": "pag",
+          "hook_points": [
+            "attention_block",
+            "guidance_predictor"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "scale": {
+              "default": 1.5,
+              "inclusive": true,
+              "max": 15.0,
+              "min": 0.0,
+              "required": true,
+              "type": "float_range"
+            },
+            "version": 1
+          },
+          "reasons": [
+            {
+              "code": "missing_pag_capability",
+              "message": "route 'ideogram_4_6_dev' does not advertise Perturbed-Attention Guidance (PAG)"
+            }
+          ],
+          "relations": {
+            "after": [
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "pag"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
+          "applicable": false,
+          "class": "diagnostic",
+          "feature_id": "trajectory_observer",
+          "hook_points": [
+            "attention_block",
+            "phase_transition"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1
+          },
+          "reasons": [
+            {
+              "code": "missing_render_plan",
+              "message": "route 'ideogram_4_6_dev' does not register a pre-load RenderPlan"
+            }
+          ],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "low_res_start",
+              "wan_expert_switch",
+              "krea_multiphase",
+              "hires_fix",
+              "pag",
+              "inert_phase_split",
+              "bounded_decode",
+              "bounded_attention",
+              "head_chunked_attention",
+              "block_residency"
+            ],
+            "before": [],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "render_plan"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
+          "applicable": false,
+          "class": "recipe",
+          "feature_id": "wan_expert_switch",
+          "hook_points": [
+            "phase_transition"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": true,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "staged_expert_weight_handoff"
+          },
+          "parameter_schema": {
+            "boundary_step": {
+              "default_executed_steps": 12,
+              "max": 11,
+              "max_exclusive": "executed_steps",
+              "min": 1,
+              "range": "1..executed_steps",
+              "required": true,
+              "type": "step_index"
+            },
+            "version": 1
+          },
+          "reasons": [
+            {
+              "code": "missing_expert_switching_support",
+              "message": "route 'ideogram_4_6_dev' does not use dual-expert MoE boundary switching"
+            }
+          ],
+          "relations": {
+            "after": [
+              "low_res_start"
+            ],
+            "before": [
+              "hires_fix",
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "expert_switching"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        }
+      ],
+      "guidance": {
+        "methods": [],
+        "pag": null,
+        "requires_sigma_shift": false,
+        "supports_cfg_interval": false,
+        "supports_guidance": false,
+        "supports_h3_image_sampler": false,
+        "supports_true_cfg": false
+      },
+      "limits": {
+        "max_audio_duration_secs": null,
+        "max_size": 8192,
+        "min_size": 256,
+        "size_floor": {
+          "kind": "resolved_downstream_explicit_grid",
+          "multiple": 16
+        },
+        "supported_steps": {
+          "kind": "unconstrained"
+        }
+      },
+      "mac_only": true,
+      "memory": {
+        "has_memory_behavior": true,
+        "has_memory_contract": true,
+        "has_memory_fixture": true,
+        "has_render_plan": false,
+        "has_video_plan": false,
+        "render_plan_scope": null,
+        "request_memory_strategies": [],
+        "residency_phases": [
+          {
+            "components": [
+              "qwen3_vl_8b"
+            ],
+            "droppable_after_phase": true,
+            "phase": "prompt_encode"
+          },
+          {
+            "components": [
+              "ideogram_4_6_dit",
+              "flux2_ae"
+            ],
+            "droppable_after_phase": false,
+            "phase": "denoise"
+          },
+          {
+            "components": [
+              "flux2_ae"
+            ],
+            "droppable_after_phase": false,
+            "phase": "decode"
+          }
+        ],
+        "staged_residency_availability": "selectable",
+        "supports_kv_cache": false,
+        "supports_sequential_offload": true,
+        "unconditionally_engages_staged_residency": false
+      },
+      "modality": "image",
+      "modes": [
+        "text_to_image",
+        "image_to_image",
+        "multi_reference"
+      ],
+      "preview": "unsupported",
+      "quant": {
+        "component_precision_floors": [],
+        "supported_tiers": [
+          "q4",
+          "q8"
+        ]
+      },
+      "route_id": "ideogram_4_6_dev",
+      "schedules": [],
+      "seed_and_batch": {
+        "image_index_seed_relation": "sequential_backend_rng",
+        "max_count": 8,
+        "seed_scheme": "backend_global_seeded",
+        "supports_prompt_batch": false
+      },
+      "solvers": [],
+      "weight_plan": {
+        "has_encoder_contract": false,
+        "required_components": [],
+        "requires_control_overlay": false,
+        "requires_identity_overlay": false,
+        "requires_ip_adapter_overlay": false,
+        "source_kind": "snapshot_directory",
+        "supports_ar_load_controls": false,
+        "text_encoders": [
+          {
+            "max_sequence_length": 2048,
+            "name": "qwen3_vl_8b"
+          }
+        ],
+        "upsamplers": []
+      }
+    },
     "ideogram_4_turbo": {
       "adapters": {
         "install_policy": "forward_residual",
@@ -95234,6 +96189,30 @@
       "backend": "mlx",
       "family": "flux3",
       "id": "flux3_klein_base",
+      "max_reference_images": 1,
+      "modality": "image",
+      "supports_body_proportion_loss": false,
+      "supports_body_shape_loss": false,
+      "supports_control": false,
+      "supports_depth_anchoring": false,
+      "supports_face_landmark_loss": false,
+      "supports_full_finetune": false,
+      "supports_gradient_noise": false,
+      "supports_identity_loss": false,
+      "supports_latent_lpips_loss": false,
+      "supports_lokr": false,
+      "supports_lora": true,
+      "supports_normal_loss": false,
+      "supports_resolution_buckets": false,
+      "supports_subject_mask_loss": false,
+      "supports_training_adapter": false,
+      "supports_vae_anchor_loss": false,
+      "supports_weight_noise": false
+    },
+    "ideogram_4_6_dev": {
+      "backend": "mlx",
+      "family": "ideogram-4-6-dev",
+      "id": "ideogram_4_6_dev",
       "max_reference_images": 1,
       "modality": "image",
       "supports_body_proportion_loss": false,
