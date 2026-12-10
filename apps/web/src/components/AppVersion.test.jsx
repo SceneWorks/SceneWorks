@@ -8,7 +8,8 @@ vi.mock("../runtime.js", () => ({ isDesktop: true, tauriInvoke: vi.fn() }));
 import { apiFetch } from "../api.js";
 import { appConfirm } from "../appConfirm.jsx";
 import { tauriInvoke } from "../runtime.js";
-import { AppVersion, prepareAppUpdate, useAppUpdate } from "./AppVersion.jsx";
+import { AppVersion, useAppUpdate } from "./AppVersion.jsx";
+import { prepareAppUpdate } from "./prepareAppUpdate.js";
 
 function Harness({ ready = true }) {
   const update = useAppUpdate("token", ready);

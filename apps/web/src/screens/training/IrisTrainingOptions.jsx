@@ -5,6 +5,7 @@ import { GeneratedOptionControl, GeneratedOptionDisclosure } from "../../optionP
 import { TRAINING_OPTION_REGISTRY } from "../../optionPanels/trainingSchema.js";
 import { buildOptionContext } from "../../optionPanels/predicates.js";
 import { TRAINING_CUSTOM_RENDERERS } from "./trainingOptionRenderers.jsx";
+import { HelpLink } from "../../help/HelpLink.jsx";
 
 // Iris-3B training options (sc-25685 / sc-25686). Rendered inside the Configure panel's Advanced
 // disclosure only for the `iris_train` kernel, as its own collapsed disclosure (busy page →
@@ -362,7 +363,7 @@ export function IrisTrainingOptions({
           </div>
         ) : null}
         {!previousRuns.length ? (
-          <p className="training-field-hint">No finished Iris runs in this project yet.</p>
+          <p className="training-field-hint">No finished Iris runs in this project yet. <HelpLink topic="training-studio" anchor="target-notes-and-required-models" /></p>
         ) : null}
         {[selectedResume, selectedLoad].filter(Boolean).map((job) => (
           <p className="training-field-hint" key={job.id}>

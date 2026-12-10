@@ -5,6 +5,7 @@ import { AdvancedSection } from "../../components/AdvancedSection.jsx";
 import { Icon } from "../../components/Icons.jsx";
 import { RequiredModelsNotice } from "../../components/RequiredModelsNotice.jsx";
 import { WorkPanel } from "../../components/WorkPanel.jsx";
+import { HelpLink } from "../../help/HelpLink.jsx";
 import { safeExternalUrl } from "../../urls.js";
 import { DatasetDoctorReadout } from "./DatasetDoctor.jsx";
 import { IrisTaskOptions } from "./IrisTaskOptions.jsx";
@@ -694,7 +695,7 @@ export function ConfigureJobPanel({
       {configError ? <p className="inline-warning">{configError}</p> : null}
       {configMessage ? <p className="inline-success">{configMessage}</p> : null}
       {!selectedTarget ? (
-        <div className="empty-panel compact-panel">Training target registry unavailable</div>
+        <div className="empty-panel compact-panel">Training target registry unavailable <HelpLink topic="training-studio" anchor="configure-the-run" /></div>
       ) : (
         <div className="training-config-form" aria-label="Training job configuration">
           <GeneratedOptionPanel

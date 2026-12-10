@@ -131,6 +131,8 @@ it("follows help: links inside a topic and opens the Help topic from the icon on
 it("keeps the first-workspace screen's typed name across Help and Back", async () => {
   projects = [];
   await renderApp();
+  // The first-workspace screen loads lazily once the empty project list arrives.
+  await settle();
   const nameInput = () => container.querySelector('input[aria-label="Workspace name"]');
   const input = nameInput();
   await act(async () => {

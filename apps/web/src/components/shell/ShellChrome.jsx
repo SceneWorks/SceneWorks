@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Icon } from "../Icons.jsx";
-import { Logo } from "../Logo.jsx";
 
 // Top-level navigation mounts only the selected page.
 export const navSections = [
@@ -236,67 +235,5 @@ export function ProjectSwitcher({ activeProject, projects, onSelect, onCreate, d
         </div>
       ) : null}
     </div>
-  );
-}
-
-export function FirstRunProjectGate({ onCreate, disabled, onHelp }) {
-  const [name, setName] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-
-  async function submit(event) {
-    event.preventDefault();
-    const trimmed = name.trim();
-    if (!trimmed || submitting) {
-      return;
-    }
-    setSubmitting(true);
-    try {
-      await onCreate(trimmed);
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  return (
-    <section className="first-run-gate">
-      <div className="first-run-card">
-        <span className="first-run-mark" aria-hidden="true">
-          <Logo size={52} />
-        </span>
-        <h2>Create your first workspace</h2>
-        <p className="first-run-lede">
-          SceneWorks keeps your images, videos, characters, and timelines inside a
-          workspace. Create one to start generating.
-        </p>
-        {/* A plain click opens Help through the shell (`onHelp`, the shell's help action), so Back
-            returns here; a new-tab or new-window click follows the address. Not HelpLink: this
-            screen is in the initial bundle, so the check is kept short (a click event only fires
-            for the primary button). */}
-        <a
-          href="#help/workspaces"
-          onClick={(event) => {
-            if (onHelp && !(event.metaKey || event.ctrlKey || event.shiftKey)) {
-              event.preventDefault();
-              onHelp({ topic: "workspaces" });
-            }
-          }}
-        >
-          About workspaces
-        </a>
-        <form className="first-run-form" onSubmit={submit}>
-          <input
-            aria-label="Workspace name"
-            autoFocus
-            disabled={disabled || submitting}
-            onChange={(event) => setName(event.target.value)}
-            placeholder="e.g. My First Project"
-            value={name}
-          />
-          <button className="first-run-cta" disabled={disabled || submitting || !name.trim()} type="submit">
-            {submitting ? "Creating…" : "Create workspace"}
-          </button>
-        </form>
-      </div>
-    </section>
   );
 }
