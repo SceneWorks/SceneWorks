@@ -11173,7 +11173,7 @@
         "resolution": 1024,
         "saveEvery": 250,
         "seed": 42,
-        "optimizer": "adamw8bit",
+        "optimizer": "adamw",
         "advanced": {
           "controlType": "pose",
           "mixedPrecision": "bf16",
@@ -11212,11 +11212,7 @@
           4
         ],
         "optimizers": [
-          "adamw8bit",
-          "adamw",
-          "adam",
-          "prodigyopt",
-          "rose"
+          "adamw"
         ],
         "controlTypes": [
           "pose"
@@ -19120,7 +19116,7 @@
             "resolution": 1024,
             "saveEvery": 250,
             "seed": 42,
-            "optimizer": "adamw8bit",
+            "optimizer": "adamw",
             "advanced": {
               "controlType": "pose",
               "mixedPrecision": "bf16",
@@ -19157,7 +19153,7 @@
               "resolution": 1024,
               "saveEvery": 250,
               "seed": 42,
-              "optimizer": "adamw8bit",
+              "optimizer": "adamw",
               "advanced": {
                 "controlType": "pose",
                 "mixedPrecision": "bf16",
@@ -19212,7 +19208,7 @@
             "resolution": 1024,
             "saveEvery": 250,
             "seed": 42,
-            "optimizer": "adamw8bit",
+            "optimizer": "adamw",
             "advanced": {
               "controlType": "pose",
               "mixedPrecision": "bf16",

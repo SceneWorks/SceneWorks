@@ -56,6 +56,8 @@ const between = (min, max, { maxExclusive = false } = {}) => ({
 const positive = { check: (x) => x > 0, expect: "greater than 0" };
 
 // kind: choice | number | int | bool | text | strings | ints | betas
+// A bool's `engineDefault` is what the trainer does when the key is not sent (SW-7507): a control
+// shows it until the user sets the key, so an unsent key never reads as the opposite.
 export const IRIS_OPTION_SPECS = Object.freeze({
   init: { kind: "choice", values: ["weights", "random"], label: "Initialization" },
   prediction: { kind: "choice", values: ["v", "x"], label: "Prediction target" },
@@ -69,11 +71,11 @@ export const IRIS_OPTION_SPECS = Object.freeze({
   gradient_clip: { kind: "number", ...positive, label: "Gradient clip" },
   betas: { kind: "betas", label: "Betas" },
   muon_momentum: { kind: "number", ...between(0, 1, { maxExclusive: true }), label: "Muon momentum" },
-  muon_nesterov: { kind: "bool", label: "Muon Nesterov" },
+  muon_nesterov: { kind: "bool", engineDefault: true, label: "Muon Nesterov" },
   muon_adjust_lr: { kind: "choice", values: ["rms_norm", "spectral_norm", "none"], label: "Muon LR adjustment" },
   auto_lr: { kind: "choice", values: ["none", "sqrt", "linear"], label: "Auto LR scaling" },
   base_batch_size: { kind: "int", min: 1, label: "Base batch size" },
-  ema_enabled: { kind: "bool", label: "EMA" },
+  ema_enabled: { kind: "bool", engineDefault: true, label: "EMA" },
   ema_decay: { kind: "number", ...between(0, 1), label: "EMA decay" },
   num_epochs: { kind: "int", min: 1, label: "Epochs" },
   nan_loss_tolerance: { kind: "int", min: 0, label: "NaN-loss tolerance" },
@@ -84,15 +86,20 @@ export const IRIS_OPTION_SPECS = Object.freeze({
   keep_last_checkpoints: { kind: "int", min: 0, label: "Keep last checkpoints" },
   milestone_steps: { kind: "ints", label: "Milestone steps" },
   resume_data_policy: { kind: "choice", values: ["exact", "new_phase"], label: "Resume data policy" },
-  override_lr_on_resume: { kind: "bool", label: "Override LR on resume" },
+  override_lr_on_resume: { kind: "bool", engineDefault: false, label: "Override LR on resume" },
   preview_weights: { kind: "choice", values: ["raw", "ema"], label: "Preview weights" },
   preview_negative_prompt: { kind: "text", keepWhitespace: true, label: "Preview negative prompt" },
   export_weights: { kind: "choice", values: ["raw", "ema"], label: "Export weights" },
   export_dtype: { kind: "choice", values: ["fp32", "bf16"], label: "Export precision" },
-  upstream_validation_prompts: { kind: "bool", label: "Upstream validation prompts" },
+  upstream_validation_prompts: { kind: "bool", engineDefault: false, label: "Upstream validation prompts" },
 });
 
 export const IRIS_OPTION_KEYS = Object.freeze(Object.keys(IRIS_OPTION_SPECS));
+
+// The state a bool control shows: the draft's own boolean, else the spec's engine default.
+export function shownBool(value, spec) {
+  return typeof value === "boolean" ? value : spec?.engineDefault === true;
+}
 // Every drafted key: the S7 options plus the S11 curricula keys (sc-25689, irisCurricula.js).
 const GENERATION_SPECS = { ...IRIS_OPTION_SPECS, ...IRIS_CURRICULA_SPECS };
 
@@ -174,6 +181,9 @@ export function parseOption(key, raw, specs = IRIS_OPTION_SPECS) {
       if (number === null || !Number.isInteger(number) || number < spec.min) {
         return { invalid: `${label} must be a whole number of at least ${spec.min}` };
       }
+      if (spec.multipleOf && number % spec.multipleOf !== 0) {
+        return { invalid: `${label} must be a multiple of ${spec.multipleOf}` };
+      }
       return { value: number };
     }
     case "bool":
@@ -223,7 +233,10 @@ export function parseOption(key, raw, specs = IRIS_OPTION_SPECS) {
       if (!text) return {};
       try {
         const value = JSON.parse(text);
-        if (value && typeof value === "object" && !Array.isArray(value)) return { value };
+        if (value && typeof value === "object" && !Array.isArray(value)) {
+          const refusal = spec.refuse?.(value);
+          return refusal ? { invalid: refusal } : { value };
+        }
       } catch {
         // fall through
       }

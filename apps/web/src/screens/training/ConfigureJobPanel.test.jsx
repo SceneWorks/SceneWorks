@@ -2071,3 +2071,81 @@ it.each(["pending", "server-required"])("blocks training while feedback is %s", 
   act(() => submitButton().click());
   expect(submitTrainingJob).toHaveBeenCalledTimes(1);
 });
+
+describe("Training Studio controls the engine fixes or ignores (SW-7507)", () => {
+  const labelFor = (text) =>
+    Array.from(container.querySelectorAll("label")).find((label) => label.textContent.trim().startsWith(text)) ?? null;
+  const inputFor = (text) => labelFor(text)?.querySelector("input, select") ?? null;
+
+  // Mutation that reds this: the LTX condition inputs back to editable inputs fed by the draft.
+  it("shows the LTX workflow's fixed condition values read-only and keeps the tensor key editable", () => {
+    const selectedTarget = trainingTargets.targets.find((target) => target.id === "ltx_2_5_video_lora");
+    const activeDataset = { id: "ds_ltx", name: "Clips" };
+    let draft = {
+      ...configDraftFromTarget(selectedTarget, activeDataset, ["auto"]),
+      ltxWorkflow: "av2av_ic_lora",
+      // A stale draft: the panel must show (and the run must submit) the workflow's values.
+      ltxVideo: { isGenerated: true, conditions: [{ type: "reference", probability: 0.3, tensorKey: "clip_ref" }] },
+      ltxAudio: null,
+    };
+    const updateConfigDraft = (key, value) => {
+      draft = { ...draft, [key]: value };
+    };
+    mount(<ConfigureJobPanel {...baseProps({ selectedTarget, activeDataset, configDraft: draft, updateConfigDraft })} />);
+    const section = container.querySelector('[aria-label="LTX-2.5 workflow"]');
+    const inputs = (text) =>
+      Array.from(section.querySelectorAll("label"))
+        .filter((label) => label.textContent.trim().startsWith(text))
+        .map((label) => label.querySelector("input"));
+    const [videoProbability, audioProbability] = inputs("Reference probability");
+    const [videoSpatial, audioSpatial] = inputs("Spatial scale factor");
+    const [videoTemporal, audioTemporal] = inputs("Temporal scale factor");
+    expect([videoProbability.value, videoSpatial.value, videoTemporal.value]).toEqual(["1", "32", "8"]);
+    expect([audioProbability.value, audioSpatial.value, audioTemporal.value]).toEqual(["1", "1", "4"]);
+    for (const input of [videoProbability, videoSpatial, videoTemporal, audioProbability, audioSpatial, audioTemporal]) {
+      expect(input.readOnly).toBe(true);
+    }
+    const [videoKey] = inputs("Tensor key");
+    expect(videoKey.readOnly).toBe(false);
+    expect(videoKey.value).toBe("clip_ref");
+    act(() => setInput(videoKey, "my_ref"));
+    const sent = trainingConfigSnapshot({ activeDataset, configDraft: draft, selectedTarget }).config.advanced;
+    expect(sent.ltxVideo.conditions).toEqual([
+      { type: "reference", probability: 1, tensorKey: "my_ref", spatialScaleFactor: 32, temporalScaleFactor: 8 },
+    ]);
+  });
+
+  // Mutation that reds this: the d_coef control's `visible` constant (always or never shown).
+  it("offers Prodigy's d_coef only with Prodigy", () => {
+    const props = (optimizer) =>
+      baseProps({
+        showAdvancedConfig: true,
+        visibleOptimizerOptions: ["adamw", "prodigyopt"],
+        configDraft: { ...VALID_DRAFT, optimizer, optimizerDCoef: "1" },
+      });
+    mount(<ConfigureJobPanel {...props("prodigyopt")} />);
+    expect(inputFor("Prodigy d_coef")?.value).toBe("1");
+    mount(<ConfigureJobPanel {...props("adamw")} />);
+    expect(inputFor("Prodigy d_coef")).toBeNull();
+  });
+
+  // Mutation that reds this: either old tooltip ("Optimizer steps accumulated…", "-1 lets LyCORIS
+  // pick the largest factor…").
+  it("describes gradient accumulation and the LoKr factor as the trainers apply them", () => {
+    mount(
+      <ConfigureJobPanel
+        {...baseProps({
+          showAdvancedConfig: true,
+          showNetworkType: true,
+          isLokrNetwork: true,
+          networkTypeOptions: ["lora", "lokr"],
+          configDraft: { ...VALID_DRAFT, networkType: "lokr", decomposeFactor: "-1" },
+        })}
+      />,
+    );
+    expect(labelFor("Gradient accumulation").title).toContain("averaged");
+    const lokr = labelFor("LoKr factor").title;
+    expect(lokr).toContain("most balanced divisor pair");
+    expect(lokr).not.toContain("largest factor");
+  });
+});

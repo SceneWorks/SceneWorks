@@ -666,7 +666,7 @@ pub fn builtin_training_presets() -> TrainingPresetRegistry {
                     config
                 },
                 object(json!({
-                    "description": "Experimental Prodigy optimizer variant; prefer AdamW8bit for first runs.",
+                    "description": "Experimental Prodigy optimizer variant: it sets its own step size from the run. Prefer an AdamW preset for first runs.",
                     "experimental": true,
                     "order": 40
                 })),
@@ -1900,7 +1900,9 @@ fn krea_control_target() -> TrainingTarget {
             resolution: 1024,
             save_every: 250,
             seed: 42,
-            optimizer: "adamw8bit".to_owned(),
+            // The control trainer always runs its own two-group AdamW (branch bodies without decay,
+            // injection projections at a reduced rate with decay) and reads no optimizer choice.
+            optimizer: "adamw".to_owned(),
             trigger_word: None,
             advanced: object(json!({
                 // The control type selects the A1 preprocessor + the overlay `kind` metadata. Pose
@@ -1932,7 +1934,7 @@ fn krea_control_target() -> TrainingTarget {
             "steps": [200, 6000],
             "resolutions": [512, 768, 1024],
             "batchSize": [1, 4],
-            "optimizers": ["adamw8bit", "adamw", "adam", "prodigyopt", "rose"],
+            "optimizers": ["adamw"],
             // Control types the studio can train today. Pose is live; canny/depth are Phase C (each is
             // just a different A1 preprocessor — no trainer change).
             "controlTypes": ["pose"],
@@ -2263,6 +2265,10 @@ fn ltx_lora_target(
             "noVideoLossWorkflows".to_owned(),
             json!(depth_anchoring::DEPTH_ANCHORING_NO_VIDEO_LTX_WORKFLOWS),
         );
+        // Each workflow's conditions carry the values both LTX-2.5 trainers require: they refuse
+        // any other probability, temporal boundary or spatial region, and a reference's scale
+        // factors must equal the latent downscale (video 32 spatial / 8 temporal, audio 1 / 4).
+        // The Studio shows these values read-only.
         ui.insert("ltxWorkflowPlans".to_owned(), json!({
             "i2v_lora": {"video":{"isGenerated":true,"conditions":[{"type":"firstFrame","probability":0.5}]},"audio":{"isGenerated":true,"conditions":[]}},
             "t2v_lora": {"video":{"isGenerated":true,"conditions":[]},"audio":{"isGenerated":true,"conditions":[]}},
@@ -2276,9 +2282,9 @@ fn ltx_lora_target(
             "audio_extend_lora": {"video":null,"audio":{"isGenerated":true,"conditions":[{"type":"prefix","probability":1,"temporalBoundary":8}]}},
             "audio_inpainting_lora": {"video":null,"audio":{"isGenerated":true,"conditions":[{"type":"mask","probability":1,"tensorKey":"audio_mask"}]}},
             "audio_suffix_lora": {"video":null,"audio":{"isGenerated":true,"conditions":[{"type":"suffix","probability":1,"temporalBoundary":8}]}},
-            "av2av_ic_lora": {"video":{"isGenerated":true,"conditions":[{"type":"reference","probability":1,"tensorKey":"video_reference"}]},"audio":{"isGenerated":true,"conditions":[{"type":"reference","probability":1,"tensorKey":"audio_reference"}]}},
-            "v2v_ic_lora": {"video":{"isGenerated":true,"conditions":[{"type":"reference","probability":1,"tensorKey":"video_reference"},{"type":"firstFrame","probability":0.2}]},"audio":null},
-            "a2a_ic_lora": {"video":null,"audio":{"isGenerated":true,"conditions":[{"type":"reference","probability":1,"tensorKey":"audio_reference"}]}}
+            "av2av_ic_lora": {"video":{"isGenerated":true,"conditions":[{"type":"reference","probability":1,"tensorKey":"video_reference","spatialScaleFactor":32,"temporalScaleFactor":8}]},"audio":{"isGenerated":true,"conditions":[{"type":"reference","probability":1,"tensorKey":"audio_reference","spatialScaleFactor":1,"temporalScaleFactor":4}]}},
+            "v2v_ic_lora": {"video":{"isGenerated":true,"conditions":[{"type":"reference","probability":1,"tensorKey":"video_reference","spatialScaleFactor":32,"temporalScaleFactor":8},{"type":"firstFrame","probability":0.2}]},"audio":null},
+            "a2a_ic_lora": {"video":null,"audio":{"isGenerated":true,"conditions":[{"type":"reference","probability":1,"tensorKey":"audio_reference","spatialScaleFactor":1,"temporalScaleFactor":4}]}}
         }));
     }
     TrainingTarget {
