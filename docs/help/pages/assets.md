@@ -46,8 +46,8 @@ and **Purge**, which removes it from SceneWorks.
 
 **Empty Trash (n)** appears next to the switch. It purges every discarded asset that matches
 your current type, tag and search filters, so narrow the filters first if you only want to
-purge some of them. SceneWorks asks **Empty trash?** before it removes anything; **Delete
-permanently** confirms. While it runs, the button shows **Emptying Trash** with a count.
+purge some of them. SceneWorks asks **Empty trash?** before it removes anything. While it
+runs, the button shows **Emptying Trash** with a count.
 
 Purging removes an asset from SceneWorks for good, but its files go to your computer's trash
 (the macOS Trash or the Windows Recycle Bin), not straight to deletion, so you can still get a
