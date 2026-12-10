@@ -9362,7 +9362,7 @@
       }
     },
     {
-      "id": "qwen_image_2_1_turbo:mlx:q8:base:base:qwen-image-2-1-turbo-mlx-derived-2026-10-13-v1:imc-128c3aa0f2224ab6c72e",
+      "id": "qwen_image_2_1_turbo:mlx:q8:base:base:qwen-image-2-1-turbo-mlx-derived-2026-10-13-v1:imc-4fb5f5cdc010db7a08ae",
       "modelQuantId": "qwen_image_2_1_turbo:mlx:q8",
       "modelId": "qwen_image_2_1_turbo",
       "modelFamily": "qwen-image-2-1",
@@ -9390,11 +9390,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-25909/qwen-image-2-1-turbo-q8-mlx-evidence.json",
-        "sha256": "1c2e85c2fe6d88071ed59108470bb791bfa2e069cc8d5e2f0390e43a256ae9ce",
-        "recordId": "imc-128c3aa0f2224ab6c72e",
+        "path": "docs/calibration/sw-f398/qwen-image-2-1-turbo-q8-mlx-evidence.json",
+        "sha256": "7ad3f045474978526cde6149203f5e9ed96d362742a80d99be4ab42d15f17b1b",
+        "recordId": "imc-4fb5f5cdc010db7a08ae",
         "calibrationFingerprint": "qwen-image-2-1-turbo-mlx-derived-2026-10-13-v1",
-        "loaderClosureDigest": "aa270ec7fb0faa9e6dc3790be8b680767fd0b0bccf4efa1b1a93d059cfe85451"
+        "loaderClosureDigest": "433cf99bbe46f6f3c6b7b4afa9077dd700e619679052804fc6ab7d8658aeaf29"
       },
       "geometry": {
         "width": 2048,
@@ -9403,16 +9403,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 18377098956,
-        "denoise": 23673049756,
-        "decode": 21214479788
+        "conditioning": 18043127592,
+        "denoise": 23675778284,
+        "decode": 21177340400
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 18753233416,
-        "denoise": 31230564044,
-        "decode": 21219263916
+        "conditioning": 18084666352,
+        "denoise": 29944210984,
+        "decode": 21182124528
       },
-      "overallAllocatorEnvelopeBytes": 31230564044,
+      "overallAllocatorEnvelopeBytes": 29944210984,
       "componentBytes": {
         "conditioning": 6811069756,
         "transformer": 12108568455,
