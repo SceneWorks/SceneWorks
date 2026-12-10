@@ -23015,6 +23015,78 @@
       }
     },
     {
+      "id": "regime:illustrious_xl_v2:mlx:q4:base:base:optimized:sdxl-mlx-unet-shared-ladder-v5:imc-b81a5efa09663a96aa5b",
+      "modelQuantId": "illustrious_xl_v2:mlx:q4",
+      "modelId": "illustrious_xl_v2",
+      "modelFamily": "sdxl",
+      "route": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/illustrious-xl-v2-q4-mlx-optimized-evidence.json",
+        "sha256": "8bd38005211f242f1567222ac0bc2d5918dfc8c24f2de3742a7769a816b0f907",
+        "recordId": "imc-b81a5efa09663a96aa5b",
+        "calibrationFingerprint": "sdxl-mlx-unet-shared-ladder-v5",
+        "loaderClosureDigest": "84a38311e387a9c584197e2a1da41e314d9320e625f2b7a70ad6cae87fa15229"
+      },
+      "geometry": {
+        "width": 768,
+        "height": 768,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 4092386704,
+        "denoise": 4092452240,
+        "decode": 2808611864
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 6495394902,
+        "denoise": 4092452240,
+        "decode": 2808611864
+      },
+      "overallAllocatorEnvelopeBytes": 6495460438,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 861048593,
+        "transformer": 2882640943,
+        "decoder": 167772160
+      },
+      "modeComponentBytes": {
+        "character_image": 167772160,
+        "edit_image": 167772160,
+        "image_detail": 167772160,
+        "image_inpaint": 167772160
+      },
+      "architectureFacts": {
+        "headDim": 64,
+        "latentChannels": 4,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:kolors:candle:bf16:base:base:resident:kolors-candle-kolors-bf16-staged-chatglm-unet-f32-vae-v1:imc-d7a7e53ab9eb14ab6a41",
       "modelQuantId": "kolors:candle:bf16",
       "modelId": "kolors",
