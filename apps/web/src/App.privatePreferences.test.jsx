@@ -67,7 +67,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   resetAccessTokenForTests();
-  unmountRoot(root, container);
+  await unmountRoot(root, container);
   // An unmounting studio flushes its last write; let it drain against this test's server.
   await resetNavigationPreferenceQueueForTests();
   vi.restoreAllMocks();

@@ -47,7 +47,7 @@ beforeEach(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   ({ root, container } = mountRoot());
 });
-afterEach(() => { unmountRoot(root, container); vi.restoreAllMocks(); });
+afterEach(async () => { await unmountRoot(root, container); vi.restoreAllMocks(); });
 
 function Shell({ children }) {
   shell = useHelpActions(() => {});

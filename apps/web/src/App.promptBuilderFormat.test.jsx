@@ -92,9 +92,9 @@ beforeEach(() => {
   window.EventSource = FakeEventSource;
 });
 
-afterEach(() => {
+afterEach(async () => {
   resetAccessTokenForTests();
-  unmountRoot(root, container);
+  await unmountRoot(root, container);
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });

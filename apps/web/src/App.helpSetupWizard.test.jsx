@@ -38,7 +38,7 @@ beforeEach(() => {
   }));
 });
 // Opening Help writes `#help/...` to the address (SW-7492); start each test without it.
-afterEach(() => { unmountRoot(root, container); window.history.replaceState(null, "", "/"); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(async () => { await unmountRoot(root, container); window.history.replaceState(null, "", "/"); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 const helpIcon = () => container.querySelector(".topbar .topbar-help");
 const wizard = () => container.querySelector(".setup-wizard");

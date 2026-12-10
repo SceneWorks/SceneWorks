@@ -5,6 +5,7 @@ import { useResidentState } from "./useResidentState.js";
 import { useCallback, useMemo } from "react";
 import { isCurrentProjectRequest } from "../appStateHelpers.js";
 import { trackedLazyImport } from "../components/LazyScreen.jsx";
+import { trackLazyWork } from "../lazyWork.js";
 
 // The dataset and training-job actions (trainingActions.js) load on the first one.
 let actionsImport = null;
@@ -97,7 +98,7 @@ export function useTraining({ token, activeProject, activeProjectRef, setError, 
     const deps = { token, activeProject, isCurrentTrainingRequest, refreshTrainingDatasets, setJobs, setError };
     return Object.fromEntries(ACTIONS.map((name) => [
       name,
-      (...args) => importTrainingActions().then((loaded) => loaded[name](deps, ...args)),
+      (...args) => trackLazyWork(`trainingActions.${name}`, importTrainingActions().then((loaded) => loaded[name](deps, ...args))),
     ]));
   }, [token, activeProject, isCurrentTrainingRequest, refreshTrainingDatasets, setJobs, setError]);
 

@@ -1,6 +1,7 @@
 import { useAppDomainValue } from "../context/useAppDomainValue.js";
 import { useMemo } from "react";
 import { trackedLazyImport } from "../components/LazyScreen.jsx";
+import { trackLazyWork } from "../lazyWork.js";
 
 // The actions themselves (jobActions.js) load on the first one.
 let actionsImport = null;
@@ -36,10 +37,10 @@ export function useJobActions({
     const deps = { token, setJobs, setError };
     return Object.fromEntries(Object.entries(LOAD_FAILURE_RESULTS).map(([name, onLoadFailure]) => [
       name,
-      (...args) => importJobActions().then((loaded) => loaded[name](deps, ...args), (error) => {
+      (...args) => trackLazyWork(`jobActions.${name}`, importJobActions().then((loaded) => loaded[name](deps, ...args), (error) => {
         setError(error.message);
         return onLoadFailure(error, ...args);
-      }),
+      })),
     ]));
   }, [setError, setJobs, token]);
   const context = useAppDomainValue(actions);

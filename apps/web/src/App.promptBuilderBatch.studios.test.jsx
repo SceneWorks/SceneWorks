@@ -116,9 +116,9 @@ beforeEach(() => {
   }));
 });
 
-afterEach(() => {
+afterEach(async () => {
   resetAccessTokenForTests();
-  unmountRoot(root, container);
+  await unmountRoot(root, container);
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -197,6 +197,7 @@ async function completeJob(job, revision = 1) {
 }
 
 // Progress shows, one job completes, and Cancel remaining cancels the other three in one request.
+// The run then has nothing active, so Clear replaces Cancel remaining: the cancel has landed.
 async function expectProgressAndCancel(scope, jobs) {
   const status = () => scope().querySelector(".prompt-batch-status");
   await vi.waitFor(() => expect(status().textContent).toContain("Batch Roulette: 0/4 done"));
@@ -205,6 +206,7 @@ async function expectProgressAndCancel(scope, jobs) {
   await click(buttonByText(status(), "Cancel remaining"));
   await settle();
   expect(posted("/jobs/cancel")).toEqual([{ jobIds: jobs.slice(1).map((job) => job.id) }]);
+  await vi.waitFor(() => expect(buttonByText(status(), "Clear")).toBeTruthy());
 }
 
 const createdJobs = (kind) => created.filter((job) => job.id.startsWith(`${kind}-job-`));
@@ -575,6 +577,7 @@ describe("Batch Roulette alongside the studios' other rules (SW-7479)", () => {
     await click(container.querySelector("#character-tab-angles"));
     await click(buttonByText(status(angles()), "Cancel remaining"));
     await settle();
+    await vi.waitFor(() => expect(buttonByText(status(angles()), "Clear")).toBeTruthy());
     await click(container.querySelector("#character-tab-test"));
     expect(status(container.querySelector("#character-panel-test"))).toBeNull();
   });
@@ -603,6 +606,7 @@ describe("Batch Roulette alongside the studios' other rules (SW-7479)", () => {
     await click(buttonByText(status(test()), "Cancel remaining"));
     await settle();
     expect(posted("/jobs/cancel")).toEqual([{ jobIds: createdJobs("test").map((job) => job.id) }]);
+    await vi.waitFor(() => expect(buttonByText(status(test()), "Clear")).toBeTruthy());
 
     await navigate("Video");
     const video = () => container.querySelector(".video-studio");
@@ -610,6 +614,7 @@ describe("Batch Roulette alongside the studios' other rules (SW-7479)", () => {
     await click(buttonByText(status(video()), "Cancel remaining"));
     await settle();
     expect(posted("/jobs/cancel").at(-1)).toEqual({ jobIds: createdJobs("video").slice(1).map((job) => job.id) });
+    await vi.waitFor(() => expect(buttonByText(status(video()), "Clear")).toBeTruthy());
   });
 
   it("Simple Video from the main navigation with another model: the batch runs with that model's defaults", async () => {

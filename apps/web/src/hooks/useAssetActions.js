@@ -2,6 +2,7 @@ import { useAppDomainValue } from "../context/useAppDomainValue.js";
 import { assetsApi } from "../api/assetsResources.js";
 import { useCallback, useLayoutEffect, useMemo } from "react";
 import { trackedLazyImport } from "../components/LazyScreen.jsx";
+import { trackLazyWork } from "../lazyWork.js";
 
 let purgeImport = null;
 
@@ -134,17 +135,17 @@ export function useAssetActions({
     [setAssets, setError, setSelectedAssetId, token],
   );
   const purgeAsset = useCallback(
-    (asset) => importAssetPurge().then((purge) => purge.purgeAsset(purgeDeps, asset), (err) => {
+    (asset) => trackLazyWork("assetPurge.purgeAsset", importAssetPurge().then((purge) => purge.purgeAsset(purgeDeps, asset), (err) => {
       setError(err.message);
       return false;
-    }),
+    })),
     [purgeDeps, setError],
   );
   const purgeAssets = useCallback(
-    (assets, options) => importAssetPurge().then((purge) => purge.purgeAssets(purgeDeps, assets, options), (err) => {
+    (assets, options) => trackLazyWork("assetPurge.purgeAssets", importAssetPurge().then((purge) => purge.purgeAssets(purgeDeps, assets, options), (err) => {
       setError(err.message);
       return false;
-    }),
+    })),
     [purgeDeps, setError],
   );
 

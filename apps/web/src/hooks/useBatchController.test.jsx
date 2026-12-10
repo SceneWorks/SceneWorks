@@ -22,5 +22,5 @@ it("reports a failed runtime load without queuing work or retaining page callbac
     await act(async () => current.replaceBatchRun(null));
     expect(current.batchRun).toBeNull();
     expect(current.batchRunProgress).toBeNull();
-  } finally { unmountRoot(root, container); }
+  } finally { await unmountRoot(root, container); }
 });

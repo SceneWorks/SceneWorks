@@ -19,7 +19,7 @@ beforeEach(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   ({ root, container } = mountRoot());
 });
-afterEach(() => { unmountRoot(root, container); vi.unstubAllGlobals(); });
+afterEach(async () => { await unmountRoot(root, container); vi.unstubAllGlobals(); });
 
 const render = async () => {
   await act(async () => root.render(<LicensesScreen />));

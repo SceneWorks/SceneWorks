@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { isDesktop, tauriInvoke } from "../runtime.js";
 import { trackedLazyImport } from "./LazyScreen.jsx";
+import { trackLazyWork } from "../lazyWork.js";
 import { Modal } from "./Modal.jsx";
 
 const APP_VERSION = import.meta.env.VITE_APP_VERSION ?? "";
@@ -12,7 +13,7 @@ export function useAppUpdate(token, ready = true) {
   const [error, setError] = useState("");
   const busy = useRef(false);
 
-  const install = useCallback(async () => {
+  const install = useCallback(() => trackLazyWork("appUpdate.install", (async () => {
     if (busy.current) return;
     busy.current = true;
     setError("");
@@ -39,7 +40,7 @@ export function useAppUpdate(token, ready = true) {
       busy.current = false;
       setPhase("");
     }
-  }, [token]);
+  })()), [token]);
 
   useEffect(() => {
     if (!isDesktop) return;

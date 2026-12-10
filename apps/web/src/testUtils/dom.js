@@ -9,6 +9,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { waitForLazyScreenImports } from "../components/LazyScreen.jsx";
 import { helpLoads } from "../help/helpLoads.js";
+import { waitForLazyWork } from "../lazyWork.js";
 
 // Dispatch a bubbling click and flush the resulting React work inside `act`.
 // Matches the `async function click(element)` form the studio suites shared.
@@ -88,10 +89,14 @@ export function mountRoot() {
 }
 
 // Tear a mountRoot() pair down, the cleanup half of the shared afterEach: unmount
-// inside `act` (so effect cleanups run) and detach the container from the DOM.
+// inside `act` (so effect cleanups run) and detach the container from the DOM. Then wait for
+// lazily loaded actions still running (lazyWork.js), unmount's own included (a Batch Roulette
+// run cancels its jobs on unmount): they finish against this test's stubs, which callers remove
+// after this, and never after the test environment is gone.
 export async function unmountRoot(root, container) {
   await act(async () => root.unmount());
   container.remove();
+  await act(async () => waitForLazyWork());
 }
 
 // Preserve the caller's bounded flush contract. Timer-driven controls opt into a

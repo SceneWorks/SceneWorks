@@ -45,8 +45,8 @@ beforeEach(() => {
     return response([]);
   }));
 });
-afterEach(() => {
-  unmountRoot(root, container);
+afterEach(async () => {
+  await unmountRoot(root, container);
   window.history.replaceState(null, "", "/");
   vi.restoreAllMocks();
   vi.unstubAllGlobals();

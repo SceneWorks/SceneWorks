@@ -41,9 +41,9 @@ beforeEach(() => {
   }));
 });
 
-afterEach(() => {
+afterEach(async () => {
   resetAccessTokenForTests();
-  unmountRoot(root, container);
+  await unmountRoot(root, container);
   window.history.replaceState(null, "", "/");
   vi.restoreAllMocks();
   vi.unstubAllGlobals();

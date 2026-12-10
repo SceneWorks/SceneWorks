@@ -23,7 +23,7 @@ beforeEach(() => {
   shellRenders = 0;
   open = vi.fn();
 });
-afterEach(() => { unmountRoot(root, container); vi.restoreAllMocks(); });
+afterEach(async () => { await unmountRoot(root, container); vi.restoreAllMocks(); });
 
 function Shell({ children }) {
   shellRenders += 1;

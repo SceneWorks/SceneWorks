@@ -37,7 +37,7 @@ beforeEach(() => {
   ({ root, container } = mountRoot());
   open = vi.fn();
 });
-afterEach(() => { unmountRoot(root, container); vi.restoreAllMocks(); });
+afterEach(async () => { await unmountRoot(root, container); vi.restoreAllMocks(); });
 
 function Shell({ children }) {
   shell = useHelpActions(open);

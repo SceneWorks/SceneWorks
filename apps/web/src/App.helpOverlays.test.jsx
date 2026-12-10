@@ -100,7 +100,7 @@ beforeEach(() => {
     return response([]);
   }));
 });
-afterEach(() => { unmountRoot(root, container); window.history.replaceState(null, "", "/"); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(async () => { await unmountRoot(root, container); window.history.replaceState(null, "", "/"); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 const overlay = (name) => document.querySelector(`[data-overlay="${name}"]`);
 const helpOpen = () => container.querySelector(".help-topic-title")?.textContent === "Settings";

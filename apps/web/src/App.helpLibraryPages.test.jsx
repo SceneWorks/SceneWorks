@@ -30,7 +30,7 @@ beforeEach(() => {
     return response([]);
   }));
 });
-afterEach(() => { unmountRoot(root, container); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(async () => { await unmountRoot(root, container); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 const navItem = (label) => [...container.querySelectorAll(".nav-item")].find((button) => button.textContent === label);
 const topbarTitle = () => container.querySelector(".topbar-title h1").textContent;

@@ -1,6 +1,7 @@
 import { useAppDomainValue } from "../context/useAppDomainValue.js";
 import { useMemo } from "react";
 import { trackedLazyImport } from "../components/LazyScreen.jsx";
+import { trackLazyWork } from "../lazyWork.js";
 
 // The jobs themselves (promptJobs.js) load on the first request: every runner is an async call the
 // user starts, so none of them is needed for first paint.
@@ -33,7 +34,7 @@ export function usePromptRunners({
 }) {
   const runners = useMemo(
     () => Object.fromEntries(
-      RUNNERS.map((name) => [name, (args) => importPromptJobs().then((jobs) => jobs[name](token, args))]),
+      RUNNERS.map((name) => [name, (args) => trackLazyWork(`promptJobs.${name}`, importPromptJobs().then((jobs) => jobs[name](token, args)))]),
     ),
     [token],
   );
