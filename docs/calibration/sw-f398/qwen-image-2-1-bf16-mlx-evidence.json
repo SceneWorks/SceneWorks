@@ -1,0 +1,248 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "Qwen/Qwen-Image-2.1",
+        "resolvedRevision": "790c92633540aa0cb11d9abf19eb46d861714758",
+        "variant": "bf16"
+      },
+      "backend": "mlx",
+      "calibrationFingerprint": "qwen-image-2-1-mlx-derived-2026-09-22-v1",
+      "capturedAt": "2026-12-10T09:33:11Z",
+      "diagnostics": {
+        "adapter": "memory-mlx-adapter:qwen-image-2-1-shared-ladder",
+        "blockers": [
+          "the pinned Qwen-Image 2.1 MLX crate opens a memory-strategy request scope (registered_begin_request) but exposes no calibration fault-injection site, so the scoped lifecycle scenarios cannot execute; unscoped repeat determinism and allocator cleanup bounds are attested in quality and diagnostics instead"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "preRungActiveAfterClear",
+            "unit": "bytes",
+            "value": 31845433908
+          },
+          {
+            "name": "preRungCacheAfterClear",
+            "unit": "bytes",
+            "value": 0
+          },
+          {
+            "name": "conditioningActivePeak",
+            "unit": "bytes",
+            "value": 32631428720
+          },
+          {
+            "name": "denoiseActivePeak",
+            "unit": "bytes",
+            "value": 35084174140
+          },
+          {
+            "name": "decodeActivePeak",
+            "unit": "bytes",
+            "value": 37323202392
+          },
+          {
+            "name": "overallAllocatorEnvelope",
+            "unit": "bytes",
+            "value": 42441527184
+          },
+          {
+            "name": "lifecycleCleanWarmPeak",
+            "unit": "bytes",
+            "value": 37323202392
+          },
+          {
+            "name": "lifecycleCleanPostCleanupActive",
+            "unit": "bytes",
+            "value": 31845433912
+          },
+          {
+            "name": "lifecycleCleanPostCleanupCache",
+            "unit": "bytes",
+            "value": 0
+          },
+          {
+            "name": "lifecycleCleanupTolerance",
+            "unit": "bytes",
+            "value": 746464047
+          },
+          {
+            "name": "lifecycleWarmRepeatPeak",
+            "unit": "bytes",
+            "value": 37323202392
+          },
+          {
+            "name": "lifecycleWarmRepeatPostCleanupActive",
+            "unit": "bytes",
+            "value": 31845433912
+          },
+          {
+            "name": "lifecycleWarmRepeatPostCleanupCache",
+            "unit": "bytes",
+            "value": 0
+          },
+          {
+            "name": "negativeMutationMaximumErrorPer255",
+            "unit": "count",
+            "value": 192
+          },
+          {
+            "name": "negativeMutationMeanErrorPer255",
+            "unit": "count",
+            "value": 71
+          },
+          {
+            "name": "loadShapeDeferred",
+            "unit": "count",
+            "value": 0
+          }
+        ]
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "qwen-image-2-1-mlx-bf16-2048-seed22732-step2",
+      "hardware": {
+        "chip": "Apple M5 Max",
+        "memoryBytes": 137438953472,
+        "metalDevice": "Apple M5 Max",
+        "mlxMemoryLimitBytes": 130567005798,
+        "model": "Mac17,6",
+        "osVersion": "27.2.1",
+        "probe": "sysctl + sw_vers + system_profiler + mlx_rs::memory::get_memory_limit; wired=mlx_default_memory_limit/1.5",
+        "wiredLimitBytes": 87044670532
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-4ae1024db54d74632ef9",
+      "loadShape": "eager_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "Qwen/Qwen-Image-2.1@790c92633540aa0cb11d9abf19eb46d861714758:bf16",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-ca4d77b282d4e4bd37cb",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 32631428720,
+          "allocatorBytes": 33417177912,
+          "reclaimableBytes": 785749192
+        },
+        "decode": {
+          "activeBytes": 37323202392,
+          "allocatorBytes": 37327970136,
+          "reclaimableBytes": 4767744
+        },
+        "denoise": {
+          "activeBytes": 35084174140,
+          "allocatorBytes": 40202498932,
+          "reclaimableBytes": 5118324792
+        },
+        "overall": {
+          "activeBytes": 37323202392,
+          "allocatorBytes": 42441527184,
+          "reclaimableBytes": 5118324792
+        }
+      },
+      "predictedPeakBytes": {
+        "conditioning": 35097935872,
+        "decode": 39258685440,
+        "denoise": 42278584320,
+        "overall": 44627394560
+      },
+      "quality": {
+        "contract": "identical artifact, prompt, seed, geometry, steps, tier, and loaded provider; cold measured render versus warm unscoped repeats",
+        "identicalInputs": true,
+        "maximumError": 0,
+        "maximumErrorThreshold": 0.011764705882352941,
+        "meanError": 0,
+        "meanErrorThreshold": 0.00392156862745098,
+        "result": "passed",
+        "rootMeanSquareError": 0,
+        "rootMeanSquareErrorThreshold": 0.0058823529411764705
+      },
+      "repositories": {
+        "inference": {
+          "closureDigest": "e444927e53797850f7fb8f9f292fe5eb7c8bd9d5d63597a4b555edca39c4c710",
+          "dirty": false,
+          "revision": "1e49f2be61536a84ba6ed9b57c32284b5a4329b8"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:1b73a8d43a6794dcffc7f4d95f3ea8ca57f94c9b0f7a405cc983272ce270b191",
+          "revision": "44eeed4574cc144006d6b5b3fa0634aef54805a9"
+        }
+      },
+      "scenarios": [
+        {
+          "effectiveBudgetBytes": 44627394560,
+          "name": "exact_fit",
+          "predictedBytes": 44627394560,
+          "result": "passed"
+        },
+        {
+          "name": "unknown_budget",
+          "result": "passed"
+        },
+        {
+          "name": "stale_evidence",
+          "result": "passed"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "the pinned Qwen-Image 2.1 MLX crate opens a memory-strategy request scope (registered_begin_request) but exposes no calibration fault-injection site, so the scoped lifecycle scenarios cannot execute; unscoped repeat determinism and allocator cleanup bounds are attested in quality and diagnostics instead",
+          "result": "not_run"
+        },
+        {
+          "name": "cancel",
+          "reason": "the pinned Qwen-Image 2.1 MLX crate opens a memory-strategy request scope (registered_begin_request) but exposes no calibration fault-injection site, so the scoped lifecycle scenarios cannot execute; unscoped repeat determinism and allocator cleanup bounds are attested in quality and diagnostics instead",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "the pinned Qwen-Image 2.1 MLX crate opens a memory-strategy request scope (registered_begin_request) but exposes no calibration fault-injection site, so the scoped lifecycle scenarios cannot execute; unscoped repeat determinism and allocator cleanup bounds are attested in quality and diagnostics instead",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "result": "passed"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; the MLX Qwen-Image 2.1 base-only text-to-image path executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "runtime_complete",
+      "strategy": {
+        "engagedRungs": [
+          "resident"
+        ],
+        "parameters": {},
+        "rung": "resident"
+      },
+      "sweep": {
+        "axes": [],
+        "cases": [
+          {
+            "parameters": {},
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": true
+      },
+      "target": {
+        "geometry": {
+          "batch": 1,
+          "frames": 1,
+          "height": 2048,
+          "width": 2048
+        },
+        "mode": "text_to_image",
+        "modelId": "qwen_image_2_1",
+        "overlay": "none",
+        "provider": "qwen_image_2_1",
+        "tier": "bf16"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}
