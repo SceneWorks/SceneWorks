@@ -12662,7 +12662,7 @@
       }
     },
     {
-      "id": "sensenova_u1_8b:candle:bf16:base:base:sensenova-u1-quality-bf16-candle-request-memory-ladder-v1:imc-969f2ad67e0c3dae1864",
+      "id": "sensenova_u1_8b:candle:bf16:base:base:sensenova-u1-quality-bf16-candle-request-memory-ladder-v1:imc-31889689a150785c3dc2",
       "modelQuantId": "sensenova_u1_8b:candle:bf16",
       "modelId": "sensenova_u1_8b",
       "modelFamily": "sensenova-u1",
@@ -12690,11 +12690,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/sensenova-u1-8b-bf16-candle-evidence.json",
-        "sha256": "9c67d1dca7557c7e76e145ace75fca1b3c252c2514069bfcbef5be8b82088825",
-        "recordId": "imc-969f2ad67e0c3dae1864",
+        "path": "docs/calibration/sw-f398/sensenova-u1-8b-bf16-candle-evidence.json",
+        "sha256": "206581a3625438f63b049150cd581445fd222976ef4dd997500d328691a7d334",
+        "recordId": "imc-31889689a150785c3dc2",
         "calibrationFingerprint": "sensenova-u1-quality-bf16-candle-request-memory-ladder-v1",
-        "loaderClosureDigest": "ab8f30b5a60684c48326708a8254a66626b965a527f9f360c87ad91aab1bc754"
+        "loaderClosureDigest": "10102e0d5514e5a33d4aa10cd11fecadfe69241fc24e4f55744acb7dd92fcf11"
       },
       "geometry": {
         "width": 1024,
@@ -12703,16 +12703,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 36805017600,
-        "denoise": 36805017600,
-        "decode": 36805017600
+        "conditioning": 36730568704,
+        "denoise": 36730568704,
+        "decode": 36260806656
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 36805017600,
-        "denoise": 36805017600,
-        "decode": 36805017600
+        "conditioning": 36730568704,
+        "denoise": 36730568704,
+        "decode": 36260806656
       },
-      "overallAllocatorEnvelopeBytes": 36805017600,
+      "overallAllocatorEnvelopeBytes": 36730568704,
       "componentBytes": {
         "conditioning": 0,
         "transformer": 35121691427,
