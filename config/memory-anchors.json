@@ -5184,9 +5184,9 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": false,
-        "transformerWindowed": false,
+        "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -24904,6 +24904,73 @@
         "headDim": 64,
         "latentChannels": 4,
         "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:iris_3b:mlx:bf16:base:base:optimized:iris-3b-mlx-derived-2026-10-12-v1:imc-40d0658c2b7237b12cda",
+      "modelQuantId": "iris_3b:mlx:bf16",
+      "modelId": "iris_3b",
+      "modelFamily": "iris",
+      "route": "iris_3b",
+      "provider": "iris_3b",
+      "backend": "mlx",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": false,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/iris-3b-bf16-mlx-optimized-evidence.json",
+        "sha256": "b9588f4d7abf888a9f2d9eb680f3331071174994160e0d33715bf621fa2d613b",
+        "recordId": "imc-40d0658c2b7237b12cda",
+        "calibrationFingerprint": "iris-3b-mlx-derived-2026-10-12-v1",
+        "loaderClosureDigest": "e008c24a292761f3f68320875883196c0a4e73f3c891f507d17cb430468acac0"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 1026107600,
+        "denoise": 1836071264,
+        "decode": 395671920
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 1026107600,
+        "denoise": 2467651952,
+        "decode": 395671920
+      },
+      "overallAllocatorEnvelopeBytes": 2467651952,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 8882829131,
+        "transformer": 11950114087,
+        "decoder": 0
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 36,
+        "patchSize": 16,
         "activationDtypeWidth": 2
       }
     },

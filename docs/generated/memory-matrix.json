@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:887cc5a4f33dc2066db36f0ed1f379b9e2e46cd581eed6eaca126762c0777996",
+    "sceneWorksRevision": "source-tree:9032e00a351c12a427cfb6803ba7d5c4509e6208eca3fb3184f86f251d6a668e",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "168a74d82601a942d86dd2518c69c47f252663b682a5467b76122cb786ba0581"
+        "sha256": "397baf11af22fa1561c35d6023dd676dc78d35c4cd5b07a0a7cc8391d75186e1"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "da856d41f522805cb5b18285016e8743aa9260d90e52ad49ffa16d967a6c4095"
+        "sha256": "31117d92747e9f14b47ba3a38484a27fe8474d157d00683ba5e556976eb8696c"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -265069,13 +265069,13 @@
       "decoder": null,
       "residentAnchorId": "iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-54560a48a3aa44f6df5b",
       "residentPeakBytes": 16527365720,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 16527365720,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-54560a48a3aa44f6df5b",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "optimizedAnchorId": "regime:iris_3b:mlx:bf16:base:base:optimized:iris-3b-mlx-derived-2026-10-12-v1:imc-40d0658c2b7237b12cda",
+      "optimizedPeakBytes": 1836071264,
+      "minimumBytes": 1836071264,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:iris_3b:mlx:bf16:base:base:optimized:iris-3b-mlx-derived-2026-10-12-v1:imc-40d0658c2b7237b12cda",
+      "residentDerivedOptimizedBytes": 16502199896,
+      "residentDerivedGapBytes": 14666128632
     },
     {
       "modelQuantId": "kolors:candle:bf16",
