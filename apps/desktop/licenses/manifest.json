@@ -1510,13 +1510,28 @@
       "models": [],
       "name": "DFlash2 draft for Qwen4-35B-A3B",
       "publisher": "RadixArk",
-      "license": "No licence declared",
+      "license": "Apache-2.0",
       "homepage": "https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2",
-      "usage": "Optional block-draft model for Qwen4-35B-A3B decoding. Downloaded with each tier of the Qwen4 35B-A3B describer from RadixArk's own repository at revision cb9d9b21871526620506c9a6fb4d3f5ffff1bdc7. The repository declares no licence, so SceneWorks does not re-host it.",
+      "usage": "Upstream base block-draft model for Qwen4-35B-A3B decoding (revision 162f0a55c9d0649a91eaf7d4514df15f6c5c95c8, Apache-2.0). Used as the LoRA initialization base for SceneWorks/qwen4-35b-a3b-dflash2-domain.",
       "documents": [
         {
-          "label": "No licence declared",
-          "key": "qwen4-35b-a3b-dflash2-no-license"
+          "label": "Apache License 2.0",
+          "key": "qwen4-35b-a3b-dflash2-apache"
+        }
+      ]
+    },
+    {
+      "id": "qwen4-35b-a3b-dflash2-domain-draft",
+      "models": [],
+      "name": "Domain-adapted DFlash2 draft for Qwen4-35B-A3B",
+      "publisher": "SceneWorks (adapted from RadixArk/Qwen4-35B-A3B-Dflash2)",
+      "license": "Apache-2.0",
+      "homepage": "https://huggingface.co/SceneWorks/qwen4-35b-a3b-dflash2-domain",
+      "usage": "Domain-adapted DFlash2 block-draft model for faster Qwen4-35B-A3B describer JSON decoding. Downloaded with each tier of the Qwen4 35B-A3B describer; LoRA-distilled solely from Apache-2.0 SceneWorks/qwen4-35b-a3b-heretic-candle/bf16 (revision 9a1d3dffbce02341d25fde2cd36f4ce930945864, derived from aimeri/Qwen4-35B-A3B-heretic revision 589cbbc5b9ca330aaed92a76742048c4614c4059) onto RadixArk/Qwen4-35B-A3B-Dflash2 (revision 162f0a55c9d0649a91eaf7d4514df15f6c5c95c8) and published at SceneWorks/qwen4-35b-a3b-dflash2-domain (revision 8852177e00438f39fcfeffd6f6c391ac6f9a0633) under Apache-2.0.",
+      "documents": [
+        {
+          "label": "Apache License 2.0",
+          "key": "qwen4-35b-a3b-dflash2-domain-apache"
         }
       ]
     },

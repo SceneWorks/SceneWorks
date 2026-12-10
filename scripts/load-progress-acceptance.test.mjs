@@ -485,7 +485,7 @@ test('a Qwen4 tier install requests only its own folder and the shared block dra
       assert.equal(tierRow.variant, plan.tier);
       assert(tierRow.files.every(file => file.startsWith(`${plan.tier}/`)));
       assert(tierRow.repo.endsWith(platform === 'darwin' ? '-mlx' : '-candle'));
-      assert.deepEqual(companions.map(row => row.repo), ['RadixArk/Qwen4-35B-A3B-Dflash2']);
+      assert.deepEqual(companions.map(row => row.repo), ['SceneWorks/qwen4-35b-a3b-dflash2-domain']);
       assert.deepEqual(plan.excluded.map(row => row.variant).sort(), ['bf16','q4','q8'].filter(tier => tier !== plan.tier).sort());
       assert(plan.plannedBytes > tierRow.estimatedSizeBytes);
     }
@@ -624,7 +624,7 @@ test('the metadata dry run resolves concrete files and proves other tiers are no
   const tree = {};
   const tierRepo = plan.install[0];
   tree[tierRepo.repo] = ['q4','q8','bf16'].flatMap(tier => ['config.json','generation_config.json','processor_config.json','tokenizer.json','tokenizer_config.json','model.safetensors.index.json','model-00001-of-00002.safetensors','model-00002-of-00002.safetensors','ngram-table-00001.safetensors'].map(name => ({type:'file', path:`${tier}/${name}`, size:10})));
-  tree[plan.install[1].repo] = [{type:'file', path:'config.json', size:1}, {type:'file', path:'model.safetensors', size:2}, {type:'file', path:'README.md', size:3}];
+  tree[plan.install[1].repo] = [{type:'file', path:'config.json', size:1}, {type:'file', path:'model.safetensors', size:2}, {type:'file', path:'LICENSE', size:3}, {type:'file', path:'README.md', size:4}];
   const fetchImpl = async (url) => {
     const repo = Object.keys(tree).find(name => url.includes(`/api/models/${name}/tree/`));
     return {ok:true, status:200, headers:{get:() => null}, json:async () => tree[repo]};
@@ -632,7 +632,7 @@ test('the metadata dry run resolves concrete files and proves other tiers are no
   const resolved = await resolveInstallFiles(plan, fetchImpl);
   assert.equal(resolved.install[0].resolved.length, 9);
   assert(resolved.install[0].resolved.every(file => file.startsWith('q4/')));
-  assert.deepEqual(resolved.install[1].resolved, ['config.json', 'model.safetensors']);
+  assert.deepEqual(resolved.install[1].resolved, ['config.json', 'model.safetensors', 'LICENSE']);
   assert.deepEqual(resolved.excluded.map(row => [row.variant, row.requested, row.filesInRepository > 0]), [['q8',0,true],['bf16',0,true]]);
   tree[tierRepo.repo] = tree[tierRepo.repo].filter(file => !file.path.includes('ngram'));
   await assert.rejects(resolveInstallFiles(plan, fetchImpl), /nothing matches q4\/ngram-table/);
