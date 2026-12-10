@@ -1067,7 +1067,9 @@ mod tests {
 
     fn refusal(outcome: YueAdmission) -> String {
         match outcome {
-            YueAdmission::Refuse(WorkerError::InvalidPayload(message)) => message,
+            YueAdmission::Refuse(
+                error @ (WorkerError::InvalidPayload(_) | WorkerError::AdmissionRefused(_)),
+            ) => error.to_string(),
             other => panic!("expected a user-facing refusal, got {other:?}"),
         }
     }

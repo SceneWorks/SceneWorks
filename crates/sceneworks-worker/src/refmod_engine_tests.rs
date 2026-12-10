@@ -505,11 +505,12 @@ fn host_bytes_price_the_full_resolution_decode_of_a_downscaled_source() {
 fn admission_refuses_an_unknown_budget_and_an_oversized_extraction() {
     const GIB: u64 = 1 << 30;
     assert!(admission_decision(4 * GIB, Some(8.0)).is_ok());
-    let message = admission_decision(12 * GIB, Some(8.0)).unwrap_err();
+    let message = admission_decision(12 * GIB, Some(8.0)).unwrap_err().message;
     assert!(message.contains("about 12.0 GB"), "{message}");
     assert!(message.contains("8.0 GB is available"), "{message}");
     assert!(admission_decision(GIB, None)
         .unwrap_err()
+        .message
         .contains("budget is unavailable"));
 }
 
@@ -546,10 +547,13 @@ fn host_bytes_are_priced_in_the_pool_they_occupy() {
     // Discrete GPU: the host-side bytes are host RAM, checked on their own.
     assert_eq!(extraction_demand(1_000, decoded, false), (1_000, decoded));
     host_admission_decision(decoded, Some(decoded)).expect("exactly enough host RAM fits");
-    let message = host_admission_decision(decoded, Some(decoded / 2)).unwrap_err();
+    let message = host_admission_decision(decoded, Some(decoded / 2))
+        .unwrap_err()
+        .message;
     assert!(message.contains("host RAM"), "{message}");
     assert!(host_admission_decision(decoded, None)
         .unwrap_err()
+        .message
         .contains("could not be read"));
     host_admission_decision(0, None).expect("nothing to decode needs no host probe");
 }

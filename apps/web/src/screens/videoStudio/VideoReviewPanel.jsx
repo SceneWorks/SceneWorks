@@ -4,6 +4,7 @@ import { AssetCard } from "../../components/assetPanels.jsx";
 import { AssetMedia } from "../../components/assetMedia.jsx";
 import { WorkerProgressCard } from "../../components/WorkerProgressCard.jsx";
 import { minimaxH3ContinuationModel } from "../../minimaxH3Composition.js";
+import { HelpLink } from "../../help/HelpLink.jsx";
 
 export function VideoReviewPanel({
   // SW-6060: continue a MiniMax-H3 clip on the entry that rendered it.
@@ -75,7 +76,10 @@ export function VideoReviewPanel({
                 </div>
               </div>
             ) : localJobs.length ? null : (
-              <div className="empty-panel">No fresh clip batch</div>
+              <div className="empty-panel">
+                No fresh clip batch{" "}
+                <HelpLink anchor="make-a-clip" topic="video-studio">How to make a clip</HelpLink>
+              </div>
             )}
           </section>
 

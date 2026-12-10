@@ -44,6 +44,9 @@ import { useGenerationStudio } from "../components/generationStudio.jsx";
 
 import { useAppContext } from "../context/AppContext.js";
 import { ModelAvailabilityGate } from "../components/ModelAvailabilityGate.jsx";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView } from "../help/useHelpSubView.js";
+import { videoStudioHelp } from "./videoStudio/videoStudio.help.js";
 import { videoGenerateValidation } from "../videoStudioValidation.js";
 import { useValidation } from "../validation/useValidation.js";
 import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
@@ -1051,6 +1054,15 @@ export function VideoStudio() {
   const outgoingReferenceAudioAssetIds = refCaps.audio > 0 ? referenceAudioAssetIds : [];
   // RefMods follow the selected model's declared limit, including imported H3 fine-tunes.
   const showRefMods = refCaps.refMods > 0;
+  // The help icon opens the section for the open settings tab, the Replace person comparison or
+  // the mode (SW-7500). A RefMods tab left open on a model without RefMods shows no panel, so it
+  // is not reported; the comparison only while its panel shows.
+  useHelpSubView(videoStudioHelp, {
+    dialog: guideOpen ? "guide" : null,
+    tab: settingsTab === "refmods" && !showRefMods ? null : settingsTab,
+    comparison: comparisonAsset?.recipe?.mode === "replace_person" && comparisonSource ? comparisonMode : null,
+    mode,
+  });
   // The canonical wire form: the editing state's axis indexes and unnamed axes are dropped.
   const outgoingRefModIds = useMemo(
     () => (showRefMods ? normalizeRefModSelections(refModSelections) : []),
@@ -1546,7 +1558,12 @@ export function VideoStudio() {
       ready={modelReady}
       initializing={modelCatalogStatus === "idle" || modelCatalogStatus === "loading"}
       title="Video Studio needs a video model"
-      description="Download a recommended video model to start generating."
+      description={(
+        <>
+          Download a recommended video model to start generating.{" "}
+          <HelpLink anchor="video-studio-needs-a-video-model" topic="video-studio">Which model do I need?</HelpLink>
+        </>
+      )}
       offers={modelOffers}
       downloadJobs={modelDownloadJobs}
       onDownload={createModelDownloadJob}

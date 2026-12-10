@@ -8,6 +8,8 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { waitForLazyScreenImports } from "../components/LazyScreen.jsx";
+import { helpLoads } from "../help/helpLoads.js";
+import { waitForLazyWork } from "../lazyWork.js";
 
 // Dispatch a bubbling click and flush the resulting React work inside `act`.
 // Matches the `async function click(element)` form the studio suites shared.
@@ -18,7 +20,22 @@ export async function click(element) {
   // Navigation can resolve a route-level dynamic import after the click
   // commit. Flush that tracked import in a second act so callers observe the
   // mounted screen, not only its Suspense fallback.
-  await act(async () => waitForLazyScreenImports());
+  await flushLazyImports();
+}
+
+// Flush tracked lazy imports, and Help's on-demand loads (help/helpLoads.js). React renders
+// what an act loaded only when the act ends, and that render may start a Help load (the Help
+// screen, then its topic body), so repeat while one is in flight.
+async function flushLazyImports() {
+  do {
+    await act(async () => {
+      await waitForLazyScreenImports();
+      while (helpLoads.size) {
+        await Promise.allSettled([...helpLoads]);
+        await waitForLazyScreenImports();
+      }
+    });
+  } while (helpLoads.size);
 }
 
 // Opens the OverflowMenu called `menu` (its aria-label, else its text) and returns its items by
@@ -72,10 +89,14 @@ export function mountRoot() {
 }
 
 // Tear a mountRoot() pair down, the cleanup half of the shared afterEach: unmount
-// inside `act` (so effect cleanups run) and detach the container from the DOM.
+// inside `act` (so effect cleanups run) and detach the container from the DOM. Then wait for
+// lazily loaded actions still running (lazyWork.js), unmount's own included (a Batch Roulette
+// run cancels its jobs on unmount): they finish against this test's stubs, which callers remove
+// after this, and never after the test environment is gone.
 export async function unmountRoot(root, container) {
   await act(async () => root.unmount());
   container.remove();
+  await act(async () => waitForLazyWork());
 }
 
 // Preserve the caller's bounded flush contract. Timer-driven controls opt into a
@@ -89,6 +110,7 @@ export async function settle({ microtasks = 6, lazy = false, delayMs = 0 } = {})
       for (let index = 0; index < microtasks; index += 1) await Promise.resolve();
     }
   });
+  if (lazy) await flushLazyImports();
 }
 
 export const settleLazyImports = () => settle({ lazy: true });

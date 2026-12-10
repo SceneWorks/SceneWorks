@@ -74,6 +74,9 @@ import { H3_IMAGE_EXPAND_COPY, h3ImageProposedResolution, useH3Expander } from "
 import { H3ExpanderModelPicker } from "../components/H3ExpanderModelPicker.jsx";
 import { useSimpleUi } from "./SimpleUiContext.js";
 import { useStudioState } from "./useStudioState.js";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView } from "../help/useHelpSubView.js";
+import { simpleImageHelp } from "./simpleImageStudio.help.js";
 import { useSimpleLoras } from "./useSimpleLoras.js";
 import { ModelAttribution } from "../components/ModelAttribution.jsx";
 import { SimpleLoraField, promptWithKeyword } from "./SimpleLoraField.jsx";
@@ -100,7 +103,19 @@ import {
 } from "../optionPanels/structuredRenderers.jsx";
 import { issue, summarize } from "../validation/issues.js";
 
-const SIMPLE_IMAGE_COMPONENTS = Object.freeze({ Chips, SheetSelect });
+// The open sheet's help report (SW-7505), as on Simple Video: a sheet mounts it while open, so the
+// report lasts exactly as long as the sheet.
+function SheetHelpReport({ sheet }) {
+  useHelpSubView(simpleImageHelp, { sheet });
+  return null;
+}
+
+// The settings row's two sheets: Size & aspect carries a title, the model picker does not.
+function ImageSheetSelect(props) {
+  return <SheetSelect {...props} report={<SheetHelpReport sheet={props.title === "Size & aspect" ? "size" : "model"} />} />;
+}
+
+const SIMPLE_IMAGE_COMPONENTS = Object.freeze({ Chips, SheetSelect: ImageSheetSelect });
 const SIMPLE_IMAGE_CUSTOM_RENDERERS = createStructuredRendererRegistry({
   mossImageEdit: createMossImageEditRenderer(MossImageEditControls),
 });
@@ -474,6 +489,14 @@ export function SimpleImageStudio() {
   });
   const h3ExpandModel = h3Expander.model;
   const h3ExpandAvailable = h3Expander.available;
+  // Help sub-view (SW-7499): the open prompt helper, then the Text or Edit tab.
+  useHelpSubView(simpleImageHelp, {
+    tool: refineOpen ? "refine"
+      : qwenRewriteAvailable && qwenRewriteOpen ? "qwenRewrite"
+        : h3ExpandAvailable && h3ExpandOpen ? "h3Expand"
+          : null,
+    mode,
+  });
   // Accept a rewriter's or expander's offered size. sc-24114: never silently ignored — a preset the
   // chips offer is selected, anything else lands as the free size in the (opened) Advanced fold,
   // like the classic studio.
@@ -523,6 +546,7 @@ export function SimpleImageStudio() {
   const openLoraPicker = () =>
     openSheet({
       title: "Add LoRA",
+      report: <SheetHelpReport sheet="lora" />,
       body: (
         <SimpleLoraSheet
           atLimit={lora.atLimit}
@@ -1050,7 +1074,7 @@ export function SimpleImageStudio() {
             {onOpenPromptBuilder ? (
               <PromptBuilderButton className="su-pill-btn" iconSize={13} onClick={onOpenPromptBuilder} />
             ) : null}
-            <button className="su-pill-btn" onClick={openGuide} type="button">
+            <button className="su-pill-btn" onClick={() => openGuide({ report: <SheetHelpReport sheet="guide" /> })} type="button">
               <Icon.Book size={13} />
               Prompt guide
             </button>
@@ -1265,7 +1289,10 @@ export function SimpleImageStudio() {
       {portableFeedbackStatus(portableFeedback) ? <p role="status">{portableFeedbackStatus(portableFeedback)}</p> : null}
       <PromptBatchStatus batch={promptBatch} noun="images" />
       {needsSource ? (
-        <p className="su-empty">Pick the image you want to edit to start a run.</p>
+        <p className="su-empty">
+          Pick the image you want to edit to start a run.{" "}
+          <HelpLink anchor="simple-edit-tab" topic="image-studio" />
+        </p>
       ) : null}
       {mossEdit && !mossComponents.ready ? <p role="status">The exact MOSS edit adapter is {mossComponents.state}. Open Advanced to install or repair it before editing.</p> : null}
       {/* The managed edit LoRA isn't downloaded yet. The worker would reject the run outright

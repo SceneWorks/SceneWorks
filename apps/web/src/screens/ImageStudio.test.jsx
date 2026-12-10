@@ -226,7 +226,8 @@ describe("ImageStudio Save as Preset", () => {
     const file = new File([imported], "batch.json", { type: "application/json" });
     file.text = async () => imported;
     await act(async () => setFileInput(container.querySelector(".batch-file-input"), [file]));
-    expect(container.querySelector(".batch-tags").value).toBe('"red, wavy", "say ""hello""", reference');
+    // Import loads its file layer on first use (BatchPromptPanel), so the tags land after that load.
+    await vi.waitFor(() => expect(container.querySelector(".batch-tags").value).toBe('"red, wavy", "say ""hello""", reference'));
     await click([...container.querySelectorAll(".batch-save button")].find((button) => button.textContent.includes("Save")));
     expect(createPromptBatch).toHaveBeenCalledWith(expect.objectContaining({ tags }));
     await click([...container.querySelectorAll("button")].find((button) => button.textContent.includes("Run batch")));
@@ -3315,13 +3316,16 @@ describe("ImageStudio Image-reference (img2img) tile (epic 8588, sc-8593/sc-1019
   });
 
   it("ignores a superseded reference probe that loads after the newer image", async () => {
+    // Extensionless URLs keep the reference-status check (useImageReferenceStatus) from decoding
+    // the file through its own Image after an async HEAD. That probe lands at a timing-dependent
+    // point and would otherwise be counted among the aspect-snap probes this test orders by index.
     const { probes, restore } = installFakeImageProbes();
     const portrait = {
       id: "portrait",
       type: "image",
       projectId: "project_1",
       displayName: "Portrait reference",
-      url: "/portrait.png",
+      url: "/portrait",
       status: {},
     };
     const landscape = {
@@ -3329,7 +3333,7 @@ describe("ImageStudio Image-reference (img2img) tile (epic 8588, sc-8593/sc-1019
       type: "image",
       projectId: "project_1",
       displayName: "Landscape reference",
-      url: "/landscape.png",
+      url: "/landscape",
       status: {},
     };
     const model = {
@@ -3373,13 +3377,16 @@ describe("ImageStudio Image-reference (img2img) tile (epic 8588, sc-8593/sc-1019
   });
 
   it("restarts a pending reference probe when the model resolution options change", async () => {
+    // Extensionless URL keeps useImageReferenceStatus from decoding the file through its own
+    // Image after an async HEAD; that probe lands at a timing-dependent point and would be
+    // counted among the aspect-snap probes this test asserts by index.
     const { probes, restore } = installFakeImageProbes();
     const portrait = {
       id: "portrait",
       type: "image",
       projectId: "project_1",
       displayName: "Portrait reference",
-      url: "/portrait.png",
+      url: "/portrait",
       status: {},
     };
     const oldCatalogModel = {
@@ -3504,7 +3511,11 @@ describe("ImageStudio strict-control panel (epic 8236, sc-8245)", () => {
   // The structure-control panel is the Structure prompt tool's assist panel, closed by default;
   // open it so the gated inner content (mode tabs, control-image upload, slider) mounts before
   // the assertions below.
-  const expandControlPanel = async () => openPromptTool("Structure");
+  // The panel loads on first open (ImageStudio's lazy ControlPanel); wait out its loading line.
+  const expandControlPanel = async () => {
+    await openPromptTool("Structure");
+    await vi.waitFor(() => expect(document.body.textContent).not.toContain("Loading Structure…"));
+  };
   const generate = async () =>
     click([...document.body.querySelectorAll("button")].find((b) => b.textContent.startsWith("Generate")));
 

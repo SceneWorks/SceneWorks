@@ -28,6 +28,9 @@ import { useAppStatic } from "../context/AppContext.js";
 import { qualityChoices } from "../jobTypes.js";
 import { appConfirm } from "../appConfirm.jsx";
 import { errorMessage } from "../errorMessage.js";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView } from "../help/useHelpSubView.js";
+import { presetsHelp } from "./presets/presets.help.js";
 
 // The Workflow segment a preset editor offers, and how each choice persists.
 //
@@ -338,6 +341,7 @@ export function PresetManagerScreen() {
   const [showLoraPicker, setShowLoraPicker] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const nameInputRef = useRef(null);
+  useHelpSubView(presetsHelp, { view: editing ? "editor" : "list" });
 
   const editable = !selectedPreset || selectedPreset.scope !== "builtin";
   const busy = saving;
@@ -918,6 +922,7 @@ export function PresetManagerScreen() {
           ) : (
             <div className="empty-panel compact-panel">
               <span>{presets.length ? "No presets match these filters." : "No presets yet."}</span>
+              {presets.length ? null : <HelpLink topic="presets">What presets are for</HelpLink>}
               <button onClick={startNewPreset} type="button">
                 New preset
               </button>

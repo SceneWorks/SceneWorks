@@ -69,3 +69,27 @@ async fn request_tiers_report_the_last_evaluated_constraint_and_honor_a_single_e
         assert!(!error.contains("Lower the output resolution"));
     }
 }
+
+#[tokio::test]
+async fn request_tiers_keep_the_last_memory_refusal_typed() {
+    let error = choose_mlx_request_tier::<(), _>(["q8", "q4"].map(PathBuf::from).to_vec(), |dir| {
+        std::future::ready(Ok(MlxTierFit::TooBig(crate::admission::memory_refusal(
+            crate::admission::BudgetDomain::UnifiedMemory,
+            "complete_pipeline",
+            9,
+            4,
+            format!("{} request needs 9 bytes", dir.display()),
+        ))))
+    })
+    .await
+    .unwrap_err();
+    let WorkerError::AdmissionRefused(refusal) = error else {
+        panic!("the last memory refusal must stay typed, got {error:?}");
+    };
+    assert_eq!(refusal.message, "q4 tier: q4 request needs 9 bytes");
+    assert_eq!(refusal.reason_code, "insufficient_memory");
+    assert_eq!(
+        refusal.domain_kind(),
+        crate::admission::BudgetDomain::UnifiedMemory
+    );
+}

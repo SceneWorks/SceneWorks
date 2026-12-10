@@ -438,8 +438,10 @@ fn admitted(decision: Yue2Admission) -> Yue2Estimate {
 
 fn refused(decision: Yue2Admission) -> String {
     match decision {
-        Yue2Admission::Refuse(WorkerError::InvalidPayload(message)) => message,
-        other => panic!("expected an InvalidPayload refusal, got {other:?}"),
+        Yue2Admission::Refuse(
+            error @ (WorkerError::InvalidPayload(_) | WorkerError::AdmissionRefused(_)),
+        ) => error.to_string(),
+        other => panic!("expected a user-facing refusal, got {other:?}"),
     }
 }
 

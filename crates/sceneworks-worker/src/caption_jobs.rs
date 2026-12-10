@@ -573,9 +573,12 @@ fn loop_caption(
         if caption.cancel.is_cancelled() {
             WorkerError::Canceled(CANCEL_MESSAGE.to_owned())
         } else {
-            WorkerError::Engine(format!(
-                "SenseNova-Loop-9B caption generation failed: {error}"
-            ))
+            crate::llm_admission_refusal("SenseNova-Loop-9B caption generation failed", &error)
+                .unwrap_or_else(|| {
+                    WorkerError::Engine(format!(
+                        "SenseNova-Loop-9B caption generation failed: {error}"
+                    ))
+                })
         }
     })?;
     Ok(output.text.trim().to_owned())

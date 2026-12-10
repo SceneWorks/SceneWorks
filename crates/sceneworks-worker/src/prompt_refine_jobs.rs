@@ -1916,7 +1916,9 @@ fn generate_refined(
     );
     record.emit(job_id);
     let output = generation.map_err(|error| {
-        WorkerError::Engine(format!("prompt-refine generation failed: {error}"))
+        crate::llm_admission_refusal("prompt-refine generation failed", &error).unwrap_or_else(
+            || WorkerError::Engine(format!("prompt-refine generation failed: {error}")),
+        )
     })?;
     emit_event(
         "prompt_refine_generation",

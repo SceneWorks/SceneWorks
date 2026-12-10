@@ -40,8 +40,8 @@ beforeEach(() => {
   ({ root, container } = mountRoot());
 });
 
-afterEach(() => {
-  unmountRoot(root, container);
+afterEach(async () => {
+  await unmountRoot(root, container);
 });
 
 async function renderBuilder() {

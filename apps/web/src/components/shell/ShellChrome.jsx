@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Icon } from "../Icons.jsx";
-import { Logo } from "../Logo.jsx";
 
 // Top-level navigation mounts only the selected page.
 export const navSections = [
@@ -43,6 +42,8 @@ export const navSections = [
       { id: "Stats", icon: Icon.Chart },
       { id: "Logs", icon: Icon.Logs },
       { id: "Settings", icon: Icon.Sliders },
+      // In-app help (SW-7491): directly below Settings. Its sidebar click always opens Help home.
+      { id: "Help", icon: Icon.Help },
       { id: "Licenses", icon: Icon.Info },
     ],
   },
@@ -50,7 +51,7 @@ export const navSections = [
 
 // Exported alongside navSections so a view's title/blurb registration is unit-testable.
 export const viewTitles = {
-  Library: { title: "Assets", blurb: "Browse stills and clips across all your projects." },
+  Library: { title: "Assets", blurb: "Browse this workspace's stills and clips." },
   LibraryDataSets: { title: "Data Sets", blurb: "Create and caption training datasets." },
   DatasetCatalogs: {
     title: "Dataset Catalogs",
@@ -79,6 +80,7 @@ export const viewTitles = {
     title: "Settings",
     blurb: "Appearance, generation defaults, storage, credentials and this machine.",
   },
+  Help: { title: "Help", blurb: "How each page, concept and control in SceneWorks works." },
   Licenses: {
     title: "Licenses",
     blurb: "Third-party components bundled with SceneWorks and their license notices.",
@@ -236,52 +238,5 @@ export function ProjectSwitcher({ activeProject, projects, onSelect, onCreate, d
         </div>
       ) : null}
     </div>
-  );
-}
-
-export function FirstRunProjectGate({ onCreate, disabled }) {
-  const [name, setName] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-
-  async function submit(event) {
-    event.preventDefault();
-    const trimmed = name.trim();
-    if (!trimmed || submitting) {
-      return;
-    }
-    setSubmitting(true);
-    try {
-      await onCreate(trimmed);
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  return (
-    <section className="first-run-gate">
-      <div className="first-run-card">
-        <span className="first-run-mark" aria-hidden="true">
-          <Logo size={52} />
-        </span>
-        <h2>Create your first workspace</h2>
-        <p className="first-run-lede">
-          SceneWorks keeps your images, videos, characters, and timelines inside a
-          workspace. Create one to start generating.
-        </p>
-        <form className="first-run-form" onSubmit={submit}>
-          <input
-            aria-label="Workspace name"
-            autoFocus
-            disabled={disabled || submitting}
-            onChange={(event) => setName(event.target.value)}
-            placeholder="e.g. My First Project"
-            value={name}
-          />
-          <button className="first-run-cta" disabled={disabled || submitting || !name.trim()} type="submit">
-            {submitting ? "Creating…" : "Create workspace"}
-          </button>
-        </form>
-      </div>
-    </section>
   );
 }

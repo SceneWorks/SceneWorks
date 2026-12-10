@@ -6668,7 +6668,7 @@ mod yue_job_surface_tests {
         )
         .await
         .expect_err("the decoded clip is too long for the capped budget");
-        assert!(matches!(error, WorkerError::InvalidPayload(_)), "{error}");
+        assert!(matches!(error, WorkerError::AdmissionRefused(_)), "{error}");
         let message = error.to_string();
         assert!(message.contains("shorter reference clip"), "{message}");
         assert!(message.contains("600 s"), "{message}");

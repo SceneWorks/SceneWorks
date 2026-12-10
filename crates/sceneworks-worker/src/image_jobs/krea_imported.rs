@@ -2404,9 +2404,11 @@ fn candle_hires_admitted_budget(
     base_is_retained: bool,
 ) -> WorkerResult<gen_core::MemoryBudget> {
     let raw = crate::admission::budget::probe_candle_vram_fresh_blocking(gpu_id).map_err(|_| {
-        WorkerError::InvalidPayload(format!(
-            "Imported Krea Hires.fix could not qualify live VRAM on GPU {gpu_id}."
-        ))
+        crate::admission::memory_probe_refusal(
+            crate::admission::BudgetDomain::DeviceVram,
+            "hires_fix",
+            format!("Imported Krea Hires.fix could not qualify live VRAM on GPU {gpu_id}."),
+        )
     })?;
     let bytes = |gib: f64| (gib * crate::fit_gate::BYTES_PER_GIB) as u64;
     Ok(gen_core::MemoryBudget {

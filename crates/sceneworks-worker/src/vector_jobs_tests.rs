@@ -240,7 +240,7 @@ fn the_native_decode_records_its_kv_cache_on_success_and_refusal() {
     )
     .unwrap_err();
     assert!(
-        matches!(&error, WorkerError::Engine(message) if message.contains("native StarVector generation failed")),
+        matches!(&error, WorkerError::AdmissionRefused(refusal) if refusal.message.contains("native StarVector generation failed")),
         "{error:?}"
     );
     let refused = slot.lock().unwrap().clone().expect("refused record");
@@ -297,7 +297,7 @@ fn a_refused_vector_decode_records_its_kv_cache_event() {
         &gen_core::CancelFlag::new(),
         tokio::sync::watch::channel(0).0,
     );
-    assert!(matches!(result, Err(WorkerError::Engine(_))));
+    assert!(matches!(result, Err(WorkerError::AdmissionRefused(_))));
     let events = crate::llm_kv_cache::test_support::events_for(job_id);
     assert_eq!(events.len(), 1, "{events:?}");
     assert_eq!(events[0]["engine"], "mlx");
@@ -1191,7 +1191,7 @@ fn starvector_registered_vector_route_populates_kv_compression_and_kv_cache_reco
     )
     .err()
     .expect("refused registered route returns error");
-    assert!(matches!(err, WorkerError::Engine(_)));
+    assert!(matches!(err, WorkerError::AdmissionRefused(_)));
     let refused_record = refusing_adapter
         .kv_cache_record()
         .expect("refused registered route still populates kv_cache_record");

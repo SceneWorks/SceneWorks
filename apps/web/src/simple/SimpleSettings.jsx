@@ -10,7 +10,8 @@ import {
   shortQualityLabel,
   writeDefaultGenerationQuality,
 } from "../generationQuality.js";
-import { describeDevice } from "../deviceSummary.js";
+import { describeDevice, NO_WORKER_CONNECTED } from "../deviceSummary.js";
+import { HelpLink } from "../help/HelpLink.jsx";
 import { loadCredentials, saveCredential } from "../credentials.js";
 import { Chips } from "./studioParts.jsx";
 import { WorkflowEmbedDetails } from "../components/WorkflowEmbedNotice.jsx";
@@ -161,7 +162,7 @@ export function SimpleSettings({
               fits this machine), and omitting it would strand a Simple user on a pinned tier
               with no way back. The three explicit tiers are the design's.
               SHORT labels (the tier keys) — the advanced Settings screen's descriptive ones
-              ("Auto (best that fits this Mac)") don't fit a 34px chip. The full wording rides
+              ("Auto (best that fits this machine)") don't fit a 34px chip. The full wording rides
               the title attribute, and the selected tier is spelled out underneath. */}
           <Chips
             ariaLabel="Default quality"
@@ -206,8 +207,8 @@ export function SimpleSettings({
           <div>
             <div className="su-card-title">Include the recipe in generated images</div>
             <div className="su-card-sub">
-              New PNGs carry a small block of JSON, so dropping one back into SceneWorks reloads the
-              recipe that made it.
+              New PNG images and MP4 videos carry a small block of JSON, so dropping one back into
+              SceneWorks reloads the recipe that made it.
             </div>
           </div>
           <button
@@ -282,7 +283,15 @@ export function SimpleSettings({
             </div>
             <div className="su-kv">
               <span>GPU</span>
-              <span>{device.gpu}</span>
+              <span>
+                {device.gpu}
+                {device.gpu === NO_WORKER_CONNECTED ? (
+                  <>
+                    {" "}
+                    <HelpLink anchor="simple-ui" topic="settings">What to do</HelpLink>
+                  </>
+                ) : null}
+              </span>
             </div>
           </div>
         </div>

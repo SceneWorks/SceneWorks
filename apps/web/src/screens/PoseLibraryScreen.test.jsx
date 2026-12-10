@@ -266,6 +266,15 @@ describe("PoseLibraryScreen — Create tab", () => {
     });
   }
 
+  it("opens the photo picker as Add photos, accepting images only (SW-7503)", async () => {
+    await render();
+    await click(document.body.querySelector("#pose-library-tab-create"));
+    await click(byText("Add images"));
+    const dialog = document.body.querySelector(".dataset-add-modal");
+    expect(dialog.querySelector("#dataset-add-title").textContent).toBe("Add photos");
+    expect(dialog.querySelector("input[type=file]").getAttribute("accept")).toBe("image/*");
+  });
+
   it("runs photo → detect → categorize → save and posts to /api/v1/poses", async () => {
     await render();
     await click(document.body.querySelector("#pose-library-tab-create"));

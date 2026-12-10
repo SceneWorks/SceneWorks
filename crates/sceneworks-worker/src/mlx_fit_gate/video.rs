@@ -212,7 +212,7 @@ pub(super) fn mochi_too_big_error(
     height: u32,
     weights_gb: f64,
 ) -> WorkerError {
-    WorkerError::InvalidPayload(format!(
+    crate::admission::memory_refusal_gb(crate::admission::BudgetDomain::UnifiedMemory, "video_decode", needed_gb, available_gb, format!(
         "{model_label} needs ~{needed} GB of unified memory to render a {frames}-frame \
          {width}x{height} clip (~{weights} GB of weights, held resident for the whole run, plus an \
          untiled VAE decode whose peak grows with clip length) but this machine has ~{available} \

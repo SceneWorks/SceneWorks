@@ -834,6 +834,10 @@ fn training_error_with_prepared_cleanup(error: WorkerError, cleanup: WorkerError
             code,
         },
         WorkerError::InvalidPayload(detail) => WorkerError::InvalidPayload(suffix(detail)),
+        WorkerError::AdmissionRefused(mut refusal) => {
+            refusal.message = suffix(refusal.message);
+            WorkerError::AdmissionRefused(refusal)
+        }
         WorkerError::ExternalLibraryUnavailable(detail) => {
             WorkerError::ExternalLibraryUnavailable(suffix(detail))
         }

@@ -12632,6 +12632,28 @@ input.dataset-name-input.boxed:focus {
   justify-self: end;
 }
 
+/* A dialog's own help button (SW-7502): the backdrop covers the top bar, so it sits on the scrim
+   at the window's top right, clear of the centred dialog's padding. */
+.modal-help {
+  position: fixed;
+  top: 6px;
+  right: 6px;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-lg);
+  transition: background var(--t-fast);
+}
+
+.modal-help:hover {
+  background: var(--surface-hover);
+}
+
 /* Top bar holding the enter-fullscreen affordance beside Close. Hidden entirely in
    fullscreen — Esc (desktop) or the right-click menu exits from there. */
 .preview-modal-topbar {
@@ -15179,6 +15201,16 @@ input.dataset-name-input.boxed:focus {
 }
 
 /* First-run gate: shown in the studio area until a workspace exists. */
+/* Holds a first-run screen so it can stay mounted, hidden, while Help is open (SW-7491).
+   `contents` keeps the screen laid out as a direct child of the workspace. */
+.first-run-host {
+  display: contents;
+}
+
+.first-run-host[hidden] {
+  display: none;
+}
+
 .first-run-gate {
   display: flex;
   align-items: center;
@@ -15347,6 +15379,11 @@ input.dataset-name-input.boxed:focus {
   margin: 0;
   color: var(--text-muted);
   line-height: 1.5;
+}
+
+.setup-wizard-help {
+  margin: 0;
+  font-size: 0.85rem;
 }
 
 .setup-wizard-models {

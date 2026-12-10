@@ -1412,7 +1412,8 @@ mod job_tests {
         });
         let run = run(Behavior::Completes, plan, &data);
         match &run.outcome {
-            Err(WorkerError::InvalidPayload(message)) => {
+            Err(WorkerError::AdmissionRefused(refusal)) => {
+                let message = &refusal.message;
                 assert!(message.contains("full fine-tune"), "{message}")
             }
             other => panic!("a 48 GB host must be refused for a full run, got {other:?}"),
@@ -2004,9 +2005,11 @@ mod job_tests {
         );
         let run = run_as("iris_3b_depth", Behavior::Completes, plan, &data);
         match &run.outcome {
-            Err(WorkerError::InvalidPayload(message)) => assert!(
-                message.contains("depth full fine-tune at 480×640") && message.contains("GiB"),
-                "{message}"
+            Err(WorkerError::AdmissionRefused(refusal)) => assert!(
+                refusal.message.contains("depth full fine-tune at 480×640")
+                    && refusal.message.contains("GiB"),
+                "{}",
+                refusal.message
             ),
             other => panic!("a 48 GiB host must be refused for the 480×640 depth run: {other:?}"),
         }
@@ -2957,7 +2960,8 @@ mod job_tests {
             false,
         );
         match &run.outcome {
-            Err(WorkerError::InvalidPayload(message)) => {
+            Err(WorkerError::AdmissionRefused(refusal)) => {
+                let message = &refusal.message;
                 assert!(message.contains("2 ranks"), "{message}")
             }
             other => panic!("two ranks need twice the floor: {other:?}"),

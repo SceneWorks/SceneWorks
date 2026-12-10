@@ -20,6 +20,8 @@ import { ModeTabs } from "../components/generationStudio.jsx";
 
 import { describeDevice } from "../deviceSummary.js";
 import { useAppContext } from "../context/AppContext.js";
+import { useHelpSubView, useRestoredSubView } from "../help/useHelpSubView.js";
+import { settingsHelp } from "./settings/settings.help.js";
 
 // The data-dir / GPU / worker / wizard / remote-access controls are desktop-only
 // (backed by Tauri commands in the shell) and are gated behind `isDesktop` so a
@@ -213,11 +215,16 @@ export function SettingsScreen({
   const [newScheme, setNewScheme] = useState("bearer");
   const [newToken, setNewToken] = useState("");
   const [status, setStatus] = useState("");
-  // Which tab is showing. Not persisted — the screen is short-lived.
-  const [tab, setTab] = useState("appearance");
+  // Which tab is showing. Not persisted — the screen is short-lived — but Back from Help returns
+  // to it (E4).
+  const restoredTab = useRestoredSubView(settingsHelp, "tab");
+  const [tab, setTab] = useState(restoredTab ?? "appearance");
   const sharingHeadingRef = useRef(null);
+  // A sharing request made before Help opened was answered then: on the way back the restored
+  // tab stands.
+  const answeredSharingRequest = useRef(restoredTab ? sharingFocusRequest : 0);
   useEffect(() => {
-    if (!sharingFocusRequest) return undefined;
+    if (!sharingFocusRequest || sharingFocusRequest === answeredSharingRequest.current) return undefined;
     setTab("settings");
     const timer = setTimeout(() => {
       sharingHeadingRef.current?.scrollIntoView?.({ block: "start" });
@@ -664,6 +671,8 @@ export function SettingsScreen({
   // rather than rendering an empty panel.
   const serverTabAvailable = Boolean(isDesktop && remote);
   const activeTab = tab === "server" && !serverTabAvailable ? "appearance" : tab;
+  // The help icon opens the active tab's section of the Settings topic (SW-7493).
+  useHelpSubView(settingsHelp, { tab: activeTab });
   const tabOptions = [
     ["appearance", "Appearance"],
     ["settings", "Settings"],

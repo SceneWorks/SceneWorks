@@ -355,6 +355,15 @@
   background: var(--surface-hover);
 }
 
+/* In-app help (SW-7491): the help icon at the right of the top bar, sized like the hamburger
+   so it is an easy target on a phone. */
+.su-topbar-help {
+  flex: 0 0 auto;
+  width: 38px;
+  height: 38px;
+  margin-right: -6px;
+}
+
 .su-topbar-title {
   display: flex;
   align-items: baseline;
@@ -2214,6 +2223,11 @@
 
 .su-sheet-head .su-sheet-title {
   margin-bottom: 0;
+}
+
+.su-sheet-actions {
+  display: flex;
+  gap: 6px;
 }
 
 .su-icon-btn {

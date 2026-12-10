@@ -328,6 +328,7 @@ fn is_item_failure(error: &WorkerError) -> bool {
     matches!(
         error,
         WorkerError::InvalidPayload(_)
+            | WorkerError::AdmissionRefused(_)
             | WorkerError::Engine(_)
             | WorkerError::Io(_)
             | WorkerError::ProjectStore(_)

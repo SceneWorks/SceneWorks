@@ -35,6 +35,9 @@ import {
   createCharacterBuilderRenderer,
   createStructuredRendererRegistry,
 } from "../optionPanels/structuredRenderers.jsx";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView, useRestoredSubView } from "../help/useHelpSubView.js";
+import { characterStudioHelp } from "./characterStudio.help.js";
 import { applyBuiltPrompt } from "./promptBuilder/returnPrompt.js";
 import { usePromptBuilderLaunch, usePromptBuilderStudioLaunch } from "./promptBuilder/usePromptBuilderLaunch.js";
 import { isPromptBatchResult, usePromptBatchRun } from "../hooks/usePromptBatchRun.js";
@@ -332,7 +335,9 @@ export function CharacterStudio() {
   // `characters` roster (it's fetched without them), so this view lazily fetches
   // them on open and offers a Restore action. Lives here so an archive/restore can
   // refresh it.
-  const [archivedOpen, setArchivedOpen] = useState(false);
+  // Back from Help returns with the archived list as it was (E4).
+  const restoredArchived = useRestoredSubView(characterStudioHelp, "archived");
+  const [archivedOpen, setArchivedOpen] = useState(restoredArchived === "open");
   const [archivedCharacters, setArchivedCharacters] = useState([]);
   const [archivedLoading, setArchivedLoading] = useState(false);
   const [archivedError, setArchivedError] = useState("");
@@ -415,6 +420,12 @@ export function CharacterStudio() {
   );
   const selectedCharacter = characters.find((item) => item.id === selectedCharacterId) ?? characters[0] ?? null;
   const approvedReferences = selectedCharacter?.approvedReferences ?? [];
+  // The help icon opens the section for the open archived list, else the active tab (SW-7501).
+  // The tabs show only once a character is selected. LikenessCompare reports `likeness`.
+  useHelpSubView(characterStudioHelp, {
+    archived: activeProject && archivedOpen ? "open" : null,
+    tab: selectedCharacter ? activeTab : null,
+  });
   // sc-2022: datasets the dataset backend reports as owned by this character,
   // and the character's own images (same match the Dataset editor's Character
   // tab uses) that a new dataset would be seeded from.
@@ -801,7 +812,10 @@ export function CharacterStudio() {
 
       <div className="character-layout">
         {!selectedCharacter ? (
-          <div className="empty-panel">No characters yet — use “New character” to start.</div>
+          <div className="empty-panel">
+            No characters yet — use “New character” to start.{" "}
+            <HelpLink anchor="choosing-a-character" topic="characters" />
+          </div>
         ) : (
           <section className="character-detail">
             <div className="mode-tabs character-tabs" role="tablist" aria-label="Character workspace">
@@ -910,6 +924,7 @@ export function CharacterStudio() {
               role="tabpanel"
             >
               <CharacterAssets
+                active={activeTab === "assets"}
                 addCharacterReference={addCharacterReference}
                 approvedReferences={approvedReferences}
                 assets={assets}
@@ -947,7 +962,12 @@ export function CharacterStudio() {
                 ready={angleModels.length > 0}
                 initializing={modelCatalogStatus === "idle" || modelCatalogStatus === "loading"}
                 title="Angle Set needs an angle-capable model"
-                description="Generating character angle sets needs a model like InstantID (RealVisXL). Download one to get started."
+                description={
+                  <>
+                    Generating character angle sets needs a model like InstantID (RealVisXL). Download one to get
+                    started. <HelpLink anchor="angles" topic="characters" />
+                  </>
+                }
                 offers={angleOffers}
                 downloadJobs={modelDownloadJobs}
                 onDownload={createModelDownloadJob}
@@ -995,7 +1015,12 @@ export function CharacterStudio() {
                 ready={poseModels.length > 0}
                 initializing={modelCatalogStatus === "idle" || modelCatalogStatus === "loading"}
                 title="Pose Library needs a pose-capable model"
-                description="Generating character poses needs a model like InstantID (RealVisXL). Download one to get started."
+                description={
+                  <>
+                    Generating character poses needs a model like InstantID (RealVisXL). Download one to get
+                    started. <HelpLink anchor="poses" topic="characters" />
+                  </>
+                }
                 offers={poseOffers}
                 downloadJobs={modelDownloadJobs}
                 onDownload={createModelDownloadJob}

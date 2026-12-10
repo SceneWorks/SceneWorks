@@ -161,6 +161,9 @@ import {
 } from "./imageStudio/samplingControls.js";
 import { usePidState, useStrictControlState } from "./imageStudio/useImageControlState.js";
 import { ModelAvailabilityGate } from "../components/ModelAvailabilityGate.jsx";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView } from "../help/useHelpSubView.js";
+import { imageStudioHelp } from "./imageStudio/imageStudio.help.js";
 import { imageBatchValidation, imageGenerateValidation, imageDatasetBatchValidation } from "../imageStudioValidation.js";
 import { useImageReferenceStatus } from "../hooks/useImageReferenceStatus.js";
 import { useDatasetSourceAssets } from "../hooks/useDatasetSourceAssets.js";
@@ -181,7 +184,6 @@ import {
   controlOverlayBaseModelFor,
   visionCaptionModelUsable,
 } from "../modelEligibility.js";
-import { ControlPanel } from "../components/ControlPanel.jsx";
 import { pidToggleVisible } from "../pidEligibility.js";
 import { allPossibleTiers, installedTiers, isBelowFloor, modelQualityFloor, nativeTierEligibility, sourcePrecisionLabel, suggestTier, tierPickerOptions } from "../quantTier.js";
 import { useHostMemory } from "../hooks/useHostMemory.js";
@@ -217,6 +219,9 @@ import { fixedStepsForModel, guidanceDefaultFromModel, guidanceMethodDefaultFrom
 
 // Fetched when its settings tab is first opened (SW-7367): only MiniMax-H3-Image shows it.
 const ImageRefModSettings = trackedLazy(() => import("./imageStudio/ImageRefModSettings.jsx"));
+// Fetched when the Structure prompt tool first opens: the pose library picker and the control
+// overlay picker come with it, and most models never offer the tool (SW-F404 route budget).
+const ControlPanel = trackedLazy(() => import("../components/ControlPanel.jsx"), "ControlPanel");
 // Fetched only when Edit mode is active; keeps template corpus out of the initial Image Studio route chunk.
 const EditPromptTemplates = trackedLazy(
   () => import("../components/EditPromptTemplates.jsx"),
@@ -2277,6 +2282,14 @@ export function ImageStudio() {
     setSettingsTab,
   });
   const refModError = refModState.error;
+  // Help sub-view (SW-7499): the open settings tab, Batch and the mode; the open prompt tool is
+  // reported by ImagePromptComposer. Nothing is reported while the model gate covers the studio.
+  useHelpSubView(imageStudioHelp, modelReady ? {
+    dialog: guideOpen ? "guide" : null,
+    batch: datasetBatchMode ? "dataset" : batchMode ? "prompts" : null,
+    tab: settingsTab === "refmods" && !refModState.available ? null : settingsTab,
+    mode,
+  } : {});
   const qwenRewriteModel = useMemo(() => {
     if (!qwenRewriterAppliesTo(selectedModel)) return undefined;
     const id = qwenRewriteReferenceIds.length
@@ -3396,39 +3409,41 @@ export function ImageStudio() {
   // toggle. The request wiring lives in submit() — controlMode / sourceAssetId|advanced.controlImage
   // / advanced.controlScale.
   const structurePanel = showControlPanel ? (
-    <ControlPanel
-      embedded
-      supportedModes={controlModes}
-      controlMode={activeControlMode}
-      onControlModeChange={setControlMode}
-      selectedPoseIds={selectedPoseIds}
-      onTogglePose={(id) =>
-        setSelectedPoseIds((ids) =>
-          ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id],
-        )
-      }
-      onClearPoses={() => setSelectedPoseIds([])}
-      loadUserPoses={loadUserPoses}
-      extraPoses={workflowPoses}
-      preferredPoseCategory={workflowPoses.length ? WORKFLOW_POSE_CATEGORY : null}
-      poseBlockText={macPoseBlock ? macPoseBlock.text : null}
-      controlImageAssetId={controlImageAssetId}
-      onControlImageChange={setControlImageAssetId}
-      controlImagePassthrough={effectiveControlPassthrough}
-      onControlImagePassthroughChange={setControlImagePassthrough}
-      controlImageAssets={
-        activeControlMode === "depth" ? [...depthControlAssets, ...editImageAssets] : editImageAssets
-      }
-      importAsset={importAsset}
-      projectId={activeProject?.id}
-      characters={characters}
-      controlScaleConfig={controlScaleConfig}
-      controlScale={effectiveControlScale}
-      onControlScaleChange={setControlScale}
-      controlOverlayBaseModel={controlOverlayBaseModel}
-      selectedOverlayId={controlOverlayId}
-      onOverlayChange={setControlOverlayId}
-    />
+    <React.Suspense fallback={<p className="muted">Loading Structure…</p>}>
+      <ControlPanel
+        embedded
+        supportedModes={controlModes}
+        controlMode={activeControlMode}
+        onControlModeChange={setControlMode}
+        selectedPoseIds={selectedPoseIds}
+        onTogglePose={(id) =>
+          setSelectedPoseIds((ids) =>
+            ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id],
+          )
+        }
+        onClearPoses={() => setSelectedPoseIds([])}
+        loadUserPoses={loadUserPoses}
+        extraPoses={workflowPoses}
+        preferredPoseCategory={workflowPoses.length ? WORKFLOW_POSE_CATEGORY : null}
+        poseBlockText={macPoseBlock ? macPoseBlock.text : null}
+        controlImageAssetId={controlImageAssetId}
+        onControlImageChange={setControlImageAssetId}
+        controlImagePassthrough={effectiveControlPassthrough}
+        onControlImagePassthroughChange={setControlImagePassthrough}
+        controlImageAssets={
+          activeControlMode === "depth" ? [...depthControlAssets, ...editImageAssets] : editImageAssets
+        }
+        importAsset={importAsset}
+        projectId={activeProject?.id}
+        characters={characters}
+        controlScaleConfig={controlScaleConfig}
+        controlScale={effectiveControlScale}
+        onControlScaleChange={setControlScale}
+        controlOverlayBaseModel={controlOverlayBaseModel}
+        selectedOverlayId={controlOverlayId}
+        onOverlayChange={setControlOverlayId}
+      />
+    </React.Suspense>
   ) : null;
 
   const panelValidationIssues = portableRefusal
@@ -3510,7 +3525,12 @@ export function ImageStudio() {
       ready={modelReady}
       initializing={modelCatalogStatus === "idle" || modelCatalogStatus === "loading"}
       title="Image Studio needs an image model"
-      description={refModState.notice ?? "Download a recommended image model to start generating."}
+      description={refModState.notice ?? (
+        <>
+          Download a recommended image model to start generating.{" "}
+          <HelpLink anchor="getting-an-image-model" topic="image-studio" />
+        </>
+      )}
       offers={modelOffers}
       downloadJobs={modelDownloadJobs}
       onDownload={createModelDownloadJob}
@@ -4084,7 +4104,11 @@ export function ImageStudio() {
                     toggleLora={toggleLora}
                     effectiveLoraWeight={effectiveLoraWeight}
                     setLoraWeight={setLoraWeight}
-                    loraEmptyMessage={loraEmptyMessage}
+                    loraEmptyMessage={(
+                      <>
+                        {loraEmptyMessage} <HelpLink anchor="loras" topic="image-studio" />
+                      </>
+                    )}
                     createLoraDownloadJob={createLoraDownloadJob}
                     activeProject={activeProject}
                     createLoraImportJob={createLoraImportJob}

@@ -1,6 +1,7 @@
 import { equalItemProps } from "./memo.js";
 import { LinkedLibraryStatus } from "./LinkedLibraryStatus.jsx";
 import React from "react";
+import { HelpLink } from "../../help/HelpLink.jsx";
 
 // The families `ensure_run_license_acknowledged` (apps/rust-api/src/models/license.rs) gates at run.
 const LICENSE_RUN_GATED_FAMILIES = new Set(["minimax-h3-image", "minimax-h3-image-pe"]);
@@ -395,6 +396,7 @@ export const ModelCard = React.memo(function ModelCard({
             {!mlxEnoughMemory && !hasTierMatrix ? (
               <p className="inline-warning">
                 Needs ≥ {mlxMinGb} GB unified memory; this Mac has ~{Math.round(unifiedMemoryGb)} GB. It may run out of memory.
+                {" "}<HelpLink anchor="warnings-before-you-start" topic="memory-admission" />
               </p>
             ) : null}
             {convertJob ? <WorkerProgressCard job={convertJob} onCancel={onCancelJob} onOpenQueue={onOpenQueue} /> : null}

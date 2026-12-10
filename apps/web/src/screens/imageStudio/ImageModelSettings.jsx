@@ -7,6 +7,7 @@ import { flashAttentionAvailable } from "../../components/FlashAttentionToggle.j
 import { tierLabel } from "../../quantTier.js";
 import { mossAccelerationAvailable, mossAccelerationMode, mossFourStep, mossFourStepMode } from "../../mossImage.js";
 import { InfoTip } from "../../components/InfoTip.jsx";
+import { HelpLink } from "../../help/HelpLink.jsx";
 import { GeneratedOptionPanel } from "../../optionPanels/GeneratedOptionPanel.jsx";
 import { IMAGE_OPTION_REGISTRY } from "../../optionPanels/imageSchema.js";
 import { buildOptionContext } from "../../optionPanels/predicates.js";
@@ -118,7 +119,8 @@ export function ImageModelSettings({
                 No installed model supports {modeLabel} generation.{" "}
                 <button onClick={() => setActiveView("Models")} type="button">
                   Browse models
-                </button>
+                </button>{" "}
+                <HelpLink anchor="getting-an-image-model" topic="image-studio" />
               </span>
             ) : null}
             {/* Licence-required attribution (MiniMax-H3-Image §IV.2, SW-7100): the generation
@@ -236,6 +238,7 @@ export function ImageModelSettings({
           <span className="field-label">
             Text encoder model
             <InfoTip
+              help="image-model-settings#text-encoder-model"
               label="About Text encoder model"
               tone={textEncoderMissing ? "warn" : undefined}
             >
@@ -285,7 +288,7 @@ export function ImageModelSettings({
         value: enhancePrompt,
         onChange: setEnhancePrompt,
         labelSuffix: (
-          <InfoTip label="About Enhance prompt">
+          <InfoTip help="image-model-settings#enhance-prompt" label="About Enhance prompt">
             Have the model&apos;s native prompt enhancer rewrite your prompt before generating. FLUX 3 uses its separately installed optional upsampler. The saved recipe records the original and effective prompts, including any safe fallback. Distinct from Refine; off by default.
           </InfoTip>
         ),

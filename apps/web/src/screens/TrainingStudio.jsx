@@ -106,6 +106,10 @@ import { collectCaptionSidecars, isJsonCaptionSidecar } from "../training/captio
 import { useLatestHandlers } from "../training/useLatestHandlers.js";
 import { useDatasetDraft } from "../training/useDatasetDraft.js";
 import { DatasetEditorPanel } from "./training/DatasetEditorPanel.jsx";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView, useRestoredSubView } from "../help/useHelpSubView.js";
+import { trainingStudioHelp } from "./training/trainingStudio.help.js";
+import { dataSetsHelp } from "./training/dataSets.help.js";
 
 // Re-exported for callers/tests that import the pure config builders from the
 // screen; the implementations now live in ../training/trainingConfig.js (sc-4199).
@@ -397,7 +401,7 @@ function TrainedLoraOfferCard({ attaching, error, offer, onAccept, onDecline }) 
         </h3>
         <span>
           The adapter is already in your LoRA library. Attaching it links it to {offer.characterName}, so
-          Character Studio and the generation studios pick it up without a trip through the Attach dropdown.
+          Character Studio's test images use it. In Image Studio and Video Studio, add it in the LoRA picker.
         </span>
         {error ? <span className="trained-lora-offer-error">{error}</span> : null}
       </div>
@@ -419,7 +423,9 @@ export function TrainingDataSetsLibrary() {
 
 export function TrainingStudio({ mode = "training" } = {}) {
   const datasetLibraryMode = mode === "datasets";
-  const [trainingAction, setTrainingAction] = useState("new");
+  // Back from Help returns to this action (new, continue or RefMod) (E4).
+  const restoredAction = useRestoredSubView(trainingStudioHelp, "action");
+  const [trainingAction, setTrainingAction] = useState(restoredAction ?? "new");
   // A stopped Iris run picked from Continue training, waiting for its target (and dataset) to be
   // selected before it becomes the draft's `resumeFromJobId`. The picked runs also join the
   // resume picker's choices: a queue-cleared run is no longer in the live `jobs`.
@@ -2625,6 +2631,15 @@ export function TrainingStudio({ mode = "training" } = {}) {
     onUploadMask: sessionHandlers.uploadSubjectMask,
     onRemoveMask: sessionHandlers.removeSubjectMask,
   }), [activeProject, subjectMasks, sessionHandlers]);
+  // The help icon follows the action row, or opens "Before you start" while a message covers the
+  // page: locked, no workspace, or the base-model gate (which New training and Data Sets sit behind).
+  const pageGated = !authenticated || !activeProject
+    || (!trainingReady && (datasetLibraryMode || trainingAction === "new"));
+  useHelpSubView(trainingStudioHelp, {
+    gate: !datasetLibraryMode && pageGated ? "setup" : null,
+    action: !datasetLibraryMode && !pageGated ? trainingAction : null,
+  });
+  useHelpSubView(dataSetsHelp, { gate: datasetLibraryMode && pageGated ? "setup" : null });
 
   return (
     <section className="page-frame training-studio">
@@ -2637,6 +2652,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
             <div>
               <strong>Pairing required</strong>
               <span>Unlock SceneWorks to load project datasets.</span>
+              <HelpLink topic="training-studio" anchor="before-you-start" />
             </div>
           </div>
         ) : !activeProject ? (
@@ -2645,6 +2661,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
             <div>
               <strong>No workspace open</strong>
               <span>Create or select a workspace before building a training dataset.</span>
+              <HelpLink topic="workspaces" />
             </div>
           </div>
         ) : (
@@ -2674,7 +2691,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
               ready={trainingReady || (!datasetLibraryMode && trainingAction === "continue")}
               initializing={modelCatalogStatus === "idle" || modelCatalogStatus === "loading"}
               title="Training needs a trainable base model"
-              description="LoRA training needs a downloaded base model (e.g. Z-Image-Turbo or SDXL). Download one to get started."
+              description={<>LoRA training needs a downloaded base model (e.g. Z-Image-Turbo or SDXL). Download one to get started. <HelpLink topic="training-studio" anchor="before-you-start" /></>}
               offers={trainingOffers}
               downloadJobs={trainingDownloadJobs}
               onDownload={installTrainingBase}

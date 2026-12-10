@@ -28,8 +28,8 @@ beforeEach(() => {
   appConfirm.mockImplementation(() => Promise.resolve(false));
 });
 
-afterEach(() => {
-  unmountRoot(root, container);
+afterEach(async () => {
+  await unmountRoot(root, container);
   vi.clearAllMocks();
 });
 

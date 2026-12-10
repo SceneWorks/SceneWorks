@@ -170,7 +170,7 @@ function LoraImportSection({ open, onOpenChange, activeProject, createLoraImport
         </span>
         <span className="su-lora-import-label">
           <strong>Import a LoRA</strong>
-          <small>From a URL or a file — family and scope are detected</small>
+          <small>From a URL or a file — the model family is detected</small>
         </span>
         <span className={open ? "su-lora-import-chev open" : "su-lora-import-chev"}>
           <Icon.ChevDown size={14} />

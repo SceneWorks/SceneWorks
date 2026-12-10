@@ -131,6 +131,9 @@ import {
 } from "./imageEditor/ImageEditorToolPanel.jsx";
 import { EditorDepthPanel } from "./imageEditor/EditorDepthPanel.jsx";
 import { EditorDlss5Panel } from "./imageEditor/EditorDlss5Panel.jsx";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView } from "../help/useHelpSubView.js";
+import { imageEditorHelp } from "./imageEditor/imageEditor.help.js";
 
 import { editTransparencyFor, imageBytesCarryAlpha } from "../qwenAlpha.js";
 
@@ -421,6 +424,12 @@ export function ImageEditor() {
 
   // Keyboard-shortcut quick reference panel (sc-6111).
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  // Help sub-view (SW-7499): the shortcuts list while open, then the selected tool once an image
+  // is open (with no image the tools are idle and the page section applies).
+  useHelpSubView(imageEditorHelp, {
+    dialog: shortcutsOpen ? "shortcuts" : null,
+    tool: working ? tool : null,
+  });
 
   // Reference-image conditioning (sc-6107): user-attached library images that jointly condition the
   // AI Edit alongside the working image, on a FLUX.2 `multiReference` edit model. The working image is
@@ -2831,6 +2840,9 @@ export function ImageEditor() {
                     start a blank layout
                   </button>{" "}
                   to compose with boxes.
+                </p>
+                <p className="ie-note">
+                  <HelpLink anchor="opening-an-image" topic="image-editor" />
                 </p>
               </>
             )}

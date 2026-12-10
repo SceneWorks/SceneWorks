@@ -4,7 +4,8 @@ import { useBatchController } from "./hooks/useBatchController.js";
 import { isSettingsRefusal, SettingsRefusal } from "./components/SettingsRefusal.jsx";
 import { hydrationDomainsForRoute } from "./appHydration.js";
 import { useAppDomainValue } from "./context/useAppDomainValue.js";
-import { navSections, viewTitles, ProjectSwitcher, FirstRunProjectGate } from "./components/shell/ShellChrome.jsx";
+import { navSections, viewTitles, ProjectSwitcher } from "./components/shell/ShellChrome.jsx";
+import { PAGE_FOR_SIMPLE_SCREEN } from "./shellPages.js";
 import { useThemeAccent } from "./hooks/useThemeAccent.js";
 import { useWebView2RepaintPump } from "./hooks/useWebView2RepaintPump.js";
 import { useShellHydration } from "./hooks/useShellHydration.js";
@@ -30,6 +31,10 @@ import { AccentPicker } from "./components/AccentPicker.jsx";
 import { Icon } from "./components/Icons.jsx";
 import { InteractionLoadError, lazyInteraction, lazyScreen } from "./components/LazyScreen.jsx";
 import { AccessGate } from "./components/AccessGate.jsx";
+import { useHelpHistory, useHelpNavigation } from "./help/useHelpNavigation.js";
+import { readHelpAddress } from "./help/helpAddress.js";
+import { HelpActionsContext, useHelpActions } from "./help/helpActions.js";
+import { HELP_GATE_PAGES } from "./help/helpPages.js";
 import { Logo } from "./components/Logo.jsx";
 import { StatusDot } from "./components/StatusDot.jsx";
 import { isLibraryAsset, terminalStatuses } from "./constants.js";
@@ -76,7 +81,6 @@ import {
 import { buildWorkersById } from "./workers.js";
 import { createEditorScratchRegistry } from "./editorScratch.js";
 import { ConfirmHost } from "./appConfirm.jsx";
-import { ModelLibraryRestartDialog } from "./components/ModelLibraryRestartDialog.jsx";
 import {
   adoptModelLibrary,
   createModelLibraryGate,
@@ -219,10 +223,21 @@ const LicensesScreen = lazyScreen(
   "LicensesScreen",
   "Licenses",
 );
+// In-app help (SW-7491): the Help screen and its whole topic corpus load on first open.
+const HelpScreen = lazyScreen(
+  () => import("./help/HelpScreen.jsx"),
+  "HelpScreen",
+  "Help",
+);
 const SetupWizard = lazyScreen(
   () => import("./screens/SetupWizard.jsx"),
   "SetupWizard",
   "Setup Wizard",
+);
+const FirstRunProjectGate = lazyScreen(
+  () => import("./components/shell/FirstRunProjectGate.jsx"),
+  "FirstRunProjectGate",
+  "Create your first workspace",
 );
 const SimpleShell = lazyScreen(
   () => import("./simple/SimpleShell.jsx"),
@@ -233,6 +248,12 @@ const ModelLibraryDialog = lazyInteraction(
   () => import("./components/ModelLibraryDialog.jsx"),
   "ModelLibraryDialog",
   "Model library recovery",
+);
+// Shown only after the user relocates the model library (sc-19709).
+const ModelLibraryRestartDialog = lazyInteraction(
+  () => import("./components/ModelLibraryRestartDialog.jsx"),
+  "ModelLibraryRestartDialog",
+  "Model library restart",
 );
 const WorkflowEmbedDecisionModal = lazyInteraction(
   () => import("./components/WorkflowEmbedNotice.jsx"),
@@ -271,7 +292,9 @@ export function App() {
   // true = no wizard needed (web, or already completed), false = show the wizard.
   const [setupCompleted, setSetupCompleted] = useState(isDesktopShell ? null : true);
   const [activeProject, setActiveProject] = useState(null);
-  const [activeView, setActiveView] = useState("Library");
+  // A help address (`#help/<topic>/<anchor>`, SW-7492) opens Help at load, in either UI.
+  const [helpAddressAtLoad] = useState(() => readHelpAddress(window.location.hash));
+  const [activeView, setActiveView] = useState(helpAddressAtLoad ? "Help" : "Library");
   // True once BOTH preference reads have settled: the public one (shell paint, last view) and the
   // token-gated one (studio settings, tier picks, builder sessions). Every durable studio writer
   // waits on it, so nothing writes its defaults over a server copy this client has not read yet.
@@ -281,7 +304,11 @@ export function App() {
   // Part of the studios' React key, so a studio that mounted before the seed landed
   // remounts and re-reads it. See the seed call in the private ui-preferences effect.
   const [studioRestoreEpoch, setStudioRestoreEpoch] = useState(0);
-  const [simpleActiveScreen, setSimpleActiveScreen] = useState("image");
+  const [simpleActiveScreen, setSimpleActiveScreen] = useState(helpAddressAtLoad ? "help" : "image");
+  // Help's open topic, section and return-to page (SW-7491), shared by both shells.
+  const help = useHelpNavigation(helpAddressAtLoad);
+  // The page each UI showed before Help, where the browser's Back out of Help returns (SW-7492).
+  const pageBeforeHelpRef = useRef({ advancedView: "Library", simpleScreen: "image" });
   const [jobs, setStoredJobs] = useState([]);
   const jobsRef = useRef([]);
   const pageJobPolicyRef = useRef({ route: "Library", simple: false, projectId: null });
@@ -867,7 +894,11 @@ export function App() {
   const requestPageExit = useCallback((onAccepted) => {
     const guards = [...leaveGuardsRef.current];
     function proceed(index) {
-      if (index === guards.length) { setPromptBuilderLaunch(null); onAccepted(); return true; }
+      if (index === guards.length) {
+        if (onAccepted() === false) return false;
+        setPromptBuilderLaunch(null);
+        return true;
+      }
       const decision = guards[index]();
       if (decision && typeof decision.then === "function") {
         return decision.then((ok) => ok !== false && proceed(index + 1));
@@ -1309,7 +1340,14 @@ export function App() {
   }, [activeView]);
 
   useEffect(() => {
-    if (!navigationHydrated) return;
+    if (activeView !== "Help") pageBeforeHelpRef.current.advancedView = activeView;
+    if (simpleActiveScreen !== "help") pageBeforeHelpRef.current.simpleScreen = simpleActiveScreen;
+  }, [activeView, simpleActiveScreen]);
+
+  useEffect(() => {
+    // Help is never the page a launch returns to (SW-7491): it would open with no way back and
+    // ahead of a first-run screen. The page Help was opened from stays the persisted one.
+    if (!navigationHydrated || activeView === "Help") return;
     persistNavigationPreferences({ activeView });
   }, [activeView, navigationHydrated]);
 
@@ -1349,7 +1387,12 @@ export function App() {
     if (!reads.public || !reads.private) return;
     const view = reads.view;
     reads.view = null;
-    if (navSections.some((section) => section.items.some((item) => item.id === view && !item.opens))) {
+    // A help address in the bar (SW-7492) wins over the remembered page, and Help is never restored.
+    if (
+      view !== "Help" &&
+      !readHelpAddress(window.location.hash) &&
+      navSections.some((section) => section.items.some((item) => item.id === view && !item.opens))
+    ) {
       setActiveView(view);
     }
     setNavigationHydrated(true);
@@ -1769,46 +1812,15 @@ export function App() {
     </>
   );
 
-  // The unavailable-model-library prompt and its post-relocation restart disclosure (sc-19709).
-  // Built once and rendered in BOTH shells for the same reason the workflow offer is: the handler
-  // that opens them is registered at App level and therefore fires in both, so a Simple-UI user
-  // whose library is disconnected would otherwise have their submission swallowed by a dialog that
-  // was never mounted — a silently dead Generate button. Both portal to <body>, so neither
-  // disturbs the shell it renders in.
-  const modelLibraryOverlays = (
-    <>
-      {["blocked", "retrying", "relocating", "confirmingReplacement"].includes(
-        modelLibraryState?.status,
-      ) ? (
-        <ModelLibraryDialog
-          autoProbePaused={modelLibraryPickerOpen}
-          canRelocate={isDesktopShell}
-          onCancel={modelLibraryGate.cancel}
-          onCancelReplacement={modelLibraryGate.cancelReplacement}
-          onConfirmReplacement={confirmModelLibraryReplacement}
-          onRelocate={chooseModelLibraryLocation}
-          onUseCurrentLibrary={useCurrentModelLibrary}
-          onRetry={modelLibraryGate.retry}
-          state={modelLibraryState}
-        />
-      ) : null}
-      <ModelLibraryRestartDialog
-        canRestart={isDesktopShell}
-        onLater={() => setModelLibraryRelocation(null)}
-        // The rejection is RE-THROWN after the notice: the dialog needs it to leave its restarting
-        // state, or a restart that never launched would leave the disclosure permanently stuck on
-        // "Restarting SceneWorks…" with both buttons disabled, for this and every later relocation.
-        onRestart={() =>
-          tauriInvoke("restart_app").catch((error) => {
-            pushNotice("general", `SceneWorks could not restart: ${String(error)}`);
-            throw error;
-          })
-        }
-        relocation={modelLibraryRelocation}
-        runningJobCount={runningJobCount}
-      />
-    </>
-  );
+  // The pending generation's workflow-embedding question, rendered in both shells.
+  const workflowEmbedNotice = workflowEmbedNoticeOpen ? (
+    <WorkflowEmbedDecisionModal
+      error={workflowEmbedDecisionError}
+      onChoose={chooseWorkflowEmbedding}
+      onOpenSettings={openWorkflowSharingSettings}
+      saving={workflowEmbedDecisionSaving}
+    />
+  ) : null;
 
   const appUpdate = useAppUpdate(token, authenticated);
 
@@ -1848,6 +1860,77 @@ export function App() {
   // clause here too; it now short-circuits BOTH shells from the early return below.)
   const shellGated = showSetupWizard || setupGateLoading || needsFirstProject;
   const showSimpleShell = uiMode === SIMPLE_MODE && !shellGated;
+  // Help is the page on screen in the shell being rendered.
+  const helpShown = showSimpleShell ? simpleActiveScreen === "help" : activeView === "Help";
+  // The sub-view reports of both shells, and the sub-views of the page Help opened over (enterHelp).
+  // They stay while Help and then that page show, since parts of a page may mount after it does;
+  // each is used once (useRestoredSubView), and all are dropped when another page shows.
+  const helpSubViews = useMemo(() => ({ reports: new Set(), returning: { current: null } }), []);
+  const shownScreen = `${showSimpleShell ? SIMPLE_MODE : ADVANCED_MODE}:${showSimpleShell ? simpleActiveScreen : activeView}`;
+  useEffect(() => {
+    if (!helpShown && helpSubViews.returning.current?.screen !== shownScreen) helpSubViews.returning.current = null;
+  }, [helpShown, shownScreen, helpSubViews]);
+  // Help stays open when the window crosses the phone width and the other shell takes over (E15),
+  // however Help was opened. Each shell keeps its own page, so the shell taking over shows Help
+  // instead of its last page, at the same topic and section (the help state is App's). This is
+  // adjusted while rendering, so no commit shows that page in between and the address and its
+  // history stay as they were. An explicit switch (the sidebar's Simple / Advanced, a Simple
+  // control opening an Advanced page) shows that shell's own page, as before.
+  const renderedShell = showSimpleShell ? SIMPLE_MODE : ADVANCED_MODE;
+  const [lastShell, setLastShell] = useState({ shell: renderedShell, locked: uiModeLocked, help: helpShown });
+  if (lastShell.shell !== renderedShell || lastShell.locked !== uiModeLocked || lastShell.help !== helpShown) {
+    const carry = lastShell.help && !helpShown && lastShell.shell !== renderedShell && lastShell.locked !== uiModeLocked;
+    if (carry && showSimpleShell) setSimpleActiveScreen("help");
+    else if (carry) setActiveView("Help");
+    setLastShell({ shell: renderedShell, locked: uiModeLocked, help: helpShown || carry });
+  }
+
+  // The unavailable-model-library prompt and its post-relocation restart disclosure (sc-19709).
+  // Built once and rendered in BOTH shells for the same reason the workflow offer is: the handler
+  // that opens them is registered at App level and therefore fires in both, so a Simple-UI user
+  // whose library is disconnected would otherwise have their submission swallowed by a dialog that
+  // was never mounted — a silently dead Generate button. Both portal to <body>, so neither
+  // disturbs the shell it renders in.
+  // The restart note is the one App-level dialog Help does not close: its "Restart now" is the
+  // choice the user opened Help to read about, so it is hidden while Help is shown and comes
+  // back with the page ("Back to ..."). Every other App-level dialog closes in `enterHelp`.
+  const modelLibraryOverlays = (
+    <>
+      {["blocked", "retrying", "relocating", "confirmingReplacement"].includes(
+        modelLibraryState?.status,
+      ) ? (
+        <ModelLibraryDialog
+          autoProbePaused={modelLibraryPickerOpen}
+          canRelocate={isDesktopShell}
+          onCancel={modelLibraryGate.cancel}
+          onCancelReplacement={modelLibraryGate.cancelReplacement}
+          onConfirmReplacement={confirmModelLibraryReplacement}
+          onRelocate={chooseModelLibraryLocation}
+          onUseCurrentLibrary={useCurrentModelLibrary}
+          onRetry={modelLibraryGate.retry}
+          state={modelLibraryState}
+        />
+      ) : null}
+      {modelLibraryRelocation && !helpShown ? (
+        <ModelLibraryRestartDialog
+          canRestart={isDesktopShell}
+          onLater={() => setModelLibraryRelocation(null)}
+          // The rejection is RE-THROWN after the notice: the dialog needs it to leave its restarting
+          // state, or a restart that never launched would leave the disclosure permanently stuck on
+          // "Restarting SceneWorks…" with both buttons disabled, for this and every later relocation.
+          onRestart={() =>
+            tauriInvoke("restart_app").catch((error) => {
+              pushNotice("general", `SceneWorks could not restart: ${String(error)}`);
+              throw error;
+            })
+          }
+          relocation={modelLibraryRelocation}
+          runningJobCount={runningJobCount}
+        />
+      ) : null}
+    </>
+  );
+
   // SW-7472 / SW-7473: the shell that can host the builder right now — "advanced", "simple", or
   // null while neither is on screen (access gate, settings refusal). A launch renders only in the
   // shell it was opened from, and whenever that shell stops being the rendered one (gate lock,
@@ -1865,6 +1948,72 @@ export function App() {
   const promptBuilderShown = promptBuilderLaunch && promptBuilderLaunch.shell === promptBuilderHostShell
     ? promptBuilderLaunch
     : null;
+
+  // In-app help (SW-7491). The help icon names what fills the page area: a first-run screen
+  // when one replaces the page, otherwise the active page. Help renders in place of the
+  // first-run screens, and Back returns to `activeView`, which shows them again.
+  const onHelp = activeView === "Help";
+  const helpPage = onHelp ? "Help"
+    : showSetupWizard ? HELP_GATE_PAGES.setup
+      : needsFirstProject ? HELP_GATE_PAGES.firstWorkspace : activeView;
+  const helpPageLabel = helpPage === HELP_GATE_PAGES.setup ? "Setup wizard"
+    : helpPage === HELP_GATE_PAGES.firstWorkspace ? "Create your first workspace"
+      : titleInfo.title;
+  // Every way into Help (SW-7493): the help icon, HelpLink / InfoTip "Learn more", the sidebar's
+  // Help item, back/forward onto a help address, and the Simple shell's own help actions. After
+  // the page leave guard, App-level overlays close first, since Help replaces the page: the asset
+  // preview, the workflow-embed question (its generation is declined, as its Settings link does),
+  // a dropped workflow's offer, the model library prompt, and the Prompt Builder's studio picker
+  // (the builder itself, with its save and load dialogs, closes with the page exit). The model
+  // library restart note stays and is hidden while Help is shown (`helpShown`).
+  // A library relocation in flight cannot be abandoned halfway, so Help does not open during one
+  // (the dialog says so) and this returns false. `open` sets which topic Help shows.
+  // Opened over a page (not over Help), the page's reported sub-views are kept for the way back
+  // (E4): the page remounts after Help and reads its tab or mode from them (useRestoredSubView).
+  const enterHelp = (open) => requestPageExit(() => {
+    if (modelLibraryState?.status === "relocating") return false;
+    if (!helpShown) helpSubViews.returning.current = { screen: shownScreen, reports: [...helpSubViews.reports], used: new Set() };
+    closePreview();
+    setWorkflowEmbedNoticeOpen(false);
+    settlePendingWorkflowGeneration(false);
+    workflowDrop.dismiss();
+    modelLibraryGate.cancel();
+    setPromptBuilderPickerOpen(false);
+    open?.();
+    if (showSimpleShell) setSimpleActiveScreen("help");
+    else setActiveView("Help");
+  });
+  // The help icon (no target) and HelpLink / InfoTip "Learn more" (`{ topic, anchor }`) in the
+  // Advanced shell. Help opened from Help keeps the existing way back. The sub-views the page
+  // reported (useHelpSubView) go along for the Help screen to resolve.
+  const helpActions = useHelpActions((target) => enterHelp(() => help.openFor(
+    { mode: ADVANCED_MODE, page: helpPage, reports: [...helpActions.reports], ...target },
+    onHelp ? help.origin : { mode: ADVANCED_MODE, page: activeView, label: helpPageLabel },
+  )), helpSubViews);
+  const openHelpHome = () => enterHelp(help.openHome);
+  // Where "Back to ..." returns. Help opened in the Simple shell and carried here by a width change
+  // returns to the Advanced page for the Simple screen it was opened from, or to the Library when
+  // there is none.
+  const advancedHelpOrigin = useMemo(() => {
+    const origin = help.origin;
+    if (!origin || origin.mode === ADVANCED_MODE) return origin;
+    const mapped = PAGE_FOR_SIMPLE_SCREEN[origin.page];
+    const page = mapped && mapped !== "Help" ? mapped : "Library";
+    return { mode: ADVANCED_MODE, page, label: viewTitles[page]?.title ?? page };
+  }, [help.origin]);
+  const returnFromHelp = useCallback(() => {
+    if (advancedHelpOrigin) navTo(advancedHelpOrigin.page);
+  }, [advancedHelpOrigin, navTo]);
+  // Back/forward onto a help address opens Help in whichever shell shows it (SW-7492); off one,
+  // returns to the page shown before Help. The Help screen writes the address; a refused open
+  // clears it.
+  useHelpHistory(help.showTopic, {
+    open: showSimpleShell ? simpleActiveScreen === "help" : onHelp,
+    onOpen: enterHelp,
+    onLeave: () => (showSimpleShell
+      ? setSimpleActiveScreen(pageBeforeHelpRef.current.simpleScreen)
+      : navTo(pageBeforeHelpRef.current.advancedView)),
+  });
 
   // sc-1651 Phase B: shared primitives screens read via useAppContext() instead of
   // drilled props. Screens build any screen-specific wrappers from these (e.g. a
@@ -2034,6 +2183,7 @@ export function App() {
             onScreenChange={setSimpleActiveScreen}
             onSimpleDefaultChange={changeSimpleUiDefault}
             requestedScreen={simpleActiveScreen}
+            help={help}
             settingsSharingFocusRequest={settingsSharingFocusRequest}
             /* The same flag that gates the durable `activeView` write: until the
                ui-preferences GET has landed, the Simple studios must neither restore from
@@ -2043,21 +2193,22 @@ export function App() {
             onSidebarCollapsedChange={changeSidebarCollapsed}
             simpleDefault={simpleUiDefault}
             workspaceSwitcher={workspaceSwitcher}
+            /* App-level overlays render inside the Simple shell, so a help link in them opens
+               Simple Help; opening Help closes them (SW-7493). SW-7473: so does a builder opened
+               from this shell (a Simple studio or its navigation entry); the page exit that opens
+               Help closes it, and the Simple shell's own confirm host answers its discard question. */
+            onOpenHelp={enterHelp}
+            helpSubViews={helpSubViews}
+            overlays={(
+              <>
+                {workflowEmbedNotice}
+                {modelLibraryOverlays}
+                {promptBuilderShown ? (
+                  <PromptBuilderScreen launch={promptBuilderShown} onClose={closePromptBuilder} />
+                ) : null}
+              </>
+            )}
           />
-          {/* SW-7473: a builder opened from this shell (a Simple studio or its navigation entry).
-              The Simple shell's own confirm host answers its discard question. */}
-          {promptBuilderShown ? (
-            <PromptBuilderScreen launch={promptBuilderShown} onClose={closePromptBuilder} />
-          ) : null}
-          {workflowEmbedNoticeOpen ? (
-            <WorkflowEmbedDecisionModal
-              error={workflowEmbedDecisionError}
-              onChoose={chooseWorkflowEmbedding}
-              onOpenSettings={openWorkflowSharingSettings}
-              saving={workflowEmbedDecisionSaving}
-            />
-          ) : null}
-          {modelLibraryOverlays}
         </AppLiveContext.Provider>
       </AppStaticContext.Provider>,
     );
@@ -2066,6 +2217,7 @@ export function App() {
   return withWorkflowDropHost(
     <AppStaticContext.Provider value={appStaticValue}>
     <AppLiveContext.Provider value={appLiveValue}>
+    <HelpActionsContext.Provider value={helpActions}>
     <main className={sidebarCollapsed ? "app sidebar-collapsed" : "app"}>
       <aside className="sidebar" aria-label="Primary">
         <button
@@ -2108,7 +2260,11 @@ export function App() {
                       aria-haspopup={opensPromptBuilder ? "dialog" : undefined}
                       className={!opensPromptBuilder && activeView === item.id ? "nav-item active" : "nav-item"}
                       key={item.id}
-                      onClick={() => (opensPromptBuilder ? setPromptBuilderPickerOpen(true) : navTo(item.id))}
+                      onClick={
+                        item.id === "Help"
+                          ? openHelpHome
+                          : () => (opensPromptBuilder ? setPromptBuilderPickerOpen(true) : navTo(item.id))
+                      }
                       title={label}
                       type="button"
                     >
@@ -2187,6 +2343,15 @@ export function App() {
           >
             {theme === "light" ? <Icon.Moon /> : <Icon.Sun />}
           </button>
+          <button
+            aria-label={`Help for ${helpPageLabel}`}
+            className="icon-btn topbar-help"
+            onClick={() => helpActions.open()}
+            title={`Help for ${helpPageLabel}`}
+            type="button"
+          >
+            <Icon.Help />
+          </button>
           {/* Lock/forget the saved password (epic 4484 story 7) — only meaningful in a
               remote browser where a password was entered to unlock the host. */}
           {access.authRequired && !isDesktopShell && token ? (
@@ -2221,28 +2386,28 @@ export function App() {
           </div>
         ))}
 
-        {workflowEmbedNoticeOpen ? (
-          <WorkflowEmbedDecisionModal
-            error={workflowEmbedDecisionError}
-            onChoose={chooseWorkflowEmbedding}
-            onOpenSettings={openWorkflowSharingSettings}
-            saving={workflowEmbedDecisionSaving}
-          />
-        ) : null}
+        {workflowEmbedNotice}
 
+        {onHelp ? <HelpScreen help={help} mode={ADVANCED_MODE} onBack={returnFromHelp} onOpenPage={navTo} origin={advancedHelpOrigin} /> : null}
+        {/* A first-run screen stays mounted (hidden) while Help is open, so its step, typed
+            name and started downloads survive Help -> Back (SW-7491). */}
         {showSetupWizard ? (
-          <SetupWizard
-            token={token}
-            jobs={jobs}
-            macCapabilities={macCapabilities}
-            models={models}
-            onComplete={completeSetupWizard}
-            onCreateProject={createProject}
-            onDownloadModel={createModelDownloadJob}
-            onOpenQueue={() => navTo("Queue")}
-          />
+          <div className="first-run-host" hidden={onHelp}>
+            <SetupWizard
+              token={token}
+              jobs={jobs}
+              macCapabilities={macCapabilities}
+              models={models}
+              onComplete={completeSetupWizard}
+              onCreateProject={createProject}
+              onDownloadModel={createModelDownloadJob}
+              onOpenQueue={() => navTo("Queue")}
+            />
+          </div>
         ) : setupGateLoading ? null : needsFirstProject ? (
-          <FirstRunProjectGate disabled={!authenticated} onCreate={createProject} />
+          <div className="first-run-host" hidden={onHelp}>
+            <FirstRunProjectGate disabled={!authenticated} onCreate={createProject} />
+          </div>
         ) : (
           <>
         {/* Only the foreground top-level page is mounted. */}
@@ -2375,6 +2540,7 @@ export function App() {
           idle, which is every normal run. */}
       {modelLibraryOverlays}
     </main>
+    </HelpActionsContext.Provider>
     </AppLiveContext.Provider>
     </AppStaticContext.Provider>,
   );

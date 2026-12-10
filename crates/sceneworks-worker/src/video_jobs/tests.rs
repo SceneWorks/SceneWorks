@@ -326,9 +326,10 @@ async fn scail_plural_reservation_refuses_unverified_fit_before_cache_or_factory
     input.scail2_fit_fixture = Some(scail_fit_budgets(vec![], u64::MAX, Some(u64::MAX)));
     let probe = ArmProbe::default();
     let result = drive_scail_fit(input, &probe).await;
-    let Err(WorkerError::InvalidPayload(reason)) = result else {
+    let Err(WorkerError::AdmissionRefused(reason)) = result else {
         panic!("unproven plural fit must return a typed refusal before load");
     };
+    let reason = reason.message;
     assert!(
         reason.contains(
             "no verified accelerator and host memory fit for 6 ordered character references"
@@ -385,9 +386,11 @@ async fn scail_plural_fit_refuses_short_unknown_or_stale_evidence_before_factory
         let mut input = scail_fit_input(root.path(), 2);
         input.scail2_fit_fixture = Some(scail_fit_budgets(vec![witness.clone()], free, physical));
         let probe = ArmProbe::default();
-        let Err(WorkerError::InvalidPayload(reason)) = drive_scail_fit(input, &probe).await else {
+        let Err(WorkerError::AdmissionRefused(reason)) = drive_scail_fit(input, &probe).await
+        else {
             panic!("short or missing budget must refuse")
         };
+        let reason = reason.message;
         assert!(reason.contains(expected), "{reason}");
         assert!(!probe.loaded());
     }
@@ -395,9 +398,10 @@ async fn scail_plural_fit_refuses_short_unknown_or_stale_evidence_before_factory
     let mut input = scail_fit_input(root.path(), 2);
     input.scail2_fit_fixture = Some(scail_fit_budgets(vec![witness], gross, Some(host)));
     let probe = ArmProbe::default();
-    let Err(WorkerError::InvalidPayload(reason)) = drive_scail_fit(input, &probe).await else {
+    let Err(WorkerError::AdmissionRefused(reason)) = drive_scail_fit(input, &probe).await else {
         panic!("crossed source must refuse")
     };
+    let reason = reason.message;
     assert!(reason.contains("no completed measurement"), "{reason}");
     assert!(!probe.loaded());
 }
@@ -428,9 +432,11 @@ async fn scail_plural_fit_prices_at_the_nearest_covering_count_not_a_cheaper_hig
         let mut input = scail_fit_input(root.path(), 2);
         input.scail2_fit_fixture = Some(scail_fit_budgets(rows.clone(), gross - 1, Some(host)));
         let probe = ArmProbe::default();
-        let Err(WorkerError::InvalidPayload(reason)) = drive_scail_fit(input, &probe).await else {
+        let Err(WorkerError::AdmissionRefused(reason)) = drive_scail_fit(input, &probe).await
+        else {
             panic!("the cheaper four-reference row must not price a two-reference job")
         };
+        let reason = reason.message;
         assert!(reason.contains("accelerator bytes"), "{reason}");
         assert!(!probe.loaded());
         let mut input = scail_fit_input(root.path(), 2);
@@ -470,11 +476,12 @@ fn scail_plural_cold_fit_keeps_measured_residency_under_generic_sequential_press
             Some(host),
         ));
         let refused = ArmProbe::default();
-        let Err(WorkerError::InvalidPayload(reason)) =
+        let Err(WorkerError::AdmissionRefused(reason)) =
             runtime.block_on(drive_scail_fit(input, &refused))
         else {
             panic!("insufficient measured capacity must refuse before factory");
         };
+        let reason = reason.message;
         assert_eq!(
             reason,
             format!(
@@ -537,7 +544,7 @@ async fn scail_plural_warm_fit_credits_only_committed_provider_weights_and_rejec
     for credit in [0, resident - 1] {
         assert!(matches!(
             fit.check_live(&spec, MemoryCacheState::Warm, "execution", credit),
-            Err(WorkerError::InvalidPayload(_))
+            Err(WorkerError::AdmissionRefused(_))
         ));
     }
     fit.check_live(&spec, MemoryCacheState::Warm, "execution", resident)
@@ -676,7 +683,7 @@ async fn scail_plural_product_arm_refuses_missing_capture_before_media_or_tier_a
         )
         .await;
     assert!(
-        matches!(result, Err(WorkerError::InvalidPayload(ref reason)) if reason.contains("no verified accelerator and host memory fit for 2 ordered character references")),
+        matches!(result, Err(WorkerError::AdmissionRefused(ref refusal)) if refusal.message.contains("no verified accelerator and host memory fit for 2 ordered character references")),
         "{result:?}"
     );
 }
@@ -2458,7 +2465,7 @@ fn production_admission_handoff_drives_provider_safety_and_lifecycle() {
             context: Some(video_lifecycle_context(
                 gen_core::MemoryStrategy::BoundedDecode,
             )),
-            refusal: None,
+            ..Default::default()
         },
     )
     .expect("selected admission reaches the loaded input");

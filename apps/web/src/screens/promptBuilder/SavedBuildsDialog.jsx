@@ -50,7 +50,7 @@ export function SaveBuildDialog({ build, onSaved, onClose }) {
   };
 
   return (
-    <Modal className="discard-confirm-modal prompt-builder-builds-dialog" labelledBy="prompt-builder-save-title" onClose={onClose}>
+    <Modal className="discard-confirm-modal prompt-builder-builds-dialog" help="prompt-builder#save-build-and-load-build" labelledBy="prompt-builder-save-title" onClose={onClose}>
       <form className="prompt-builder-builds-form" onSubmit={submit}>
         <h2 className="discard-confirm-title" id="prompt-builder-save-title">Save build</h2>
         <p className="discard-confirm-body">
@@ -109,7 +109,7 @@ export function LoadBuildDialog({ catalog, currentBuild, onLoad, onClose }) {
   };
 
   return (
-    <Modal className="discard-confirm-modal prompt-builder-builds-dialog" labelledBy="prompt-builder-load-title" onClose={onClose}>
+    <Modal className="discard-confirm-modal prompt-builder-builds-dialog" help="prompt-builder#save-build-and-load-build" labelledBy="prompt-builder-load-title" onClose={onClose}>
       <h2 className="discard-confirm-title" id="prompt-builder-load-title">Load a saved build</h2>
       {list.status === "loading" ? <p className="discard-confirm-body" role="status">Loading saved builds…</p> : null}
       {list.status === "error" ? <p className="inline-warning" role="alert">{list.error}</p> : null}

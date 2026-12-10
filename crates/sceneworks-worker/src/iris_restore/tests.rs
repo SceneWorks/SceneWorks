@@ -255,7 +255,7 @@ fn admission_admits_at_the_floor_and_refuses_below_it() {
         text.contains("unified memory") && text.contains("~14 GB"),
         "{text}"
     );
-    assert!(matches!(refusal, WorkerError::InvalidPayload(_)));
+    assert!(matches!(refusal, WorkerError::AdmissionRefused(_)));
 
     assert_eq!(needed_gb(RestoreLane::Candle, &reference), CANDLE_FLOOR_GB);
     assert!(admission_error(RestoreLane::Candle, &reference, Some(14.0)).is_none());

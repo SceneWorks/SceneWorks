@@ -6,6 +6,7 @@
 import React, { useMemo, useState } from "react";
 
 import { VideoSourcePickerField } from "../components/AssetPicker.jsx";
+import { HelpLink } from "../help/HelpLink.jsx";
 import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
 import { DEFAULT_CAPABILITIES, featureBlock } from "../modelEligibility.js";
 import { portableFeedbackBlocks, portableFeedbackStatus } from "../portableFeedbackState.js";
@@ -80,7 +81,11 @@ export function VideoUpscalePanel({
     <aside className="upscale-card" data-testid="video-upscale-panel">
       <h3>Upscale video</h3>
       <p className="upscale-card-sub">{engine.label} · one-step super-resolution (Mac / MLX)</p>
-      {block ? <p className="mac-feature-block">{block.text}</p> : null}
+      {block ? (
+        <p className="mac-feature-block">
+          {block.text} <HelpLink anchor="upscale-video" topic="video-studio" />
+        </p>
+      ) : null}
       <VideoSourcePickerField
         assets={videoAssets}
         buttonLabel="Select clip"

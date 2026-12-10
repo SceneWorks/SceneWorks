@@ -1,0 +1,40 @@
+{
+  "guides": [
+    {
+      "file": "refmods.md",
+      "group": "concepts",
+      "id": "refmods-guide",
+      "title": "RefMods guide",
+      "kind": "concept",
+      "summary": "What a MiniMax-H3 RefMod is, every creation setting, the three extraction methods, batch creation, import and export, and the Video Studio and Image Studio controls.",
+      "keywords": ["RefMod", "RefMods", "MiniMax-H3", "reference", "latent", "extraction", "batch", "import", "export", "strength", "scramble"],
+      "related": ["training-studio", "video-studio", "image-studio", "models"],
+      "appliesTo": [],
+      "order": 40
+    },
+    {
+      "file": "film-editor.md",
+      "group": "pages",
+      "id": "film-editor-guide",
+      "title": "Film Editor operator guide",
+      "kind": "task",
+      "summary": "The full walk-through of Film mode: references, planners, candidate plans, preflight, rendering, review, sound and export.",
+      "keywords": ["film", "editor", "planner", "plan", "preflight", "render", "takes", "review", "dialogue", "export"],
+      "related": ["video-editor", "film-script-writing-guide"],
+      "appliesTo": [],
+      "order": 92
+    },
+    {
+      "file": "film-script-writing.md",
+      "group": "pages",
+      "id": "film-script-writing-guide",
+      "title": "Write a script & run your first test",
+      "kind": "task",
+      "summary": "Write a small silent scene, turn it into an editable plan and rendered clips, then add dialogue and references one change at a time.",
+      "keywords": ["film", "script", "screenplay", "first test", "plan", "dialogue", "shots", "example"],
+      "related": ["video-editor", "film-editor-guide"],
+      "appliesTo": [],
+      "order": 91
+    }
+  ]
+}

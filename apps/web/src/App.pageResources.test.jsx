@@ -44,7 +44,7 @@ beforeEach(() => {
     return response([]);
   }));
 });
-afterEach(() => { unmountRoot(root, container); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(async () => { await unmountRoot(root, container); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 async function navigate(label) {
   await act(async () => [...container.querySelectorAll(".nav-item")].find((button) => button.textContent === label).click());
   await settle();

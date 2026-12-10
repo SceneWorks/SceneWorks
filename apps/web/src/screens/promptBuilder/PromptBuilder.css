@@ -21,6 +21,11 @@
   background: var(--surface);
 }
 
+/* The dialog's help button is fixed at the window's top right (Modal, SW-7502); keep Exit clear of it. */
+.prompt-builder:has(> .modal-help) .prompt-builder-header {
+  padding-right: calc(var(--gap-4) + 40px);
+}
+
 .prompt-builder-heading h2 {
   margin: 0;
   font-size: 18px;

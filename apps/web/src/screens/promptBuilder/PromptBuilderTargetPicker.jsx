@@ -101,7 +101,7 @@ export function PromptBuilderTargetPicker({ shell, studioState = null, onChoose,
   };
 
   return (
-    <Modal className="discard-confirm-modal prompt-builder-target" labelledBy={titleId} onClose={onClose}>
+    <Modal className="discard-confirm-modal prompt-builder-target" help="prompt-builder#studio-and-model" labelledBy={titleId} onClose={onClose}>
       <form className="prompt-builder-target-form" onSubmit={open}>
         <h2 className="discard-confirm-title" id={titleId}>Prompt Builder</h2>
         <p className="discard-confirm-body">Choose the studio that gets the prompt, and the model it is for.</p>

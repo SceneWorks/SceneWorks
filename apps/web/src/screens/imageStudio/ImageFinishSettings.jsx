@@ -234,7 +234,7 @@ export function ImageFinishSettings({
         labelNode: (
           <span className="studio-field-label">
             Decoder <span className="badge">Experimental</span>
-            <InfoTip label="About Decoder">
+            <InfoTip help="image-model-settings#decoder" label="About Decoder">
               Alternate decode only; the model, text encoder, and native VAE remain installed. Output licensing
               appends the selected decoder component.
             </InfoTip>

@@ -220,10 +220,15 @@ pub(crate) async fn choose_mlx_request_tier<
         match probe(dir).await? {
             MlxTierFit::Fits(prepared) => return Ok(prepared),
             MlxTierFit::TooBig(error) => {
-                last_rejection = Some(WorkerError::InvalidPayload(format!(
-                    "{} tier: {error}",
-                    tier.as_deref().unwrap_or("resolved"),
-                )));
+                let tier = tier.as_deref().unwrap_or("resolved");
+                // A memory refusal stays typed so the job records its `admissionRefusal`.
+                last_rejection = Some(match error {
+                    WorkerError::AdmissionRefused(mut refusal) => {
+                        refusal.message = format!("{tier} tier: {}", refusal.message);
+                        WorkerError::AdmissionRefused(refusal)
+                    }
+                    other => WorkerError::InvalidPayload(format!("{tier} tier: {other}")),
+                });
             }
         }
     }

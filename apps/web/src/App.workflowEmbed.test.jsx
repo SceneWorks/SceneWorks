@@ -212,6 +212,24 @@ describe("App - the one-time embedded-workflow choice (sc-16390)", () => {
     await expect(nextGate).resolves.toBe(true);
   });
 
+  // E4: the Sharing request was answered when Settings opened; Back from Help later returns to
+  // the tab the user moved on to, not to Sharing again.
+  it("returns from Help to the Settings tab chosen after Sharing opened", async () => {
+    await renderApp();
+    await startGeneration();
+    await click(buttonNamed("Go to settings"));
+    await settle();
+    const selectedTab = () => document.querySelector('[aria-label="Settings section"] [role="tab"][aria-selected="true"]')?.textContent.trim();
+    expect(selectedTab()).toBe("Settings");
+
+    await click([...document.querySelectorAll('[aria-label="Settings section"] [role="tab"]')].find((tab) => tab.textContent.trim() === "Device"));
+    await click(document.querySelector(".topbar .topbar-help"));
+    await settle();
+    await click(document.querySelector(".help-back"));
+    await settle();
+    expect(selectedTab()).toBe("Device");
+  });
+
   it("never asks again when the durable decision marker is already present", async () => {
     await renderApp({ workflowEmbedNoticeSeen: true });
     const { gate } = await startGeneration();

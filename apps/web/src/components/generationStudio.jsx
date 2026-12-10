@@ -173,7 +173,7 @@ export function TierPickerField({
       <span className="field-label">
         Quant tier
         {tipContent.length || warning ? (
-          <InfoTip label="About Quant tier" tone={warning ? "warn" : undefined}>
+          <InfoTip help="quant-tiers" label="About Quant tier" tone={warning ? "warn" : undefined}>
             {warning}
             {tipContent.map((text, index) => (
               <span className="info-tip-para" id={text === conversionHint ? conversionNoteId : undefined} key={index}>

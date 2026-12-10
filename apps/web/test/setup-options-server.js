@@ -1,4 +1,5 @@
-import { beforeAll } from "vitest";
+import { afterEach, beforeAll } from "vitest";
+import { lazyWorkInFlight } from "../src/lazyWork.js";
 
 // Legacy UI tests exercise controls and transport without a running API. These are
 // finite, source-backed refusal fixtures for the old catalog's authored mutations,
@@ -49,4 +50,15 @@ globalThis.__sceneworksOptionsTestServer = async ({ kind, requests }) => request
 beforeAll(async () => {
   await import("../src/portableValidation.js");
   await import("../src/portableValidationServer.js");
+});
+
+// A lazily loaded action (src/lazyWork.js) still running when a test ends finishes later: after
+// the test removed its stubs, or after the test environment is gone, where CI reports it as an
+// unhandled error in a passing run. This runs after the test file's own afterEach hooks, so a
+// teardown through unmountRoot (testUtils/dom.js), which waits for this work, has finished.
+afterEach(() => {
+  const running = lazyWorkInFlight();
+  if (running.length) {
+    throw new Error(`The test ended with lazily loaded work still running: ${running.join(", ")}. Await its visible outcome, or tear down through unmountRoot (testUtils/dom.js), before the test ends.`);
+  }
 });
