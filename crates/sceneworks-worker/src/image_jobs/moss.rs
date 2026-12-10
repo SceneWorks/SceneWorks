@@ -114,7 +114,7 @@ fn moss_load_admitted<T>(
     budget: gen_core::MemoryBudget,
     load: impl FnOnce() -> gen_core::Result<T>,
 ) -> gen_core::Result<T> {
-    moss_admit(peak, 0, budget).map_err(|e| gen_core::Error::Unsupported(e.to_string()))?;
+    moss_admit(peak, 0, budget).map_err(crate::loader_error)?;
     load()
 }
 fn moss_execution_asset_selected(
@@ -1372,7 +1372,7 @@ pub(super) async fn generate_moss_stream_with_runtime(
                     peak,
                     cold_runtime
                         .budget(&cold_settings)
-                        .map_err(|e| gen_core::Error::Unsupported(e.to_string()))?,
+                        .map_err(crate::loader_error)?,
                     || load_generator(id, spec),
                 )
             },

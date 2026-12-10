@@ -1632,7 +1632,14 @@ fn edit_admission_and_typed_render_helpers_refuse_unsupported_providers() {
         Ok(Probe::new())
     };
     // The injected helper peak is 73 bytes; a smaller ordinary placeholder would fit.
-    assert!(moss_load_admitted(73, budget, load).is_err());
+    let Err(refused) = moss_load_admitted(73, budget, load) else {
+        panic!("a 73-byte peak must be refused before load");
+    };
+    let refused = crate::classify_engine_error("MOSS exact native load", refused);
+    assert!(
+        matches!(&refused, crate::WorkerError::AdmissionRefused(refusal) if refusal.reason_code == "insufficient_memory"),
+        "the cold-load refusal stays a typed memory refusal: {refused:?}"
+    );
     assert_eq!(
         loads.get(),
         0,

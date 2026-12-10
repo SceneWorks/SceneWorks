@@ -224,6 +224,16 @@ pub(crate) fn task_join_error(label: &str, error: tokio::task::JoinError) -> Wor
     WorkerError::Io(std::io::Error::other(format!("{label}: {error}")))
 }
 
+/// A worker error raised inside a provider loader, as the engine error the loader returns: a
+/// memory refusal travels typed in `Backend` (restored by [`classify_engine_error`]); any other
+/// error becomes `Unsupported` text.
+pub(crate) fn loader_error(error: WorkerError) -> gen_core::Error {
+    match error {
+        refused @ WorkerError::AdmissionRefused(_) => gen_core::Error::backend(refused),
+        other => gen_core::Error::Unsupported(other.to_string()),
+    }
+}
+
 /// Classify a [`gen_core::Error`] surfacing from an engine load / generate call into a
 /// [`WorkerError`], distinguishing a user-actionable capability gap from a generic internal failure.
 ///
@@ -281,6 +291,16 @@ pub(crate) fn classify_engine_error(context: &str, error: gen_core::Error) -> Wo
             // A registered LLM route (StarVector) wraps its text engine's error in `Backend`; the
             // refusal keeps the job's error text byte-identical (`backend op failed: …`).
             if let gen_core::Error::Backend(inner) = &other {
+                // A memory refusal raised inside a loader ([`loader_error`]) stays typed, its
+                // message led by the load context.
+                if let Some(WorkerError::AdmissionRefused(refusal)) =
+                    inner.downcast_ref::<WorkerError>()
+                {
+                    let message = format!("{context}: {}", refusal.message);
+                    return WorkerError::AdmissionRefused(Box::new(
+                        refusal.as_ref().clone().with_message(message),
+                    ));
+                }
                 if let Some(refused) = inner
                     .downcast_ref::<gen_core::core_llm::Error>()
                     .and_then(|llm| llm_refusal(llm, format!("{context}: {detail}")))
@@ -662,6 +682,37 @@ mod tests {
             panic!("expected a typed refusal");
         };
         assert_eq!(refusal.message, expected);
+    }
+
+    /// A memory refusal a loader returns through [`loader_error`] comes back typed, its message
+    /// led by the load context.
+    #[test]
+    fn a_loader_carried_admission_refusal_stays_typed() {
+        let WorkerError::AdmissionRefused(original) = crate::admission::memory_refusal(
+            crate::admission::BudgetDomain::DeviceVram,
+            "scail2_plural",
+            9,
+            4,
+            "SCAIL-2 plural fit requires 9 accelerator bytes, only 4 are available",
+        ) else {
+            panic!("expected a typed refusal");
+        };
+        let carried = loader_error(WorkerError::AdmissionRefused(original.clone()));
+        let WorkerError::AdmissionRefused(refusal) =
+            classify_engine_error("video load failed", carried)
+        else {
+            panic!("expected a typed refusal");
+        };
+        assert_eq!(
+            refusal.message,
+            format!("video load failed: {}", original.message)
+        );
+        assert_eq!(refusal.reason_code, "insufficient_memory");
+        assert_eq!(
+            refusal.domain_kind(),
+            crate::admission::BudgetDomain::DeviceVram
+        );
+        assert_eq!((refusal.needed_bytes, refusal.available_bytes), (9, 4));
     }
 
     /// SW-7505: a refusal with no known need records no `neededBytes`.

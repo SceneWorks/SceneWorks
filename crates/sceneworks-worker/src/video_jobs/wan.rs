@@ -3509,7 +3509,7 @@ pub(super) async fn generate_video_using(
                                 gen_core::Error::ProcessPoisoned(detail)
                             }
                             WorkerError::Canceled(_) => gen_core::Error::Canceled,
-                            other => gen_core::Error::Unsupported(other.to_string()),
+                            other => crate::loader_error(other),
                         })?;
                 }
                 if is_plural && fit_cancel.is_cancelled() {
