@@ -1,0 +1,253 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "SceneWorks/illustrious-xl-v1-mlx",
+        "resolvedRevision": "778c3f02b7703b0c2755d0c0447592897193c6b5",
+        "variant": "bf16"
+      },
+      "backend": "mlx",
+      "calibrationFingerprint": "sdxl-mlx-unet-shared-ladder-v5",
+      "capturedAt": "2026-12-10T03:12:30Z",
+      "diagnostics": {
+        "adapter": "memory-mlx-adapter:illustrious-xl-v1-shared-ladder",
+        "blockers": [
+          "the pinned mlx-gen-sdxl provider does not implement calibration error injection, so exhaustive warm/cancel/error lifecycle scenarios remain not_run here; synchronized phase telemetry, selected-versus-unselected parity, and the internal negative discriminator are attested separately"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "preRungActiveAfterClear",
+            "unit": "bytes",
+            "value": 0
+          },
+          {
+            "name": "preRungCacheAfterClear",
+            "unit": "bytes",
+            "value": 0
+          },
+          {
+            "name": "conditioningActivePeak",
+            "unit": "bytes",
+            "value": 3127144562
+          },
+          {
+            "name": "denoiseActivePeak",
+            "unit": "bytes",
+            "value": 3127144562
+          },
+          {
+            "name": "decodeActivePeak",
+            "unit": "bytes",
+            "value": 4395365412
+          },
+          {
+            "name": "overallAllocatorEnvelope",
+            "unit": "bytes",
+            "value": 6429495250
+          },
+          {
+            "name": "negativeMutationMaximumErrorPer255",
+            "unit": "count",
+            "value": 195
+          },
+          {
+            "name": "negativeMutationMeanErrorPer255",
+            "unit": "count",
+            "value": 78
+          },
+          {
+            "name": "negativeMutationRootMeanSquareErrorPer255",
+            "unit": "count",
+            "value": 88
+          },
+          {
+            "name": "loadShapeDeferred",
+            "unit": "count",
+            "value": 1
+          }
+        ]
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "illustrious-xl-v1-mlx-bf16-1024-seed18379-step2-optimized",
+      "hardware": {
+        "chip": "Apple M5 Max",
+        "memoryBytes": 137438953472,
+        "metalDevice": "Apple M5 Max",
+        "mlxMemoryLimitBytes": 130567005798,
+        "model": "Mac17,6",
+        "osVersion": "27.2.1",
+        "probe": "sysctl + sw_vers + system_profiler + mlx_rs::memory::get_memory_limit; wired=mlx_default_memory_limit/1.5",
+        "wiredLimitBytes": 87044670532
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-1ec3926acadcb57753eb",
+      "loadShape": "deferred_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "SceneWorks/illustrious-xl-v1-mlx@778c3f02b7703b0c2755d0c0447592897193c6b5:bf16",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-5ce74ab12c455ce8d6ee",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 3127144562,
+          "allocatorBytes": 5161274400,
+          "reclaimableBytes": 2034129838
+        },
+        "decode": {
+          "activeBytes": 4395365412,
+          "allocatorBytes": 4395365412,
+          "reclaimableBytes": 0
+        },
+        "denoise": {
+          "activeBytes": 3127144562,
+          "allocatorBytes": 3127144562,
+          "reclaimableBytes": 0
+        },
+        "overall": {
+          "activeBytes": 4395365412,
+          "allocatorBytes": 6429495250,
+          "reclaimableBytes": 2034129838
+        }
+      },
+      "predictedPeakBytes": {
+        "conditioning": 5435817984,
+        "decode": 4630511616,
+        "denoise": 3288334336,
+        "overall": 6777995264
+      },
+      "quality": {
+        "contract": "identical artifact, prompt, negative prompt, guidance, seed, geometry, steps and tier; selected SDXL rung versus unselected request",
+        "identicalInputs": true,
+        "maximumError": 0.0392156862745098,
+        "maximumErrorThreshold": 0.12549019607843137,
+        "meanError": 0.0014632044274809535,
+        "meanErrorThreshold": 0.003,
+        "result": "passed",
+        "rootMeanSquareError": 0.002602210742126354,
+        "rootMeanSquareErrorThreshold": 0.03
+      },
+      "repositories": {
+        "inference": {
+          "closureDigest": "dcf4cf0a158c6a72105a6944f46a4fbd0728bb202264dec96bf6b8d7b920623d",
+          "dirty": false,
+          "revision": "1e49f2be61536a84ba6ed9b57c32284b5a4329b8"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:7ab3fe8d0b4cb265b32e06b4e3e7cae910537b530f6d239cd01f864c344ec76b",
+          "revision": "a8bf08708bb5346b286341b2c0734de8b769fadf"
+        }
+      },
+      "scenarios": [
+        {
+          "effectiveBudgetBytes": 6777995264,
+          "name": "exact_fit",
+          "predictedBytes": 6777995264,
+          "result": "passed"
+        },
+        {
+          "name": "unknown_budget",
+          "result": "passed"
+        },
+        {
+          "name": "stale_evidence",
+          "result": "passed"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "the pinned mlx-gen-sdxl provider does not implement calibration error injection, so exhaustive warm/cancel/error lifecycle scenarios remain not_run here; synchronized phase telemetry, selected-versus-unselected parity, and the internal negative discriminator are attested separately",
+          "result": "not_run"
+        },
+        {
+          "name": "cancel",
+          "reason": "the pinned mlx-gen-sdxl provider does not implement calibration error injection, so exhaustive warm/cancel/error lifecycle scenarios remain not_run here; synchronized phase telemetry, selected-versus-unselected parity, and the internal negative discriminator are attested separately",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "the pinned mlx-gen-sdxl provider does not implement calibration error injection, so exhaustive warm/cancel/error lifecycle scenarios remain not_run here; synchronized phase telemetry, selected-versus-unselected parity, and the internal negative discriminator are attested separately",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "result": "passed"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; the MLX Illustrious-XL v1 base-only text-to-image path executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "runtime_complete",
+      "strategy": {
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "decodeOverlap": 64,
+          "decodeTileEdge": 256,
+          "stageResidency": true,
+          "transformerWindowComponent": "dit",
+          "transformerWindowSize": 1
+        },
+        "rung": "bounded_transformer_residency"
+      },
+      "sweep": {
+        "axes": [
+          {
+            "parameter": "decodeOverlap",
+            "testedValues": [
+              64
+            ]
+          },
+          {
+            "parameter": "decodeTileEdge",
+            "testedValues": [
+              256
+            ]
+          },
+          {
+            "parameter": "transformerWindowSize",
+            "testedValues": [
+              1
+            ]
+          }
+        ],
+        "cases": [
+          {
+            "parameters": {
+              "decodeOverlap": 64,
+              "decodeTileEdge": 256,
+              "stageResidency": true,
+              "transformerWindowComponent": "dit",
+              "transformerWindowSize": 1
+            },
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": true
+      },
+      "target": {
+        "anchorRegime": "optimized",
+        "geometry": {
+          "batch": 1,
+          "frames": 1,
+          "height": 1024,
+          "width": 1024
+        },
+        "mode": "text_to_image",
+        "modelId": "illustrious_xl_v1",
+        "overlay": "none",
+        "provider": "sdxl",
+        "tier": "bf16"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}
