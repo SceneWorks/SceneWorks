@@ -8723,6 +8723,77 @@
       }
     },
     {
+      "id": "qwen_image_2_1:candle:q8:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-1cbca8bec50cf7ae39a4",
+      "modelQuantId": "qwen_image_2_1:candle:q8",
+      "modelId": "qwen_image_2_1",
+      "modelFamily": "qwen-image-2-1",
+      "route": "qwen_image_2_1",
+      "provider": "qwen_image_2_1",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "interim",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/qwen-image-2-1-q8-candle-evidence.json",
+        "sha256": "37ff53bcf1ee1057cc0616c8dc0f8ccd1ea4ad8ba69e1b7dd621ca852c6ccd4a",
+        "recordId": "imc-1cbca8bec50cf7ae39a4",
+        "calibrationFingerprint": "qwen-image-2-1-candle-derived-2026-09-22-v1",
+        "loaderClosureDigest": "49808d3e113e68c6f4bbeda57c6b30ab1e8df43d03869b1c7910b4723abe4afc"
+      },
+      "geometry": {
+        "width": 2048,
+        "height": 2048,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 12772704256,
+        "denoise": 12772704256,
+        "decode": 33679212544
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 12772704256,
+        "denoise": 12772704256,
+        "decode": 33679212544
+      },
+      "overallAllocatorEnvelopeBytes": 33679212544,
+      "componentBytes": {
+        "conditioning": 7055800248,
+        "transformer": 12543644885,
+        "decoder": 350000000
+      },
+      "modeComponentBytes": {
+        "edit_image": 350000000,
+        "image_to_image": 350000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 32,
+        "headDim": 128,
+        "transformerBlocks": 32,
+        "patchSize": 1,
+        "latentChannels": 64,
+        "vaeSpatialScale": 16,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "qwen_image_2_1:mlx:bf16:base:base:qwen-image-2-1-mlx-derived-2026-09-22-v1:imc-eb5ea9b2c2b9f8ca000e",
       "modelQuantId": "qwen_image_2_1:mlx:bf16",
       "modelId": "qwen_image_2_1",
@@ -17385,17 +17456,6 @@
       "modelFamily": "flux",
       "route": "pulid_flux",
       "backend": "mlx",
-      "tier": "q8",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
-    },
-    {
-      "id": "analytic:qwen_image_2_1:candle:q8",
-      "modelId": "qwen_image_2_1",
-      "modelFamily": "qwen-image-2-1",
-      "route": "qwen_image_2_1",
-      "backend": "candle",
       "tier": "q8",
       "basis": "no_retained_evidence",
       "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
