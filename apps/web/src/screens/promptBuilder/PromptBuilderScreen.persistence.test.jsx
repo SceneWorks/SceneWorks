@@ -353,11 +353,11 @@ describe("Prompt Builder session restore (SW-7477, E19)", () => {
     expect(variantPressed()).toBe("Woman");
   });
 
-  it("the launch seed sends every cached session when the server has none (the GET leaves the field out)", async () => {
+  it("the launch seed sends every cached session when the authenticated read says the server has none", async () => {
     const session = (variant, updatedAt) => ({ version: 1, variant, selections: {}, edits: {}, updatedAt });
     const cached = { "advanced-image": session("woman", 200), "simple-video": session("man", 50) };
     localStorage.setItem(PROMPT_BUILDER_SESSIONS_STORAGE_KEY, JSON.stringify(cached));
-    seedPromptBuilderSessionsFromServer(undefined);
+    seedPromptBuilderSessionsFromServer({});
     expect(storedSessions()).toEqual(cached);
     await resetNavigationPreferenceQueueForTests();
     expect(server.preferencePuts).toEqual([{ promptBuilderSessions: cached }]);
@@ -366,8 +366,19 @@ describe("Prompt Builder session restore (SW-7477, E19)", () => {
     expect(variantPressed()).toBe("Woman");
   });
 
-  it("the launch seed sends nothing when neither the cache nor the server has a session", async () => {
+  it("the launch seed reconciles and sends nothing when the server's sessions are unknown", async () => {
+    const session = (variant, updatedAt) => ({ version: 1, variant, selections: {}, edits: {}, updatedAt });
+    const cached = { "advanced-image": session("woman", 200) };
+    localStorage.setItem(PROMPT_BUILDER_SESSIONS_STORAGE_KEY, JSON.stringify(cached));
     seedPromptBuilderSessionsFromServer(undefined);
+    seedPromptBuilderSessionsFromServer(null);
+    expect(storedSessions()).toEqual(cached);
+    await resetNavigationPreferenceQueueForTests();
+    expect(server.preferenceRequests).toEqual([]);
+  });
+
+  it("the launch seed sends nothing when neither the cache nor the server has a session", async () => {
+    seedPromptBuilderSessionsFromServer({});
     expect(storedSessions()).toEqual({});
     await resetNavigationPreferenceQueueForTests();
     expect(server.preferenceRequests).toEqual([]);

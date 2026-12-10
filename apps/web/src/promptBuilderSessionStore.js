@@ -1,7 +1,8 @@
 // The Prompt Builder's last build per target studio (SW-7477, E19): the localStorage cache of the
 // durable `promptBuilderSessions` UI preference. Kept apart from the builder's own modules because
-// App.jsx seeds it on launch, and App's static imports are the initial bundle; writing a session
-// lives in the builder's lazy chunk (screens/promptBuilder/persistence.js).
+// App.jsx seeds it after sign-in (loading this module then, so none of it is in the initial bundle);
+// writing a session lives in the builder's lazy chunk (screens/promptBuilder/persistence.js).
+import { apiFetch } from "./api/client.js";
 import { persistNavigationPreferences } from "./uiPreferences.js";
 
 export const PROMPT_BUILDER_SESSIONS_STORAGE_KEY = "sceneworks-prompt-builder-sessions";
@@ -23,21 +24,43 @@ export function promptBuilderSessionStamp(session) {
   return Number.isFinite(session?.updatedAt) ? session.updatedAt : 0;
 }
 
-// Seed the cache from the durable server copy on launch (App.jsx, after GET /api/v1/ui-preferences).
-// The desktop shell's per-launch origin starts every launch with empty localStorage, so this is
-// what lets a builder reopened after a restart find its last build.
+// A session holds the user's draft prompt text, so the server never sends sessions on the public
+// preferences read (which paints the shell before sign-in); this token-gated route serves them.
+const PROMPT_BUILDER_SESSIONS_PATH = "/api/v1/ui-preferences/prompt-builder-sessions";
+
+/**
+ * Read the server's sessions with the access token and seed the cache from them (App.jsx, once the
+ * access gate has let this client in). Resolves true when the read succeeded; a refused or failed
+ * read changes nothing, so the cache is never reconciled against sessions this client cannot see.
+ */
+export async function loadPromptBuilderSessionsFromServer(token) {
+  let body;
+  try {
+    body = await apiFetch(PROMPT_BUILDER_SESSIONS_PATH, token);
+  } catch {
+    return false;
+  }
+  if (!isPlainObject(body?.promptBuilderSessions)) return false;
+  seedPromptBuilderSessionsFromServer(body.promptBuilderSessions);
+  return true;
+}
+
+// Seed the cache from the durable server copy. The desktop shell's per-launch origin starts every
+// launch with empty localStorage, so this is what lets a builder reopened after a restart find its
+// last build.
 //
 // Per key, the newer copy wins by `updatedAt`, and a key only the cache has is kept: a browser whose
 // last change never reached the server (closed before the write went out) keeps that change instead
 // of having the older server copy restored over it. Those newer cached sessions are sent to the
 // server now, so other clients see them too.
 //
-// An absent server value means the server holds no session yet (the GET leaves the field out when
-// it is empty), not that it is unknown: every cached session is then unconfirmed and is sent. This
-// covers a browser whose first session writes never reached the server; the writer's own record of
-// unconfirmed sessions does not outlive a reload. App calls this only after a successful GET.
-export function seedPromptBuilderSessionsFromServer(serverValue) {
-  const serverSessions = isPlainObject(serverValue) ? serverValue : {};
+// `serverSessions` is the map an authenticated read returned: the gated route always sends one, `{}`
+// when the server holds none, and then every cached session is unconfirmed and is sent (a browser
+// whose first session writes never reached the server; the writer's own record of unconfirmed
+// sessions does not outlive a reload). Anything else means the server's sessions are unknown (the
+// read was refused or never happened), and nothing is reconciled or sent.
+export function seedPromptBuilderSessionsFromServer(serverSessions) {
+  if (!isPlainObject(serverSessions)) return;
   const cached = readPromptBuilderSessionCache();
   const merged = { ...cached };
   const newerHere = {};

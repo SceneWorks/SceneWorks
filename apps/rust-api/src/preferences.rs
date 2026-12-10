@@ -151,6 +151,9 @@ pub(crate) struct UiPreferences {
     /// builder changed, so two clients (desktop and a LAN browser) building for different studios
     /// cannot overwrite each other. A `null` value removes that studio's entry. See
     /// `merge_prompt_builder_sessions` for the bounds.
+    ///
+    /// A build carries the user's draft prompt text, so the public GET leaves this field out; it
+    /// is read through the token-gated `get_prompt_builder_sessions`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     prompt_builder_sessions: Option<BTreeMap<String, serde_json::Value>>,
 }
@@ -400,7 +403,32 @@ pub(crate) async fn get_ui_preferences(
     prefs.default_generation_quality = Some(normalize_generation_quality(
         prefs.default_generation_quality.as_deref(),
     ));
+    // This read is public (it paints the shell before sign-in), and a Prompt Builder session
+    // holds the user's draft prompt text, so sessions are served only by the token-gated
+    // `get_prompt_builder_sessions`.
+    prefs.prompt_builder_sessions = None;
     Ok(Json(prefs))
+}
+
+/// The Prompt Builder sessions (SW-7477, E19), behind the access token like every other route
+/// that is not in `PUBLIC_PATHS`. Always a concrete map, `{}` when none is stored, so the web
+/// can tell "the server has none" from "this read did not happen".
+pub(crate) async fn get_prompt_builder_sessions(
+    State(state): State<AppState>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let path = preferences_path(&state);
+    let lock = manifest_write_lock(&state, &path);
+    let _guard = lock.lock().await;
+    let sessions = tokio::task::spawn_blocking(move || {
+        load_preferences(&path)
+            .prompt_builder_sessions
+            .unwrap_or_default()
+    })
+    .await
+    .map_err(|err| ApiError::internal(format!("UI preferences load task failed: {err}")))?;
+    Ok(Json(
+        serde_json::json!({ "promptBuilderSessions": sessions }),
+    ))
 }
 
 /// Merge the supplied preferences in and persist. Only recognized fields/values

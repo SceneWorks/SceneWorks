@@ -336,7 +336,7 @@ use styles::{list_appearance, list_styles};
 mod credentials;
 use credentials::{delete_credential, list_credentials, set_credential};
 mod preferences;
-use preferences::{get_ui_preferences, set_ui_preferences};
+use preferences::{get_prompt_builder_sessions, get_ui_preferences, set_ui_preferences};
 mod loop_utility;
 mod prompts;
 use prompts::create_prompt_refine_job;

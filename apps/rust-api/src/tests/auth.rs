@@ -693,6 +693,93 @@ async fn ui_preferences_get_is_public_but_put_requires_token() {
 }
 
 #[tokio::test]
+async fn prompt_builder_sessions_are_served_only_behind_the_token() {
+    // PR #3658 security review: a Prompt Builder session holds the user's draft prompt text, and
+    // the preferences GET is public (it paints the shell before sign-in). The public read leaves
+    // sessions out, even for a token holder; only the gated sessions route returns them.
+    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let mut settings = test_settings(&temp_dir);
+    settings.access_token = "secret-token".to_owned();
+    let app = create_app(settings).expect("app creates");
+    let token = [("x-sceneworks-token", "secret-token")];
+    let session = json!({
+        "version": 1,
+        "variant": "woman",
+        "selections": {},
+        "edits": { "subject": "a private draft" },
+        "updatedAt": 1
+    });
+
+    // An unauthenticated write is refused and stores nothing.
+    let (status, _) = request(
+        app.clone(),
+        "PUT",
+        "/api/v1/ui-preferences",
+        json!({ "promptBuilderSessions": { "advanced-image": session.clone() } }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, body) = request_with_headers(
+        app.clone(),
+        "GET",
+        "/api/v1/ui-preferences/prompt-builder-sessions",
+        Value::Null,
+        &token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!({ "promptBuilderSessions": {} }));
+
+    let (status, _) = request_with_headers(
+        app.clone(),
+        "PUT",
+        "/api/v1/ui-preferences",
+        json!({ "theme": "dark", "promptBuilderSessions": { "advanced-image": session.clone() } }),
+        &token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // The public read paints the theme and never carries the draft, with or without a token.
+    let (status, prefs) = request(app.clone(), "GET", "/api/v1/ui-preferences", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(prefs["theme"], "dark");
+    assert!(prefs.get("promptBuilderSessions").is_none());
+    assert!(!prefs.to_string().contains("a private draft"));
+    let (status, prefs) = request_with_headers(
+        app.clone(),
+        "GET",
+        "/api/v1/ui-preferences",
+        Value::Null,
+        &token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(prefs.get("promptBuilderSessions").is_none());
+
+    // The sessions route refuses a caller without the token and serves one with it.
+    let (status, body) = request(
+        app.clone(),
+        "GET",
+        "/api/v1/ui-preferences/prompt-builder-sessions",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(!body.to_string().contains("a private draft"));
+    let (status, body) = request_with_headers(
+        app,
+        "GET",
+        "/api/v1/ui-preferences/prompt-builder-sessions",
+        Value::Null,
+        &token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["promptBuilderSessions"]["advanced-image"], session);
+}
+
+#[tokio::test]
 async fn ui_preferences_put_allowed_via_loopback_trust() {
     // sc-8869 (F-067) / epic 4484: the method-aware gate must not break the
     // loopback-trust bypass. A loopback peer (the embedded desktop UI/worker) with

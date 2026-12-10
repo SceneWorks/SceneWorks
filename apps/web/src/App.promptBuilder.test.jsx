@@ -553,3 +553,82 @@ describe("Prompt Builder lifetime behind the access gate (SW-7472)", () => {
     expect(studioPrompt().value).toBe(`After unlock, ${joinablePhrase(subject.phrase)}`);
   });
 });
+
+// PR #3658 security review: a session holds draft prompt text, so the public preferences read
+// paints the shell without sessions, and they come from the token-gated sessions route after sign-in.
+describe("Prompt Builder sessions behind the access gate (SW-7477)", () => {
+  const SESSIONS_PATH = "/api/v1/ui-preferences/prompt-builder-sessions";
+  const session = (variant, updatedAt) => ({ version: 1, variant, selections: {}, edits: {}, updatedAt });
+  let requests;
+
+  beforeEach(() => {
+    requests = [];
+    vi.stubGlobal("fetch", vi.fn(async (url, options = {}) => {
+      const path = new URL(url).pathname;
+      const token = new Headers(options.headers ?? {}).get("X-SceneWorks-Token") ?? "";
+      const method = options.method ?? "GET";
+      requests.push({ path, method, token, body: options.body ? JSON.parse(options.body) : null });
+      if (path.endsWith("/health")) return response({ status: "ok", authRequired: true });
+      if (path.endsWith("/access")) return response({ authRequired: true });
+      if (path.endsWith("/auth/verify")) return response({ ok: true });
+      if (path.endsWith("/files/ticket")) return response({ ticket: "media-ticket", expiresInSeconds: 300 });
+      if (path === SESSIONS_PATH) {
+        if (token !== "remote-token") {
+          return { ok: false, status: 401, json: async () => ({ detail: "SceneWorks access token required", authRequired: true }) };
+        }
+        return response({ promptBuilderSessions: { "advanced-image": session("man", 200) } });
+      }
+      // The public read: no sessions, as the server sends it.
+      if (path.endsWith("/ui-preferences")) return response(method === "PUT" ? {} : { simpleUi: false });
+      if (path.endsWith("/projects")) return response([{ id: "project-1", name: "Noir" }]);
+      if (path.endsWith("/jobs/events/ticket")) return response({ ticket: "ticket" });
+      if (path.endsWith("/models")) return response([{ id: "z_image_turbo", name: "Z-Image", type: "image", family: "z-image" }]);
+      return response([]);
+    }));
+  });
+
+  const sessionPuts = () => requests.filter((request) => request.method === "PUT" && request.body?.promptBuilderSessions);
+
+  it("a paint before sign-in uploads no cached session; after sign-in the server's newer session restores", async () => {
+    // This browser's cache holds an older build for Image Studio than the server's.
+    localStorage.setItem("sceneworks-prompt-builder-sessions", JSON.stringify({ "advanced-image": session("woman", 100) }));
+    await act(async () => root.render(<App />));
+    await settle({ lazy: true });
+    expect(document.body.querySelector("#token")).not.toBeNull();
+    // The public read happened; the sessions were neither read nor reconciled against it.
+    expect(requests.some((request) => request.path.endsWith("/ui-preferences") && request.method === "GET")).toBe(true);
+    expect(requests.some((request) => request.path === SESSIONS_PATH)).toBe(false);
+    expect(sessionPuts()).toEqual([]);
+
+    await changeField(document.body.querySelector("#token"), "remote-token");
+    await click(buttonInside(document.body, "Unlock"));
+    await settle({ lazy: true });
+    await vi.waitFor(() => expect(JSON.parse(localStorage.getItem("sceneworks-prompt-builder-sessions"))["advanced-image"].variant).toBe("man"));
+    expect(requests.filter((request) => request.path === SESSIONS_PATH).every((request) => request.token === "remote-token")).toBe(true);
+    // The cached build was older than the server's, so nothing went back.
+    expect(sessionPuts()).toEqual([]);
+
+    await click(buttonByText(container, "Image"));
+    await settle();
+    await openBuilder();
+    expect(builder().querySelector('.prompt-builder-variant[aria-pressed="true"]').textContent).toBe("Man");
+  });
+
+  it("a cache-only session is sent once the authenticated read shows the server lacks it", async () => {
+    const cached = session("woman", 100);
+    localStorage.setItem("sceneworks-prompt-builder-sessions", JSON.stringify({ "simple-video": cached }));
+    await act(async () => root.render(<App />));
+    await settle({ lazy: true });
+    expect(sessionPuts()).toEqual([]);
+
+    await changeField(document.body.querySelector("#token"), "remote-token");
+    await click(buttonInside(document.body, "Unlock"));
+    await settle({ lazy: true });
+    await vi.waitFor(() => expect(sessionPuts()).toHaveLength(1));
+    expect(sessionPuts()[0]).toMatchObject({ token: "remote-token", body: { promptBuilderSessions: { "simple-video": cached } } });
+    expect(JSON.parse(localStorage.getItem("sceneworks-prompt-builder-sessions"))).toEqual({
+      "simple-video": cached,
+      "advanced-image": session("man", 200),
+    });
+  });
+});
