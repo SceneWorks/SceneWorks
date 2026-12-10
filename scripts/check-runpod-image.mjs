@@ -24,8 +24,12 @@ function stage(name) {
 
 const webBuilder = stage("web-builder");
 assert.ok(
-  webBuilder.body.includes("COPY docs/film-script-writing.md docs/film-editor.md ./docs/"),
-  "web builder must include both documents bundled by the editor-guides plugin",
+  webBuilder.body.includes("COPY docs/film-script-writing.md docs/film-editor.md docs/refmods.md ./docs/"),
+  "web builder must include the three guides bundled by the editor-guides plugin",
+);
+assert.ok(
+  webBuilder.body.includes("COPY docs/help ./docs/help"),
+  "web builder must include the help topics bundled by the editor-guides plugin",
 );
 
 const ortBuilder = stage("ort-builder");

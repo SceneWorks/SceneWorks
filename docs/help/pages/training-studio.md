@@ -94,7 +94,7 @@ training** form so you can choose its target and data set.
 ## RefMod
 
 **RefMod** builds a MiniMax-H3 reference that you save once and reuse in Video Studio and
-Image Studio. Choose **One RefMod** to build from a list of sources, or **Batch from
+Image Studio. The [RefMods guide](help:refmods-guide) covers every setting. Choose **One RefMod** to build from a list of sources, or **Batch from
 datasets** to make one RefMod per training data set with the same settings.
 
 - **Sources** lists what goes into the RefMod, in order. Use **Add images or GIFs**, **Add
