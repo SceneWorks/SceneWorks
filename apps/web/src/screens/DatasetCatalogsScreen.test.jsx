@@ -8,6 +8,8 @@ import { setMediaTicket } from "../api.js";
 import { AppContext } from "../context/AppContext.js";
 import { ScreenActiveContext } from "../context/ScreenActiveContext.js";
 import { resetNavigationPreferenceQueueForTests } from "../uiPreferences.js";
+import { HelpActionsContext } from "../help/helpActions.js";
+import { helpIconTarget, testHelpActions } from "../testUtils/helpTarget.js";
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("../runtime.js", () => ({
@@ -1103,6 +1105,74 @@ describe("DatasetCatalogsScreen", () => {
       idempotencyKey: expect.any(String),
     });
     expect(section.textContent).toContain("Created Kept scenes in Training Studio.");
+  });
+
+  // SW-7502: the top-bar help icon follows the curation panel and the record inspector.
+  it("opens the help section for an inspected Parquet record", async () => {
+    const helpActions = testHelpActions();
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <HelpActionsContext.Provider value={helpActions}>
+          <AppContext.Provider value={{ token: "token" }}>
+            <DatasetCatalogsScreen />
+          </AppContext.Provider>
+        </HelpActionsContext.Provider>,
+      );
+    });
+    await flush();
+    await act(async () => [...container.querySelectorAll("button")].find((button) => button.textContent.includes("Browse catalog")).click());
+    await flush();
+    await act(async () => container.querySelector(".catalog-thumbnail-card").click());
+    expect(helpIconTarget(helpActions, "advanced", "DatasetCatalogs")).toEqual({ topic: "dataset-catalogs", anchor: "inspect-record" });
+  });
+
+  it("opens the help section for curation, then for an inspected video shot", async () => {
+    catalogs[0] = catalog({
+      sourceConfig: { kind: "local_videos", paths: ["/clips"], options: {} },
+      processing: { ...catalog().processing, state: "completed" },
+    });
+    const record = {
+      id: "shot-1",
+      thumbnailPath: "thumbnails/local-videos/preview.jpg",
+      metadata: {
+        localSource: { relativePath: "source.mp4" },
+        acquisition: { availability: "available", contentHash: "shot-hash" },
+        videoShot: { startFrame: 0, endFrame: 12, frameCount: 20, startUs: 0, endUs: 1500000, durationUs: 2500000 },
+      },
+    };
+    const originalFetch = fetch.getMockImplementation();
+    fetch.mockImplementation((url, options = {}) => (new URL(url).pathname.endsWith("/curation/query")
+      ? response({ items: [record], reviews: [], totalCount: 1 })
+      : originalFetch(url, options)));
+    const helpActions = testHelpActions();
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <HelpActionsContext.Provider value={helpActions}>
+          <AppContext.Provider value={{ token: "token" }}>
+            <DatasetCatalogsScreen />
+          </AppContext.Provider>
+        </HelpActionsContext.Provider>,
+      );
+    });
+    await flush();
+    const target = () => helpIconTarget(helpActions, "advanced", "DatasetCatalogs");
+    expect(target()).toEqual({ topic: "dataset-catalogs", anchor: null });
+
+    const button = (label) => [...container.querySelectorAll("button")].find((item) => item.textContent.trim() === label);
+    await act(async () => button("Browse catalog").click());
+    await flush();
+    expect(target()).toEqual({ topic: "dataset-catalogs", anchor: "catalog-curation" });
+
+    await act(async () => container.querySelector(".catalog-thumbnail-card").click());
+    expect(target()).toEqual({ topic: "dataset-catalogs", anchor: "video-shots" });
+
+    const inspectorClose = [...container.querySelectorAll(".catalog-record-inspector button")].find((item) => item.textContent.trim() === "Close");
+    await act(async () => inspectorClose.click());
+    expect(target()).toEqual({ topic: "dataset-catalogs", anchor: "catalog-curation" });
   });
 
   it("shows source-bounded video previews, exact frame trims, splits, and shared keyboard review", async () => {

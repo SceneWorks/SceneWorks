@@ -2,6 +2,7 @@ import React, { useMemo } from "react";
 import { useAppContext } from "../context/AppContext.js";
 import { SimpleJobCard, bucketFor } from "./SimpleJobCard.jsx";
 import { useSimpleUi } from "./SimpleUiContext.js";
+import { HelpLink } from "../help/HelpLink.jsx";
 
 // Simple Queue (design handoff): three stat tiles (Running / Queued / Done) over a list
 // of job rows. The rows are the shared SimpleJobCard, the same component the studios
@@ -52,7 +53,10 @@ export function SimpleQueue() {
       {jobs.length ? (
         jobs.map((job) => <SimpleJobCard job={job} key={job.id} onCancel={cancel} />)
       ) : (
-        <p className="su-empty">Nothing in the queue. Runs you start in a studio show up here.</p>
+        <p className="su-empty">
+          Nothing in the queue. Runs you start in a studio show up here.{" "}
+          <HelpLink anchor="simple-ui" topic="queue">About the queue</HelpLink>
+        </p>
       )}
     </div>
   );

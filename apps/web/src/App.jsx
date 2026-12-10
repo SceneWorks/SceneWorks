@@ -4,7 +4,7 @@ import { useImageBatchController } from "./hooks/useImageBatchController.js";
 import { isSettingsRefusal, SettingsRefusal } from "./components/SettingsRefusal.jsx";
 import { hydrationDomainsForRoute } from "./appHydration.js";
 import { useAppDomainValue } from "./context/useAppDomainValue.js";
-import { navSections, viewTitles, ProjectSwitcher, FirstRunProjectGate } from "./components/shell/ShellChrome.jsx";
+import { navSections, viewTitles, ProjectSwitcher } from "./components/shell/ShellChrome.jsx";
 import { useThemeAccent } from "./hooks/useThemeAccent.js";
 import { useWebView2RepaintPump } from "./hooks/useWebView2RepaintPump.js";
 import { useShellHydration } from "./hooks/useShellHydration.js";
@@ -80,7 +80,6 @@ import {
 import { buildWorkersById } from "./workers.js";
 import { createEditorScratchRegistry } from "./editorScratch.js";
 import { ConfirmHost } from "./appConfirm.jsx";
-import { ModelLibraryRestartDialog } from "./components/ModelLibraryRestartDialog.jsx";
 import {
   adoptModelLibrary,
   createModelLibraryGate,
@@ -234,6 +233,11 @@ const SetupWizard = lazyScreen(
   "SetupWizard",
   "Setup Wizard",
 );
+const FirstRunProjectGate = lazyScreen(
+  () => import("./components/shell/FirstRunProjectGate.jsx"),
+  "FirstRunProjectGate",
+  "Create your first workspace",
+);
 const SimpleShell = lazyScreen(
   () => import("./simple/SimpleShell.jsx"),
   "SimpleShell",
@@ -243,6 +247,12 @@ const ModelLibraryDialog = lazyInteraction(
   () => import("./components/ModelLibraryDialog.jsx"),
   "ModelLibraryDialog",
   "Model library recovery",
+);
+// Shown only after the user relocates the model library (sc-19709).
+const ModelLibraryRestartDialog = lazyInteraction(
+  () => import("./components/ModelLibraryRestartDialog.jsx"),
+  "ModelLibraryRestartDialog",
+  "Model library restart",
 );
 const WorkflowEmbedDecisionModal = lazyInteraction(
   () => import("./components/WorkflowEmbedNotice.jsx"),
@@ -1712,21 +1722,23 @@ export function App() {
           state={modelLibraryState}
         />
       ) : null}
-      <ModelLibraryRestartDialog
-        canRestart={isDesktopShell}
-        onLater={() => setModelLibraryRelocation(null)}
-        // The rejection is RE-THROWN after the notice: the dialog needs it to leave its restarting
-        // state, or a restart that never launched would leave the disclosure permanently stuck on
-        // "Restarting SceneWorks…" with both buttons disabled, for this and every later relocation.
-        onRestart={() =>
-          tauriInvoke("restart_app").catch((error) => {
-            pushNotice("general", `SceneWorks could not restart: ${String(error)}`);
-            throw error;
-          })
-        }
-        relocation={modelLibraryRelocation}
-        runningJobCount={runningJobCount}
-      />
+      {modelLibraryRelocation ? (
+        <ModelLibraryRestartDialog
+          canRestart={isDesktopShell}
+          onLater={() => setModelLibraryRelocation(null)}
+          // The rejection is RE-THROWN after the notice: the dialog needs it to leave its restarting
+          // state, or a restart that never launched would leave the disclosure permanently stuck on
+          // "Restarting SceneWorks…" with both buttons disabled, for this and every later relocation.
+          onRestart={() =>
+            tauriInvoke("restart_app").catch((error) => {
+              pushNotice("general", `SceneWorks could not restart: ${String(error)}`);
+              throw error;
+            })
+          }
+          relocation={modelLibraryRelocation}
+          runningJobCount={runningJobCount}
+        />
+      ) : null}
     </>
   );
 

@@ -55,9 +55,15 @@ export default defineConfig(() => ({
   // asset-search ownership split fragments the initial closure into many small
   // chunks, increasing its compressed size beyond the existing first-paint budget.
   // Keep App with its eager shared modules to avoid an extra compressed boundary.
+  // pollJob is pinned because the studios share it; since the prompt runners load lazily
+  // (SW-F404), nothing eager imports it, and unpinned it became one more chunk every studio fetches.
   build: { rolldownOptions: { output: { manualChunks(id) {
-    if (/\/src\/(?:context\/AppContext|api\/client|components\/(?:Modal|Icons|WorkerProgressCard|audioTakeParts)|validation\/Validation|(?:App|appConfirm|assetActions|generationQuality|audioContext|characterMembership|formatting|imageJobs|modelEligibility|mossImage|portableValidationState|presetUtils|uiPreferences|workflowEmbedPreferences|workflowShare)|hooks\/(?:usePreviewArrowNavigation|usePortableFeedback))\.[jt]sx?$/.test(id)) return "app-shared";
+    if (/\/src\/(?:context\/AppContext|api\/client|components\/(?:Modal|Icons|WorkerProgressCard|audioTakeParts)|validation\/Validation|(?:App|appConfirm|assetActions|generationQuality|audioContext|characterMembership|formatting|imageJobs|modelEligibility|mossImage|pollJob|portableValidationState|presetUtils|uiPreferences|workflowEmbedPreferences|workflowShare)|hooks\/(?:usePreviewArrowNavigation|usePortableFeedback))\.[jt]sx?$/.test(id)) return "app-shared";
     if (/\/src\/(?:optionPanels\/(?:GeneratedOptionControl|GeneratedOptionPanel|customRenderers|effects|predicates|registry|structuredRenderers)|components\/AdvancedSection)\.[jt]sx?$/.test(id)) return "option-panels";
+    // HelpLink (SW-7504) gets its own small chunk. Left alone it joins studio-shared with
+    // InfoTip, so a page that only links to help (Licenses, the setup wizard) would load all
+    // of studio-shared (about 29 KB gzip) for one link.
+    if (/\/src\/help\/HelpLink\.jsx$/.test(id)) return "help-link";
     if (/\/src\/(?:components\/(?:generationStudio|StudioFields|WorkPanel|FitModeControl|InfoTip|LoraPickerList|ModelAvailabilityGate|RefinePromptControl|RequiredModelsNotice)|hooks\/(?:useSamplerControls|useHostMemory)|(?:samplerOptions|lossyAttention|studioDefaults|recipeFields|styleComposer|fitMode))\.[jt]sx?$/.test(id)) return "studio-shared";
   } } } },
   optimizeDeps: {

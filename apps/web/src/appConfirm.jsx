@@ -113,6 +113,7 @@ export function ConfirmHost() {
   return (
     <Modal
       className="discard-confirm-modal app-confirm-modal"
+      help={false}
       labelledBy="app-confirm-title"
       onClose={() => settle(false)}
     >
