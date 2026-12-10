@@ -10400,7 +10400,7 @@
       }
     },
     {
-      "id": "sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-bcb6318873b25441cc91",
+      "id": "sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-7faf29ff6e807569b998",
       "modelQuantId": "sana_1600m:candle:bf16",
       "modelId": "sana_1600m",
       "modelFamily": "sana",
@@ -10428,11 +10428,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/sana-1600m-bf16-candle-evidence.json",
-        "sha256": "613611bfda7fb04b6b2436b5c0238648dacca3892783f07e7de2638e3a7a6632",
-        "recordId": "imc-bcb6318873b25441cc91",
+        "path": "docs/calibration/sw-f398/sana-1600m-bf16-candle-evidence.json",
+        "sha256": "b5a6c6d2632f466c8ac2cadf605e344522c4c4fdfc442b5dc335ac13d2bf1d61",
+        "recordId": "imc-7faf29ff6e807569b998",
         "calibrationFingerprint": "sana-candle-dense-base-full-ladder-v1",
-        "loaderClosureDigest": "ed1e49d5eda0a7ec9354d9a613d4f888a6e0a5628ca78ad85e65419582422433"
+        "loaderClosureDigest": "5c337d88143e8689c8fb296d4436a31cdcd45cbb187a35453c98084d54cd6a67"
       },
       "geometry": {
         "width": 1024,
@@ -10441,16 +10441,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 12108955648,
-        "denoise": 8350859264,
-        "decode": 20296237056
+        "conditioning": 11799625728,
+        "denoise": 11701059584,
+        "decode": 13949206528
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 12108955648,
-        "denoise": 8350859264,
-        "decode": 20296237056
+        "conditioning": 11799625728,
+        "denoise": 11701059584,
+        "decode": 13949206528
       },
-      "overallAllocatorEnvelopeBytes": 20296237056,
+      "overallAllocatorEnvelopeBytes": 13949206528,
       "componentBytes": {
         "conditioning": 13119660594,
         "transformer": 12110455933,

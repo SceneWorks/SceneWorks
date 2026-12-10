@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:fdfa53b5c6db10e0fc42732bc6688bec62fed2dbb606483fef59bdd50fe7b395",
+    "sceneWorksRevision": "source-tree:b510a28692c0400df85d883b5d6911af59055dd2061e518eeb7983d6c8295ba3",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "dfdeba3d0b52ef6c127468e3c41afc5015c039ced276c83d3542d200eb1c1001"
+        "sha256": "6f544ffe92b0a098b54fcb18214f90227205b88a6893cee2442ca85244c88ff0"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "5561dff06c3ca844559267bf4a8e74f6565133dd2ebded7f638e4d2e2111c600"
+        "sha256": "107aeda778315faaad859816eaebe8160d4ba7aa16d6df83374c479c91437f66"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -193,7 +193,7 @@
     "anchors": 236,
     "analyticOnlyCells": 95,
     "anchoredCells": 4170,
-    "staleAnchors": 62,
+    "staleAnchors": 61,
     "attestedAnchors": 0,
     "fullModels": 0
   },
@@ -7168,7 +7168,7 @@
       "cells": 35
     },
     {
-      "id": "sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-bcb6318873b25441cc91",
+      "id": "sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-7faf29ff6e807569b998",
       "modelId": "sana_1600m",
       "backend": "candle",
       "tier": "bf16",
@@ -7180,8 +7180,8 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/sana-1600m-bf16-candle-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/sana-1600m-bf16-candle-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 10
     },
@@ -180345,10 +180345,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-bcb6318873b25441cc91",
+        "id": "sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-7faf29ff6e807569b998",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-bcb6318873b25441cc91",
-        "current": false,
+        "source": "config/memory-anchors.json#sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-7faf29ff6e807569b998",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -180365,7 +180365,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-bcb6318873b25441cc91"
+            "source": "config/memory-anchors.json#sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-7faf29ff6e807569b998"
           }
         ]
       }
@@ -180400,10 +180400,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-bcb6318873b25441cc91",
+        "id": "sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-7faf29ff6e807569b998",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-bcb6318873b25441cc91",
-        "current": false,
+        "source": "config/memory-anchors.json#sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-7faf29ff6e807569b998",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -180420,7 +180420,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-bcb6318873b25441cc91"
+            "source": "config/memory-anchors.json#sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-7faf29ff6e807569b998"
           }
         ]
       }
@@ -180473,10 +180473,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-bcb6318873b25441cc91",
+        "id": "sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-7faf29ff6e807569b998",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-bcb6318873b25441cc91",
-        "current": false,
+        "source": "config/memory-anchors.json#sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-7faf29ff6e807569b998",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -180493,7 +180493,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-bcb6318873b25441cc91"
+            "source": "config/memory-anchors.json#sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-7faf29ff6e807569b998"
           }
         ]
       }
@@ -180519,10 +180519,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-bcb6318873b25441cc91",
+        "id": "sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-7faf29ff6e807569b998",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-bcb6318873b25441cc91",
-        "current": false,
+        "source": "config/memory-anchors.json#sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-7faf29ff6e807569b998",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -180539,7 +180539,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-bcb6318873b25441cc91"
+            "source": "config/memory-anchors.json#sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-7faf29ff6e807569b998"
           }
         ]
       }
@@ -180565,10 +180565,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-bcb6318873b25441cc91",
+        "id": "sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-7faf29ff6e807569b998",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-bcb6318873b25441cc91",
-        "current": false,
+        "source": "config/memory-anchors.json#sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-7faf29ff6e807569b998",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -180585,7 +180585,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-bcb6318873b25441cc91"
+            "source": "config/memory-anchors.json#sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-7faf29ff6e807569b998"
           }
         ]
       }
@@ -180626,10 +180626,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-bcb6318873b25441cc91",
+        "id": "sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-7faf29ff6e807569b998",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-bcb6318873b25441cc91",
-        "current": false,
+        "source": "config/memory-anchors.json#sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-7faf29ff6e807569b998",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -180646,7 +180646,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-bcb6318873b25441cc91"
+            "source": "config/memory-anchors.json#sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-7faf29ff6e807569b998"
           }
         ]
       }
@@ -180681,10 +180681,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-bcb6318873b25441cc91",
+        "id": "sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-7faf29ff6e807569b998",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-bcb6318873b25441cc91",
-        "current": false,
+        "source": "config/memory-anchors.json#sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-7faf29ff6e807569b998",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -180701,7 +180701,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-bcb6318873b25441cc91"
+            "source": "config/memory-anchors.json#sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-7faf29ff6e807569b998"
           }
         ]
       }
@@ -180754,10 +180754,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-bcb6318873b25441cc91",
+        "id": "sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-7faf29ff6e807569b998",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-bcb6318873b25441cc91",
-        "current": false,
+        "source": "config/memory-anchors.json#sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-7faf29ff6e807569b998",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -180774,7 +180774,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-bcb6318873b25441cc91"
+            "source": "config/memory-anchors.json#sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-7faf29ff6e807569b998"
           }
         ]
       }
@@ -180800,10 +180800,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-bcb6318873b25441cc91",
+        "id": "sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-7faf29ff6e807569b998",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-bcb6318873b25441cc91",
-        "current": false,
+        "source": "config/memory-anchors.json#sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-7faf29ff6e807569b998",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -180820,7 +180820,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-bcb6318873b25441cc91"
+            "source": "config/memory-anchors.json#sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-7faf29ff6e807569b998"
           }
         ]
       }
@@ -180846,10 +180846,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-bcb6318873b25441cc91",
+        "id": "sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-7faf29ff6e807569b998",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-bcb6318873b25441cc91",
-        "current": false,
+        "source": "config/memory-anchors.json#sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-7faf29ff6e807569b998",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -180866,7 +180866,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-bcb6318873b25441cc91"
+            "source": "config/memory-anchors.json#sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-7faf29ff6e807569b998"
           }
         ]
       }
@@ -263678,7 +263678,7 @@
       "optimizedPeakBytes": null,
       "minimumBytes": 13119660594,
       "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-bcb6318873b25441cc91",
+      "minimumSource": "config/memory-anchors.json#sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-7faf29ff6e807569b998",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
