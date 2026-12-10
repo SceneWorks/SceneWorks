@@ -28,8 +28,10 @@ COPY apps/desktop/licenses ./apps/desktop/licenses
 COPY scripts ./scripts
 COPY config ./config
 COPY packages/schemas ./packages/schemas
-# The editor-guides Vite plugin bundles these first-party documents.
-COPY docs/film-script-writing.md docs/film-editor.md ./docs/
+# The editor-guides Vite plugin bundles these first-party documents, and the help topics
+# under docs/help (including the sidecar that makes the three guides topics).
+COPY docs/film-script-writing.md docs/film-editor.md docs/refmods.md ./docs/
+COPY docs/help ./docs/help
 # Explicit empty (not unset): apps/web/src/api.js maps this to window.location.origin.
 ENV VITE_API_BASE_URL=""
 # Guard the built artifact, not just the Dockerfile environment declaration:

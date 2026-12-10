@@ -166,9 +166,13 @@ export function scanTopicBody(body) {
 
 // One topic file -> the topic record the app ships, plus the file's own errors. `path` is
 // relative to docs/help/ with forward slashes.
-export function parseHelpTopic(text, path) {
+// `options.label` names the file in messages and `options.lineOffset` is subtracted from body line
+// numbers: both are for guides that live outside docs/help/ and get their front matter from the
+// sidecar (SW-7494), so an error points at the real file and line.
+export function parseHelpTopic(text, path, options = {}) {
   const errors = [];
-  const file = `docs/help/${path}`;
+  const file = options.label ?? `docs/help/${path}`;
+  const lineOffset = options.lineOffset ?? 0;
   const { data, body, bodyLine, missing } = parseFrontMatter(text, file, errors);
   for (const key of missing ? [] : REQUIRED) {
     if (!Object.hasOwn(data, key)) errors.push(`${file}: missing required front-matter field "${key}"`);
@@ -190,7 +194,7 @@ export function parseHelpTopic(text, path) {
   const { headings, links } = scanTopicBody(body);
   const anchors = [];
   for (const heading of headings) {
-    const where = `${file}:${bodyLine + heading.line}`;
+    const where = `${file}:${bodyLine + heading.line - lineOffset}`;
     if (heading.level === 1) errors.push(`${where}: start sections at "##" — the title comes from front matter`);
     if (!heading.anchor) errors.push(`${where}: heading "${heading.text}" has no anchor text`);
     else if (anchors.includes(heading.anchor)) errors.push(`${where}: heading anchor "${heading.anchor}" is used twice in this topic`);
@@ -205,7 +209,7 @@ export function parseHelpTopic(text, path) {
   const helpLinks = [];
   const appLinks = [];
   for (const link of links) {
-    const where = `${file}:${bodyLine + link.line}`;
+    const where = `${file}:${bodyLine + link.line - lineOffset}`;
     if (link.href.startsWith("app:")) {
       const page = parseAppLink(link.href);
       if (!page) errors.push(`${where}: malformed app link "${link.href}" (use app:<page id>)`);
@@ -238,19 +242,19 @@ export function parseHelpTopic(text, path) {
 }
 
 // Every topic file -> `{ topics, contexts, errors }`. `files` is `[{ path, text }]` with paths
-// relative to docs/help/. `contexts` maps each claimed context key to `{ topic, anchor }`.
+// relative to docs/help/ (optional `label` and `lineOffset`: see parseHelpTopic). `contexts` maps each claimed context key to `{ topic, anchor }`.
 // `appPages`, when given, lists the page ids an `app:<page>` link may open (the Advanced
 // `navSections` ids); the integrity test passes them, the build only checks the link syntax.
 export function buildHelpCorpus(files, { appPages } = {}) {
   const parsed = [...files]
     .sort((a, b) => a.path.localeCompare(b.path))
-    .map(({ path, text }) => parseHelpTopic(text, path));
+    .map(({ path, text, label, lineOffset }) => parseHelpTopic(text, path, { label, lineOffset }));
   const errors = parsed.flatMap((entry) => entry.errors);
   const byId = new Map();
   for (const entry of parsed) {
     const { id } = entry.topic;
     if (!id) continue;
-    if (byId.has(id)) errors.push(`${entry.file}: topic id "${id}" is already used by docs/help/${byId.get(id).topic.path}`);
+    if (byId.has(id)) errors.push(`${entry.file}: topic id "${id}" is already used by ${byId.get(id).file}`);
     else byId.set(id, entry);
   }
   const contexts = {};

@@ -6,6 +6,7 @@ import { helpHref, parseAppLink, parseHelpLink, resolveHelpTarget } from "./help
 import { clearHelpAddress, readHelpAddress } from "./helpAddress.js";
 import { HelpSearch } from "./HelpSearch.jsx";
 import { headingAnchor, helpAnchorId } from "./helpSlug.js";
+import { PromptGuideList } from "./PromptGuideList.jsx";
 import { GETTING_STARTED_TOPIC, HELP_GROUPS } from "./topicFormat.js";
 import "./help.css";
 
@@ -25,6 +26,8 @@ const GROUPS = HELP_GROUPS.map((group) => ({
     .sort((a, b) => a.order - b.order || a.title.localeCompare(b.title)),
 })).filter((group) => group.topics.length);
 const GROUP_LABEL = new Map(HELP_GROUPS.map((group) => [group.folder, group.label]));
+// The topic whose body is followed by the generated list of every prompt guide (SW-7494).
+const PROMPT_GUIDES_TOPIC = "prompt-guides";
 const headingId = (text) => helpAnchorId(headingAnchor(text));
 const SCROLL_GAP = 12;
 
@@ -175,6 +178,7 @@ export function HelpScreen({ help, mode = "advanced", onBack, onOpenPage }) {
             </h2>
             <p className="help-topic-summary">{topic.summary}</p>
             <Markdown content={topic.body} headingId={headingId} link={link} />
+            {topic.id === PROMPT_GUIDES_TOPIC ? <PromptGuideList /> : null}
             {topic.related.length ? (
               <section aria-label="Related topics" className="help-related">
                 <h3>Related topics</h3>

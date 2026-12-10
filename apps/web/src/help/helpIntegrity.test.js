@@ -13,14 +13,17 @@ import { describe, expect, it } from "vitest";
 import { navSections } from "../components/shell/ShellChrome.jsx";
 import { SIMPLE_SCREENS } from "../simple/SimpleShell.jsx";
 import { HELP_GATE_PAGES, resolveHelpTarget } from "./helpContext.js";
+import { externalGuideFiles } from "./externalGuides.js";
 import { readHelpTopicFiles } from "./helpTopicFiles.js";
 import { buildHelpCorpus, GETTING_STARTED_TOPIC, HELP_GROUPS } from "./topicFormat.js";
 
 const HELP_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../../../docs/help");
 const advancedPages = navSections.flatMap((section) => section.items.map((item) => item.id));
 const files = readHelpTopicFiles(HELP_ROOT);
+// The repository guides that are also topics (SW-7494), with their sidecar metadata.
+const external = externalGuideFiles(resolve(HELP_ROOT, ".."), HELP_ROOT).files;
 // `app:<page>` links (SW-7492) may only name an Advanced sidebar page.
-const corpus = buildHelpCorpus(files, { appPages: advancedPages });
+const corpus = buildHelpCorpus([...files, ...external], { appPages: advancedPages });
 const topics = new Map(corpus.topics.map((topic) => [topic.id, topic]));
 
 const simpleScreens = SIMPLE_SCREENS.flatMap((group) => group.items.map((item) => item.id));
@@ -36,7 +39,7 @@ describe("help integrity (SW-7491)", () => {
     const broken = files.map((file) => (file.path === "pages/help.md"
       ? { ...file, text: `${file.text}\n[Nowhere](app:NoSuchPage) and [Settings](app:Settings)\n` }
       : file));
-    const { errors } = buildHelpCorpus(broken, { appPages: advancedPages });
+    const { errors } = buildHelpCorpus([...broken, ...external], { appPages: advancedPages });
     expect(errors).toHaveLength(1);
     expect(errors[0]).toMatch(/docs\/help\/pages\/help\.md:\d+: app link "app:NoSuchPage" points at unknown page "NoSuchPage"/);
   });

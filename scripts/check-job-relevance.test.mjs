@@ -33,9 +33,11 @@ test("native, pin, anchor and tooling changes select their real dependent suites
 });
 
 test("cross-boundary inputs read by real web tests/builds remain reachable", () => {
-  for (const file of ["config/manifests/builtin.models.jsonc", "config/engine-capabilities/sga/macos-mlx.json", "packages/schemas/model-manifest.schema.json", "apps/desktop/Entitlements.plist", "apps/desktop/licenses/README.md", "crates/sceneworks-core/src/yue2_score/fixtures/score.abc", "tests/fixtures/moss-batch-recipe.json", "docs/workflow-share-envelope.md", "docs/film-script-writing.md", "docs/film-editor.md"]) {
+  for (const file of ["config/manifests/builtin.models.jsonc", "config/engine-capabilities/sga/macos-mlx.json", "packages/schemas/model-manifest.schema.json", "apps/desktop/Entitlements.plist", "apps/desktop/licenses/README.md", "crates/sceneworks-core/src/yue2_score/fixtures/score.abc", "tests/fixtures/moss-batch-recipe.json", "docs/workflow-share-envelope.md", "docs/film-script-writing.md", "docs/film-editor.md", "docs/refmods.md", "docs/help/pages/image-studio.md", "docs/help/external-guides.json"]) {
     assert.equal(decision(file).web, true, file);
   }
+  // Other docs Markdown has no web reader.
+  assert.equal(decision("docs/mcp-server.md").web, false);
   assert.equal(decision("docs/calibration-runbook.md").history, true);
   for (const file of ["docs/workflow-share-envelope.md", "docs/sc-17139-minimax-h3-hosting-layout.md"]) {
     assert.equal(decision(file).rust, true, file);
