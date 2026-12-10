@@ -4,7 +4,7 @@ title: Prompt batches
 kind: concept
 summary: A prompt batch runs a list of prompts, with variables and choices, as one queued set of images in Image Studio.
 keywords: [prompt batch, batch, prompts, variables, list of prompts, run batch, import json, export json, saved batches, dataset batch, combinations]
-related: [image-studio, datasets-and-captions, jobs-and-queue, workspaces, glossary]
+related: [image-studio, data-sets, datasets-and-captions, jobs-and-queue, workspaces, glossary]
 appliesTo: []
 order: 170
 ---

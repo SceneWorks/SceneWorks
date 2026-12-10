@@ -43,14 +43,14 @@ shortcuts** while that list is open.
    save a PNG to your computer.
 
 The AI tools (**Upscale**, **Detail**, **AI Edit**, **Boxes**, **Depth map** and **DLSS 5**) run
-as jobs on a worker. While one runs, a card over the canvas shows its progress with a **Cancel**
+as [jobs on a worker](help:jobs-and-queue). While one runs, a card over the canvas shows its progress with a **Cancel**
 button, and the other tools wait. Running jobs also show in the [Queue](help:queue).
 
 ## Opening an image
 
 When no image is open, the canvas reads **Open an image to start editing**. You can drag an
 image onto the canvas, or choose **Open** in the top bar to pick one in the **Open image**
-dialog: choose from the workspace library, or drag in a file from your computer. Opening
+dialog: choose from the [workspace library](help:assets-and-trash), or drag in a file from your computer. Opening
 another image asks first if you have unsaved edits.
 
 Very large images are scaled down on the canvas so they stay responsive. A note on the canvas
@@ -82,10 +82,10 @@ selected.
 **Unsaved** appears in the top bar while you have edits that are not saved, and **Saved ✓**
 appears after a save.
 
-- **Save** writes a new image to your workspace library. Your original is left untouched.
+- **Save** writes a [new image](help:assets-and-trash#where-assets-come-from) to your workspace library. Your original is left untouched.
   **Save** is available only when there are unsaved edits.
-- **Download** saves a PNG to your computer. The note next to it says whether the recipe that
-  produced the image is carried in the file; edits such as a crop drop it.
+- **Download** saves a PNG to your computer. The note next to it says whether the
+  [recipe that produced the image is carried in the file](help:workflow-sharing#what-travels-in-the-file); edits such as a crop drop it.
 - **Close** closes the image. If you have unsaved edits or a running job, it asks you to
   confirm first.
 
@@ -240,7 +240,7 @@ over, and **Cancel** leaves the tool.
   sentence to the instruction.
 - If the model needs an edit LoRA, the panel says it is applied automatically and shows
   **Identity strength**, or offers to download it.
-- **LoRAs** lets you add LoRAs to steer the edit, each with a **Weight**.
+- **LoRAs** lets you add [LoRAs](help:loras) to steer the edit, each with a **Weight**.
 - **Output** sets the **Aspect** (**Match canvas** keeps the current shape). For another aspect,
   **Fill new area** chooses **Crop**, **Pad** or **Outpaint**.
 - **Mask** (models that can inpaint) confines the edit to a region. Turn it **On**, then paint
@@ -270,7 +270,7 @@ replaces the canvas image, and you can undo it.
 
 ### Depth map
 
-**Depth map** estimates relative depth with Iris-3B and saves it as a new library asset: the
+**Depth map** estimates relative depth with Iris-3B and saves it as a new [library asset](help:assets-and-trash): the
 raw depth data plus a colorized preview. The image itself does not change. The depth comes from
 the saved library image, so save your edits first.
 
@@ -297,5 +297,5 @@ Press **?** (or use the keyboard button) to open **Keyboard shortcuts**; press i
 The bar at the bottom of the canvas has **−** (zoom out), the zoom percentage, **+** (zoom in),
 **Fit** (fit to view) and **100%** (actual size).
 
-AI tools need their models installed. Where a model is missing, the panel says so and usually
+AI tools need their [models installed](help:models-and-downloads#when-a-studio-has-no-model). Where a model is missing, the panel says so and usually
 offers a download; see [Models](help:models).

@@ -25,13 +25,13 @@ The main workflow:
 5. Choose [Compose document](#compose-document). The document appears on the right as it is
    written, and is saved to your [Assets](help:assets).
 
-The page remembers your brief and settings for each workspace.
+The page remembers your brief and settings for each [workspace](help:workspaces).
 
 ## Models you need
 
 The page needs a model that can interleave text and images, such as SenseNova-U1. When none is
-installed, it shows **Document Studio needs an interleave-capable model** with a download
-offer; once the download finishes, the page unlocks. See [Models](help:models).
+installed, it shows **Document Studio needs an interleave-capable model** with a
+[download offer](help:models-and-downloads#when-a-studio-has-no-model); once the download finishes, the page unlocks. See [Models](help:models).
 
 ## Start from an example
 
@@ -106,7 +106,7 @@ document job: what it does, its range and default, and which models offer it.
 ## Compose document
 
 Choose **Compose document** to start the job. The button reads **Submitting…** while the job
-is sent. Progress appears in the results area, and you can cancel the job there or open the
+is sent. Progress appears in the results area, and you can [cancel the job](help:jobs-and-queue#cancel-retry-and-duplicate) there or open the
 [Queue](help:queue). The finished document shows the generated text and images in order. Until
 then the area reads **Your generated document will appear here.**
 

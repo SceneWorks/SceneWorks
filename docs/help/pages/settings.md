@@ -56,7 +56,7 @@ the default for the current session. See [Simple and Advanced UI](help:simple-an
 
 ### Default quality
 
-Under **Generation**, **Default quality** sets the [quant tier](help:glossary#quant-tier) a
+Under **Generation**, **Default quality** sets the [quant tier](help:quant-tiers#default-quality) a
 studio uses for a model you have not picked a tier for yet:
 
 - **Auto** takes the highest-fidelity tier that fits this machine, separately for each model, so
@@ -76,9 +76,9 @@ The **Settings** tab collects the rest of the app's choices.
 
 **Include the recipe in generated images** decides whether new PNG images and MP4 videos carry a
 small block of JSON describing how they were made. When it is on, dropping one of those files
-back into SceneWorks reloads the [recipe](help:glossary#recipe) that made it, and image galleries such as
-Civitai can show the prompt and settings beside it. The text under the switch lists exactly what
-travels in the file and what is left out. Your prompt is recorded as you wrote it, so leave the
+back into SceneWorks reloads the [recipe](help:recipes-and-replay) that made it, and image galleries such as
+Civitai can show the prompt and settings beside it. The text under the switch lists exactly [what
+travels in the file](help:workflow-sharing#what-travels-in-the-file) and what is left out. Your prompt is recorded as you wrote it, so leave the
 switch off if your prompts contain names or details you do not want to share.
 
 The change applies from the next generation, without a restart. Images already on disk keep
@@ -103,7 +103,7 @@ SceneWorks checks for updates when it starts and every hour while it runs.
 - **Data directory** is where projects, generated assets, models and LoRAs live. It shows the
   folder, or "Default location". **Change…** picks a new folder; moving it takes effect after a
   restart. **Reveal in Finder** (**Reveal in Explorer** on Windows) opens the folder.
-- **Model library (Hugging Face cache)** is where downloaded model weights are kept: the
+- **Model library (Hugging Face cache)** is where [downloaded model weights](help:models-and-downloads#downloading) are kept: the
   Hugging Face cache folder that contains `hub`. It shows the folder SceneWorks is reading from
   now. If you moved your cache to another drive, use **Change…** to point SceneWorks at it.
   SceneWorks checks the folder first: once models are installed, it must hold every model this
@@ -141,7 +141,7 @@ You can remove a single copy, or mark one to keep, from a model's card in the Mo
 ### Service credentials
 
 **Service credentials** stores access tokens for downloading models and LoRAs from sites that
-need a login, such as Hugging Face (for gated models) or Civit.ai. The note says where they are
+need a login, such as Hugging Face (for [gated models](help:license-acknowledgment#two-kinds-of-model-ask-for-it)) or Civit.ai. The note says where they are
 kept: the system Keychain on a Mac, Credential Manager on Windows, the Secret Service on Linux,
 or a restricted file on the server when SceneWorks runs in Docker.
 
@@ -171,7 +171,7 @@ it.
 ### This machine
 
 **This machine** lists the **Engine** (**MLX · Apple Silicon** on a Mac, **Candle · discrete
-GPU** on an NVIDIA machine) and the **GPU** with its memory, read from the running worker. It
+GPU** on an NVIDIA machine) and the **GPU** with its memory, read from the running [worker](help:jobs-and-queue#workers). It
 says "No worker connected" when no worker is running; restart it with **Restart** under
 [Maintenance](#maintenance), and check [Logs](help:logs) if it does not come back. In the desktop app on a Mac it also shows
 the **Unified memory** and the system cap on how much of it the GPU may use.
@@ -182,7 +182,7 @@ the **Unified memory** and the system cap on how much of it the GPU may use.
 memory can be read. **Memory target** is a slider from 10% to **Use all available**, with the
 amount shown above it.
 
-- On a Mac it is a soft target for how much unified memory SceneWorks's MLX engine uses, not a
+- On a Mac it is a [soft target](help:memory-admission#the-memory-target) for how much unified memory SceneWorks's MLX engine uses, not a
   hard limit from the operating system. Lower it to leave room for other apps; native MOSS
   training also uses it to refuse jobs that cannot fit. A **Live MLX memory** panel shows the
   **Active**, **Peak** and **Limit** figures while the worker runs. The note shows the command
@@ -258,7 +258,7 @@ scrolling page of groups instead of tabs. It writes to the same saved settings a
 page, so a change in one shows in the other.
 
 - **Appearance** has **Theme** (**Light** or **Dark**) and **Accent**.
-- **Generation** has **Default quality** with **Auto**, **bf16**, **Q8** and **Q4**, and
+- **Generation** has [**Default quality**](help:quant-tiers#default-quality) with **Auto**, **bf16**, **Q8** and **Q4**, and
   **Use Simple UI by default**. Choosing a **Default quality** shows a short message naming
   it.
 - **Sharing** has **Include the recipe in generated images**, with the same explanation as the

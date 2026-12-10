@@ -52,7 +52,7 @@ tool first, then **Batch**, then the open settings tab, then the mode. Close the
 2. Pick the inputs the mode needs, such as the image to edit or the character.
 3. Write the prompt. Use the prompt tools if you want help writing it.
 4. Open **Model & output** to choose the model, the size and the number of images.
-5. Optionally add LoRAs, a style, or sampling and finishing changes in the other tabs.
+5. Optionally add [LoRAs](help:loras), a [style](help:styles), or sampling and finishing changes in the other tabs.
 6. Choose **Generate**. The images appear under **Latest batch** as they finish.
 
 Your settings stay on the page when you leave it and come back, so you can make small changes
@@ -60,15 +60,16 @@ and generate again.
 
 ## Getting an image model
 
-Image Studio needs at least one installed image model. Without one, the page shows **Image
+Image Studio needs at least one
+[installed image model](help:models-and-downloads#when-a-studio-has-no-model). Without one, the page shows **Image
 Studio needs an image model** with a list of recommended models and a **Download** button for
 each. A download shows its progress in place; when it finishes, the studio opens without a
 reload. **Browse all models** opens [Models](help:models) for the full catalog. While the app is
 still checking what is installed, the page reads **Initializing models…** instead.
 
 When no installed model supports the mode you picked, the **Model** list says **No installed
-model supports** followed by the mode, with a **Browse models** button. A model that a recipe or
-an earlier session saved but that is no longer installed shows as **Unavailable model** until
+model supports** followed by the mode, with a **Browse models** button. A model that a
+[recipe](help:recipes-and-replay#what-a-recipe-cannot-guarantee) or an earlier session saved but that is no longer installed shows as **Unavailable model** until
 you pick another. On a Mac, a mode that no Mac model can run is greyed out in the mode switch,
 and a note under the prompt says why.
 
@@ -113,7 +114,7 @@ MOSS edit models replace these inputs with their own reference picker and edit s
 
 ### With character
 
-**With character** generates new images of a character you saved in
+**With character** generates new images of a [character](help:characters-and-likeness) you saved in
 [Characters](help:characters).
 
 - **Character** and **Look** pick the character and, if it has several, the look. A message
@@ -126,8 +127,8 @@ MOSS edit models replace these inputs with their own reference picker and edit s
   **Identity structure** (locks face geometry), **Variation** (higher follows the prompt more,
   lower stays closer to the reference) and **View angle** (default **Match reference**; pick
   an angle to turn the head while keeping the identity).
-- **Pose library** appears for models that can follow poses. Pick one or more poses to make
-  one image per pose; this overrides **Variations**. Its **Restore face** option sharpens the
+- **Pose library** appears for models that can follow poses. Pick one or more
+  [poses](help:poses-and-key-points#using-poses-in-generation) to make one image per pose; this overrides **Variations**. Its **Restore face** option sharpens the
   identity after generation; leave it off to keep the raw render. See
   [Poses](help:image-model-settings#poses) and [faceRestore](help:image-model-settings#facerestore).
 - FLUX 3 models show **Edit reference images**, which switches to an ordered list of reference
@@ -153,12 +154,12 @@ will be cut.
 
 ### Prompt guide
 
-**Prompt guide** opens the writing tips for the model you selected: what the model responds to,
+**Prompt guide** opens the [writing tips](help:prompt-refinement#prompt-guides) for the model you selected: what the model responds to,
 example prompts and common mistakes. See [Prompt guides](help:prompt-guides) for the full list.
 
 ### Saved presets
 
-**Saved presets** opens the [Presets](help:presets) page, where you manage the presets you
+**Saved presets** opens the [Presets](help:presets) page, where you manage the [presets](help:how-presets-work) you
 saved with **Save as preset** in [Style & look](#style--look).
 
 ### Structured prompt builder
@@ -190,7 +191,8 @@ prompt reads **Image reference: On** with **Remove image reference** and **Refer
 **Structure** locks the layout of the result to a reference (Text mode, models that support it).
 Its card is titled **Structure control**. Pick a **Control type**:
 
-- **Pose** follows body poses. Pick poses from the pose library; each selected pose makes one
+- **Pose** follows body poses. Pick poses from the
+  [pose library](help:poses-and-key-points#the-pose-library); each selected pose makes one
   image and overrides **Variations**. Some models first ask for a **ControlNet overlay**. See
   [Pose Library](help:pose-library) to create your own poses.
 - **Canny** follows the edges of a picture, and **Depth** follows its depth. Pick the picture in
@@ -211,7 +213,7 @@ offers to download it.
 
 ### Refine my prompt
 
-**Refine** opens **Refine my prompt**, which rewrites what you typed with more detail, using
+**Refine** opens **Refine my prompt**, which [rewrites what you typed](help:prompt-refinement#refine-my-prompt) with more detail, using
 the prompt guide for the selected model. You review the rewrite and apply it or keep your
 original. If the refiner model is not installed, the card offers to download it.
 
@@ -225,7 +227,7 @@ and accept or ignore the size suggestion separately.
 
 **Expand** appears for MiniMax-H3-Image when its prompt expander is installed. It writes a long
 caption and proposes a size, which you accept or ignore. In **Batch** mode, the card instead
-explains that every prompt in the batch is expanded when you run it, with an option to use the
+explains that every prompt in the [batch](help:prompt-batches) is expanded when you run it, with an option to use the
 proposed sizes.
 
 ## Settings tabs
@@ -233,7 +235,7 @@ proposed sizes.
 The tab strip at the bottom of the compose panel has one tab per group of settings. Each tab
 shows a one-line summary of its current values; choose a tab to open its panel, and choose it
 again to close it. A dot on a tab means you changed something there; a warning dot means it
-needs attention (for example a model update or a RefMod problem).
+needs attention (for example a model update or a [RefMod](help:refmods) problem).
 
 Most fields in these tabs appear only for the models that support them.
 [Image Studio model settings](help:image-model-settings) explains each one, with its range,
@@ -253,8 +255,8 @@ aspect ratio, the count and the quant tier.
   In a dataset batch the size is chosen per image, so these are hidden.
 - **Variations** sets how many images one run makes.
 - **Source precision** names the precision of the model files on disk.
-- **Quant tier** chooses which installed precision of the model to use. Higher precision uses
-  more memory, and tiers you have not downloaded are disabled. A tier the app picked for this
+- **Quant tier** chooses which [installed precision](help:quant-tiers#quant-tier) of the model to use. Higher precision uses
+  [more memory](help:memory-admission), and tiers you have not downloaded are disabled. A tier the app picked for this
   machine is marked **Suggested**; choose **Keep** to make it your own pick. See
   [Models](help:models) for how to install tiers.
 - **GPU** picks which GPU runs the job when you have more than one; **Auto** lets SceneWorks
@@ -272,7 +274,7 @@ model settings reference, for example [Resolution](help:image-model-settings#res
 ### LoRAs
 
 Add LoRAs to steer the model toward a subject or style. The summary shows how many are
-selected. See [LoRA](help:glossary#lora) for what a LoRA is.
+selected. See [LoRAs](help:loras) for what a LoRA is.
 
 - **Add LoRA** opens the list of installed LoRAs that fit the selected model, with a count of
   how many are available. Choose one to add it.
@@ -295,8 +297,8 @@ saved reference built from your images or clips that you can reuse across genera
   button.
 - The line under the list counts how many reference slots the draft uses, split between your
   reference images and your RefMods.
-- **Relink…** fixes a RefMod whose file has moved, and **Use its current file** updates a recipe
-  that pinned an older version.
+- **Relink…** fixes a RefMod whose file has moved, and **Use its current file** updates a
+  [recipe](help:recipes-and-replay) that pinned an older version.
 
 The [RefMods guide](help:refmods-guide#using-refmods-in-image-studio) explains every option.
 
@@ -304,12 +306,12 @@ The [RefMods guide](help:refmods-guide#using-refmods-in-image-studio) explains e
 
 Shape the look of the result without rewriting your prompt.
 
-- **Style** picks an entry from the style catalog. The style is added to the prompt for you;
+- **Style** picks an entry from the [style catalog](help:styles#the-catalog). The style is added to the prompt for you;
   **None** clears it. When a style is active, a preview shows the exact prompt that will be
   sent.
 - **Camera**, **Film**, **Looks** and **Lighting** appear for models that support them. Each
   opens a searchable list of prompt recipes; **Looks** lets you combine several.
-- **Style preset** picks one of the presets that fit this model, or **None**. A line under it
+- **Style preset** picks one of the [presets](help:how-presets-work#two-kinds-of-preset) that fit this model, or **None**. A line under it
   says what the preset adds to the prompt and whether any LoRA it needs is missing.
 - **General** stacks general presets on top. A preview shows the order and the prompt they
   produce.
@@ -378,17 +380,18 @@ what it does, its range and default, and which models offer it.
 
 ## Generate
 
-Choose **Generate** to queue the run. The shortcut is shown on the button. While the model
+Choose **Generate** to [queue](help:jobs-and-queue) the run. The shortcut is shown on the button. While the model
 loads the button reads **Preparing model…**. The job appears in the [Queue](help:queue), and
 progress shows in the results area. Validation problems are listed above the settings; fix them
 before **Generate** becomes available.
 
 The list of problems is headed **Generate errors** and sits right under the prompt box. If a
-recipe asks for a quant tier you have not installed, a note offers **use current settings**.
+[recipe](help:recipes-and-replay#what-a-recipe-cannot-guarantee) asks for a
+[quant tier](help:quant-tiers#quant-tier) you have not installed, a note offers **use current settings**.
 
 ## Batch
 
-**Batch** switches the prompt box into batch mode so one click queues many images. Choose
+**Batch** switches the prompt box into [batch mode](help:prompt-batches) so one click queues many images. Choose
 **Batch** again to go back to a single prompt. What a batch does depends on the mode.
 
 ### Prompt list
@@ -416,7 +419,7 @@ failed images, with **Stop**, **Cancel remaining** or **Clear**.
 
 ### Dataset batch
 
-In Edit mode, **Batch** edits every image in an image data set with the same prompt.
+In Edit mode, **Batch** edits every image in an [image data set](help:datasets-and-captions) with the same prompt.
 
 - Pick the **Dataset** from **Select a dataset**; **Refresh datasets** reloads the list. If you
   have none, create an image data set in [Data Sets](help:data-sets).
@@ -440,7 +443,7 @@ area reads **No fresh image batch**.
 ### Recent Assets
 
 Earlier images from the project appear in a grid, under **Recent Assets** when a run is also
-shown. Each card can be previewed, rated or deleted, the same as in [Assets](help:assets).
+shown. Each card can be previewed, rated or [deleted](help:assets-and-trash#the-trashcan), the same as in [Assets](help:assets).
 
 ## Simple UI
 
@@ -469,7 +472,7 @@ edit controls follow.
 Enter your text in **Prompt**. **Prompt guide**, beside the label, opens a sheet of four
 general tips for writing a prompt (lead with the subject, be concrete, name the look, describe
 what you want) and an example to try. It is the same for every model; the model's own prompt
-guide is in the Advanced UI. Tiles under the prompt open prompt helpers: **Refine** (AI-rewrite your prompt), and, for models that have them,
+guide is in the Advanced UI. Tiles under the prompt open prompt helpers: **Refine** ([AI-rewrite your prompt](help:prompt-refinement#refine-my-prompt)), and, for models that have them,
 **Qwen rewriter** and **Expand prompt**. Each shows its rewrite for you to apply or ignore.
 
 ### Simple settings bar
@@ -481,8 +484,8 @@ guide is in the Advanced UI. Tiles under the prompt open prompt helpers: **Refin
 - **Transparent background (RGBA)** appears for models that support it, with a button that asks
   for transparency in the prompt.
 - **LoRAs** has an **Add LoRA** button, which opens a sheet of compatible LoRAs where you can
-  also import one. Each added LoRA has a **Weight** control and buttons to add its keywords to
-  the prompt.
+  also import one. Each added LoRA has a **Weight** control and buttons to add its
+  [keywords](help:loras#trigger-words) to the prompt.
 
 ### Simple advanced fold
 
@@ -495,7 +498,7 @@ models that take several pictures. MOSS edit models add
 
 ### Simple style strip
 
-The **Style** strip picks a style, or **None** for no style.
+The **Style** strip picks a [style](help:styles), or **None** for no style.
 
 ### Simple generate and results
 

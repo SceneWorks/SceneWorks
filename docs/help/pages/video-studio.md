@@ -60,7 +60,8 @@ the open settings tab, the Replace person comparison, or else the current mode.
    [Queue](help:queue), and its progress appears under **Latest batch** on the right.
 
 Your prompt, mode, inputs and settings stay as you left them when you leave the page and come
-back. **Use this recipe** in a clip's preview restores the settings that made it.
+back. **Use this recipe** in a clip's preview
+[restores the settings that made it](help:recipes-and-replay#ways-to-reuse-a-recipe).
 
 ## Mode picker
 
@@ -75,7 +76,7 @@ enable it. When you switch modes, the **Model** list shows only the models that 
 mode, and the studio moves to the first of them if the current model does not.
 
 All modes except **Text → Video** show an **Inputs** area under the prompt. Each picker opens
-your workspace's assets: **Select image**, **Select images**, **Select clip**, **Select clips** or
+your workspace's [assets](help:assets-and-trash): **Select image**, **Select images**, **Select clip**, **Select clips** or
 **Select audio** choose assets, and **Edit references**, **Edit clips**, **Edit audio**, **Edit
 characters** or **Change character** change what you already picked. The pickers can also import
 a file from your computer.
@@ -160,7 +161,7 @@ Takes a **Source clip** to edit, a **Reference video** whose motion or style gui
 
 ## People
 
-The **People** group puts a saved character into a clip or animates a character picture.
+The **People** group puts a [saved character](help:characters-and-likeness) into a clip or animates a character picture.
 
 ### Replace person
 
@@ -225,11 +226,12 @@ more than six, a warning asks you to remove one before rendering.
 ### Prompt
 
 Describe the motion: what moves, where the camera goes, how it feels. Each model has its own
-style of prompt; **Prompt guide** shows tips for the selected model. When a style is set under
+style of prompt; **Prompt guide** shows [tips](help:prompt-refinement#prompt-guides) for the selected model. When a
+[style](help:styles#how-a-style-changes-the-prompt) is set under
 [Style & look](#style--look), it is added to your prompt when the clip is sent.
 
 Any reason the render cannot start appears as a row of chips under the box, for example a missing
-input or an incompatible LoRA.
+input or an incompatible [LoRA](help:loras#which-models-accept-a-lora).
 
 ### Refine
 
@@ -256,7 +258,8 @@ Describe the camera move in the prompt instead.
 **Render clip** (**Replace person** in that mode) sends the clip to the [Queue](help:queue). It
 reads **Queueing…** while it submits and stays disabled until the mode's inputs are filled.
 
-When you restore a recipe whose model tier is no longer available, a button such as **Start new
+When you restore a [recipe](help:recipes-and-replay#what-a-recipe-cannot-guarantee) whose model
+[tier](help:quant-tiers) is no longer available, a button such as **Start new
 generation with** the current model appears under the prompt. It starts a fresh clip with your
 current choice instead of replaying the old one.
 
@@ -267,7 +270,7 @@ current choice instead of replaying the old one.
 
 ### Saved presets
 
-**Saved presets** opens the [Presets](help:presets) page, where you manage the presets that
+**Saved presets** opens the [Presets](help:presets) page, where you manage the [presets](help:how-presets-work) that
 [Style & look](#style--look) applies.
 
 ## Settings tabs
@@ -295,8 +298,8 @@ What loads and what comes out.
 - **Frames** sets the frame rate, when the model offers more than one. See
   [Frames](help:video-model-settings#frames).
 - **Source precision** shows the fixed precision of a model that has only one.
-- **Quant tier** picks which tier runs, when the model has more than one; higher precision uses
-  more memory. Tiers you have not downloaded are listed but cannot be picked. See [Quant tier](help:video-model-settings#quant-tier).
+- **Quant tier** picks [which tier runs](help:quant-tiers#quant-tier), when the model has more than one; higher precision uses
+  [more memory](help:memory-admission). Tiers you have not downloaded are listed but cannot be picked. See [Quant tier](help:video-model-settings#quant-tier).
 - **Quantization** lists precision variants on some models. The choice is saved, but no video
   model reads it today, so it does not change what loads. See
   [Quantization](help:video-model-settings#quantization).
@@ -312,10 +315,12 @@ What loads and what comes out.
 
 ### Character & LoRAs
 
-- **Character** and **Look** pick a saved character from [Characters](help:characters) and one of
-  its looks. A **Character reference** note confirms that both are saved with the recipe. In
+- **Character** and **Look** pick a
+  [saved character](help:characters-and-likeness#using-a-character) from [Characters](help:characters) and one of
+  its looks. A **Character reference** note confirms that both are saved with the
+  [recipe](help:recipes-and-replay). In
   Replace person mode this is the replacement character.
-- **LoRAs** lists the LoRAs that work with the selected model. Choose **Add LoRA** to add one,
+- **LoRAs** lists the [LoRAs that work with the selected model](help:loras#which-models-accept-a-lora). Choose **Add LoRA** to add one,
   and set its **Weight** to control how strongly it applies. The **×** on a LoRA removes it. A
   warning dot on the tab means a selected LoRA does not fit the current model.
 - **Import LoRA** adds a LoRA from a **URL** or an **Upload**, with its **Scope** (this project or
@@ -324,17 +329,17 @@ What loads and what comes out.
 
 ### RefMods
 
-Appears when the selected model takes RefMods. It picks the saved RefMods that condition the clip
+Appears when the selected model takes [RefMods](help:refmods). It picks the saved RefMods that condition the clip
 and shows how they combine with your reference images and keyframes. The
 [RefMods guide](help:refmods-guide) explains every control.
 
 ### Style & look
 
-- **Style** picks a look from the style catalog; **None** clears it. It is hidden for models that
+- **Style** picks a look from the [style catalog](help:styles#the-catalog); **None** clears it. It is hidden for models that
   take no text prompt or use tag-style prompts.
 - **Camera**, **Film**, **Looks** and **Lighting** add camera, film stock, look and lighting
   directions, on models that support them. **Looks** takes several at once.
-- **Style preset** applies one of the model's presets, or **None**.
+- **Style preset** applies one of the model's [presets](help:how-presets-work#two-kinds-of-preset), or **None**.
 - **Save as preset** saves the current setup as a preset: type a name, then choose **This
   project** or **Global**. It works in Text → Video, Image → Video, First → Last and Reference →
   Video.
@@ -396,9 +401,9 @@ Beside it, a summary shows the length, size and frame rate the next clip will ha
 
 ### Latest batch
 
-Each run you start here shows a progress card while it renders, with a cancel control and a link
+Each run you start here shows a progress card while it renders, with a [cancel control](help:jobs-and-queue#cancel-retry-and-duplicate) and a link
 to the queue. The clip appears in the card when it finishes; choose it to preview it. Older clips
-of the workspace appear under **Recent Assets**, with the usual asset actions. With nothing yet,
+of the workspace appear under **Recent Assets**, with the usual [asset actions](help:assets-and-trash). With nothing yet,
 the view reads **No fresh clip batch**.
 
 ### Continue clip
@@ -431,7 +436,8 @@ other machines the panel says it is not available.
 
 ## Video Studio needs a video model
 
-Video Studio needs at least one installed video model. Without one, the page shows **Video
+Video Studio needs at least one
+[installed video model](help:models-and-downloads#when-a-studio-has-no-model). Without one, the page shows **Video
 Studio needs a video model** and offers recommended models: choose **Download** on one, or
 **Browse all models** to open [Models](help:models). While the catalog is still loading, the
 page shows **Initializing models…** instead. The studio opens by itself when a download finishes.
@@ -447,11 +453,11 @@ person, the From video modes, **Upscale video** and the settings tabs are in the
 see [Simple and Advanced UI](help:simple-and-advanced-ui) for how to switch.
 
 - The top switch has **Text → Video** and **Image → Video**.
-- **Prompt** holds your description. **Refine** opens the rewrite panel, and **Prompt guide**
+- **Prompt** holds your description. **Refine** opens the [rewrite panel](help:prompt-refinement#refine-my-prompt), and **Prompt guide**
   opens writing tips.
 - The settings bar holds the model picker, **Size & aspect**, a row of durations in seconds, and
-  the LoRAs. A note under the durations explains a model's limits when it has some.
-- The **Style** strip picks a style from the catalog, or **None**.
+  the [LoRAs](help:loras). A note under the durations explains a model's limits when it has some.
+- The **Style** strip picks a [style](help:styles) from the catalog, or **None**.
 - **Generate video** starts the run and reads **Rendering…** while it works. Progress and a
   cancel control show beneath it, and the finished clip appears under the results.
 
@@ -468,7 +474,7 @@ attribution, the model's own description (often its limits and typical render ti
 ### Size & aspect
 
 **Size & aspect** opens a sheet of the clip sizes the selected model can render, each labelled
-with its aspect and its size in pixels. Larger sizes take longer and use more memory.
+with its aspect and its size in pixels. Larger sizes take longer and use [more memory](help:memory-admission).
 
 ### Simple LoRAs
 

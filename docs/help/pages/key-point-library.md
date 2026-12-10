@@ -13,11 +13,11 @@ appliesTo:
 order: 140
 ---
 
-A **key point preset** is the five-point framing of a face: the position of the eyes, nose and
+A **key point preset** is the [five-point framing of a face](help:poses-and-key-points#the-key-point-library): the position of the eyes, nose and
 mouth corners at one head angle. Character Studio uses these presets to place a character's
 face at a series of angles when it generates an angle set. The **Key Point Library** holds the
 built-in angles, lets you capture your own from a photo, and lets you group presets into
-ordered collections. The library is shared across all your workspaces.
+ordered collections. The library is [shared across all your workspaces](help:workspaces#what-is-shared-across-workspaces).
 
 The page has three tabs: **Library**, **Capture** and **Collections**. You need none of them to
 get started: the built-in angles and the built-in default collection work with no setup. Use

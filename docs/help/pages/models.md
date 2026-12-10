@@ -27,9 +27,9 @@ appliesTo:
 order: 160
 ---
 
-Studios can only use models that are installed on your computer. **Models** is where you
+Studios can only use [models](help:models-and-downloads) that are installed on your computer. **Models** is where you
 install them, keep them up to date, bring in your own, and delete the ones you no longer
-need. Downloads run as jobs, so you can follow them in the [Queue](help:queue) and keep
+need. Downloads run as [jobs](help:jobs-and-queue), so you can follow them in the [Queue](help:queue) and keep
 working while they finish.
 
 A typical first visit:
@@ -75,7 +75,7 @@ Models that turn images or prompts into vector graphics for [Vector Studio](help
 ### Utility Models
 
 Helpers that the studios call on rather than generate with directly: upscalers, person and pose
-detectors such as the DWPose pose detector, depth estimators, captioners, prompt refiners and
+detectors such as the DWPose pose detector, depth estimators, [captioners](help:datasets-and-captions#captions), [prompt refiners](help:prompt-refinement) and
 training helpers. A studio that
 needs one of these tells you which; see [When a page needs a model](#when-a-page-needs-a-model).
 
@@ -99,8 +99,8 @@ groups. Clear the search to close the tab and return to the tab you came from.
 
 ### Filter by family
 
-**Filter by family** limits the page to one model family, or **All families**. A LoRA works
-with the models of its family, so this is a quick way to see the LoRAs that fit a model you
+**Filter by family** limits the page to one model family, or **All families**. A LoRA [works
+with the models of its family](help:loras#which-models-accept-a-lora), so this is a quick way to see the LoRAs that fit a model you
 already have, and the models a LoRA you own can run on.
 
 ## Model cards
@@ -139,7 +139,7 @@ only **Delete**, so you can reclaim its disk space.
 
 ### License acknowledgment
 
-Some models come with a license that binds you directly, for example a non-commercial or
+Some models come with a [license that binds you directly](help:license-acknowledgment), for example a non-commercial or
 community license. Their cards show a notice before you download:
 
 - The notice says **License acknowledgment required** and shows the license terms.
@@ -201,8 +201,8 @@ with one row per tier:
 Each row shows the tier's size and its state: **installed**, **not installed**,
 **incomplete**, **not published yet** or **derived on this machine** (SceneWorks builds that
 tier from another one after download). SceneWorks marks the tier it suggests for your computer
-with **Suggested**, and ticks it for you. **may exceed memory** warns that the tier's peak
-memory is estimated above what this computer has; it can still install, but may run out of
+with **Suggested**, and ticks it for you. **may exceed memory** warns that the tier's [peak
+memory](help:memory-admission#warnings-before-you-start) is estimated above what this computer has; it can still install, but may run out of
 memory while generating. Some rows also show the memory a tier needs, and
 **can fit with optimizations** when it fits only with memory-saving steps.
 
@@ -215,8 +215,8 @@ An **incomplete** tier has its own **Fix** button, and each installed tier has i
 installed.
 
 Studios pick a tier per model, and the **Default quality** setting in
-[Settings](help:settings#appearance) picks one for models you have not set. See the
-[glossary entry](help:glossary#quant-tier) for a short definition.
+[Settings](help:settings#appearance) picks one for models you have not set. See
+[Quant tiers](help:quant-tiers#quant-tier) for how a studio picks a tier.
 
 ### Installed tiers
 
@@ -247,7 +247,7 @@ came from, and the confirmation says which:
   Your file is never moved or deleted, and you can add it again by rescanning the library.
 - A built-in model: its catalog entry stays; only its downloaded files go.
 
-The confirmation also names any presets that use the model; those presets keep a broken
+The confirmation also names any [presets](help:how-presets-work) that use the model; those presets keep a broken
 reference until you change them. Models that cannot be removed show **Protected**. Deleting a
 single tier asks **Delete tier?** and removes only that tier. A tier skips the trash: its files
 are deleted permanently.
@@ -269,7 +269,7 @@ that can have one shows a **Local copy** area:
 
 ## When a page needs a model
 
-A studio or library page that has no installed model for its job shows a card in place of its
+A studio or library page that has [no installed model](help:models-and-downloads#when-a-studio-has-no-model) for its job shows a card in place of its
 controls. It names what is missing, for example **No supported model installed** or
 **Required model not installed**, and lists the models that would work:
 
@@ -291,7 +291,7 @@ page.
 ## Add a model
 
 On **Image Models** and **Video Models**, and at the top of the Simple **Model Manager**, the
-**Add a model** panel brings in a checkpoint you already have. **Add a model** opens it and
+**Add a model** panel brings in a [checkpoint you already have](help:models-and-downloads#bringing-your-own-models). **Add a model** opens it and
 **Hide options** closes it. First choose how SceneWorks should hold the checkpoint:
 
 - **Use existing model library** points SceneWorks at a folder you already keep checkpoints
@@ -331,7 +331,7 @@ A library can be added or relinked only from SceneWorks running on the same comp
    **Auto-detect**.
 4. Optionally give it a **Name**, then choose **Queue Import**.
 
-A gated Hugging Face or paid download needs a stored token. The panel says whether one is
+A [gated](help:license-acknowledgment#two-kinds-of-model-ask-for-it) Hugging Face or paid download needs a stored token. The panel says whether one is
 stored and offers **Add token in Settings** when it is not.
 
 If the import is refused, the panel explains the problem in plain words, and **Try again**
@@ -416,7 +416,7 @@ server, change the library on the computer that runs SceneWorks.
 
 ## LoRAs
 
-The **LoRAs** tab lists add-on adapters. **Built-In LoRAs** are the ones that ship with
+The **LoRAs** tab lists [add-on adapters](help:loras). **Built-In LoRAs** are the ones that ship with
 SceneWorks. **User LoRAs** are the ones you added, grouped by model family, with
 **Other / compatible** for LoRAs that list no family. Each row shows the LoRA's scope, family and
 state (**installed**, **not installed**, **unavailable** or **pending**), and its trigger keywords
@@ -453,7 +453,7 @@ Choose **Queue Import** to start. Progress appears under **LoRA imports in progr
 
 ## RefMods
 
-A RefMod is a reference modifier for MiniMax-H3 image and video models; see
+A RefMod is a [reference modifier](help:refmods) for MiniMax-H3 image and video models; see
 [Training Studio](help:training-studio) to make your own. **Create one in Training Studio** opens
 it.
 
@@ -469,7 +469,7 @@ it.
    configured models folder. For **Hugging Face**, enter the **Repository**, **Revision** and
    **Files, one per line**. For **URL**, enter the **File URL**.
 4. For a download, choose **Download and import**. Files that carry a model's weights may first
-   need that model's license accepted, the same way as on a model card.
+   need [that model's license accepted](help:license-acknowledgment#accepting-a-license), the same way as on a model card.
 
 Running imports appear under **RefMod imports in progress**.
 
@@ -497,11 +497,11 @@ The **Add a model** panel at the top is the same panel as on the Advanced page; 
 The tabs are **Image**, **Video**, **Utility** and **LoRAs**. Audio and vector models are listed
 under **Utility**.
 
-- Each row shows the model name, its download size and the memory it needs, for example
+- Each row shows the model name, its download size and the [memory it needs](help:memory-admission), for example
   **needs 24 GB** or **from 12 GB**. An imported model also shows how many of its parts are
   ready.
-- **Download** fetches the model's default tier and reads **Downloading…** while the job runs.
-- If the model's license has not been accepted, Simple says so and opens the Advanced
+- **Download** fetches the model's [default tier](help:quant-tiers#downloading-tiers) and reads **Downloading…** while the job runs.
+- If the model's [license has not been accepted](help:license-acknowledgment#what-happens-without-it), Simple says so and opens the Advanced
   **Models** page, where you can read and accept it.
 - A model with license terms shows its license name, a link and the restrictions under the row.
 - A row for a model you already have shows **Manage**, which opens the Advanced **Models** page
@@ -511,7 +511,7 @@ A line at the bottom states how much memory your computer reports.
 
 ### LoRAs tab
 
-**LoRAs** lists the catalog's LoRAs with their size and base model, with **Download** or
+**LoRAs** lists the catalog's [LoRAs](help:loras) with their size and base model, with **Download** or
 **Manage** like the model rows.
 
 Simple has no search, family filter, quant tier picker, LoRA import or RefMods. Use the

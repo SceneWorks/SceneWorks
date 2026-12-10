@@ -12,13 +12,13 @@ appliesTo:
 order: 150
 ---
 
-A **preset** bundles a model, text to wrap around your prompt, starting settings and LoRAs so
+A [**preset**](help:how-presets-work) bundles a model, text to wrap around your prompt, starting settings and [LoRAs](help:loras) so
 you can reuse a look without setting it up again. Use **Presets** to build and organize them.
 Apply one from a card here with **Use in Studio**, or in [Image Studio](help:image-studio) or
-[Video Studio](help:video-studio) on the **Style & look** settings tab: pick a model preset
+[Video Studio](help:video-studio) on the [**Style & look**](help:styles#where-you-meet-styles) settings tab: pick a model preset
 under **Style preset**, and turn general presets on or off under **General**. The **Saved
 presets** button in those studios opens this page; it does not apply a preset. Presets that
-stay with one workspace have the scope **project**; presets that follow you into every
+stay with one [workspace](help:workspaces) have the scope **project**; presets that follow you into every
 workspace have the scope **global**. SceneWorks ships no presets of its own, so the list holds
 only presets you make.
 
@@ -62,7 +62,7 @@ variations or duration and fps, quality, and the number of LoRAs.
   install it from [Models](help:models).
 - **Edit** opens the preset in the editor.
 - **Duplicate** copies the preset, so you can start a variation without changing the original.
-- **Archive** removes the preset from the list straight away, without asking first.
+- **Archive** [removes the preset from the list](help:how-presets-work#archiving) straight away, without asking first.
 
 ## Editor
 
@@ -106,8 +106,8 @@ another model.
 
 **Prefix** and **Suffix** are text placed before and after the prompt you type in the studio,
 for example a camera and lighting description before and a grade after. For a general preset
-they are called **Prepend to prompt** and **Append to prompt**, and you can stack several general
-presets in a studio to combine them. **Live preview** shows the result around **your prompt** as
+they are called **Prepend to prompt** and **Append to prompt**, and you can [stack several general
+presets](help:how-presets-work#two-kinds-of-preset) in a studio to combine them. **Live preview** shows the result around **your prompt** as
 you type.
 
 ### Defaults
@@ -123,7 +123,7 @@ general presets are stacked) and **Negative prompt**.
 
 ### LoRAs
 
-A model preset holds up to 10 LoRAs that are compatible with its model. Choose **Add LoRA**
+A model preset holds up to 10 LoRAs that are [compatible with its model](help:loras#which-models-accept-a-lora). Choose **Add LoRA**
 (it shows how many are available) to pick one from the list, or **Cancel**. Set each LoRA's
 **Weight** with its slider, from -2 to 2; a negative weight pushes the opposite way. Use the
 remove button on a row to take a LoRA out. A LoRA that is missing or still importing, or that

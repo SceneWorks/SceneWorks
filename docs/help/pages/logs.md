@@ -12,7 +12,7 @@ order: 190
 
 The Logs page shows this session's activity as it happens: routing decisions, worker phases and
 errors. Open it from **Logs** in the **System** section of the sidebar. Use it when a job fails
-or stalls and you need to see what the workers reported, or when you are asked to share log
+or stalls and you need to see what the [workers](help:jobs-and-queue#workers) reported, or when you are asked to share log
 text while reporting a problem.
 
 The Simple UI has no Logs screen. To open it from the Simple UI, switch to the Advanced UI (see
@@ -36,7 +36,7 @@ The **Source** buttons choose where entries come from:
 
 - **All sources** shows everything.
 - **api** is the SceneWorks server: requests, the queue and job routing.
-- **worker** is the inference worker that runs jobs.
+- **worker** is the [inference worker](help:jobs-and-queue#workers) that runs jobs.
 - **mlx-worker** is the Apple Silicon worker on a Mac.
 
 ### Level

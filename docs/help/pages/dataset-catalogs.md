@@ -13,8 +13,8 @@ appliesTo:
 order: 120
 ---
 
-A **catalog** is an index of a large collection of images or video that stays where it is.
-Catalogs live outside your workspaces, so you can build one without choosing a workspace
+A **catalog** is an [index of a large collection](help:datasets-and-captions#dataset-catalogs) of images or video that stays where it is.
+Catalogs live [outside your workspaces](help:workspaces#what-is-shared-across-workspaces), so you can build one without choosing a workspace
 first. Use this page to scan or analyze a collection, filter it down to the records you
 want, and then copy those records into a workspace as a training dataset. For small
 datasets you caption and edit by hand, use [Data Sets](help:data-sets) instead.
@@ -147,7 +147,7 @@ inspector adds a shot editor, the shot's quality findings and its caption:
   such as **Not checked**. The inspector lists the shot's findings and **Measurements**. **Show
   similar takes** filters to shots from the same group of retakes, and **Clear similar takes
   filter** removes that filter.
-- **Clip caption** holds the shot's caption; **Save caption** keeps your edit. **Generate
+- **Clip caption** holds the shot's [caption](help:datasets-and-captions#captions); **Save caption** keeps your edit. **Generate
   motion description** writes one with a vision model (**Retry motion description** after a
   failure), and **Use generated caption** copies the result into the caption.
 

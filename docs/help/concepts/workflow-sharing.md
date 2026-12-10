@@ -4,7 +4,7 @@ title: Workflow embedding and sharing
 kind: concept
 summary: SceneWorks can embed the recipe of a generation inside the PNG or MP4 file, so anyone who drops the file onto SceneWorks can see and reuse how it was made.
 keywords: [workflow, embed, embedding, share, sharing, recipe in file, PNG, MP4, metadata, privacy, drop, drag and drop, Civitai, include the recipe, save a copy without the workflow]
-related: [recipes-and-replay, settings, assets-and-trash, loras, glossary]
+related: [recipes-and-replay, settings, assets, assets-and-trash, loras, glossary]
 appliesTo: []
 order: 160
 ---

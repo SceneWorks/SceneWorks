@@ -4,7 +4,7 @@ title: Quant tiers
 kind: concept
 summary: Each model can be installed at several precisions; lower ones use less memory and disk, higher ones stay closer to the original.
 keywords: [quantization, precision, bf16, q8, q4, full precision, balanced, smallest, default quality, auto, fp8, nvfp4, memory, fidelity]
-related: [models-and-downloads, memory-admission, models, settings, image-studio, glossary]
+related: [models-and-downloads, memory-admission, models, settings, image-studio, video-studio, generation-stats, glossary]
 appliesTo: []
 order: 50
 ---

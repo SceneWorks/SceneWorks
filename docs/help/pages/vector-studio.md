@@ -52,7 +52,7 @@ On **Convert Image**, the form works as follows.
 ### StarVector is unavailable
 
 If no conversion model is ready, the page shows **StarVector is unavailable** in place of the
-form, with a download offer for each supported model and **Browse all models**. Download one,
+form, with a [download offer](help:models-and-downloads#when-a-studio-has-no-model) for each supported model and **Browse all models**. Download one,
 or open [Models](help:models), then return when the download finishes; the form appears
 without a reload. If StarVector is installed but still waiting for its final release check on
 this machine, the message says so and conversion becomes available on its own.
@@ -78,12 +78,12 @@ at the top of the form names both models and their versions.
 - **Detailed** (the default) allows the largest SVG and the longest run, up to five minutes.
 
 The line **Selected vector budget** below states the limits for the choice, as a token count and
-a time. A model with lower limits of its own caps every level. When you open a recorded recipe,
+a time. A model with lower limits of its own caps every level. When you open a recorded [recipe](help:recipes-and-replay),
 **Recorded recipe** also appears and keeps the recipe's original limits.
 
 ## Results
 
-While a job runs, a progress card appears and you can cancel it, or follow it in the
+While a job runs, a progress card appears and you can [cancel it](help:jobs-and-queue#cancel-retry-and-duplicate), or follow it in the
 [Queue](help:queue). When it finishes, the result panel shows **Saved** and the file's name,
 with a preview.
 
@@ -91,12 +91,12 @@ with a preview.
 - **Export SVG** downloads the file.
 
 If the result cannot be found, the panel reads **SVG result unavailable**, which means the asset
-may have been removed from the workspace. If a job cannot be created, the page shows **Unable to
+may have been [removed from the workspace](help:assets-and-trash#the-trashcan). If a job cannot be created, the page shows **Unable to
 create SVG job** with the reason.
 
 ## Reusing a recipe
 
-When you open a recorded vector recipe, the page loads its recorded inputs: the mode, the
+When you open a recorded vector [recipe](help:recipes-and-replay#ways-to-reuse-a-recipe), the page loads its recorded inputs: the mode, the
 source or prompt, the models and the detail limits. If those models or limits are not available
 any more, the page warns that the recipe cannot run and offers **Use available models and
 Standard detail**.

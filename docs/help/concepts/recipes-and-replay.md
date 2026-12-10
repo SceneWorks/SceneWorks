@@ -4,7 +4,7 @@ title: Recipes and replay
 kind: concept
 summary: Every generated asset keeps a recipe of the settings that made it; use it to make variations, rerun with the same seed, or replay a job exactly.
 keywords: [recipe, replay, use this recipe, keep seed, seed, re-generate, exact replay, duplicate, reproduce, settings, variation]
-related: [assets-and-trash, workflow-sharing, jobs-and-queue, assets, queue, glossary]
+related: [assets-and-trash, workflow-sharing, jobs-and-queue, assets, queue, image-studio, video-studio, glossary]
 appliesTo: []
 order: 150
 ---

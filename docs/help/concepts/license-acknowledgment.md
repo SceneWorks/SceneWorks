@@ -4,7 +4,7 @@ title: License acknowledgment
 kind: concept
 summary: Some models carry a license that binds you personally; SceneWorks asks you to read and accept it before it downloads or runs them.
 keywords: [license, licence, acknowledgment, accept, gated, token, hugging face, terms, non-commercial, MiniMax-H3, Qwen Image 2.1, YuE2, FLUX, Ideogram, access]
-related: [models-and-downloads, licenses, models, settings, setup-wizard, glossary]
+related: [models-and-downloads, licenses, models, settings, setup-wizard, audio-studio, glossary]
 appliesTo: []
 order: 60
 ---

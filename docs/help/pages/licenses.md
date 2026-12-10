@@ -11,8 +11,8 @@ appliesTo:
 order: 210
 ---
 
-The Licenses page lists the third-party programs bundled with SceneWorks and the licenses of the
-AI models it downloads, and shows each one's full license text. Open it from **Licenses** in the
+The Licenses page lists the third-party programs bundled with SceneWorks and the [licenses of the
+AI models](help:license-acknowledgment) it downloads, and shows each one's full license text. Open it from **Licenses** in the
 **System** section of the sidebar. Use it to check whether you may use a model's output
 commercially, to read the terms of something SceneWorks ships with, or to find the license text
 you need to include when you pass SceneWorks on.
@@ -28,7 +28,7 @@ the desktop app and in a browser.
 3. Read the license text. If the model has more than one document, such as a license and a
    notice, use the buttons above the text to switch between them.
 
-Some licenses forbid commercial use, and some that allow it add conditions, such as a revenue
+Some [licenses](help:license-acknowledgment) forbid commercial use, and some that allow it add conditions, such as a revenue
 limit or required credit. When a model's license asks for credit, SceneWorks shows it on the
 model's jobs in the [Queue](help:queue#job-cards).
 
@@ -69,7 +69,7 @@ entry with no text on file says "No license text on file for this component."
 The Simple **Licenses** screen, with the subtitle "Software & model terms", is shorter. At the
 top it names **SceneWorks** and its own license, AGPL-3.0-or-later.
 
-Under **Model licenses** it lists each model license with its terms and a badge: **Commercial
+Under **Model licenses** it lists each [model license](help:license-acknowledgment) with its terms and a badge: **Commercial
 OK** or **Non-commercial**. A **Non-commercial** badge is shown in a warning colour; do not use
 output from that model for paid work. The badge is a guide, not legal advice: some **Commercial
 OK** licenses still carry conditions, such as a revenue limit, so read the full text before

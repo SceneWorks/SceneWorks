@@ -14,7 +14,7 @@ appliesTo:
 order: 100
 ---
 
-**Assets** is the library of everything you have made or imported in the current workspace:
+**Assets** is the library of [everything you have made or imported](help:assets-and-trash#where-assets-come-from) in the current [workspace](help:workspaces):
 generated images, clips, audio, vectors, depth maps and uploads. Use it to find a result,
 rate or tag it, send it on to another studio, or clear out what you no longer want. The
 page shows one workspace at a time; the **Project** chip at the top names it.
@@ -31,7 +31,7 @@ A typical session:
 ## Assets and Trashcan
 
 The **Assets** / **Trashcan** switch chooses which collection the grid shows. **Assets**
-holds everything that is not discarded. **Trashcan** holds discarded assets, which stay
+holds everything that is not discarded. **Trashcan** holds [discarded assets](help:assets-and-trash#the-trashcan), which stay
 recoverable until you purge them.
 
 Studio outputs and your uploads appear here. Character Studio images, pose and key point
@@ -58,7 +58,7 @@ trash failed** and asks before it deletes them permanently.
 
 The toolbar above the grid narrows what you see.
 
-- **Import** adds an image, video or audio file from your computer to the workspace. The
+- **Import** adds an [image, video or audio file](help:assets-and-trash#where-assets-come-from) from your computer to the workspace. The
   button reads **Importing...** while the upload runs.
 - **Search assets** matches the asset name, its prompt and its tags. When a search is active,
   **Select all (n)** appears and selects every asset the search found, ready for a
@@ -95,7 +95,7 @@ The detail panel shows the selected asset, its prompt (or **No prompt**) and the
 - **Add asset tag** with **Add** adds a tag; it suggests tags already in use. **Remove** beside
   a tag takes it off. An asset with none says **No tags**.
 - **Rating** sets one to five stars.
-- **Character** with **Move to Character** files an image or video under a character, so it
+- **Character** with **Move to Character** files an image or video under a [character](help:characters-and-likeness), so it
   appears in that character's assets. It appears only when you have at least one character
   that is not archived, and it reads **Already added** when the asset is already there.
 - **Favorite** / **Unfavorite** marks an asset you want to find again.
@@ -143,12 +143,12 @@ The full preview shows the asset large over a row of actions.
 The action row under the picture holds:
 
 - **Save As…** saves a copy of the version on screen.
-- **Save a copy without the workflow…** appears for a PNG that carries its recipe. It saves a
+- **Save a copy without the workflow…** appears for a PNG that [carries its recipe](help:workflow-sharing). It saves a
   copy with the recipe removed, which is the one to use before you share a file. The asset
   itself keeps its recipe.
 - **Analyze for AI** checks whether an image looks AI-generated and opens a dialog with the
   detector's findings and diagnostic views.
-- **Use this recipe** opens the studio that made the asset with the same settings filled in.
+- **Use this recipe** opens the studio that made the asset with the [same settings](help:recipes-and-replay#ways-to-reuse-a-recipe) filled in.
   It starts from a new random seed, so the result is a close variation. Tick **Keep seed**
   first to reuse the exact seed and reproduce the original. An imported image that carries its
   own recipe shows the same button.
@@ -172,7 +172,7 @@ buttons:
   images whose originals are still in your library, SceneWorks asks
   **Discard source image too?**: **Only the upscaled**, **Discard both**, or **Cancel**. The
   button is not shown in the **Trashcan**.
-- **Move** shows **Move target**, a list of your characters and your training datasets. Choose
+- **Move** shows **Move target**, a list of your characters and your training [datasets](help:datasets-and-captions). Choose
   one, then **Move n to assets** to file the selection under that character, or
   **Add n images to dataset** to copy the images into that dataset. Images added to a dataset
   also stay in your library, and only images can be added. **Cancel** closes the list.
@@ -184,7 +184,7 @@ so you can retry. **Dismiss** closes the message.
 ### Batch operations
 
 **Batch…** opens a window titled **Batch** with the number of images. Choose one
-**Operation**, set it up, and choose **Run on n images**. SceneWorks queues one job per image.
+**Operation**, set it up, and choose **Run on n images**. SceneWorks queues one [job](help:jobs-and-queue) per image.
 
 - **Upscale** enlarges each image. Choose an **Engine**, then a **Factor** (2× or 4×, for
   example), and **Softness** where the engine has it. A restoration engine shows its own
@@ -220,7 +220,7 @@ sidebar.
 When the workspace has nothing yet, the grid says so and suggests generating something in a
 studio. When your search or pill hides everything, it says **Nothing matches that filter yet.**
 
-The Simple grid hides discarded and rejected assets. It has no **Import**, tag filter,
+The Simple grid hides [discarded and rejected assets](help:assets-and-trash). It has no **Import**, tag filter,
 **Trashcan**, multi-select or batch bar. Use the Advanced UI for those.
 
 The Simple preview shows the asset large, with **Previous asset** and **Next asset** buttons (or

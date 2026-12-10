@@ -87,7 +87,7 @@ between steps keeps your edits.
 
 ### Operations
 
-**Operations** lists the planning and render jobs of the draft. Progress stays here after you
+**Operations** lists the planning and render [jobs](help:jobs-and-queue) of the draft. Progress stays here after you
 leave the screen. Pick a run under **Review run**, and use **Cancel**, **Retry start** or
 **Resume** on a job that stopped. Follow every job in the [Queue](help:queue) as well.
 
@@ -135,7 +135,7 @@ props and style consistent across shots. See
 **Plan** turns the brief into a candidate shot plan. It never overwrites your current plan on its
 own and never starts rendering.
 
-- **Planning provider** picks who writes the plan: **Built-in prompt refiner (default)**,
+- **Planning provider** picks who writes the plan: [**Built-in prompt refiner (default)**](help:prompt-refinement#refine-my-prompt),
   **Native Qwen3.8-27B (optional)** or **Saved OpenAI-compatible connection**. When Qwen3.8-27B is
   not installed, **Install Qwen3.8-27B (large download)** downloads it. See
   [Choose a planner](help:film-editor-guide#choose-a-planner).
@@ -164,8 +164,8 @@ own and never starts rendering.
 - **Add shot** adds a shot by hand. **Export production plan** / **Import production plan** and
   **Export compiled plan** / **Import compiled plan** move plans in and out. **Use authored
   prompts** sends your prompts as written.
-- **Advanced video and budget settings** holds **Video model**, **Tier**, **Frames per second**,
-  **Default resolution**, **Adapters** (with **Add LoRA**), **Steps**, **Reference image short
+- **Advanced video and budget settings** holds **Video model**, [**Tier**](help:quant-tiers), **Frames per second**,
+  **Default resolution**, [**Adapters**](help:loras) (with **Add LoRA**), **Steps**, **Reference image short
   edge**, **Reference image resize**, the time limits (**Maximum run seconds**, **Maximum shot
   seconds**), **Attempts per shot**, and the **Execution memory budget (GB)** and **Planner memory
   budget (GB)**.
@@ -291,15 +291,15 @@ The generation settings below the actions apply to these renders:
 
 - **Video model**, and **Quality** (**Draft**, **Balanced**, **Final**). Quality changes the
   step count on Stable Video Diffusion only; other models ignore it.
-- **Preset** applies a saved preset; **Save current settings as a preset** stores the current
+- **Preset** applies a [saved preset](help:how-presets-work); **Save current settings as a preset** stores the current
   ones under a **Preset name**.
 - **Resolution**, **Frame rate** and **Duration (s)**. **Motion** is saved with the request, but no
   video model reads it today.
-- LoRAs: add one from the list, set its **Weight**, and remove it with its **×**. **Prompt**
+- [LoRAs](help:loras): add one from the list, set its **Weight**, and remove it with its **×**. **Prompt**
   ("Describe the motion to generate…"), **Seed** (with a randomize button) and **Negative
   prompt**.
 - **Advanced** holds the sampler and scheduler, **Scheduler shift**, **Steps**, **Guidance**,
-  **Source precision**, the generation tier and, on Wan 2.2, **Lightning (4-step)**. See
+  **Source precision**, the [generation tier](help:quant-tiers#quant-tier) and, on Wan 2.2, **Lightning (4-step)**. See
   [Video Studio model settings](help:video-model-settings) for what each does.
 - **Generate** queues the render. Follow it in the [Queue](help:queue).
 

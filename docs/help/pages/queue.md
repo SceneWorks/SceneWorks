@@ -13,7 +13,7 @@ appliesTo:
 order: 170
 ---
 
-The Queue lists every [job](help:glossary#job) SceneWorks is running or has run recently:
+The Queue lists every [job](help:jobs-and-queue) SceneWorks is running or has run recently:
 image, video and audio generations, model downloads, training runs, captioning and more. Open
 it from **Queue** in the **System** section of the sidebar, or from the **Queue** count in the
 top bar. Use it to see how far a job has got, find out why one is waiting, and act on jobs
@@ -25,11 +25,11 @@ here to watch them all.
 ## Working with the queue
 
 1. Start a job in any studio. It appears here as **Queued**, then **Running** once a
-   [worker](help:glossary#worker) claims it.
+   [worker](help:jobs-and-queue#workers) claims it.
 2. Watch the progress bar and the stage on its card. A waiting job says what it is waiting for.
 3. To run a waiting job sooner, tick **Select** on it and choose **Move to top**.
 4. When it finishes, choose one of its previews to open the result, or use **Retry**,
-   **Duplicate** or **Exact replay** to run it again.
+   **Duplicate** or [**Exact replay**](help:recipes-and-replay#ways-to-reuse-a-recipe) to run it again.
 5. Tidy up with **Clear completed**, or the **×** on a single finished card.
 
 ## Filters and bulk actions
@@ -63,11 +63,11 @@ affected; cancel those with **Cancel** on their own card, so the worker can stop
 
 **Clear completed** removes finished jobs from the list: completed, failed, canceled and
 interrupted ones. The count in brackets shows how many it will remove. It only removes the
-entries from the queue; the images, videos and audio the jobs made stay in your assets.
+entries from the queue; the images, videos and audio the jobs made stay in your [assets](help:assets-and-trash).
 
 ## GPU workers
 
-Below the filters, one card per GPU worker shows its live capacity. Use the cards to see whether
+Below the filters, one card per [GPU worker](help:jobs-and-queue#workers) shows its live capacity. Use the cards to see whether
 a GPU is free and how much memory it has left before you start a large job.
 
 - The card's title is the GPU name. Beside it, the status reads **Ready**, **Busy with** and the
@@ -90,7 +90,7 @@ do not use a GPU, such as the one that downloads models, have no card.
 
 ## Job order and priority
 
-Running jobs appear first, then waiting jobs in the order workers will take them, then recent
+Running jobs appear first, then waiting jobs in the [order workers will take them](help:jobs-and-queue#which-job-runs-next), then recent
 history with the newest first. Waiting jobs run oldest first unless you move them. A worker can
 skip a job it cannot run, but it never takes a job ahead of a higher-priority one.
 
@@ -114,13 +114,13 @@ works. A job that has been moved shows a **Priority** badge.
 Each job has a card. From top to bottom it shows:
 
 - **Type and status.** A chip names the kind of job, such as **Generate Image**, **Generate
-  Video**, **Training Run** or **Model Import**. The badge beside it shows the status:
+  Video**, **Training Run** or **Model Import**. The badge beside it shows the [status](help:jobs-and-queue#job-statuses):
   **Queued**, **Preparing prompt**, **Creating source image**, **Running**, **Complete**,
   **Canceled**, **Failed** or **Interrupted**.
 - **Title.** The prompt, model or file the job is about. A long prompt is shortened; **Show full
   prompt** expands it and **Show less** collapses it again. The short code at the right is the
   job's id, which you can match against [Logs](help:logs).
-- **Attribution.** When a model's license asks for credit, a line names it.
+- **Attribution.** When a [model's license](help:license-acknowledgment) asks for credit, a line names it.
 - **Hardware.** The device, the GPU and the engine (for example **mlx** or **cuda**) running the
   job, with **Mem:** and **Load:** bars for that GPU.
 - **Stage, Attempt and Elapsed.** **Stage:** names the step the job is on, such as loading the
@@ -151,7 +151,7 @@ Some cards carry an extra line for one kind of job:
 A queued job says what it is waiting for:
 
 - **Waiting for dependency** and a job id: it needs another job's result first.
-- **Waiting for model download** and a model name: the model it needs is still downloading. See
+- **Waiting for model download** and a model name: the model it needs is [still downloading](help:models-and-downloads#downloading). See
   [Models](help:models).
 - **Waiting:** and a GPU or "an eligible worker" **is busy**: every worker that can run it is
   busy. It starts when one is free.
@@ -178,7 +178,7 @@ The buttons on a card depend on the job's state.
   at one. For an older music job, choose a precision under **Compute precision for duplicate**
   (**Auto**, **BF16** or **FP32**) first.
 - **Exact replay** appears on completed image jobs. It replays the recorded run on its original
-  device and runtime, to reproduce the same output exactly. When that is not possible the button
+  device and runtime, to [reproduce the same output exactly](help:recipes-and-replay#what-a-recipe-cannot-guarantee). When that is not possible the button
   is disabled and its tooltip says why; use **Duplicate** instead. While it is being sent it reads
   **Queuing replay…**.
 - **Resume Download** continues a model download that stopped, keeping what was already
@@ -200,7 +200,7 @@ start it afresh.
 ## Simple UI
 
 The Simple UI has its own **Queue** screen, with the subtitle "Running & recent jobs". It shows
-the same live job feed as the Advanced page. It always lists every job: the Advanced page's
+the same live [job feed](help:jobs-and-queue) as the Advanced page. It always lists every job: the Advanced page's
 **Project** filter does not apply here, so the Simple screen can show jobs that the Advanced page
 is hiding.
 

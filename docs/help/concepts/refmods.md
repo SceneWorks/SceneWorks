@@ -4,7 +4,7 @@ title: RefMods
 kind: concept
 summary: A RefMod is a reusable reference for MiniMax-H3 renders, made in seconds from your images or clips without a training run.
 keywords: [RefMod, RefMods, MiniMax-H3, reference, latent, reuse, look, subject, import, training studio]
-related: [refmods-guide, loras, training-runs, models, video-studio, image-studio, glossary]
+related: [refmods-guide, loras, training-runs, models, video-studio, image-studio, training-studio, glossary]
 appliesTo: []
 order: 90
 ---

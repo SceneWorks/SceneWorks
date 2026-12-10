@@ -13,7 +13,7 @@ order: 180
 
 Generation Stats records the timing and memory of each run and lets you compare them. Open it
 from **Stats** in the **System** section of the sidebar; the page title is **Generation
-Stats**. Use it to find out which model, [quant tier](help:glossary#quant-tier) or setting runs
+Stats**. Use it to find out which model, [quant tier](help:quant-tiers) or setting runs
 fastest on your machine, or to check exactly how one run was set up.
 
 The Simple UI has no Stats screen. To open it from the Simple UI, switch to the Advanced UI
@@ -22,7 +22,7 @@ The Simple UI has no Stats screen. To open it from the Simple UI, switch to the 
 ## Comparing runs
 
 1. Generate the same kind of image with the settings you want to compare, for example one
-   model at two quant tiers.
+   model at two [quant tiers](help:quant-tiers#quant-tier).
 2. Narrow the page with the filters, such as one **Model**.
 3. Read the [charts](#charts): pick what each bar stands for with **group by**.
 4. Choose a row in the [run table](#run-table) to see that run's full settings in **Run
@@ -48,7 +48,7 @@ values that appear in your runs.
   5**, **VQA**, **Interleave**, **Video**, **Training**, **Caption** or **Prompt**.
 - **Model** offers **All models** or a single model.
 - **Quant** offers **All quants** or a single tier.
-- **Status** offers **All statuses** or one status, such as completed or failed.
+- **Status** offers **All statuses** or one [status](help:jobs-and-queue#job-statuses), such as completed or failed.
 
 ### Refresh
 
@@ -113,7 +113,7 @@ record their figures when they finish, so start one in a studio and come back.
 Choose a row to open **Run detail** beneath it. It lists:
 
 - **Job**: the job type and id.
-- **Model**, **Quant tier (requested)** with its bit width, **Source codec (stored)** and
+- **Model**, [**Quant tier (requested)**](help:quant-tiers#the-tiers) with its bit width, **Source codec (stored)** and
   **Execution (this host)**: what was asked for, what the file holds, and how this machine ran
   it.
 - **Backend**, **Sampler / scheduler** (with the scheduler shift when set), **Guidance** (scale,
@@ -126,4 +126,4 @@ Choose a row to open **Run detail** beneath it. It lists:
   sparse or a mix of both.
 
 Close it with the **×** button (**Close detail**) or by choosing the row again. Use **Seed** and
-the settings here to repeat a run in a studio.
+the settings here to [repeat a run](help:recipes-and-replay) in a studio.

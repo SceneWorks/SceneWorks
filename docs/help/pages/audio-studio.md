@@ -40,7 +40,8 @@ The main workflow:
 
 ## Models you need
 
-Each mode needs an installed model that serves it, for example Kokoro for **Speech**,
+Each mode needs an
+[installed model](help:models-and-downloads#when-a-studio-has-no-model) that serves it, for example Kokoro for **Speech**,
 MOSS-SoundEffect for **Sound FX**, ACE-Step for **Music** and OpenVoice or Chatterbox for
 **Voice Clone**. With no audio model at all, the page shows **Audio Studio needs an audio
 model** with a list of recommended downloads; choose **Download** on one, or **Browse all
@@ -55,7 +56,7 @@ offers. YuE2 does not serve the standard modes.
 The tab row at the top switches modes. A tab is greyed out, with the tooltip "No installed model
 supports this mode.", when no installed model serves it; the tab you are on always stays
 clickable. Switching modes keeps the model if it serves the new mode, and otherwise picks one
-that does. The page remembers your last mode and settings for each workspace.
+that does. The page remembers your last mode and settings for each [workspace](help:workspaces).
 
 ### Speech
 
@@ -99,7 +100,8 @@ and OpenVoice V2 converts it to match the reference; this path adds
 
 ## Prompt guide
 
-**Prompt guide**, at the top right of the page, opens the writing guide for the selected model:
+**Prompt guide**, at the top right of the page, opens the
+[writing guide](help:prompt-refinement#prompt-guides) for the selected model:
 what to describe, which words work, and examples. The Song Lab has its own **Prompt guide** for
 YuE2. See [Prompt guides](help:prompt-guides) for the full list.
 
@@ -118,7 +120,8 @@ model refuses a setting.
 
 ### Refine my prompt
 
-**Refine my prompt**, under the prompt, asks a local language model to rewrite your text using the
+**Refine my prompt**, under the prompt, asks a local language model to
+[rewrite your text](help:prompt-refinement#refine-my-prompt) using the
 selected model's prompt guide. Review the **Suggested rewrite**, then choose **Apply** to use it
 or **Keep original**. If the refinement model is not installed, choose **Download refinement
 model**. **Refinement model** appears when more than one rewriter is installed. With a YuE model,
@@ -188,8 +191,8 @@ in five categories; choose a tag to add or remove it. A song needs at least one 
 
 **Sections** sets how many of your lyric sections a YuE song sings, starting from the first.
 **Quant tier** picks the installed weight tier that renders the song. Tiers you have not downloaded
-are listed but cannot be picked, and higher precision uses more memory. See
-[Quant tier](help:glossary#quant-tier).
+are listed but cannot be picked, and higher precision uses [more memory](help:memory-admission). See
+[Quant tier](help:quant-tiers#quant-tier).
 
 ### Source track (extend / edit)
 
@@ -271,17 +274,17 @@ reads **No audio yet**. **See all in Assets** opens [Assets](help:assets).
 
 While a run renders, a strip shows **Rendering**, the mode, model and number of takes, progress,
 and where it runs. **Cancel** stops it and **Queue** opens the [Queue](help:queue). A failed run
-keeps the full job card, with its error and **Retry**.
+keeps the full [job card](help:jobs-and-queue), with its error and **Retry**.
 
 Each finished run has a header with its mode, model, settings and age. **Run again** repeats the
-run with its own saved settings, not the current controls. Below it, each clip is a take card
+run with its own [saved settings](help:recipes-and-replay), not the current controls. Below it, each clip is a take card
 (**Take 1**, **Take 2** and so on) with a waveform, its prompt and its length. On a take card:
 
 - the play button plays or pauses the take and opens it in the [player](#player);
 - the star (**Add to favorites**) marks it as a favorite;
 - the download button saves the file; YuE takes also offer their vocal and instrumental stems;
 - **Send to Video Editor** puts the take on the [Video Editor](help:video-editor) timeline;
-- **Discard take** moves the take to the Trashcan in [Assets](help:assets).
+- **Discard take** moves the take to the [Trashcan](help:assets-and-trash#the-trashcan) in [Assets](help:assets).
 
 A **Truncated** badge on a song take means the song hit its length budget and was cut short.
 
@@ -310,7 +313,8 @@ turns the lab off again until you accept the terms again.
 
 ### Enable the Song Lab
 
-The first time, the lab shows **Before you use** YuE2: what the model is, its licence notice,
+The first time, the lab shows **Before you use** YuE2: what the model is, its
+[licence notice](help:license-acknowledgment),
 **Read the full licence** and, for commercial work, the commercially licensed alternatives. Tick
 **I understand YuE2 is experimental and separate from YuE1** and **I accept the licence terms
 above — noncommercial use only**, then choose **Enable the experimental Song Lab**. SceneWorks
@@ -319,7 +323,7 @@ records the acceptance on the server. If it cannot check your acceptance, choose
 ### Install YuE2
 
 If YuE2's weights are missing, **Install YuE2** lists its tiers. **BF16 (original)** is the
-released checkpoint; **Download bf16** fetches it. **Q8** and **Q4** are smaller tiers that
+released checkpoint; **Download bf16** fetches it. **Q8** and **Q4** are smaller [tiers](help:quant-tiers) that
 SceneWorks derives on your machine from BF16 (**Derive q8 here**); they are never downloaded
 pre-quantized. Progress for each install shows under the list.
 
@@ -441,7 +445,7 @@ their scores differ, and is saved; pick an earlier one from the list of saved co
 sampling** (temperature, top-p, top-k, repetition penalty, penalty window and token limits for
 the two generation stages); and **Memory** (**Stage residency**, **Chunked attention**, **Attention
 chunk size**, **Tiled decode** and **Decode tile (frames)**). Empty fields use the model default.
-Change memory settings only if a song runs out of memory.
+Change memory settings only if a song [runs out of memory](help:memory-admission).
 
 ### Song Lab runs
 

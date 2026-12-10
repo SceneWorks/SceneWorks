@@ -16,8 +16,8 @@ appliesTo:
 order: 60
 ---
 
-Training Studio turns a captioned data set into a trained adapter, such as a character or
-style LoRA. It also resumes earlier runs and builds RefMods, which are saved reference
+Training Studio turns a [captioned data set](help:datasets-and-captions) into a trained adapter, such as a character or
+style [LoRA](help:loras). It also resumes [earlier runs](help:training-runs) and builds [RefMods](help:refmods), which are saved reference
 latents you reuse in Image Studio and Video Studio. Prepare your images and captions first in
 [Data Sets](help:data-sets), then come here to configure and start the run.
 
@@ -39,7 +39,7 @@ The page shows a message instead of its controls in these cases:
 - **No workspace open** appears when no workspace is selected. Training data sets and runs
   belong to a workspace; see [Workspaces](help:workspaces).
 - **Training needs a trainable base model** appears when none of the base models the training
-  targets use is downloaded. Choose **Download** beside a model to install it, **Browse all
+  targets use is [downloaded](help:models-and-downloads). Choose **Download** beside a model to install it, **Browse all
   models** to open [Models](app:Models), and follow the download on the card that appears. The
   page opens once a base model is installed. While the model list is still loading, the page
   shows **Initializing models…** instead. **Continue training** and **RefMod** stay available
@@ -74,7 +74,7 @@ plan.
 
 ### Main settings
 
-These fields form the plan of the run. The
+These fields form the plan of [the run](help:training-runs#the-settings-that-matter-most). The
 [Training Studio settings](help:training-model-settings) reference lists each one's default,
 range and the targets that offer it.
 
@@ -94,7 +94,7 @@ range and the targets that offer it.
 - **LoRA name** names the output, which is how it appears in the LoRA library. It reads **Base
   checkpoint name** when the run produces a full model, and **Control branch name** for a
   ControlNet target. ([reference](help:training-model-settings#lora-name))
-- **Trigger phrase** is the word or phrase you put in prompts to call up what was trained.
+- **Trigger phrase** is the [word or phrase you put in prompts](help:loras#trigger-words) to call up what was trained.
   Use something unusual, such as `miraStyle`, so it does not clash with ordinary words. Iris
   depth and restoration targets have no trigger phrase.
   ([reference](help:training-model-settings#trigger-phrase))
@@ -125,7 +125,7 @@ preview images.
 Depending on the target, notes and extra controls appear under the main settings:
 
 - **Memory floor** estimates the memory the run needs on this machine. A machine below the
-  floor is refused before the model loads. On a Mac the floor must fit after the memory macOS
+  floor is [refused before the model loads](help:memory-admission). On a Mac the floor must fit after the memory macOS
   and the app keep for themselves.
 - **Use LoRA instead** appears for Iris restoration, whose default is a full fine-tune. It
   switches the run to a lighter LoRA and shows that option's memory floor.
@@ -147,13 +147,13 @@ Depending on the target, notes and extra controls appear under the main settings
   **Temporal scale factor**) can be edited, but the trainer refuses any value other than the one
   the workflow filled in. Leave them as **Workflow** sets them.
   ([reference](help:training-model-settings#workflow))
-- **Base model licence** appears when the base model's licence also covers what you train from
+- **Base model licence** appears when [the base model's licence](help:license-acknowledgment) also covers what you train from
   it. Read it with **Review license**, then tick **Accept …; adapters inherit it.** Start stays
   disabled until you accept.
 - **ControlNet training** explains that a control target renders a condition, such as a pose,
   from each image of the data set and trains a control branch instead of a LoRA.
 - A notice such as "Pose ControlNet training needs a model that isn't installed yet" appears
-  when the run needs a helper model you have not downloaded: the pose detector for pose ControlNet
+  when the run needs a [helper model you have not downloaded](help:models-and-downloads#when-a-studio-has-no-model): the pose detector for pose ControlNet
   training, the de-distill training adapter, or the SAM3 person segmenter for subject masks.
   Choose **Download** in the notice, or open Models. Start stays disabled until the model is
   installed.
@@ -182,7 +182,7 @@ section in the [Training Studio settings](help:training-model-settings) referenc
   ([Network type](help:training-model-settings#network-type),
   [LoKr factor](help:training-model-settings#lokr-factor),
   [MOSS target modules](help:training-model-settings#moss-target-modules))
-- **Base tier** picks the precision of the frozen base model during training.
+- **Base tier** picks the [precision](help:quant-tiers) of the frozen base model during training.
   ([reference](help:training-model-settings#base-tier))
 - **Optimizer**, **Learning rate**, **Weight decay**, **LR scheduler** and **LR warmup steps**
   control how the weights change. The `adamw8bit` choice is accepted, but SceneWorks' own
@@ -282,8 +282,8 @@ format. **Add bucket** adds a row and **Remove** deletes one.
 
 ### Dataset Doctor
 
-Above the buttons, a **Dataset Doctor** readout summarizes the quality of the chosen data
-set: a headline (**Ready to train**, **Trainable — a few things to check** or **Not ready to
+Above the buttons, a **Dataset Doctor** readout summarizes the [quality of the chosen data
+set](help:datasets-and-captions#checking-a-data-set): a headline (**Ready to train**, **Trainable — a few things to check** or **Not ready to
 train**), meters for technical quality and, once analyzed, variety, caption match and aesthetic
 score, and a one-line summary. One-step fixes appear when they apply, with the count of
 images they change: **Remove** *N* **duplicates (keeps the sharpest)**, **Upscale** *N*
@@ -305,14 +305,14 @@ and **Start training** becomes available.
 
 ### Training in progress
 
-Running jobs appear under **Training in progress**, each with its progress, stage, elapsed
+Running [jobs](help:jobs-and-queue) appear under **Training in progress**, each with its progress, stage, elapsed
 time and preview images as they are made. Choose **Cancel** to stop a run, or manage it from
 the [Queue](help:queue). Select a preview image to view it full size.
 
 ### Training complete
 
 When a run for a character's data set finishes, an offer headed **Training complete** asks
-whether to attach the new LoRA to that character. Choose **Attach to** the character's name
+whether to [attach the new LoRA to that character](help:characters-and-likeness#what-a-character-holds). Choose **Attach to** the character's name
 or **Not now**. The LoRA is already in your library either way; attaching links it to the
 character so the studios pick it up. See [Characters](help:characters).
 
@@ -323,9 +323,9 @@ what it does, its range and default, and which training targets offer it.
 
 ## Continue training
 
-**Continue training** lists **Saved training runs**: completed LoRA runs you can extend with
+**Continue training** lists [**Saved training runs**](help:training-runs#following-a-run): completed LoRA runs you can extend with
 more steps, and runs that were canceled, interrupted or failed after saving a checkpoint, which
-you can resume. Clearing the Queue does not remove them. When the workspace has none, the list
+you can resume. [Clearing the Queue](help:jobs-and-queue#clearing-the-list) does not remove them. When the workspace has none, the list
 says **No completed or recoverable stopped LoRA runs in this workspace yet.**
 
 Each run card offers the actions that apply to it:
@@ -346,7 +346,7 @@ Each run card offers the actions that apply to it:
 
 ## RefMod
 
-**RefMod** builds a MiniMax-H3 RefMod: a saved reference latent you make once and reuse in
+**RefMod** builds a MiniMax-H3 [RefMod](help:refmods): a saved reference latent you make once and reuse in
 Video Studio and Image Studio. It is a separate job, not a training run. The
 [RefMods guide](help:refmods-guide) covers every setting in depth, and each **Guide** link on
 the panel opens it at the matching section.

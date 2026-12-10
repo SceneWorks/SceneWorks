@@ -13,9 +13,9 @@ appliesTo:
 order: 130
 ---
 
-The **Pose Library** stores whole-body pose skeletons that you can use as structure guides
+The **Pose Library** stores whole-body [pose skeletons](help:poses-and-key-points) that you can use as structure guides
 when you generate images. You build the library by detecting the poses in photos. The library
-is shared across all your workspaces. Image Studio's **Poses** setting picks from it in
+is [shared across all your workspaces](help:workspaces#what-is-shared-across-workspaces). Image Studio's **Poses** setting picks from it in
 **With character** mode; see [Poses](help:image-model-settings#poses). Built-in poses are not
 listed here; they appear in the studios' pose pickers.
 
@@ -57,8 +57,8 @@ While the library loads, the grid says **Loading poses…**. If it cannot load, 
 ### Trashcan
 
 **Trashcan** lists discarded poses. A pose there has **Restore**, which returns it to
-**Poses**, and **Purge**, which removes it from the library and moves its files to your
-computer's trash. **Empty Trash (n)** purges every discarded pose in the current **Pose
+**Poses**, and **Purge**, which removes it from the library and [moves its files to your
+computer's trash](help:assets-and-trash#what-purge-does-with-the-file). **Empty Trash (n)** purges every discarded pose in the current **Pose
 category** filter after you confirm. An empty
 Trashcan says **Trashcan is empty.**
 

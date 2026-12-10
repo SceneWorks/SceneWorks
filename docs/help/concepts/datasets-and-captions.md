@@ -4,7 +4,7 @@ title: Data sets and captions
 kind: concept
 summary: A data set is the set of captioned images or clips a training run learns from; captions tell the model what each picture shows.
 keywords: [data set, dataset, caption, captions, captioner, Joy Caption, trigger words, Dataset Doctor, training data, dataset catalog, parquet, subject mask, holdout]
-related: [data-sets, dataset-catalogs, training-runs, loras, characters-and-likeness, prompt-batches, glossary]
+related: [data-sets, dataset-catalogs, training-studio, training-runs, loras, characters-and-likeness, prompt-batches, glossary]
 appliesTo: []
 order: 130
 ---

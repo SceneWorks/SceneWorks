@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { navSections } from "../components/shell/ShellChrome.jsx";
 import { SIMPLE_SCREENS } from "../simple/SimpleShell.jsx";
-import { HELP_GATE_PAGES, resolveHelpTarget } from "./helpContext.js";
+import { HELP_GATE_PAGES, parseHelpLink, resolveHelpTarget } from "./helpContext.js";
 import { externalGuideFiles } from "./externalGuides.js";
 import { searchHelp } from "./helpSearch.js";
 import { readHelpTopicFiles } from "./helpTopicFiles.js";
@@ -33,7 +33,7 @@ import {
   subViewCallErrors,
   subViewErrors,
 } from "./helpSourceChecks.js";
-import { buildHelpCorpus, GETTING_STARTED_TOPIC, HELP_GROUPS } from "./topicFormat.js";
+import { buildHelpCorpus, GETTING_STARTED_TOPIC, HELP_GROUPS, scanTopicBody } from "./topicFormat.js";
 import { REFMOD_HELP_TARGETS } from "../screens/training/refModHelpTargets.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -86,6 +86,17 @@ describe("help integrity (SW-7491)", () => {
     for (const group of HELP_GROUPS) {
       expect(corpus.topics.some((topic) => topic.group === group.folder), group.label).toBe(true);
     }
+  });
+
+  // SW-7505: a concept is only found from the page where the reader meets it, so every concept
+  // topic needs at least one link from a page topic's body.
+  it("links every concept topic from at least one page topic", () => {
+    const linkedFromPages = new Set(corpus.topics
+      .filter((topic) => topic.kind === "page")
+      .flatMap((topic) => scanTopicBody(topic.body).links.map((link) => parseHelpLink(link.href)?.topic)));
+    const concepts = corpus.topics.filter((topic) => topic.kind === "concept").map((topic) => topic.id);
+    expect(concepts.length).toBeGreaterThan(0);
+    expect(concepts.filter((id) => !linkedFromPages.has(id))).toEqual([]);
   });
 
   // SW-7492: the Help topic's own search examples must find the section that explains the

@@ -28,10 +28,10 @@ appliesTo:
 order: 110
 ---
 
-Data Sets is where you assemble a training collection: the images (or video clips) and a
+Data Sets is where you assemble a [training collection](help:datasets-and-captions): the images (or video clips) and a
 caption for each one. Use it before you open [Training Studio](help:training-studio), which
 trains from the data set you save here. It also fits other jobs that need a captioned
-collection, such as turning images into a prompt batch.
+collection, such as turning images into a [prompt batch](help:prompt-batches#batches-from-a-data-set).
 
 The usual workflow:
 
@@ -66,7 +66,7 @@ existing data set (each shows its item count), or choose **New dataset** to star
 name in **Name this dataset…**; for a saved data set, the pencil button (**Rename dataset**)
 focuses the name field. The line under the name shows whether it is an **Image dataset** or a
 **Video dataset**, how many images or clips it holds, its version, and a **Training Studio**
-link. A chip shows the character the data set belongs to, when it has one. Adding images from
+link. A chip shows the [character](help:characters-and-likeness) the data set belongs to, when it has one. Adding images from
 the [Character](#character) tab links the data set to that character.
 
 ### Save dataset
@@ -76,7 +76,7 @@ A status label shows **Draft** for a new data set, **Unsaved changes** while you
 **Create dataset** (new) or **Save dataset** to write it to disk. Caption edits, added and
 removed images, holdout choices and edit pairs all count as unsaved changes until you save.
 **Dataset errors** under the button lists images that can no longer be used, for example
-because they were trashed.
+because they were [trashed](help:assets-and-trash#the-trashcan).
 
 ### Dataset options
 
@@ -91,7 +91,7 @@ because they were trashed.
 
 ### Move to workspace
 
-The **Move to workspace** dialog moves the data set, with its images, captions and analysis
+The **Move to workspace** dialog [moves the data set](help:workspaces#moving-a-data-set), with its images, captions and analysis
 data, to the workspace you pick in **Destination workspace**. Its character link is cleared,
 because characters belong to a workspace. Choose **Move dataset**, or **Cancel**.
 
@@ -127,7 +127,7 @@ you want. Character Studio test images and Pose or Key Point library images are 
 
 Pick a **Character** to list its images, including its Character Studio outputs. Adding from
 this tab links the data set to the character, which tells the Dataset Doctor what kind of set
-it is and lets Training Studio offer to attach the trained LoRA to the character.
+it is and lets Training Studio offer to attach the trained [LoRA](help:loras) to the character.
 
 ### Dataset
 
@@ -156,7 +156,7 @@ may get fewer images than asked for. Large imports can take hours and much disk 
 
 **Caption** has two commands:
 
-- **Caption all images…** captions the data set.
+- **Caption all images…** [captions the data set](help:datasets-and-captions#captions).
 - **Re-caption mismatched images…** captions only the images that the Dataset Doctor found do
   not match their caption. It is unavailable until some are flagged.
 
@@ -167,7 +167,7 @@ card, or re-caption one image with its **Re-caption** button.
 
 The **Captioner** dialog writes captions with a vision model.
 
-- **Method**: **Joy Caption**; **SenseNova-Loop-9B**, offered when the catalog has a tier of
+- **Method**: **Joy Caption**; **SenseNova-Loop-9B**, offered when the catalog has a [tier](help:quant-tiers) of
   it for this machine (a tier that is not installed shows **not installed** and a download
   offer); or **Metadata fallback**. Despite its name, **Metadata fallback** does not read image
   metadata: it hides the options below, and the job it queues runs Joy Caption with the settings
@@ -191,7 +191,7 @@ The **Captioner** dialog writes captions with a vision model.
   lighting**, **Include camera angle**, **Keep it PG** and so on) add instructions to the
   caption prompt.
 
-On a Mac, if the default Joy Caption model is not installed, the dialog says so and offers
+On a Mac, if the default Joy Caption model is [not installed](help:models-and-downloads#when-a-studio-has-no-model), the dialog says so and offers
 **Download captioning model**; the run stays disabled until it is installed. The notice does not
 appear when **Model** names a custom model path. The run button reads **Caption missing**,
 **Re-caption all**, **Re-caption mismatched** or **Re-caption image**, depending on what you
@@ -218,7 +218,7 @@ are masked, and **Show masks** draws them over the thumbnails (**Hide masks** re
 
 ### Create Prompt Batch from Dataset
 
-This dialog describes each image with a vision model and saves the results as a prompt batch
+This dialog describes each image with a vision model and saves the results as a [prompt batch](help:prompt-batches)
 you can run in [Image Studio](help:image-studio).
 
 - **Describing model** and **Tier** pick the model. If it is not installed, a notice offers the
@@ -265,7 +265,7 @@ trashed or rejected.
 
 ## Dataset Doctor
 
-The **Dataset Doctor** line checks saved image data sets. It reports how many images are
+The **Dataset Doctor** line [checks saved image data sets](help:datasets-and-captions#checking-a-data-set). It reports how many images are
 ready, how many findings are **blocking** and how many are **to review**, or **No findings**.
 Each thumbnail carries a badge: **Looks good**, **Needs attention**, **Likely to hurt training**
 or **Not assessed yet** (for images added since the last save).

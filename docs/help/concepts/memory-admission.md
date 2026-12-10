@@ -4,7 +4,7 @@ title: Memory admission and memory target
 kind: concept
 summary: Before a job renders, SceneWorks checks that it fits in this machine's memory and refuses it with a message if it cannot; the memory target in Settings is a separate, softer limit on how much memory SceneWorks uses.
 keywords: [memory, admission, out of memory, OOM, not enough memory, unified memory, VRAM, memory target, GPU memory, soft limit, refused, staged loading, may exceed memory, resident]
-related: [quant-tiers, models-and-downloads, jobs-and-queue, settings, glossary]
+related: [quant-tiers, models-and-downloads, jobs-and-queue, settings, models, queue, glossary]
 appliesTo: []
 order: 70
 ---

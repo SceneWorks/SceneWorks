@@ -4,7 +4,7 @@ title: Assets and the trash
 kind: concept
 summary: Every image, clip and sound you make or import is an asset in the current workspace; discarded assets wait in the Trashcan until you restore or purge them.
 keywords: [asset, assets, trash, trashcan, discard, restore, purge, empty trash, delete, reject, favorite, rating, tags, import]
-related: [assets, workspaces, recipes-and-replay, jobs-and-queue, glossary]
+related: [assets, image-editor, workspaces, recipes-and-replay, jobs-and-queue, glossary]
 appliesTo: []
 order: 20
 ---

@@ -22,7 +22,7 @@ bar of any page, which opens the help for that page.
 with its one-line summary, in four groups:
 
 - **Getting started**: the first-run screens and your first generations.
-- **Concepts**: ideas that appear on more than one page, such as workspaces.
+- **Concepts**: ideas that appear on more than one page, such as [workspaces](help:workspaces).
 - **Pages**: one topic for each page in the sidebar.
 - **Reference**: material to look things up in, such as the [Glossary](help:glossary).
 

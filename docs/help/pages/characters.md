@@ -17,10 +17,10 @@ appliesTo:
 order: 40
 ---
 
-Characters keeps a reusable identity for a person, creature or object. You approve reference
+Characters keeps a [reusable identity](help:characters-and-likeness) for a person, creature or object. You approve reference
 images for it, save looks, attach LoRAs, and generate new images that keep its appearance. Use
 it when you want the same subject to appear across many images, or when you are collecting
-images to train a character [LoRA](help:glossary#lora).
+images to train a character [LoRA](help:loras).
 
 The main workflow:
 
@@ -75,7 +75,7 @@ The **Approved set** section lists the character's reference images. To add some
 
 ### Saved presets
 
-**Saved presets** stores looks. A look is a named set of approved references with a note, for
+**Saved presets** stores [looks](help:characters-and-likeness#what-a-character-holds). A look is a named set of approved references with a note, for
 example one outfit or hairstyle. Type a **Look name** and optional **Notes**, tick the approved
 references the look should use, then choose **Save Look**. Each saved look shows how many
 approved references it holds. On each saved look, **Select** makes it the look used by
@@ -84,7 +84,7 @@ removes it.
 
 ### Character adapters
 
-**Character adapters** links LoRAs to the character. Choose **Attach imported LoRA**, pick a
+**Character adapters** links [LoRAs](help:loras) to the character. Choose **Attach imported LoRA**, pick a
 LoRA you imported into the library, and choose **Attach**. SceneWorks copies the file into the
 workspace, shown as **Project copy**, so the character keeps working if the library copy is
 removed. Each linked LoRA has **Name**, **Families** (the model families it works with),
@@ -106,12 +106,12 @@ the character collect here automatically. Switch between **Media** and **Trashca
 - **Search character assets** filters by name, prompt or tags. Tick an asset's checkbox, or
   **Select all**, and a selection bar offers batch actions, such as moving items to the main
   library.
-- Choose an asset to preview it. **Discard** moves it to the Trashcan. In the Trashcan,
+- Choose an asset to preview it. **Discard** moves it to the [Trashcan](help:assets-and-trash#the-trashcan). In the Trashcan,
   **Restore** brings it back, **Purge** deletes it for good, and **Empty Trash** purges them all.
 
 ### Compare likeness
 
-**Compare likeness**, on an image, scores how closely its face matches an approved reference.
+**Compare likeness**, on an image, [scores how closely its face matches](help:characters-and-likeness#likeness) an approved reference.
 Choose the reference under **Compare to reference**, then **Compare**; **Close** hides the
 panel. The score is a frontal-identity confidence: a percentage with a band label. Images with no
 clear frontal face show "No frontal face to score" rather than a low score, so judge profiles and
@@ -119,7 +119,7 @@ back views by eye. The button appears only once the character has an approved re
 
 ### Training datasets
 
-The **Training datasets** section lists datasets built for this character, with their image
+The **Training datasets** section lists [datasets](help:datasets-and-captions) built for this character, with their image
 count and status. **Open** opens a dataset in [Data Sets](help:data-sets). Choose **Create
 dataset from** your character's images to seed a new dataset, which you can then caption and
 train in [Training Studio](help:training-studio). Until then the section reads **No datasets yet
@@ -135,23 +135,23 @@ This tab needs an angle-capable model such as InstantID (RealVisXL). If none is 
 tab shows **Angle Set needs an angle-capable model** with a download offer.
 
 1. If more than one model is installed, **Backbone** picks which one to use. **Source
-   precision** picks the weight tier. When the model has an update, an **Update** badge and a
+   precision** picks the [weight tier](help:quant-tiers). When the model has an update, an **Update** badge and a
    notice appear; choose **Update model** to download it, or keep generating with the installed
    version.
 2. Choose an approved reference thumbnail, or **Upload reference** to add and approve a new
    one. With none, the tab reads "No approved reference yet".
 3. Adjust the **Prompt**. It starts from the character's notes.
-4. With InstantID, **Angle set** picks which set of views to render; the default names its
+4. With InstantID, **Angle set** picks which [set of views](help:poses-and-key-points#the-key-point-library) to render; the default names its
    angle count. Optionally add **Style LoRAs (optional)**.
 5. Choose **Generate angle set**; the button names the number of views.
 
-The results and their likeness badges appear under the button, and land on the
+The results and their [likeness badges](help:characters-and-likeness#likeness) appear under the button, and land on the
 [Assets](#assets) tab. [Advanced options](#advanced-options) tune the generation. When the model
 offers **Identity structure**, lowering it sharpens off-axis views at a small cost in identity.
 
 ## Poses
 
-**Poses** generates the character in poses chosen from the pose library. It needs a
+**Poses** generates the character in poses chosen from the [pose library](help:poses-and-key-points#using-poses-in-generation). It needs a
 pose-capable model; without one, the tab shows **Pose Library needs a pose-capable model**
 with a download offer. Pick one or more poses, pick a reference, and choose **Generate
 poses** (the button shows the number selected). The prompt should describe appearance, because
@@ -205,4 +205,4 @@ which models offer it.
 
 At the bottom of the page, **Show archived characters** lists archived characters (and
 **Hide archived characters** closes the list). **Restore** returns a character to the active
-list. Archiving is reversible. The list reads **No archived characters.** when there are none.
+list. [Archiving](help:characters-and-likeness#archiving) is reversible. The list reads **No archived characters.** when there are none.
