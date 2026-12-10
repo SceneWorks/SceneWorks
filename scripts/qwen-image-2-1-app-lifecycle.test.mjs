@@ -158,7 +158,7 @@ function assertDispatcherIsolation(workflow) {
   const jobsText = workflow.slice(workflow.indexOf("\njobs:\n"));
   const headers = [...jobsText.matchAll(/^  ([a-z][a-z0-9-]*):\n/gm)];
   const jobs = headers.map((match) => match[1]);
-  assert.deepEqual(jobs, ["moss-selector-preflight", "moss-training-acceptance", "flux3-app-lifecycle", "flux1-owner-worker-proof", "flux3-terminal-host", "flux3-terminal-queue", "load-progress-selector", "load-progress-acceptance", "tier2-ab-selector", "tier2-ab", "pag-acceptance", "qwen-app-lifecycle", "iris-mlx-real-weights", "supra2-mlx-real-weights", "mlx", "candle"], "all dispatcher jobs must have an explicit profile gate");
+  assert.deepEqual(jobs, ["moss-selector-preflight", "moss-training-acceptance", "flux3-app-lifecycle", "flux1-owner-worker-proof", "flux3-terminal-host", "flux3-terminal-queue", "load-progress-selector", "load-progress-acceptance", "tier2-ab-selector", "tier2-ab", "pag-acceptance", "qwen-app-lifecycle", "iris-mlx-real-weights", "supra2-mlx-real-weights", "prompt-builder-tiles", "mlx", "candle"], "all dispatcher jobs must have an explicit profile gate");
   const jobBlock = (name) => {
     const index = jobs.indexOf(name), header = headers[index];
     return header && jobsText.slice(header.index + header[0].length, headers[index + 1]?.index);
@@ -184,6 +184,7 @@ function assertDispatcherIsolation(workflow) {
       assert.deepEqual(runs("flux1-owner-worker-proof", backend), ["moss-selector-preflight", "flux1-owner-worker-proof"], "FLUX.1 owner proof must skip all catalog mutation steps");
       assert.deepEqual(runs("iris-mlx-real-weights", backend), ["moss-selector-preflight", "iris-mlx-real-weights"], "Iris evidence must skip all catalog mutation steps");
       assert.deepEqual(runs("supra2-mlx-real-weights", backend), ["moss-selector-preflight", "supra2-mlx-real-weights"], "Supra2 evidence must skip all catalog mutation steps");
+      assert.deepEqual(runs("prompt-builder-tiles", backend), ["moss-selector-preflight", "prompt-builder-tiles"], "SW-7481 tile rendering must skip all catalog mutation steps");
       assert.deepEqual(runs("flux3-image-klein-terminal-host", backend), ["moss-selector-preflight", "flux3-terminal-host"], "FLUX3 terminal host step must skip all catalog mutation steps");
       assert.deepEqual(runs("flux3-image-klein-terminal-queue", backend), ["moss-selector-preflight", "flux3-terminal-queue"], "FLUX3 queue must skip all catalog mutation steps");
       assert.deepEqual(runs("load-progress-acceptance", backend), ["moss-selector-preflight", "load-progress-selector", "load-progress-acceptance"], "load progress must skip catalog walks, campaigns and publication");

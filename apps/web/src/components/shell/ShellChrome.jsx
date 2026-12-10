@@ -13,6 +13,9 @@ export const navSections = [
       // Character Studio is a generative studio (sc-2300) — it sits with Image/Video,
       // below Video and above Training, not in the Library section.
       { id: "Characters", icon: Icon.Character },
+      // SW-7473 (E5): opens the Prompt Builder (after asking for a target studio) over the current
+      // page rather than navigating; `opens` marks an entry that is not a page.
+      { id: "PromptBuilder", label: "Prompt Builder", icon: Icon.Columns, opens: "promptBuilder" },
       { id: "Document", icon: Icon.Wand },
       { id: "Train", icon: Icon.Train },
       { id: "ImageEditor", label: "Image Editor", icon: Icon.ImageEditor },

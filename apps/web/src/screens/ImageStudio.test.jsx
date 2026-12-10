@@ -386,6 +386,8 @@ describe("Image Studio batch cardinality admission", () => {
     await click([...container.querySelectorAll("button")].find((button) => button.textContent.includes("Run batch")));
 
     expect(container.querySelector(".batch-confirm")?.textContent).toContain("Queue 40000000 images");
+    // SW-7479: focus moves to the confirmation (the shared BatchConfirm) when it opens.
+    expect(document.activeElement).toBe(container.querySelector('.batch-confirm[role="alertdialog"][aria-label="Confirm a large batch"]'));
     expect(createImageJob).not.toHaveBeenCalled();
   });
 

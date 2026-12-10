@@ -1,6 +1,7 @@
 import { jobsApi } from "../../api/jobsResources.js";
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { isAbortError } from "../../api.js";
+import { trackedLazyImport } from "../LazyScreen.jsx";
 import {
   applyFilmPlanning,
   cancelFilmPlanning,
@@ -28,7 +29,7 @@ import { HelpLink } from "../../help/HelpLink.jsx";
 import { useHelpSubView } from "../../help/useHelpSubView.js";
 import { videoEditorHelp } from "./videoEditor.help.js";
 
-const FilmSound = lazy(() => import("./FilmSound.jsx").then((module) => ({ default: module.FilmSound })));
+const FilmSound = lazy(() => trackedLazyImport(() => import("./FilmSound.jsx")).then((module) => ({ default: module.FilmSound })));
 
 // The film workflow in the order an operator walks it. Every step stays mounted so unsaved
 // edits and open disclosures survive moving between steps.

@@ -34,7 +34,7 @@ export function useDialogFocus(dialogRef, onClose) {
     };
   }, [dialogRef]);
 
-  return (event) => {
+  const onKeyDown = (event) => {
     if (event.key === "Escape") {
       event.preventDefault();
       onClose();
@@ -71,6 +71,28 @@ export function useDialogFocus(dialogRef, onClose) {
       }
     }
   };
+
+  // When the focused control inside the dialog disables or removes itself (a Clear button that
+  // clears its own step, a list entry's Remove), focus falls back to <body>, outside the dialog, and
+  // its onKeyDown no longer hears Escape or Tab. Escape then did nothing and Tab walked into the
+  // page behind the modal (SW-7483). Only while focus is on <body>, the topmost open dialog handles
+  // the key as if focus were inside it.
+  const latestOnKeyDown = useRef(onKeyDown);
+  latestOnKeyDown.current = onKeyDown;
+  useEffect(() => {
+    const onDocumentKeyDown = (event) => {
+      const dialog = dialogRef.current;
+      if (!dialog || event.defaultPrevented) return;
+      if (document.activeElement && document.activeElement !== document.body) return;
+      const open = document.querySelectorAll('[aria-modal="true"]');
+      if (open[open.length - 1] !== dialog) return;
+      latestOnKeyDown.current(event);
+    };
+    document.addEventListener("keydown", onDocumentKeyDown);
+    return () => document.removeEventListener("keydown", onDocumentKeyDown);
+  }, [dialogRef]);
+
+  return onKeyDown;
 }
 
 // Shared modal primitive: a backdrop that closes on outside mousedown, a

@@ -64,13 +64,23 @@ export default defineConfig(() => ({
     // InfoTip, so a page that only links to help (Licenses, the setup wizard) would load all
     // of studio-shared (about 29 KB gzip) for one link.
     if (/\/src\/help\/HelpLink\.jsx$/.test(id)) return "help-link";
-    if (/\/src\/(?:components\/(?:generationStudio|StudioFields|WorkPanel|FitModeControl|InfoTip|LoraPickerList|ModelAvailabilityGate|RefinePromptControl|RequiredModelsNotice)|hooks\/(?:useSamplerControls|useHostMemory)|(?:samplerOptions|lossyAttention|studioDefaults|recipeFields|styleComposer|fitMode))\.[jt]sx?$/.test(id)) return "studio-shared";
+    // SW-7474: imagePromptLimit (~0.5 KB brotli) is shared by Image Studio and the lazy Prompt
+    // Builder's length meter, which both already load studio-shared. Grouped here it costs neither
+    // first paint nor an extra chunk boundary on the Image Studio route.
+    if (/\/src\/(?:components\/(?:BatchConfirm|generationStudio|StudioFields|WorkPanel|FitModeControl|InfoTip|LoraPickerList|ModelAvailabilityGate|RefinePromptControl|RequiredModelsNotice)|hooks\/(?:useSamplerControls|useHostMemory)|(?:samplerOptions|lossyAttention|studioDefaults|recipeFields|styleComposer|fitMode|imagePromptLimit))\.[jt]sx?$/.test(id)) return "studio-shared";
+    // SW-7473: the studio side of the Prompt Builder (button, launch hooks, prompt return) is shared
+    // by every studio; one chunk instead of four keeps their boundaries out of each studio route.
+    if (/\/src\/(?:screens\/promptBuilder\/(?:PromptBuilderButton|usePromptBuilderLaunch|returnPrompt)|hooks\/useStudioLaunchOnce)\.[jt]sx?$/.test(id)) return "prompt-builder-launch";
   } } } },
   optimizeDeps: {
     include: ["react", "react-dom", "react-dom/client", "konva", "react-konva"],
   },
   test: {
     setupFiles: ["./test/setup-options-server.js"],
+    // Unset, the client falls back to http://localhost:8000, where a developer's
+    // running SceneWorks API answers requests a test left unstubbed. The .invalid
+    // TLD (RFC 6761) never resolves, so no test can reach a real local server.
+    env: { VITE_API_BASE_URL: "http://sceneworks-api.invalid" },
   },
   server: {
     headers: {

@@ -38,6 +38,9 @@ import {
 import { HelpLink } from "../help/HelpLink.jsx";
 import { useHelpSubView } from "../help/useHelpSubView.js";
 import { characterStudioHelp } from "./characterStudio.help.js";
+import { applyBuiltPrompt } from "./promptBuilder/returnPrompt.js";
+import { usePromptBuilderLaunch, usePromptBuilderStudioLaunch } from "./promptBuilder/usePromptBuilderLaunch.js";
+import { isPromptBatchResult, usePromptBatchRun } from "../hooks/usePromptBatchRun.js";
 
 const characterTypes = [
   ["person", "Person"],
@@ -222,6 +225,7 @@ export function CharacterStudio() {
   const {
     activeProject,
     assets,
+    backgroundCharacterBatch,
     characters,
     createCharacter,
     updateCharacter,
@@ -266,8 +270,15 @@ export function CharacterStudio() {
     openDatasetInLibrary,
     macCapabilities = DEFAULT_CAPABILITIES,
     preferencesHydrated,
+    openPromptBuilder,
+    releasePromptBuilder,
+    studioLaunch,
   } = useAppContext();
   const latestAssets = latestImageAssets;
+  // SW-7473: every positive-prompt box here (Test, Angles, Poses) opens the full-window Prompt
+  // Builder through this one launcher; the studio stays mounted underneath, and unmounting it
+  // closes the builder it opened.
+  const launchPromptBuilder = usePromptBuilderLaunch({ openPromptBuilder, releasePromptBuilder });
   // Served platform availability: hide models blocked on the active backend.
   const macImageModels = useMemo(
     () => availableModels(imageModels, macCapabilities),
@@ -346,6 +357,36 @@ export function CharacterStudio() {
   // not catalog-derived, but it still must not persist the DEFAULT tab over a stored one during
   // the window before the durable copy has arrived.
   useStudioSettingsWriter("character", activeProject?.id ?? null, { activeTab }, preferencesHydrated);
+  // SW-7479 (E18): Batch Roulette from the Test tab queues one test job per prompt with the tab's
+  // model, look, count and size. The server gives a test job no negative prompt, so the entries'
+  // negative phrases are not used. The render cap counts every image (prompts × count).
+  const testBatch = usePromptBatchRun({
+    controller: backgroundCharacterBatch,
+    activeProject,
+    settledKey: testModel,
+    portable: testFeedback,
+    origin: "Test",
+    prepare: ({ prompts }) => {
+      if (!selectedCharacter) return { error: "select a character first." };
+      const characterId = selectedCharacter.id;
+      const requests = prompts.map((entry) => ({ ...testRequest, prompt: entry.prompt.trim() }));
+      return {
+        requests,
+        renders: requests.length * Math.max(1, Number(testCount) || 1),
+        createJob: (payload) => createCharacterTestJob(characterId, payload, { openQueue: false }),
+        fallbackError: "Could not start the character test job.",
+        kind: "characterTest",
+      };
+    },
+  });
+  // SW-7473: the main-navigation entry's return targets the Test tab's prompt and model. The Test
+  // tab has no negative prompt box, so the result's negative phrases are not used (SW-7474).
+  usePromptBuilderStudioLaunch(studioLaunch, "Characters", ({ model: launchModel, result }) => {
+    setActiveTab("test");
+    if (launchModel) setTestModel(launchModel);
+    if (isPromptBatchResult(result)) return testBatch.queue(result);
+    setTestPrompt((current) => applyBuiltPrompt(current, result.prompt, result.mode, result.format));
+  });
   const tabRefs = useRef({});
   const activeTabIndex = CHARACTER_TABS.findIndex(([id]) => id === activeTab);
   // Roving-tabindex keyboard nav, matching the TrainingStudio tablist: arrows wrap,
@@ -945,6 +986,9 @@ export function CharacterStudio() {
                 imageLocalJobs={imageLocalJobs}
                 importAsset={importAsset}
                 latestAssets={latestAssets}
+                activeProject={activeProject}
+                batchController={backgroundCharacterBatch}
+                launchPromptBuilder={launchPromptBuilder}
                 loras={loras}
                 onCancel={onCancelCharacterJob}
                 onDuplicate={onDuplicateCharacterJob}
@@ -993,6 +1037,9 @@ export function CharacterStudio() {
                 imageLocalJobs={imageLocalJobs}
                 importAsset={importAsset}
                 latestAssets={latestAssets}
+                activeProject={activeProject}
+                batchController={backgroundCharacterBatch}
+                launchPromptBuilder={launchPromptBuilder}
                 loras={loras}
                 onCancel={onCancelCharacterJob}
                 onDuplicate={onDuplicateCharacterJob}
@@ -1016,6 +1063,8 @@ export function CharacterStudio() {
               role="tabpanel"
             >
               <CharacterTest
+                launchPromptBuilder={launchPromptBuilder}
+                promptBatch={testBatch}
                 addCharacterReference={addCharacterReference}
                 createCharacterTestJob={createCharacterTestJob}
                 createModelDownloadJob={createModelDownloadJob}

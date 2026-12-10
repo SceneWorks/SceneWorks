@@ -1,0 +1,198 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sceneworks.local/schemas/prompt-builder.schema.json",
+  "title": "SceneWorks Prompt Builder Catalog",
+  "description": "The Prompt Builder catalog (feature SW-F401, requirement E21): six steps in a fixed order, each holding categories of picture options. A category either authors its own options or references an existing catalog by its existing id: a style group in apps/web/src/data/styles.json, or an appearance axis in config/manifests/builtin.appearance.json. Referenced entries are never copied here. Every authored Subject, Pose or Clothing category sets `subjectVariants` (E7): each of its options carries its wording per subject variant (man, woman, person) and exists only in the variants it lists. Style, Environment and Camera and light never depend on the variant. `exclusions` (E13) declares, once per pair, two options or an option and a category that exclude each other. Every phrase is original SceneWorks text (E22). The web resolver (apps/web/src/screens/promptBuilder/catalog.js) and tests/test_builtin_manifest_audit.py check what this schema cannot: id uniqueness across the whole catalog and that every reference and exclusion id resolves.",
+  "type": "object",
+  "required": ["$schema", "schemaVersion", "steps"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "schemaVersion": { "const": 1 },
+    "description": {
+      "type": "string",
+      "description": "What the catalog is and the content rules it keeps (original text only, adults only, safe for work)."
+    },
+    "steps": {
+      "type": "array",
+      "description": "The six steps, in the fixed order the builder shows them.",
+      "prefixItems": [
+        { "$ref": "#/$defs/step", "properties": { "id": { "const": "subject" }, "categories": { "$ref": "#/$defs/variantCategories" } } },
+        { "$ref": "#/$defs/step", "properties": { "id": { "const": "pose" }, "categories": { "$ref": "#/$defs/variantCategories" } } },
+        { "$ref": "#/$defs/step", "properties": { "id": { "const": "clothing" }, "categories": { "$ref": "#/$defs/variantCategories" } } },
+        { "$ref": "#/$defs/step", "properties": { "id": { "const": "style" }, "categories": { "$ref": "#/$defs/variantFreeCategories" } } },
+        { "$ref": "#/$defs/step", "properties": { "id": { "const": "environment" }, "categories": { "$ref": "#/$defs/variantFreeCategories" } } },
+        { "$ref": "#/$defs/step", "properties": { "id": { "const": "camera-light" }, "categories": { "$ref": "#/$defs/variantFreeCategories" } } }
+      ],
+      "items": false,
+      "minItems": 6
+    },
+    "exclusions": {
+      "type": "array",
+      "description": "Pairs the builder warns about when both are picked (E13). Each pair is written once and applies in both directions.",
+      "items": { "$ref": "#/$defs/exclusion" }
+    }
+  },
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+    "text": { "type": "string", "minLength": 1, "pattern": "\\S" },
+    "imagePath": { "type": "string", "pattern": "^/prompt-builder/[a-z0-9][a-z0-9/_-]*\\.(webp|png)$" },
+    "step": {
+      "type": "object",
+      "required": ["id", "title", "categories"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "title": { "$ref": "#/$defs/text" },
+        "rollAs": {
+          "enum": ["each", "one"],
+          "description": "How Roulette fills the step (E14). `each` (the default when absent): every Roll-state category gets its own roll. `one`: Roulette fills exactly one Roll-state category of the step, chosen uniformly, with one pick, and leaves the step's other Roll-state categories empty; a step that already holds a kept pick (pinned or hand-edited) gets nothing added."
+        },
+        "categories": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/category" }
+        }
+      }
+    },
+    "variantCategories": {
+      "description": "Every authored Subject, Pose and Clothing category depends on the subject variant (E7): each option carries its own wording, and gets its own preview tile, per variant, so no variant falls back to a shared one (SW-7482).",
+      "items": { "if": { "required": ["options"] }, "then": { "required": ["subjectVariants"] } }
+    },
+    "variantFreeCategories": {
+      "description": "Style, Environment and Camera and light do not depend on the subject variant (E7).",
+      "items": { "not": { "required": ["subjectVariants"] } }
+    },
+    "category": {
+      "type": "object",
+      "description": "Either authored (`options`) or a reference (`ref`), never both. `selection` says whether the user may pick one option or several (E8). An authored category with `subjectVariants: true` holds variant options (wording per subject variant); without it, plain options. `rollMax` is the most options Roulette picks in one roll (E14); it is allowed on multiple-select categories only, and Roulette uses its own default when it is absent.",
+      "required": ["id", "selection"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "title": { "$ref": "#/$defs/text" },
+        "selection": { "enum": ["single", "multiple"] },
+        "rollMax": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The most options Roulette picks from this category in one roll; it rolls a random count from zero to this (E14). Multiple-select categories only."
+        },
+        "subjectVariants": {
+          "const": true,
+          "description": "Options carry wording per subject variant (E7). Required on authored Subject, Pose and Clothing categories, allowed nowhere else."
+        },
+        "options": { "type": "array", "minItems": 1 },
+        "ref": { "$ref": "#/$defs/ref" }
+      },
+      "oneOf": [
+        { "required": ["title", "options"], "not": { "required": ["ref"] } },
+        { "required": ["ref"], "not": { "anyOf": [{ "required": ["options"] }, { "required": ["subjectVariants"] }] } }
+      ],
+      "allOf": [
+        {
+          "if": { "required": ["subjectVariants"] },
+          "then": { "properties": { "options": { "items": { "$ref": "#/$defs/variantOption" } } } },
+          "else": { "properties": { "options": { "items": { "$ref": "#/$defs/option" } } } }
+        },
+        {
+          "if": { "required": ["rollMax"] },
+          "then": { "properties": { "selection": { "const": "multiple" } } }
+        }
+      ]
+    },
+    "ref": {
+      "oneOf": [
+        {
+          "type": "object",
+          "description": "Every style of one styles.json group, plus the group's own overall style. The title defaults to the group name.",
+          "required": ["catalog", "group"],
+          "additionalProperties": false,
+          "properties": {
+            "catalog": { "const": "styles" },
+            "group": { "$ref": "#/$defs/id" }
+          }
+        },
+        {
+          "type": "object",
+          "description": "Every builtin.appearance.json entry on one axis. The title defaults to the axis name.",
+          "required": ["catalog", "axis"],
+          "additionalProperties": false,
+          "properties": {
+            "catalog": { "const": "appearance" },
+            "axis": { "enum": ["camera", "film", "look", "lighting"] }
+          }
+        }
+      ]
+    },
+    "option": {
+      "type": "object",
+      "description": "One picture option. `phrase` is the natural-language text, `tag` the tag-style form, `negative` an optional phrase for the negative prompt, `image` an optional preview path under apps/web/public (a tile without one shows its title only), `group` an optional display group within the category (for example an outfit type, or Indoor and Outdoor settings): the builder shows a subheading where the group changes and search matches it.",
+      "required": ["id", "title", "phrase", "tag"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "title": { "$ref": "#/$defs/text" },
+        "group": { "$ref": "#/$defs/text" },
+        "phrase": { "$ref": "#/$defs/text" },
+        "tag": { "$ref": "#/$defs/text" },
+        "negative": { "$ref": "#/$defs/text" },
+        "image": { "$ref": "#/$defs/imagePath" }
+      }
+    },
+    "variantOption": {
+      "type": "object",
+      "description": "An option whose wording depends on the subject variant (E7). `variants` lists every variant the option exists in, each with its own phrase, tag form, optional negative and optional preview image. A variant it does not list does not offer the option (for example facial hair). `group` is an optional display group, as on a plain option.",
+      "required": ["id", "title", "variants"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "title": { "$ref": "#/$defs/text" },
+        "group": { "$ref": "#/$defs/text" },
+        "variants": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": false,
+          "properties": {
+            "man": { "$ref": "#/$defs/variantForm" },
+            "woman": { "$ref": "#/$defs/variantForm" },
+            "person": { "$ref": "#/$defs/variantForm" }
+          }
+        }
+      }
+    },
+    "variantForm": {
+      "type": "object",
+      "description": "One subject variant's wording for a variant option. Person uses gender-neutral wording.",
+      "required": ["phrase", "tag"],
+      "additionalProperties": false,
+      "properties": {
+        "phrase": { "$ref": "#/$defs/text" },
+        "tag": { "$ref": "#/$defs/text" },
+        "negative": { "$ref": "#/$defs/text" },
+        "image": { "$ref": "#/$defs/imagePath" }
+      }
+    },
+    "exclusion": {
+      "description": "Two things that exclude each other (E13): two option ids, or an option id and a category id. Picking both by hand is allowed and shows a warning; Roulette never rolls them together. Option ids may be authored or referenced (style and appearance ids).",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["options"],
+          "additionalProperties": false,
+          "properties": {
+            "options": { "type": "array", "items": { "$ref": "#/$defs/id" }, "minItems": 2, "maxItems": 2, "uniqueItems": true }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["option", "category"],
+          "additionalProperties": false,
+          "properties": {
+            "option": { "$ref": "#/$defs/id" },
+            "category": { "$ref": "#/$defs/id" }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -40,10 +40,12 @@ function fixtureResult(kind, payload) {
 
 globalThis.__sceneworksOptionsTestServer = async ({ kind, requests }) => requests.map((payload) => fixtureResult(kind, payload));
 
-// Forms validate through dynamic imports of these modules. The first import in a test file fetches
-// the module from the vitest main process, and host load sets how long that takes, so a test that
-// reads a form right after an edit races it. Load both once per file, after the file's vi.mock
-// registrations, so each later validation resolves without a module fetch.
+// The studios keep Generate disabled until portable request validation answers, and
+// hooks/usePortableFeedback.js reaches these two modules through untracked dynamic imports.
+// Cold, each import is a Vite transform over RPC; on a loaded machine it outlasts the act()
+// flushes a test gives a render, so a file's first submits click a still-disabled button and
+// send no job. Load them before each file's first test, after its vi.mock calls are registered,
+// so validation answers within microtasks.
 beforeAll(async () => {
   await import("../src/portableValidation.js");
   await import("../src/portableValidationServer.js");

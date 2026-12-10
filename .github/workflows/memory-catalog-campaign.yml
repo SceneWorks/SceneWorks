@@ -25,6 +25,14 @@
 # CI_IMPACT: manual only, two real renders, 60 minutes each; 180-minute job ceiling includes
 # the existing native CUDA build. Normal CI adds only a small pure metadata test.
 #
+# The SW-7481 prompt-builder-tiles profile calls prompt-builder-tiles.yml at this dispatch's exact
+# commit (`ref` = that 40-hex SHA): it renders and measures Prompt Builder preview tiles with
+# `backend` mlx on nax-macos-2 (flux3_app_runner_target `secondary`, the default) or, only when the
+# dispatch names `primary`, on the dev Mac nax-macos (Michael's explicit loan), or with `backend` candle on the Windows
+# real-weights CUDA listeners (the tile workflow's cuda backend), with the tile selection as JSON in moss_options_json,
+# e.g. {"sample":20,"projected_tiles_by_step":{"subject":700}}. No catalog job, branch, commit or
+# PR; artifact only.
+#
 # The SW-7033 tier2-ab profile calls tier2-ab.yml: one job per `backend` checks out the base and
 # head SHAs named in moss_options_json, builds both release API/workers and compares the same fixed
 # requests through the production API/worker path (base#1, head, base#2 only if head differs).
@@ -100,6 +108,7 @@ on:
           - sdxl-cuda-endpoints
           - sdxl-cuda-admitted-replay
           - tier2-ab
+          - prompt-builder-tiles
         default: catalog
       inference_sha:
         description: "App lifecycle only: exact final inference pin (40 hex). The dispatched branch/tag must resolve to the exact source SHA supplied as ref."
@@ -115,7 +124,7 @@ on:
           - secondary
         default: primary
       flux3_app_runner_target:
-        description: "FLUX3 app or FLUX.1 owner proof: secondary=rw-mage; primary=rw-starvector. Reserve an idle physical Mac before dispatch."
+        description: "FLUX3 app, FLUX.1 owner proof or prompt-builder-tiles: secondary=rw-mage; primary=rw-starvector (prompt-builder-tiles: secondary = nax-macos-2, primary = the dev Mac nax-macos only on an explicit loan). Reserve an idle physical Mac before dispatch."
         required: false
         type: choice
         options:
@@ -330,6 +339,12 @@ jobs:
           // The existing options input is profile-specific; keep all 25 registered inputs.
           if (i.profile === 'load-progress-acceptance') { emit('enabled','false'); process.exit(0); }
           if (i.profile === 'tier2-ab') { emit('enabled','false'); process.exit(0); }
+          if (i.profile === 'prompt-builder-tiles') {
+            // SW-7481 renders on nax-macos-2 (secondary, the default). primary = the dev Mac, only when
+            // the dispatch names it (Michael's explicit loan); anything else is refused.
+            if (!['secondary','primary'].includes(i.flux3_app_runner_target || 'secondary')) { console.error('prompt-builder-tiles runs on nax-macos-2 (secondary) or, named explicitly, nax-macos (primary)'); process.exit(1); }
+            emit('enabled','false'); process.exit(0);
+          }
           let m;
           try { m = JSON.parse(i.moss_options_json || '{}'); } catch { throw new Error('moss_options_json must be a JSON object'); }
           if (m === null || typeof m !== 'object' || Array.isArray(m)) throw new Error('moss_options_json must be a JSON object');
@@ -624,6 +639,23 @@ jobs:
     uses: ./.github/workflows/supra2-mlx-real-weights.yml
     with:
       source_sha: ${{ inputs.ref }}
+  prompt-builder-tiles:
+    if: ${{ needs.moss-selector-preflight.outputs.enabled != 'true' && inputs.profile == 'prompt-builder-tiles' }}
+    needs: moss-selector-preflight
+    permissions:
+      contents: read
+      # resume_from_run downloads an earlier run's tiles artifact.
+      actions: read
+    # SW-7481: Prompt Builder preview tiles + size/time measurement on one host; artifact only.
+    # moss_options_json carries the tile selection for this profile (see the header). backend
+    # candle renders on the Windows CUDA listeners, mlx on nax-macos-2, or on the dev Mac nax-macos
+    # only when flux3_app_runner_target names primary (default secondary).
+    uses: ./.github/workflows/prompt-builder-tiles.yml
+    with:
+      source_sha: ${{ inputs.ref }}
+      runner_target: ${{ inputs.flux3_app_runner_target == 'primary' && 'primary' || 'secondary' }}
+      backend: ${{ inputs.backend == 'candle' && 'cuda' || 'mlx' }}
+      options_json: ${{ inputs.moss_options_json }}
   mlx:
     if: ${{ needs.moss-selector-preflight.outputs.enabled != 'true' && (inputs.profile == '' || inputs.profile == 'catalog') && inputs.backend == 'mlx' }}
     needs: moss-selector-preflight

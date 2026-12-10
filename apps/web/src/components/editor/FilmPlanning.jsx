@@ -1,8 +1,9 @@
 import React, { lazy, Suspense, useState } from "react";
 import { errorStatuses, terminalStatuses } from "../../jobTypes.js";
 import { HelpLink } from "../../help/HelpLink.jsx";
+import { trackedLazyImport } from "../LazyScreen.jsx";
 
-const FilmPlannerConnection = lazy(() => import("./FilmPlannerConnection.jsx"));
+const FilmPlannerConnection = lazy(() => trackedLazyImport(() => import("./FilmPlannerConnection.jsx")));
 
 export function FilmPlanning({ draft, availability, operation, disabled, installError, installJob, models = [], onChange, onStart, onCancel, onApply, onInstall, onNotice, onRefreshAvailability, token }) {
   const [maxRepairRounds, setMaxRepairRounds] = useState("2");

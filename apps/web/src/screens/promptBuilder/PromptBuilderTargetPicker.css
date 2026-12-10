@@ -1,0 +1,58 @@
+/* Prompt Builder target picker (SW-7473): the main-navigation entry's studio and model question.
+   Sits in the shared confirm-dialog frame (.discard-confirm-modal). */
+.prompt-builder-target-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.prompt-builder-target-studios {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: 13px;
+}
+
+.prompt-builder-target-studios legend,
+.prompt-builder-target-model {
+  margin-bottom: 6px;
+  padding: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.prompt-builder-target-studios label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.prompt-builder-target-studio {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.prompt-builder-target-studio small {
+  padding-left: 22px;
+  color: var(--text-muted);
+  font-size: 11.5px;
+}
+
+.prompt-builder-target-studios label:has(input:disabled) {
+  color: var(--text-muted);
+}
+
+.prompt-builder-target-model {
+  margin-bottom: -6px;
+}
+
+.prompt-builder-target-note {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}

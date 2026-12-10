@@ -1317,6 +1317,104 @@ async fn terminal_commit_survives_client_disconnect_and_redelivery_joins_without
     );
 }
 
+/// SW-7481: terminal acceptance commits `completed` before the terminal-commit tail promotes the
+/// job's assets into its result. A poller of `GET /api/v1/jobs/:id` must not see `completed`
+/// until the result carries its assets: in that window the job reads as `running` at stage
+/// `saving`, and once the tail finishes it reads `completed` with its asset file path.
+#[tokio::test]
+async fn get_job_reports_completed_only_once_its_assets_are_published() {
+    let (_temp, app, state) = setup_app();
+    let (project_id, project_path) = create_test_project(app.clone(), "Poll Order Project").await;
+
+    let job_id = create_generation_job(&state, &project_id, JobType::ImageGenerate).await;
+    let claim = register_and_claim(
+        &app,
+        &state,
+        "worker-poll",
+        &[
+            "image_generate",
+            "gpu",
+            if cfg!(target_os = "macos") {
+                "mlx"
+            } else {
+                "candle"
+            },
+        ],
+        &job_id,
+    )
+    .await;
+    let (staged, sha) = stage_file(
+        &project_path,
+        &job_id,
+        &claim.attempt_id,
+        "worker-poll",
+        "assets/images/gs_poll/img_0.png",
+        &minimal_png_bytes(91),
+    );
+    let receipt = unavailable_receipt_for(vec![(0, vec!["asset_poll_0".into()], vec![sha])]);
+    let terminal_body = json!({
+        "status": "completed",
+        "stage": "completed",
+        "progress": 1.0,
+        "message": "Generated 1 output.",
+        "workerId": "worker-poll",
+        ATTEMPT_ID_KEY: claim.attempt_id,
+        ATTEMPT_TOKEN_KEY: claim.attempt_token,
+        FINALIZATION_KEY_KEY: "fin-poll",
+        "executionClaimCapability": claim.capability,
+        "executionReceipt": receipt,
+        "result": {
+            "generationSetId": "gs_poll",
+            "expectedCount": 1,
+            "assetWrites": [image_asset_write(
+                "asset_poll_0",
+                0,
+                "assets/images/gs_poll/img_0.png",
+                &staged,
+            )],
+        }
+    });
+    let progress_uri = format!("/api/v1/jobs/{job_id}/progress");
+    let job_uri = format!("/api/v1/jobs/{job_id}");
+
+    let after_accept = std::sync::Arc::new(tokio::sync::Barrier::new(2));
+    *state.test_hooks.progress_after_accept_once.lock() = Some(after_accept.clone());
+    let timeout = std::time::Duration::from_secs(30);
+    let committing = tokio::spawn({
+        let (app, uri, body) = (app.clone(), progress_uri.clone(), terminal_body);
+        async move { request(app, "POST", &uri, body).await }
+    });
+    tokio::time::timeout(timeout, after_accept.wait())
+        .await
+        .expect("terminal request paused after its acceptance commit");
+
+    // The row is committed `completed`, but its assets are not in the result yet.
+    let stored = state.jobs_store.get_job(&job_id).unwrap();
+    assert_eq!(stored.status, JobStatus::Completed);
+    assert!(stored.result.get("assets").is_none(), "{:?}", stored.result);
+    let (status, polled) = request(app.clone(), "GET", &job_uri, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{polled}");
+    assert_eq!(polled["status"], "running", "{polled}");
+    assert_eq!(polled["stage"], "saving", "{polled}");
+    assert!(polled["completedAt"].is_null(), "{polled}");
+
+    after_accept.wait().await;
+    let (status, snapshot) = tokio::time::timeout(timeout, committing)
+        .await
+        .expect("terminal request finished")
+        .unwrap();
+    assert_eq!(status, StatusCode::OK, "{snapshot}");
+
+    let (status, polled) = request(app.clone(), "GET", &job_uri, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{polled}");
+    assert_eq!(polled["status"], "completed", "{polled}");
+    assert!(polled["completedAt"].is_string(), "{polled}");
+    assert!(
+        polled["result"]["assets"][0]["file"]["path"].is_string(),
+        "the completed snapshot carries its asset file path: {polled}"
+    );
+}
+
 /// A redelivery can register the terminal-commit tail before the request that actually committed
 /// the transition resumes from its CAS. The committing request then joins a tail registered with
 /// the redelivery's obligations (`applied == false`, no status change); its own `job.updated` and

@@ -12,7 +12,8 @@
     "gen:styles": "node scripts/generate-styles.mjs",
     "gen:preview-support": "node scripts/generate-preview-support.mjs",
     "gen:style-thumbnails": "node scripts/generate-style-thumbnails.mjs",
-    "gen:help-reference": "node scripts/generate-model-settings-reference.mjs"
+    "gen:help-reference": "node scripts/generate-model-settings-reference.mjs",
+    "gen:prompt-builder-tiles": "node scripts/generate-prompt-builder-tiles.mjs"
   },
   "dependencies": {
     "konva": "^9.3.22",
@@ -24,6 +25,9 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
+    "@jsquash/png": "3.1.1",
+    "@jsquash/resize": "2.1.1",
+    "@jsquash/webp": "1.5.0",
     "@vitejs/plugin-react": "6.3.1",
     "eslint": "^9.39.5",
     "eslint-plugin-react": "^7.37.5",

@@ -1,0 +1,66 @@
+/* Prompt Builder Save build / Load build (SW-7477). Sits in the shared confirm-dialog frame
+   (.discard-confirm-modal), a little wider for the list. */
+.prompt-builder-builds-dialog {
+  width: 440px;
+}
+
+.prompt-builder-builds-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.prompt-builder-builds-name {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.prompt-builder-builds-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 50vh;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.prompt-builder-builds-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+}
+
+.prompt-builder-builds-entry {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.prompt-builder-builds-entry strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.prompt-builder-builds-entry small {
+  color: var(--text-muted);
+  font-size: 11.5px;
+}
+
+.prompt-builder-builds {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gap-2);
+}

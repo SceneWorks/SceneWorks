@@ -43,11 +43,25 @@ import { basename, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { composeStyledPrompt } from "../src/styleComposer.js";
+import {
+  assertApiReachable,
+  buildJobPayload,
+  createScratchProject,
+  parsePort,
+  renderImage,
+  resolveBaseUrl,
+  shouldSkip,
+  withRetries,
+} from "./lib/rust-api-image-client.mjs";
 
-// styleCatalog.js is the canonical accessor (STYLE_GROUPS + styleTextForId), but it loads
-// styles.json via a bare `import ... from "./styles.json"` with no `with { type: "json" }`
-// attribute — Vite/Vitest resolve that, but plain Node (which runs this CLI) rejects it. So the
-// script loads the SAME styles.json through createRequire (require() reads JSON natively) and
+// The shared client (lib/rust-api-image-client.mjs) owns these; re-exported so this script's
+// public surface (and its unit test) is unchanged.
+export { buildJobPayload, parsePort, resolveBaseUrl, shouldSkip };
+
+// styleCatalog.js is the canonical accessor (STYLE_GROUPS + styleTextForId). It loaded styles.json
+// with no `with { type: "json" }` attribute, which plain Node (which runs this CLI) rejects; SW-7479
+// added the attribute (the Prompt Builder tile generator imports it under Node). This script still
+// loads the SAME styles.json through createRequire (require() reads JSON natively) and
 // reconstructs the two accessors with byte-identical semantics: a sub-style id → its `prompt`, a
 // group id → that group's `description` (sc-13171). The unit test imports the REAL styleTextForId
 // from styleCatalog.js and asserts this reconstruction matches, so any drift fails CI.
@@ -86,11 +100,6 @@ const REPO_ROOT = (() => {
 })();
 
 const SIPS_BIN = "/usr/bin/sips";
-
-// Base-URL composition defaults. These mirror the env vars rust-api itself reads
-// (apps/rust-api/src/server.rs): SCENEWORKS_API_HOST / SCENEWORKS_API_PORT.
-const DEFAULT_HOST = "127.0.0.1";
-const DEFAULT_PORT = 8000;
 
 const DEFAULTS = Object.freeze({
   // Global fallback subject; per-style prompts (styleThumbnailPrompts.json) are the real default,
@@ -164,67 +173,9 @@ export function referencePromptForId(id, args = {}, promptMap = THUMBNAIL_PROMPT
   return promptMap?.referencePromptFallback ?? DEFAULTS.prompt;
 }
 
-/**
- * Build the JSON body for POST /api/v1/image/jobs. camelCase; `count: 1` is REQUIRED (the API's
- * blanket default is 4). width == height == size. A fixed seed keeps the noise identical across
- * every style so the style text is the only variable.
- */
-export function buildJobPayload({ prompt, model, seed, size, projectId, count = 1 }) {
-  return {
-    projectId,
-    prompt,
-    model,
-    count,
-    width: size,
-    height: size,
-    seed,
-    // We compose the styled prompt CLIENT-SIDE, so we must NOT also send a `styleId`: the
-    // rust-api (sc-13134) folds styleId server-side whenever presetPromptResolvedClientSide is
-    // falsy, which would run compose_styled_prompt AGAIN over an already-composed prompt and
-    // DOUBLE the style. `styleId` is a recognized DTO field — it is NOT ignored. So we omit it
-    // and set the flag, exactly like apps/web/src/imageJobRequest.js does. (sc-13135)
-    presetPromptResolvedClientSide: true,
-  };
-}
-
 /** Final thumbnail path for a style id: `<outDir>/<id>.png`. */
 export function thumbnailPath(outDir, id) {
   return `${outDir}/${id}.png`;
-}
-
-/** Resumability rule: skip when the thumb already exists and --force was not passed. */
-export function shouldSkip(path, force) {
-  return !force && existsSync(path);
-}
-
-/**
- * Validate a port value (from --port or SCENEWORKS_API_PORT) as a positive integer, throwing a
- * clear error otherwise. `source` names the origin so the message points at the right knob.
- */
-export function parsePort(raw, source) {
-  const str = String(raw).trim();
-  const n = Number.parseInt(str, 10);
-  if (!/^\d+$/.test(str) || !Number.isInteger(n) || n <= 0) {
-    throw new Error(`${source} expects a positive integer port, got "${raw}"`);
-  }
-  return n;
-}
-
-/**
- * Resolve the rust-api base URL from parsed flags + env. Order (exact):
- *   1. `base` (from --base) → used verbatim (trailing slash already trimmed).
- *   2. else `http://{host}:{port}` with host = --host | SCENEWORKS_API_HOST | 127.0.0.1
- *      and port = --port | SCENEWORKS_API_PORT | 8000.
- * env is injected (not read from process.env directly) so callers/tests stay pure.
- */
-export function resolveBaseUrl({ base, host, port } = {}, env = {}) {
-  if (base != null) {
-    return String(base).replace(/\/+$/, "");
-  }
-  const h = host ?? env.SCENEWORKS_API_HOST ?? DEFAULT_HOST;
-  const rawPort = port ?? env.SCENEWORKS_API_PORT ?? DEFAULT_PORT;
-  const p = parsePort(rawPort, port != null ? "--port" : "SCENEWORKS_API_PORT");
-  return `http://${h}:${p}`;
 }
 
 /**
@@ -317,9 +268,6 @@ export function parseArgs(argv, env = process.env) {
 // I/O helpers (only reached by main()).
 // ---------------------------------------------------------------------------
 
-const TERMINAL = new Set(["completed", "failed", "canceled", "interrupted"]);
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
 function requireSips() {
   if (!existsSync(SIPS_BIN)) {
     throw new Error(
@@ -327,87 +275,6 @@ function requireSips() {
         `(sharp/ffmpeg are not available here). Run on macOS, or add a resize step.`,
     );
   }
-}
-
-async function apiFetch(base, path, init) {
-  const res = await fetch(`${base}${path}`, init);
-  return res;
-}
-
-async function assertApiReachable(base) {
-  try {
-    const res = await apiFetch(base, "/api/v1/projects", { method: "GET" });
-    if (!res.ok) {
-      throw new Error(`GET /api/v1/projects → HTTP ${res.status}`);
-    }
-  } catch (err) {
-    throw new Error(
-      `rust-api not reachable at ${base} (${err.message}). Start it (SCENEWORKS_API_PORT ` +
-        `defaults to 8000) or pass --base, or use --dry-run to inspect payloads offline.`,
-    );
-  }
-}
-
-async function createScratchProject(base) {
-  const name = `Style Thumbnails ${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}`;
-  const res = await apiFetch(base, "/api/v1/projects", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ name }),
-  });
-  if (res.status !== 201) {
-    throw new Error(`POST /api/v1/projects → HTTP ${res.status}: ${await res.text()}`);
-  }
-  const summary = await res.json();
-  return summary.id;
-}
-
-async function submitJob(base, payload) {
-  const res = await apiFetch(base, "/api/v1/image/jobs", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  if (res.status !== 201) {
-    throw new Error(`submit → HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
-  }
-  const snap = await res.json();
-  if (!snap?.id) {
-    throw new Error("submit response missing job id");
-  }
-  return snap.id;
-}
-
-async function pollJob(base, jobId, { intervalMs = 1500, timeoutMs = 10 * 60 * 1000 } = {}) {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const res = await apiFetch(base, `/api/v1/jobs/${jobId}`, { method: "GET" });
-    if (!res.ok) {
-      throw new Error(`poll → HTTP ${res.status}`);
-    }
-    const snap = await res.json();
-    if (TERMINAL.has(snap.status)) {
-      return snap;
-    }
-    if (Date.now() > deadline) {
-      throw new Error(`timed out after ${Math.round(timeoutMs / 1000)}s (last status: ${snap.status})`);
-    }
-    await sleep(intervalMs);
-  }
-}
-
-async function downloadImage(base, projectId, relativePath) {
-  const res = await apiFetch(base, `/api/v1/projects/${projectId}/files/${relativePath}`, {
-    method: "GET",
-  });
-  if (!res.ok) {
-    throw new Error(`download → HTTP ${res.status}`);
-  }
-  const buf = Buffer.from(await res.arrayBuffer());
-  if (buf.length === 0) {
-    throw new Error("downloaded image was empty");
-  }
-  return buf;
 }
 
 function resizeToThumb(fullPath, thumbOut, thumbPx) {
@@ -433,18 +300,7 @@ async function generateOne(opts, id) {
     projectId: opts.project,
   });
 
-  const jobId = await submitJob(opts.base, payload);
-  const snap = await pollJob(opts.base, jobId);
-  if (snap.status !== "completed") {
-    const reason = snap.error || snap.result?.error || snap.status;
-    throw new Error(`job ${snap.status}: ${typeof reason === "string" ? reason : JSON.stringify(reason)}`);
-  }
-
-  const rel = snap.result?.assets?.[0]?.file?.path;
-  if (!rel) {
-    throw new Error("completed job had no result asset file path");
-  }
-  const buf = await downloadImage(opts.base, opts.project, rel);
+  const { png: buf } = await renderImage(opts.base, payload);
 
   const fullPath = opts.keepFull
     ? `${opts.keepFull}/${id}.png`
@@ -533,7 +389,7 @@ async function main() {
   await assertApiReachable(opts.base);
 
   if (!opts.project) {
-    opts.project = await createScratchProject(opts.base);
+    opts.project = await createScratchProject(opts.base, "Style Thumbnails");
     console.log(`Auto-created scratch project: ${opts.project}`);
   }
 
@@ -562,21 +418,7 @@ async function main() {
       continue;
     }
 
-    let lastErr = null;
-    let ok = false;
-    for (let attempt = 1; attempt <= 3; attempt += 1) {
-      try {
-        await generateOne(opts, id);
-        ok = true;
-        break;
-      } catch (err) {
-        lastErr = err;
-        if (attempt < 3) {
-          console.warn(`${label} retry ${attempt}/2 after: ${err.message}`);
-          await sleep(1000 * attempt);
-        }
-      }
-    }
+    const { ok, error: lastErr } = await withRetries(() => generateOne(opts, id), { label });
 
     if (ok) {
       generated += 1;

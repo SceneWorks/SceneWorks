@@ -24,11 +24,13 @@ const requiredPaths = [
   "packages/schemas/recipe-preset.schema.json",
   "packages/schemas/styles.schema.json",
   "packages/schemas/control-overlays.schema.json",
+  "packages/schemas/prompt-builder.schema.json",
   "config/manifests/builtin.models.jsonc",
   "config/manifests/builtin.loras.jsonc",
   "config/manifests/builtin.recipe-presets.jsonc",
   "config/manifests/builtin.styles.jsonc",
   "config/manifests/builtin.control_overlays.jsonc",
+  "config/manifests/builtin.prompt-builder.json",
   "data/projects/.gitkeep",
   "data/models/.gitkeep",
   "data/loras/.gitkeep",
@@ -197,6 +199,7 @@ const manifestSchemaPaths = [
   "packages/schemas/recipe-preset.schema.json",
   "packages/schemas/styles.schema.json",
   "packages/schemas/control-overlays.schema.json",
+  "packages/schemas/prompt-builder.schema.json",
   "packages/schemas/tier-integrity.schema.json",
 ];
 
@@ -206,6 +209,7 @@ const manifestPaths = [
   "config/manifests/builtin.recipe-presets.jsonc",
   "config/manifests/builtin.styles.jsonc",
   "config/manifests/builtin.control_overlays.jsonc",
+  "config/manifests/builtin.prompt-builder.json",
 ];
 
 const manifestSchemaPairs = [
@@ -228,6 +232,10 @@ const manifestSchemaPairs = [
   {
     manifestPath: "config/manifests/builtin.control_overlays.jsonc",
     schemaPath: "packages/schemas/control-overlays.schema.json",
+  },
+  {
+    manifestPath: "config/manifests/builtin.prompt-builder.json",
+    schemaPath: "packages/schemas/prompt-builder.schema.json",
   },
 ];
 

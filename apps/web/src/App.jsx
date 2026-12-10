@@ -1,6 +1,6 @@
 import { jobsApi } from "./api/jobsResources.js";
 import { retainPageJobs, pageNeedsJobDetails } from "./pageJobState.js";
-import { useImageBatchController } from "./hooks/useImageBatchController.js";
+import { useBatchController } from "./hooks/useBatchController.js";
 import { isSettingsRefusal, SettingsRefusal } from "./components/SettingsRefusal.jsx";
 import { hydrationDomainsForRoute } from "./appHydration.js";
 import { useAppDomainValue } from "./context/useAppDomainValue.js";
@@ -259,6 +259,21 @@ const WorkflowEmbedDecisionModal = lazyInteraction(
   "WorkflowEmbedDecisionModal",
   "Workflow sharing choice",
 );
+// SW-7472: the full-window Prompt Builder. Loaded only when a studio opens it.
+const PromptBuilderScreen = lazyInteraction(
+  () => import("./screens/promptBuilder/PromptBuilderScreen.jsx"),
+  "PromptBuilderScreen",
+  "Prompt Builder",
+  { modal: true },
+);
+// SW-7473: the main-navigation entry's target-studio picker.
+const PromptBuilderTargetPicker = lazyInteraction(
+  () => import("./screens/promptBuilder/PromptBuilderTargetPicker.jsx"),
+  "PromptBuilderTargetPicker",
+  "Prompt Builder",
+  { modal: true },
+);
+const NO_HELD_CATALOGS = Object.freeze([]);
 
 export { navSections, viewTitles } from "./components/shell/ShellChrome.jsx";
 
@@ -279,10 +294,14 @@ export function App() {
   // A help address (`#help/<topic>/<anchor>`, SW-7492) opens Help at load, in either UI.
   const [helpAddressAtLoad] = useState(() => readHelpAddress(window.location.hash));
   const [activeView, setActiveView] = useState(helpAddressAtLoad ? "Help" : "Library");
+  // True once BOTH preference reads have settled: the public one (shell paint, last view) and the
+  // token-gated one (studio settings, tier picks, builder sessions). Every durable studio writer
+  // waits on it, so nothing writes its defaults over a server copy this client has not read yet.
   const [navigationHydrated, setNavigationHydrated] = useState(false);
+  const preferenceReadsRef = useRef({ public: false, private: false, view: null });
   // Bumped when the durable studio snapshot is seeded into the localStorage cache (sc-15425).
   // Part of the studios' React key, so a studio that mounted before the seed landed
-  // remounts and re-reads it. See the seed call in the ui-preferences effect.
+  // remounts and re-reads it. See the seed call in the private ui-preferences effect.
   const [studioRestoreEpoch, setStudioRestoreEpoch] = useState(0);
   const [simpleActiveScreen, setSimpleActiveScreen] = useState(helpAddressAtLoad ? "help" : "image");
   // Help's open topic, section and return-to page (SW-7491), shared by both shells.
@@ -421,6 +440,40 @@ export function App() {
     setPreviewAsset(asset);
   }, [closePreview]);
   const [studioLaunch, setStudioLaunch] = useState(null);
+  // SW-7472: the open Prompt Builder, or null. A studio opens it with
+  // `{ owner, studio, studioLabel, model, onReturn({ prompt, negative, format, mode }) }` and stays
+  // mounted underneath, so `onReturn` writes into that studio's prompt without touching its other
+  // settings. `studio` is the target studio's id ("image", "video" or "character"), which keys the
+  // builder's stored session (SW-7477); `studioLabel` is only display text, and `model` is the
+  // studio's selected model entry, which sets the prompt format (SW-7474).
+  // The builder lives only as long as its owner: `owner` is a token unique to the opening studio
+  // instance, and that studio calls `releasePromptBuilder(owner)` when it unmounts — whatever
+  // unmounted it (navigation, project or UI-mode switch, the access gate, a settings refusal) — so
+  // a return can never target a studio that is gone. A release from a stale owner is ignored.
+  //
+  // SW-7473: a launch also belongs to the SHELL that was on screen when it opened (`shell`,
+  // "advanced" or "simple", stamped here so no caller can get it wrong). It renders only in that
+  // shell and is dropped as soon as that shell is not the one rendered (see
+  // `promptBuilderHostShell` below). The main-navigation entry's launch has no studio behind it, so
+  // this shell rule is what ends it.
+  const [promptBuilderLaunch, setPromptBuilderLaunch] = useState(null);
+  const promptBuilderHostShellRef = useRef(null);
+  const openPromptBuilder = useCallback((launch) => {
+    setPromptBuilderLaunch(launch ? { ...launch, shell: promptBuilderHostShellRef.current } : null);
+  }, []);
+  const closePromptBuilder = useCallback(() => setPromptBuilderLaunch(null), []);
+  // SW-7473: the Advanced main-navigation entry's target picker (the Simple shell owns its own).
+  const [promptBuilderPickerOpen, setPromptBuilderPickerOpen] = useState(false);
+  // Catalogs a dialog keeps loaded over whatever page it opens on: the picker lists every studio's
+  // models and the project's characters from any page. `holdCatalogDomains` returns the release.
+  const [heldCatalogDomains, setHeldCatalogDomains] = useState(NO_HELD_CATALOGS);
+  const holdCatalogDomains = useCallback((domains) => {
+    setHeldCatalogDomains(domains);
+    return () => setHeldCatalogDomains((current) => (current === domains ? NO_HELD_CATALOGS : current));
+  }, []);
+  const releasePromptBuilder = useCallback((owner) => {
+    setPromptBuilderLaunch((current) => (current && current.owner === owner ? null : current));
+  }, []);
   // sc-8730: the launch channel INTO the Image Editor canvas (crop/upscale/refine
   // screen, activeView === "ImageEditor"). Mirrors studioLaunch but targets the
   // editor's openAsset(assetId) rather than Image Studio. `id` is a fresh UUID per
@@ -835,10 +888,16 @@ export function App() {
     (getClaimedIds) => editorScratchRegistry.registerClaim(getClaimedIds, () => jobsRef.current),
     [editorScratchRegistry],
   );
+  // An accepted page exit also closes the Prompt Builder (its own guard asked about its work), so
+  // a builder with no studio behind it does not stay over the page the user moved to.
   const requestPageExit = useCallback((onAccepted) => {
     const guards = [...leaveGuardsRef.current];
     function proceed(index) {
-      if (index === guards.length) return onAccepted() !== false;
+      if (index === guards.length) {
+        if (onAccepted() === false) return false;
+        setPromptBuilderLaunch(null);
+        return true;
+      }
       const decision = guards[index]();
       if (decision && typeof decision.then === "function") {
         return decision.then((ok) => ok !== false && proceed(index + 1));
@@ -851,6 +910,41 @@ export function App() {
     if (viewId === activeViewRef.current) return true;
     return requestPageExit(() => setActiveView(viewId));
   }, [requestPageExit]);
+  // SW-7473 (E5): the main-navigation entry. After its picker names a target studio and model, the
+  // builder opens with no studio behind it; its return opens that studio with the prompt applied.
+  // The prompt travels through the ordinary studio launch, `{ id, view, promptBuilder: { model,
+  // result } }`, which the target studio applies once (usePromptBuilderStudioLaunch); `result` is
+  // the builder's return payload unchanged. In the Advanced shell the move to another page goes
+  // through the page-exit guards; a refusal returns false and the builder stays open. The Simple
+  // shell has no page guards and moves by screen id.
+  // SW-7478: `batchLaunch` (`batch`, `batchText`) says whether the target studio runs a Batch
+  // Roulette and holds its current batch list; the list returns the same way.
+  const openPromptBuilderForStudio = useCallback(({ view, studio, label, model, ...batchLaunch }) => {
+    // The shell on screen now is the one the builder belongs to (openPromptBuilder stamps the same).
+    const shell = promptBuilderHostShellRef.current;
+    openPromptBuilder({
+      owner: {},
+      studio,
+      studioLabel: label,
+      model: model ?? null,
+      ...batchLaunch,
+      onReturn: (result) => {
+        // crypto.randomUUID exists only in a secure context, so plain-HTTP LAN mode has none.
+        const id = globalThis.crypto?.randomUUID?.() ?? `prompt-builder-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        const launch = { id, view, promptBuilder: { model: model?.id ?? null, result } };
+        const land = () => {
+          if (shell === "simple") setSimpleActiveScreen(view);
+          else setActiveView(view);
+          setStudioLaunch(launch);
+        };
+        if (shell === "simple" || view === activeViewRef.current) {
+          land();
+          return true;
+        }
+        return requestPageExit(land);
+      },
+    });
+  }, [openPromptBuilder, requestPageExit]);
   const changeUiMode = useCallback((next) => {
     if (next === uiMode) return true;
     return requestPageExit(() => setUiModeOverride(next));
@@ -914,7 +1008,8 @@ export function App() {
   const residentDomains = useMemo(() => new Set(ready ? [
     ...hydrationDomainsForRoute(hydrationRoute, { simple: simpleHydrationRoute }),
     ...hydrationDomainsForRoute(hydrationRoute, { simple: simpleHydrationRoute, deferred: true }),
-  ] : []), [hydrationRoute, simpleHydrationRoute, ready]);
+    ...heldCatalogDomains,
+  ] : []), [hydrationRoute, simpleHydrationRoute, ready, heldCatalogDomains]);
 
   useInsertionEffect(() => {
     assetsResidentRef.current = residentDomains.has("assets");
@@ -948,7 +1043,13 @@ export function App() {
   }, [hydrationRoute, simpleHydrationRoute, activeProject?.id, projectsLoaded, ready, token, setJobs, setDomainError]);
 
   const { jobAction, cancelJobs, context: jobActionsContext } = useJobActions({ token, setJobs, setError });
-  const backgroundImageBatch = useImageBatchController({ activeProject, jobs, jobAction, cancelJobs });
+  const backgroundImageBatch = useBatchController({ activeProject, jobs, jobAction, cancelJobs });
+  // SW-7479: Video, Character and Simple Image Studio's Batch Roulette runs, owned here like Image
+  // Studio's so a run keeps queueing and reporting progress when its studio is closed. Simple Image
+  // has its own: a controller keeps the runtime it first loaded, and Image Studio's is its own.
+  const backgroundVideoBatch = useBatchController({ activeProject, jobs, jobAction, cancelJobs });
+  const backgroundCharacterBatch = useBatchController({ activeProject, jobs, jobAction, cancelJobs });
+  const backgroundSimpleImageBatch = useBatchController({ activeProject, jobs, jobAction, cancelJobs });
 
   const { createVideoJob, context: jobCreatorsContext } = useJobCreators({
     token, activeProject, requestedGpu, setJobs, setError, setActiveView, activeViewRef, confirmWorkflowEmbeddingBeforeGeneration
@@ -1277,6 +1378,25 @@ export function App() {
   // the access gate has a token, and the server keeps the GET public precisely so the theme
   // can paint pre-auth without a flash. Only the disk-writing PUT is gated (sc-8869,
   // F-067), which is why the writes go through `putUiPreferences` instead (sc-15136).
+  // Both reads have to settle before the last view is restored and the studio writers start: the
+  // view can mount a studio, which must find the private read's seed already in its cache.
+  const settlePreferenceRead = useCallback((read) => {
+    const reads = preferenceReadsRef.current;
+    reads[read] = true;
+    if (!reads.public || !reads.private) return;
+    const view = reads.view;
+    reads.view = null;
+    // A help address in the bar (SW-7492) wins over the remembered page, and Help is never restored.
+    if (
+      view !== "Help" &&
+      !readHelpAddress(window.location.hash) &&
+      navSections.some((section) => section.items.some((item) => item.id === view && !item.opens))
+    ) {
+      setActiveView(view);
+    }
+    setNavigationHydrated(true);
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     systemApi.uiPreferences("")
@@ -1308,33 +1428,8 @@ export function App() {
         if (prefs?.defaultGenerationQuality) {
           writeDefaultGenerationQuality(prefs.defaultGenerationQuality);
         }
-        // Re-prime the per-(screen,model) tier sticky cache from the durable server copy (epic 10721
-        // R1), so a tier a user picked for a model in a previous session is returned by readLastTier
-        // even after the desktop origin — and its localStorage — changed on relaunch.
-        if (prefs?.perModelTier) {
-          seedLastTiersFromServer(prefs.perModelTier);
-        }
         // SW-7208: the MiniMax-H3-Image expander's saved model, for the same reason.
         seedH3ExpanderModelFromServer(prefs?.h3ImageExpanderModel);
-        // Re-prime the Simple studios' settings cache from the durable server copy, for exactly
-        // the same reason as the tier sticky above: the desktop shell's per-launch origin wipes
-        // localStorage, so the model/prompt/resolution a user left in a Simple studio would be
-        // gone every relaunch. SimpleShell waits for `navigationHydrated` before reading this,
-        // so it can't race the seed and restore an empty snapshot.
-        if (prefs?.simpleStudio) {
-          seedSimpleStudiosFromServer(prefs.simpleStudio);
-        }
-        // The advanced studios' equivalent (sc-15425). Seeded BEFORE `setActiveView` below, on
-        // purpose: restoring the view can mount a studio in the same commit, and that
-        // studio reads `loadStudioSettings` synchronously at mount — so the cache has to already
-        // hold the durable copy or it would come up on defaults and never re-read.
-        if (prefs?.advancedStudio && seedStudioSettingsFromServer(prefs.advancedStudio) > 0) {
-          // Remount the kept-alive studios so a studio the user opened BEFORE this landed
-          // re-reads the now-seeded cache — an already-mounted page cannot re-read initial state on its own. Only
-          // when something was actually restored, so the common case (nothing stored yet)
-          // doesn't throw away what they typed while the GET was in flight.
-          setStudioRestoreEpoch((epoch) => epoch + 1);
-        }
         // The embedded-workflow preference and its disclosure flag (sc-15953). Both ABSENT
         // states are meaningful and both are the permissive one: absent embedding means ON (the
         // worker's own reader agrees), and an absent notice flag means the user has never been
@@ -1361,24 +1456,10 @@ export function App() {
             settlePendingWorkflowGeneration(true);
           }
         }
-        const persistedView = prefs?.activeView;
-        // A help address in the bar (SW-7492) wins over the remembered page.
-        if (
-          persistedView !== "Help" &&
-          !readHelpAddress(window.location.hash) &&
-          navSections.some((section) => section.items.some((item) => item.id === persistedView))
-        ) {
-          setActiveView(persistedView);
-        }
+        // Restored once the private read has seeded the studios too (see `settlePreferenceRead`).
+        preferenceReadsRef.current.view = prefs?.activeView;
       })
-      .catch((error) => {
-        if (!cancelled) {
-          if (isSettingsRefusal(error)) setStudioSettingsRefusal(error);
-          else if (error instanceof UpgradeError) {
-            setError(`Saved studio settings could not be restored: ${error.message}`);
-          }
-        }
-      })
+      .catch(() => {})
       .finally(() => {
         if (!cancelled) {
           // Only now may the disclosure fire: before this, `seen` is whatever localStorage said,
@@ -1387,13 +1468,54 @@ export function App() {
           for (const resolve of workflowEmbedHydrationWaitersRef.current.splice(0)) {
             resolve();
           }
-          setNavigationHydrated(true);
+          settlePreferenceRead("public");
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [setAccent, setTheme, setError, settlePendingWorkflowGeneration]);
+  }, [setAccent, setTheme, settlePendingWorkflowGeneration, settlePreferenceRead]);
+
+  // The preferences that carry user content (studio prompts, tier picks by model, Prompt Builder
+  // drafts), read with the token once the gate lets this client in, never from the public read
+  // above. A no-token install and the loopback-trusted desktop pass without one. Each seed re-primes
+  // a localStorage cache the desktop shell's per-launch origin wipes on every relaunch.
+  useEffect(() => {
+    if (!authenticated) return undefined;
+    let cancelled = false;
+    systemApi.privateUiPreferences(token)
+      .then((prefs) => {
+        if (cancelled) return;
+        // Epic 10721 R1: a tier picked for a model in a previous session.
+        seedLastTiersFromServer(prefs?.perModelTier);
+        // The Simple studios' settings; SimpleShell reads them once `navigationHydrated` is set.
+        seedSimpleStudiosFromServer(prefs?.simpleStudio);
+        // The advanced studios' equivalent (sc-15425), seeded before the last view is restored
+        // (`settlePreferenceRead`), because a studio reads `loadStudioSettings` synchronously at
+        // mount. A studio the user opened BEFORE this landed is remounted to re-read the cache, but
+        // only when something was restored, so the common case (nothing stored yet) keeps what
+        // they typed meanwhile.
+        if (seedStudioSettingsFromServer(prefs?.advancedStudio) > 0) {
+          setStudioRestoreEpoch((epoch) => epoch + 1);
+        }
+        // SW-7477: the Prompt Builder's last build per target studio.
+        import("./promptBuilderSessionStore.js").then((store) => cancelled || store.seedPromptBuilderSessionsFromServer(prefs?.promptBuilderSessions), () => {});
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        if (isSettingsRefusal(error)) setStudioSettingsRefusal(error);
+        else if (error instanceof UpgradeError) setError(`Saved studio settings could not be restored: ${error.message}`);
+        // A refused read means this client's credential lapsed: the gate re-locks and this effect
+        // runs again after sign-in. Until then the studio copies stay unknown, so no writer runs.
+        if (error?.status === 401) throw error;
+      })
+      .then(() => {
+        if (!cancelled) settlePreferenceRead("private");
+      }, () => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [authenticated, token, setError, settlePreferenceRead]);
 
   const refreshHealth = useCallback(() => {
     healthRequestRef.current?.abort();
@@ -1780,6 +1902,23 @@ export function App() {
   // clause here too; it now short-circuits BOTH shells from the early return below.)
   const shellGated = showSetupWizard || setupGateLoading || needsFirstProject;
   const showSimpleShell = uiMode === SIMPLE_MODE && !shellGated;
+  // SW-7472 / SW-7473: the shell that can host the builder right now — "advanced", "simple", or
+  // null while neither is on screen (access gate, settings refusal). A launch renders only in the
+  // shell it was opened from, and whenever that shell stops being the rendered one (gate lock,
+  // settings refusal, a switch to the other shell) the launch is dropped, owned or not, so a builder
+  // never reappears later with a return aimed at something that has since remounted. The
+  // main-navigation picker follows the same rule.
+  const promptBuilderHostShell = gateStatus === "open" && !studioSettingsRefusal
+    ? (showSimpleShell ? "simple" : "advanced")
+    : null;
+  promptBuilderHostShellRef.current = promptBuilderHostShell;
+  useEffect(() => {
+    setPromptBuilderLaunch((current) => (current && current.shell !== promptBuilderHostShell ? null : current));
+    if (promptBuilderHostShell !== "advanced") setPromptBuilderPickerOpen(false);
+  }, [promptBuilderHostShell]);
+  const promptBuilderShown = promptBuilderLaunch && promptBuilderLaunch.shell === promptBuilderHostShell
+    ? promptBuilderLaunch
+    : null;
 
   // In-app help (SW-7491). The help icon names what fills the page area: a first-run screen
   // when one replaces the page, otherwise the active page. Help renders in place of the
@@ -1852,6 +1991,9 @@ export function App() {
   // Owner-memoized domain values are composed without mirrored dependency lists.
   const appLiveValue = useAppDomainValue({
     backgroundImageBatch,
+    backgroundVideoBatch,
+    backgroundCharacterBatch,
+    backgroundSimpleImageBatch,
     // Jobs / queue (high-churn — new identity per SSE tick)
     jobs,
     filteredJobs,
@@ -1868,6 +2010,8 @@ export function App() {
 
   const shellContext = useAppDomainValue({
     activeProject,
+    heldCatalogDomains,
+    holdCatalogDomains,
     mediaAssets,
     setPreviewAsset: openPreview,
     assets,
@@ -1911,6 +2055,9 @@ export function App() {
     trainingTargets,
     trainingTargetsError,
     setActiveView: navTo,
+    openPromptBuilder,
+    openPromptBuilderForStudio,
+    releasePromptBuilder,
     registerLeaveGuard,
     registerProjectSwitchGuard,
     trackEditorScratchOp,
@@ -2007,6 +2154,11 @@ export function App() {
             onOpenHelp={enterHelp}
             overlays={<>{workflowEmbedNotice}{modelLibraryOverlays}</>}
           />
+          {/* SW-7473: a builder opened from this shell (a Simple studio or its navigation entry).
+              The Simple shell's own confirm host answers its discard question. */}
+          {promptBuilderShown ? (
+            <PromptBuilderScreen launch={promptBuilderShown} onClose={closePromptBuilder} />
+          ) : null}
         </AppLiveContext.Provider>
       </AppStaticContext.Provider>,
     );
@@ -2049,13 +2201,20 @@ export function App() {
                   const IconComponent = item.icon;
                   const active = activeIndicators[item.id];
                   const label = item.label ?? item.id;
+                  // SW-7473: an entry that opens a tool over the current page instead of a page.
+                  const opensPromptBuilder = item.opens === "promptBuilder";
                   return (
                     <button
                       aria-label={label}
-                      aria-current={activeView === item.id ? "page" : undefined}
-                      className={activeView === item.id ? "nav-item active" : "nav-item"}
+                      aria-current={!opensPromptBuilder && activeView === item.id ? "page" : undefined}
+                      aria-haspopup={opensPromptBuilder ? "dialog" : undefined}
+                      className={!opensPromptBuilder && activeView === item.id ? "nav-item active" : "nav-item"}
                       key={item.id}
-                      onClick={item.id === "Help" ? openHelpHome : () => navTo(item.id)}
+                      onClick={
+                        item.id === "Help"
+                          ? openHelpHome
+                          : () => (opensPromptBuilder ? setPromptBuilderPickerOpen(true) : navTo(item.id))
+                      }
                       title={label}
                       type="button"
                     >
@@ -2307,6 +2466,23 @@ export function App() {
           appConfirm()/useConfirm() anywhere — including a leave-guard callback handed to
           navTo — resolve through a real React dialog instead of window.confirm (which
           silently no-ops in the Tauri WebView). Renders nothing until a confirm is asked. */}
+      {/* SW-7472: the full-window Prompt Builder, above the whole shell (sidebar and header
+          included). Its Modal portals to the document body before the confirm host's dialog
+          does, so a discard confirmation still stacks on top of it. */}
+      {promptBuilderShown ? (
+        <PromptBuilderScreen launch={promptBuilderShown} onClose={closePromptBuilder} />
+      ) : null}
+      {promptBuilderPickerOpen ? (
+        <PromptBuilderTargetPicker
+          onChoose={(target) => {
+            setPromptBuilderPickerOpen(false);
+            openPromptBuilderForStudio(target);
+          }}
+          onClose={() => setPromptBuilderPickerOpen(false)}
+          shell="advanced"
+        />
+      ) : null}
+
       <ConfirmHost />
 
       {/* The unavailable-model-library prompt and its post-relocation restart disclosure
