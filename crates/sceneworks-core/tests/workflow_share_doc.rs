@@ -38,11 +38,12 @@ use sceneworks_core::workflow_png::{
     MAX_METADATA_BYTES, MAX_WORKFLOW_TEXT_BYTES, WORKFLOW_CHUNK_KEYWORD,
 };
 use sceneworks_core::workflow_share::{
-    build_workflow_share, is_path_shaped, parse_workflow_share, AdvancedDisposition, AdvancedShape,
-    WorkflowInput, WorkflowLora, WorkflowProducer, WorkflowRefMod, WorkflowShare, WorkflowUpscale,
-    ADVANCED_KEY_RULES, INPUT_KINDS, INPUT_KIND_SOURCE, OMITTED_FIELDS, OMITTED_LORAS, POSE_FIELDS,
-    PRODUCER_NAME, PRODUCER_URL, WORKFLOW_KINDS, WORKFLOW_KIND_IMAGE, WORKFLOW_SHARE_MARKER_KEY,
-    WORKFLOW_SHARE_MAX_BYTES, WORKFLOW_SHARE_SCHEMA_VERSION,
+    build_workflow_share, is_path_shaped, parse_workflow_share, AdvancedDisposition,
+    AdvancedKeySource, AdvancedShape, WorkflowInput, WorkflowLora, WorkflowProducer,
+    WorkflowRefMod, WorkflowShare, WorkflowUpscale, ADVANCED_KEY_RULES, INPUT_KINDS,
+    INPUT_KIND_SOURCE, OMITTED_FIELDS, OMITTED_LORAS, POSE_FIELDS, PRODUCER_NAME, PRODUCER_URL,
+    WORKFLOW_KINDS, WORKFLOW_KIND_IMAGE, WORKFLOW_SHARE_MARKER_KEY, WORKFLOW_SHARE_MAX_BYTES,
+    WORKFLOW_SHARE_SCHEMA_VERSION,
 };
 #[path = "common/workflow_registry.rs"]
 mod workflow_registry;
@@ -555,12 +556,37 @@ fn the_doc_quotes_the_contract_constants() {
 // The allow-list
 // ---------------------------------------------------------------------------
 
+/// The live keys with this disposition. Retired keys (`AdvancedKeySource::Retired`) are listed
+/// in their own `advanced-retired` block, not as shared or withheld settings.
 fn rule_keys(disposition: AdvancedDisposition) -> BTreeSet<String> {
     ADVANCED_KEY_RULES
         .iter()
-        .filter(|rule| rule.disposition == disposition)
+        .filter(|rule| rule.disposition == disposition && rule.source != AdvancedKeySource::Retired)
         .map(|rule| rule.key.to_owned())
         .collect()
+}
+
+#[test]
+fn the_doc_lists_exactly_the_retired_advanced_keys() {
+    let retired: BTreeSet<String> = ADVANCED_KEY_RULES
+        .iter()
+        .filter(|rule| rule.source == AdvancedKeySource::Retired)
+        .inspect(|rule| {
+            assert_eq!(
+                rule.disposition,
+                AdvancedDisposition::Deny,
+                "retired key `{}` must be dropped on read, never shared",
+                rule.key
+            );
+        })
+        .map(|rule| rule.key.to_owned())
+        .collect();
+    assert_same_set(
+        &pinned_set(&doc(), "advanced-retired", 0),
+        &retired,
+        "advanced-retired",
+        "`ADVANCED_KEY_RULES` (retired)",
+    );
 }
 
 #[test]

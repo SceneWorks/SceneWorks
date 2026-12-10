@@ -609,6 +609,12 @@ pub enum AdvancedKeySource {
     /// in `apps/rust-api/src/generation.rs`). Classified here for the record; the lint does
     /// not expect to find them in the JS, and no `tests/common/workflow_registry.rs::ADVANCED_BUILDERS` entry claims it.
     Server,
+    /// Keys older builds sent for controls SceneWorks has since removed (SW-7506). They stay
+    /// classified only so a schemaVersion 2 share written by one of those builds still loads:
+    /// v2 refuses an `advanced` key with no rule. Every retired rule is `Deny`, so the key is
+    /// dropped on read and never exported. Like [`Self::Server`], no builder emits them and no
+    /// `tests/common/workflow_registry.rs::ADVANCED_BUILDERS` entry claims the tag.
+    Retired,
 }
 
 impl AdvancedKeySource {
@@ -633,6 +639,7 @@ impl AdvancedKeySource {
         Self::SimpleVideoBuilder,
         Self::VideoUpscaleBuilder,
         Self::Server,
+        Self::Retired,
     ];
 }
 
@@ -759,6 +766,19 @@ const fn deny_server(key: &'static str, reason: &'static str) -> AdvancedKeyRule
         shape: AdvancedShape::Scalar,
         source: AdvancedKeySource::Server,
         reason,
+    }
+}
+
+/// A key an older build sent for a control SceneWorks no longer offers (see
+/// [`AdvancedKeySource::Retired`]): recognized so an older v2 share loads, dropped on read.
+const fn retired(key: &'static str) -> AdvancedKeyRule {
+    AdvancedKeyRule {
+        key,
+        disposition: AdvancedDisposition::Deny,
+        shape: AdvancedShape::Scalar,
+        source: AdvancedKeySource::Retired,
+        reason: "Retired in SW-7506: no engine read this control, so the studio removed it. Kept \
+                 so a schemaVersion 2 share from an older build still loads; dropped on read.",
     }
 }
 
@@ -1054,6 +1074,21 @@ pub const ADVANCED_KEY_RULES: &[AdvancedKeyRule] = &[
         "presetMissingLoras",
         "Local LoRA ids the API could not resolve on THIS install.",
     ),
+    // -----------------------------------------------------------------------
+    // Retired keys (SW-7506)
+    // -----------------------------------------------------------------------
+    //
+    // Video Studio controls no engine read: the camera-motion preset, the legacy LTX-2.3
+    // pipeline / checkpoint / precision / guider knobs and the torch quantization choice.
+    // Older builds wrote the first six into shares; none is written or applied any more.
+    retired("motion"),
+    retired("ltxPipeline"),
+    retired("distilledVariant"),
+    retired("videoCfgGuidanceScale"),
+    retired("videoStgGuidanceScale"),
+    retired("videoRescaleScale"),
+    retired("precision"),
+    retired("quantization"),
     // -----------------------------------------------------------------------
     // The VIDEO arm (sc-15956)
     // -----------------------------------------------------------------------
@@ -4313,6 +4348,54 @@ mod tests {
         assert!(message.contains(&(WORKFLOW_SHARE_SCHEMA_VERSION + 7).to_string()));
         assert!(message.contains(&WORKFLOW_SHARE_SCHEMA_VERSION.to_string()));
         assert!(message.contains("Update SceneWorks"));
+    }
+
+    /// SW-7506 retired eight Video Studio keys, and v2 refuses any `advanced` key without a rule.
+    /// A v2 share an older build wrote with them, plus an active v2-only recipe, must still load,
+    /// with the retired keys dropped and the recipe kept.
+    #[test]
+    fn an_older_v2_share_with_retired_keys_loads_and_drops_them() {
+        const RETIRED: [&str; 8] = [
+            "motion",
+            "ltxPipeline",
+            "distilledVariant",
+            "videoCfgGuidanceScale",
+            "videoStgGuidanceScale",
+            "videoRescaleScale",
+            "precision",
+            "quantization",
+        ];
+        let older = json!({
+            "sceneworksWorkflow": "image",
+            "schemaVersion": WORKFLOW_SHARE_SCHEMA_VERSION,
+            "producer": { "name": "SceneWorks", "url": PRODUCER_URL, "version": "0.11.0" },
+            "mode": "text_to_image",
+            "model": "z_image_turbo",
+            "prompt": "p",
+            "advanced": {
+                "lowResStart": { "version": 1, "k": 3, "scale": 0.5 },
+                "motion": "pan left",
+                "ltxPipeline": "two_stage",
+                "distilledVariant": "1.0",
+                "videoCfgGuidanceScale": 4.0,
+                "videoStgGuidanceScale": 1.0,
+                "videoRescaleScale": 0.7,
+                "precision": "bf16",
+                "quantization": "q4_k_m"
+            }
+        });
+        let share = parse_workflow_share(&older).expect("an older v2 share must still load");
+        assert_eq!(share.schema_version, WORKFLOW_SHARE_SCHEMA_VERSION);
+        assert_eq!(
+            share.advanced.get("lowResStart"),
+            Some(&json!({ "version": 1, "k": 3, "scale": 0.5 }))
+        );
+        for key in RETIRED {
+            assert!(
+                !share.advanced.contains_key(key),
+                "retired `{key}` must be dropped on read"
+            );
+        }
     }
 
     #[test]

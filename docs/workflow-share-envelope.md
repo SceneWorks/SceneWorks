@@ -492,6 +492,28 @@ Classified and deliberately dropped. A key here is a decision someone wrote down
 
 <!-- END PINNED: advanced-withheld -->
 
+### Retired
+
+Keys older builds wrote for Video Studio controls that SceneWorks removed in SW-7506 because no
+engine read them. They stay classified only because a schemaVersion 2 envelope refuses an
+`advanced` key it does not know, which would make a share from one of those builds unreadable.
+Each is withheld: dropped on read, never written, never applied.
+
+<!-- PINNED: advanced-retired -->
+
+| Key | Was |
+| --- | --- |
+| `motion` | The camera-motion preset. |
+| `ltxPipeline` | The legacy LTX-2.3 pipeline selector. |
+| `distilledVariant` | The legacy LTX-2.3 distilled-checkpoint choice. |
+| `videoCfgGuidanceScale` | The legacy LTX-2.3 CFG scale. |
+| `videoStgGuidanceScale` | The legacy LTX-2.3 spatiotemporal-guidance scale. |
+| `videoRescaleScale` | The legacy LTX-2.3 guidance-rescale factor. |
+| `precision` | The legacy LTX-2.3 weight precision. |
+| `quantization` | The torch quantization choice. |
+
+<!-- END PINNED: advanced-retired -->
+
 ## Person replacement is withheld by default
 
 Four fields carry a person-replacement run's specifics, and none of them travel: `personTrackId` and
@@ -732,6 +754,7 @@ key still emitted?" half runs per tag.
 | `allow_from(key, shape, source, reason)` | Whichever variant you pass | A key that travels, emitted by any other registered builder. |
 | `deny_from(key, source, reason)` | Whichever variant you pass | A key that is withheld, emitted by any other registered builder. |
 | `deny_server(key, reason)` | `Server` | A key the API stamps onto `advanced` after the request arrives. No web builder emits it, and the lint does not look for it in the JS. |
+| `retired(key)` | `Retired` | A key older builds sent for a control SceneWorks removed. Withheld, so an older schemaVersion 2 share still loads and the key is dropped on read. No web builder emits it, and the lint does not look for it in the JS. |
 
 <!-- END PINNED: rule-helpers -->
 
@@ -1117,6 +1140,7 @@ code does not have fails, and a thing the code has that is not a row here fails 
 | `identity` | The constants themselves. |
 | `envelope-fields` | The serialized field paths of a fully-populated envelope. |
 | `advanced-shared` / `advanced-withheld` | `ADVANCED_KEY_RULES`, key and disposition, plus the `Shape` column. |
+| `advanced-retired` | The `ADVANCED_KEY_RULES` entries tagged `Retired`, each of which must be withheld. |
 | `input-kinds` | `INPUT_KINDS`. |
 | `omitted-fields` | `OMITTED_FIELDS`. |
 | `ceilings` | Observed behaviour for the collection and string bounds — the largest input that survives, the smallest that does not, and whether the overflow **truncates** or **drops**, which is read out of the last column rather than assumed — and the constants for the envelope and PNG ceilings. |
