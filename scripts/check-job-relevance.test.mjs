@@ -36,6 +36,11 @@ test("cross-boundary inputs read by real web tests/builds remain reachable", () 
   for (const file of ["config/manifests/builtin.models.jsonc", "config/engine-capabilities/sga/macos-mlx.json", "packages/schemas/model-manifest.schema.json", "apps/desktop/Entitlements.plist", "apps/desktop/licenses/README.md", "crates/sceneworks-core/src/yue2_score/fixtures/score.abc", "tests/fixtures/moss-batch-recipe.json", "docs/workflow-share-envelope.md", "docs/film-script-writing.md", "docs/film-editor.md", "docs/refmods.md", "docs/help/pages/image-studio.md", "docs/help/external-guides.json"]) {
     assert.equal(decision(file).web, true, file);
   }
+  // In-app Help content, Markdown or JSON, selects only the web job.
+  for (const file of ["docs/help/pages/image-studio.md", "docs/help/external-guides.json", "docs/help/reference/explanations/image.json"]) {
+    const selected = decision(file);
+    assert.deepEqual([selected.web, selected.rust, selected.scaffold, selected.history], [true, false, false, false], file);
+  }
   // Other docs Markdown has no web reader.
   assert.equal(decision("docs/mcp-server.md").web, false);
   assert.equal(decision("docs/calibration-runbook.md").history, true);

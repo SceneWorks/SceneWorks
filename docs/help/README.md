@@ -139,17 +139,31 @@ All under `apps/web/src/help/` unless noted.
 
 ## Model settings reference (generated)
 
-`docs/help/reference/model-settings/<studio>.md` (Image, Document, Character test, Video, Audio,
+`docs/help/reference/model-settings/<studio>.md` (Image, Document, Characters, Video, Audio,
 Training) are generated. Do not edit them by hand: edit the explanations and run
 `npm run gen:help-reference` in `apps/web`, then commit both.
 
-- **Controls** come from the option panel schemas (`apps/web/src/optionPanels/*PanelSchema.json`).
-  A control is one option id (`advanced.steps`), however many models show it. Each studio's
-  selection rule is in `MODEL_SETTINGS_STUDIOS` (`apps/web/src/help/modelSettingsReference.js`).
-- **Facts** (default, range, choices, setting key) come from the schema, and the list of models
-  that offer a control comes from evaluating its `appliesWhen` against the native catalog fixture
-  (`apps/web/src/testUtils/catalogBaseline/candidate-catalog.json`). A schema or catalog change
-  therefore needs a regenerate too.
+- **Controls** are the option ids the studio's panels draw. `MODEL_SETTINGS_STUDIOS`
+  (`apps/web/src/help/modelSettingsReference.js`) lists each studio's panel files (`panels`); the
+  generator reads their source for `id: "..."` items, `REGISTRY.require("...")` lookups and
+  template lookups (`` require(`training.advanced.${field}`) ``, expanded only to keys the same
+  file names), plus the `handRendered` ids of `apps/web/src/help/studioControlGates.js` for
+  fields a studio builds by hand. A control is one option id (`advanced.steps`), however many
+  models show it; a schema entry the panels do not draw is not listed, whatever its `intent`.
+  Every source file that draws generated options must be in some studio's `panels` or in
+  `OTHER_OPTION_SURFACES` with a reason; the test fails on a file in neither.
+- **Model lists** follow what the studio shows. A control drawn through GeneratedOptionPanel's
+  predicate lists the models whose `appliesWhen` holds (narrowed by the studio gate if it has
+  one). A control drawn without it (`skipPredicate: true`, GeneratedOptionControl, a hand-built
+  field) lists the models its gate in `studioControlGates.js` admits; the gate mirrors the
+  studio's own `visible:` flags and JSX conditions, through the studio's helpers where they exist.
+  A gate that depends on machine state the catalog fixture lacks (installed text encoders) uses
+  `onThisMachine(text)`, and the topic prints that text. A bypassed control without a gate, a gate
+  for a control no panel draws, and a control no model shows are errors.
+- **Facts** (default, range, choices, setting key) come from the schema; models come from the
+  native catalog fixture (`apps/web/src/testUtils/catalogBaseline/candidate-catalog.json`). A
+  schema, panel or catalog change therefore needs a regenerate too;
+  `scripts/rearchitecture/update-catalog-candidate.mjs` runs it after refreshing the catalog.
 - **Explanations** are hand-written, one JSON file per studio in
   `docs/help/reference/explanations/<studio>.json`:
 
@@ -168,8 +182,10 @@ Training) are generated. Do not edit them by hand: edit the explanations and run
   a label (otherwise the generator appends the option id to both). Write Markdown that the help
   renderer supports, and put option names and values with underscores in backticks.
 - **The test** (`apps/web/src/help/modelSettingsReference.test.js`) fails when a committed topic
-  is stale, when an explanations file names a control that no longer exists, or when a studio
-  whose file says `"complete": true` has a control without an explanation. Set `complete` once
+  is stale, when a control's model list cannot be worked out, when an explanations file names a
+  control that no longer exists, or when a studio whose file says `"complete": true` has a
+  control without an explanation. It also checks, for every studio with gates, that each control
+  drawn without its `appliesWhen` lists exactly the models its gate admits. Set `complete` once
   every control of the studio is explained.
 
 ## Writing the content

@@ -40,7 +40,7 @@ Uses FlashAttention-2 for the model's attention on NVIDIA (CUDA) machines, which
 
 An experimental speed option for NVIDIA (CUDA) machines that replaces exact attention with an approximate kernel for this job, so the result differs from a normal render. **INT8 QK attention** is the recommended kernel and gives nearly identical images; **Sol-Attn sparse attention** skips work and visibly changes the image, more so as its top-k ratio goes down (default 0.5). It is off by default; leave it off when you need exact, repeatable results.
 
-- **Models:** 48 of 51, all except SANA 1600M, SANA-Sprint 1.6B, Supra2-IMG.
+- **Models:** 40 of 51, all except Ideogram 4, Ideogram 4 Turbo, SANA 1600M, SANA-Sprint 1.6B, SenseNova-U1 8B, SenseNova-U1 8B Fast, SenseNova-U1 8B Infographic V2, SenseNova-U1 8B Infographic V2 Fast, SenseNova-U1 8B Infographic V3, SenseNova-U1 8B Infographic V3 Fast, Supra2-IMG.
 - **Setting key:** `advanced.lossyAttention`
 
 ### Quant tier
@@ -48,7 +48,7 @@ An experimental speed option for NVIDIA (CUDA) machines that replaces exact atte
 Chooses which installed precision of the model generates, for example to compare tiers. Higher precision uses more memory, and switching to a heavy tier reloads it before the next run. Tiers you have not downloaded are shown but disabled; install them from [Models](help:models). The studio warns when a tier is below the quality floor recommended for the model.
 
 - **Default:** chosen by the model runtime (available checkpoint tiers)
-- **Models:** all 51 Image Studio models.
+- **Models:** 44 of 51, all except Anima 2B, Anima 2B Aesthetic, Anima 2B Turbo, FLUX.2 [klein] 9B True V2, MOSS-Image Base, MOSS-Image SFT, Supra2-IMG.
 - **Setting key:** `advanced.quantTier`
 
 ### Text encoder model
@@ -56,7 +56,7 @@ Chooses which installed precision of the model generates, for example to compare
 Chooses the text encoder that reads your prompt. The model's own encoder is the default; only compatible installed encoders that the model's engine accepts are listed. If a recipe names an encoder that is no longer installed, the studio asks you to pick the default or restore that encoder.
 
 - **Default:** chosen by the model runtime (bundled text encoder)
-- **Models:** all 51 Image Studio models.
+- **Models:** depends on this machine: the field appears when SceneWorks finds an installed text encoder that fits the selected model.
 - **Setting key:** `advanced.textEncoderModel`
 
 ### Acceleration
@@ -99,7 +99,7 @@ Runs the image through several denoising passes in a row, for example a full pas
 The method the model uses to step from noise to an image. **Model default** uses the model's own sampler; the other choices depend on the model. Change it when a model's prompt guide recommends a different sampler or you want to compare results.
 
 - **Default:** the selected model's default (`defaults.sampler`)
-- **Models:** 48 of 51, all except MOSS-Image Base, RealVisXL Lightning (fast photoreal SDXL), Supra2-IMG.
+- **Models:** 50 of 51, all except MiniMax-H3-Image.
 - **Setting key:** `advanced.sampler`
 
 ### Scheduler
@@ -107,7 +107,7 @@ The method the model uses to step from noise to an image. **Model default** uses
 How the model spaces its steps along the noise schedule. **Model default** uses the model's own schedule; the other choices (such as **Karras** or **Simple (uniform)**) depend on the model.
 
 - **Default:** the selected model's default (`defaults.scheduler`)
-- **Models:** 45 of 51, all except FLUX 3 Image Klein, FLUX 3 Image Klein Base, Iris 3B, MOSS-Image Base, RealVisXL Lightning (fast photoreal SDXL), Supra2-IMG.
+- **Models:** all 51 Image Studio models.
 - **Setting key:** `advanced.scheduler`
 
 ### Schedule shift
@@ -116,7 +116,7 @@ Shifts the timesteps of the model's flow-matching noise schedule. Leave it blank
 
 - **Default:** the selected model's default (`defaults.schedulerShift`)
 - **Range:** 0 or more
-- **Models:** 47 of 51, all except FLUX 3 Image Klein, FLUX 3 Image Klein Base, RealVisXL Lightning (fast photoreal SDXL), Supra2-IMG.
+- **Models:** all 51 Image Studio models.
 - **Setting key:** `advanced.schedulerShift`
 
 ### Steps
@@ -124,7 +124,7 @@ Shifts the timesteps of the model's flow-matching noise schedule. Leave it blank
 How many denoising steps the model takes. More steps can add detail but take longer; leave it blank for the model's default, shown as the placeholder. Fast distilled models (Turbo, Lightning) are trained for a small step count, and going above it can make results worse. A model that supports only one step count hides this field.
 
 - **Default:** the selected model's default (`defaults.steps`)
-- **Models:** all 51 Image Studio models.
+- **Models:** 50 of 51, all except MiniMax-H3-Image.
 - **Setting key:** `advanced.steps`
 
 ### Guidance
@@ -135,13 +135,13 @@ How strongly the image follows your prompt (classifier-free guidance). Higher va
 - **Models:** 47 of 51, all except FLUX 3 Image Klein, FLUX.1 [schnell], Ideogram 4 Turbo, MiniMax-H3-Image.
 - **Setting key:** `advanced.guidanceScale`
 
-### CFG-Zero* guidance
+### Guidance method
 
-A refinement of classifier-free guidance (CFG-Zero, Fan et al. 2025) that rescales the unprompted prediction before guidance is applied. It only matters when guidance is on, and it cannot be combined with **Multi-phase denoise**. Image Studio shows no switch for it; it takes effect when a shared workflow or an API request turns it on.
+How the model applies **Guidance**. **CFG (standard)** is ordinary classifier-free guidance. **CFG rescale** scales the guided result back toward the prompt-free one, which tames the washed-out, over-saturated look of high guidance. **APG (adaptive)** removes the part of the guidance push that only raises saturation, so higher guidance stays usable. **CFG++** reworks the guidance step; use a low **Guidance** with it (about 1.5 to 2.5), because high values over-saturate. The picker appears only when the model offers more than one method on this machine's engine.
 
-- **Default:** off
-- **Models:** 28 of 51, all except Bernini (Image), Chroma1-Base, Chroma1-Flash, Chroma1-HD, FLUX 3 Image Klein, FLUX 3 Image Klein Base, FLUX.1 [schnell], Ideogram 4, Ideogram 4 Turbo, InstantID (RealVisXL), Iris 3B, MiniMax-H3-Image, MOSS-Image Base, MOSS-Image SFT, PuLID-FLUX (FLUX.1 [dev]), SANA-Sprint 1.6B, SenseNova-U1 8B, SenseNova-U1 8B Fast, SenseNova-U1 8B Infographic V2, SenseNova-U1 8B Infographic V2 Fast, SenseNova-U1 8B Infographic V3, SenseNova-U1 8B Infographic V3 Fast, Supra2-IMG.
-- **Setting key:** `advanced.cfgZeroStar`
+- **Default:** chosen by the model runtime (generator default guidance method)
+- **Models:** 4 of 51: Illustrious-XL v1.0 (anime), Illustrious-XL v2.0 (anime), RealVisXL (photoreal SDXL), Stable Diffusion XL.
+- **Setting key:** `advanced.guidanceMethod`
 
 ### Low-res start
 
@@ -175,23 +175,6 @@ Adjusts the training timestep grid that MOSS-Image's step schedule snaps to. It 
 - **Range:** 0 or more
 - **Models:** 2 of 51: MOSS-Image Base, MOSS-Image SFT.
 - **Setting key:** `advanced.mossImage.training_shift`
-
-### Reference maximum edge
-
-How large, in pixels along the long side, MOSS-Image reads your reference images when editing (16 to 4096, default 512). References keep their proportions and are resized without cropping. It sits under **Advanced (optional)** in the MOSS edit panel; a larger value costs more memory and time.
-
-- **Default:** `512`
-- **Range:** 16 to 4096, in steps of 1
-- **Models:** 2 of 51: MOSS-Image Base, MOSS-Image SFT.
-- **Setting key:** `advanced.mossImageEdit.reference_max_edge`
-
-### Cache reference K/V
-
-Reuses the reference images' attention data across the edit instead of recomputing it. It is a speed and memory setting, not a creative one, and it is on by default. It sits under **Advanced (optional)** in the MOSS edit panel.
-
-- **Default:** on
-- **Models:** 2 of 51: MOSS-Image Base, MOSS-Image SFT.
-- **Setting key:** `advanced.mossImageEdit.use_kv_cache`
 
 ### Guidance interval
 
@@ -293,7 +276,7 @@ Keeps the model's transparency (alpha channel) and saves the image as an RGBA PN
 Experimental. Swaps the final decoding step, which turns the model's output into pixels, for an alternate decoder. **Native VAE (default)** keeps the model's own decoder; alternates that are not installed are marked to install first, and choosing one turns off the **PiD decoder**.
 
 - **Default:** `native`
-- **Models:** no model in the current catalog turns this on.
+- **Models:** 5 of 51: Krea 2 Raw, Krea 2 Turbo, Qwen Image, Qwen Image Edit (2511), Qwen Image Edit (2511) Lightning.
 - **Setting key:** `advanced.decoder`
 
 ### PiD decoder
@@ -315,7 +298,7 @@ How large the PiD result is. **4K · max detail** renders four times your chosen
 
 ### Upscale
 
-Enlarges the finished image with the engine you choose under **Engine**. Turning it on switches off **Hires.fix**, and it is disabled while the **PiD decoder** is on. It is off by default.
+Enlarges the finished image with the engine you choose under **Engine**. Upscale and **Hires.fix** exclude each other: turning one on turns the other off, and when a restored recipe or workflow arrives with both on, Image Studio keeps Hires.fix and turns Upscale off. Upscale is disabled while the **PiD decoder** is on. It is off by default.
 
 - **Default:** off
 - **Models:** all 51 Image Studio models.
@@ -343,7 +326,7 @@ Picks the upscaler. **Real-ESRGAN** is the default and works everywhere. **SeedV
 Renders the image, enlarges it, then runs a second pass that redraws it at the higher resolution, which adds real detail instead of only stretching pixels. It works in Text mode on models that support a second pass, and it switches off **Upscale** and the **PiD decoder**; when it is unavailable, the switch explains why.
 
 - **Default:** off
-- **Models:** 50 of 51, all except RealVisXL Lightning (fast photoreal SDXL).
+- **Models:** 19 of 51: FLUX.2 [klein] 9B, FLUX.2 [klein] 9B True V2, FLUX.2 [klein] 9B-KV, Ideogram 4, Ideogram 4 Turbo, Illustrious-XL v1.0 (anime), Illustrious-XL v2.0 (anime), InstantID (RealVisXL), Krea 2 Raw, Krea 2 Turbo, RealVisXL (photoreal SDXL), SANA 1600M, SANA-Sprint 1.6B, Stable Diffusion 3.5 Large, Stable Diffusion 3.5 Large Turbo, Stable Diffusion 3.5 Medium, Stable Diffusion XL, Z-Image, Z-Image-Turbo.
 - **Setting key:** `image.hiresFix.enabled`
 
 ### Hires Steps
@@ -352,7 +335,7 @@ How many steps the second pass uses, from 0 to 150. The default, 0, reuses your 
 
 - **Default:** `0`
 - **Range:** 0 to 150, in steps of 1
-- **Models:** 50 of 51, all except RealVisXL Lightning (fast photoreal SDXL).
+- **Models:** 19 of 51: FLUX.2 [klein] 9B, FLUX.2 [klein] 9B True V2, FLUX.2 [klein] 9B-KV, Ideogram 4, Ideogram 4 Turbo, Illustrious-XL v1.0 (anime), Illustrious-XL v2.0 (anime), InstantID (RealVisXL), Krea 2 Raw, Krea 2 Turbo, RealVisXL (photoreal SDXL), SANA 1600M, SANA-Sprint 1.6B, Stable Diffusion 3.5 Large, Stable Diffusion 3.5 Large Turbo, Stable Diffusion 3.5 Medium, Stable Diffusion XL, Z-Image, Z-Image-Turbo.
 - **Setting key:** `image.hiresFix.steps`
 
 ### Denoising Strength
@@ -361,7 +344,7 @@ How much the second pass may change the image, from 0 to 1 (default 0.7). Lower 
 
 - **Default:** `0.7`
 - **Range:** 0 to 1, in steps of 0.05
-- **Models:** 50 of 51, all except RealVisXL Lightning (fast photoreal SDXL).
+- **Models:** 19 of 51: FLUX.2 [klein] 9B, FLUX.2 [klein] 9B True V2, FLUX.2 [klein] 9B-KV, Ideogram 4, Ideogram 4 Turbo, Illustrious-XL v1.0 (anime), Illustrious-XL v2.0 (anime), InstantID (RealVisXL), Krea 2 Raw, Krea 2 Turbo, RealVisXL (photoreal SDXL), SANA 1600M, SANA-Sprint 1.6B, Stable Diffusion 3.5 Large, Stable Diffusion 3.5 Large Turbo, Stable Diffusion 3.5 Medium, Stable Diffusion XL, Z-Image, Z-Image-Turbo.
 - **Setting key:** `image.hiresFix.denoisingStrength`
 
 ### Upscale by
@@ -369,7 +352,7 @@ How much the second pass may change the image, from 0 to 1 (default 0.7). Lower 
 How much larger the final image is than your chosen size, from 1.25x to 4x (default 2x). The resulting output size is shown below the field, and a side cannot exceed 4096 pixels.
 
 - **Default:** `2`
-- **Models:** 50 of 51, all except RealVisXL Lightning (fast photoreal SDXL).
+- **Models:** 19 of 51: FLUX.2 [klein] 9B, FLUX.2 [klein] 9B True V2, FLUX.2 [klein] 9B-KV, Ideogram 4, Ideogram 4 Turbo, Illustrious-XL v1.0 (anime), Illustrious-XL v2.0 (anime), InstantID (RealVisXL), Krea 2 Raw, Krea 2 Turbo, RealVisXL (photoreal SDXL), SANA 1600M, SANA-Sprint 1.6B, Stable Diffusion 3.5 Large, Stable Diffusion 3.5 Large Turbo, Stable Diffusion 3.5 Medium, Stable Diffusion XL, Z-Image, Z-Image-Turbo.
 - **Setting key:** `image.hiresFix.upscaleBy`
 
 ### Hires CFG Scale
@@ -378,7 +361,7 @@ Guidance for the second pass, from 0 to 60. Leave it blank (**Inherit**) to reus
 
 - **Default:** inherits the first-pass guidance
 - **Range:** 0 to 60, in steps of 0.1
-- **Models:** 50 of 51, all except RealVisXL Lightning (fast photoreal SDXL).
+- **Models:** 19 of 51: FLUX.2 [klein] 9B, FLUX.2 [klein] 9B True V2, FLUX.2 [klein] 9B-KV, Ideogram 4, Ideogram 4 Turbo, Illustrious-XL v1.0 (anime), Illustrious-XL v2.0 (anime), InstantID (RealVisXL), Krea 2 Raw, Krea 2 Turbo, RealVisXL (photoreal SDXL), SANA 1600M, SANA-Sprint 1.6B, Stable Diffusion 3.5 Large, Stable Diffusion 3.5 Large Turbo, Stable Diffusion 3.5 Medium, Stable Diffusion XL, Z-Image, Z-Image-Turbo.
 - **Setting key:** `image.hiresFix.cfgScale`
 
 ### Detail
@@ -387,8 +370,16 @@ Shown when **SeedVR2** is the upscale engine. At 0 (the default) the upscale sta
 
 - **Default:** `0`
 - **Range:** 0 to 1, in steps of 0.05
-- **Models:** none of the Image Studio models turns this on by itself; it follows SeedVR2 Upscaler.
+- **Models:** all 51 Image Studio models.
 - **Setting key:** `image.upscale.softness`
+
+### Iris restoration settings
+
+Shown when **Iris 3B Restoration** is the upscale engine. Choose the trained Iris restoration model (the release model is the default), then the **Scale**: 1×, 2× or 4× (the default), or type any positive factor. **Iris input sizing** decides what the model reads: **Budgeted input** (the default) first fits the source into 512 px on the short side and 1024 px on the long side, the size the model was trained on; **Original input** works at the source's own size, which is sharper on large sources but slower and uses more memory. **Colour correction**, on by default, corrects colour shifts the restoration introduces. The panel checks the plan before you generate and says when a setting cannot run.
+
+- **Default:** the selected model's default (`Iris restoration declared scale default`)
+- **Models:** all 51 Image Studio models.
+- **Setting key:** `image.upscale.scale`
 
 ## Model-specific editors
 
@@ -406,12 +397,22 @@ Picks one or more poses from the pose library to control how a character stands,
 - **Models:** 17 of 51: FLUX.1 [dev], FLUX.2 [dev], FLUX.2 [klein] 9B, FLUX.2 [klein] 9B True V2, FLUX.2 [klein] 9B-KV, Illustrious-XL v1.0 (anime), Illustrious-XL v2.0 (anime), InstantID (RealVisXL), Kolors, Krea 2 Turbo, Qwen Image, Qwen Image Edit (2511) Lightning, RealVisXL (photoreal SDXL), RealVisXL Lightning (fast photoreal SDXL), Stable Diffusion XL, Z-Image, Z-Image-Turbo.
 - **Setting key:** `advanced.poses`
 
-### Prompt batch before Appearance
+### faceRestore
 
-A saved copy of your batch prompts exactly as you typed them, before **Appearance** wording was added. SceneWorks records it so reopening or replaying an image restores your original prompts; there is nothing to set here.
+Shown with the pose picker for models that use the pose library. When on, SceneWorks restores the face after each pose renders, which sharpens the character's identity; off (the default) keeps the raw render.
 
-- **Models:** all 51 Image Studio models.
-- **Setting key:** `advanced.appearancePromptBatch`
+- **Default:** off
+- **Models:** 17 of 51: FLUX.1 [dev], FLUX.2 [dev], FLUX.2 [klein] 9B, FLUX.2 [klein] 9B True V2, FLUX.2 [klein] 9B-KV, Illustrious-XL v1.0 (anime), Illustrious-XL v2.0 (anime), InstantID (RealVisXL), Kolors, Krea 2 Turbo, Qwen Image, Qwen Image Edit (2511) Lightning, RealVisXL (photoreal SDXL), RealVisXL Lightning (fast photoreal SDXL), Stable Diffusion XL, Z-Image, Z-Image-Turbo.
+- **Setting key:** `advanced.faceRestore`
+
+### Control strength
+
+How strictly the image follows the control reference (a pose, edges or depth) you attach in the ControlNet panel. Higher values lock the output closer to the reference; lower values let the prompt move away from it. The range and default come from the model: 0 to 2 for most models, with defaults from 0.6 to 1, and 0 to 0.85 for Krea 2 Turbo.
+
+- **Default:** the selected model's default (`ui.controlScale.default`)
+- **Range:** 0 to 2, in steps of 0.05
+- **Models:** 11 of 51: FLUX.1 [dev], FLUX.2 [dev], Illustrious-XL v1.0 (anime), Illustrious-XL v2.0 (anime), Krea 2 Turbo, Qwen Image, RealVisXL (photoreal SDXL), RealVisXL Lightning (fast photoreal SDXL), Stable Diffusion XL, Z-Image, Z-Image-Turbo.
+- **Setting key:** `advanced.controlScale`
 
 ### Structured prompt
 
@@ -427,28 +428,13 @@ Draws boxes that suggest where things should appear in a FLUX 3 image. **Add pla
 - **Models:** 2 of 51: FLUX 3 Image Klein, FLUX 3 Image Klein Base.
 - **Setting key:** `advanced.flux3_layout`
 
-### MOSS generation
-
-Holds MOSS-Image's own generation settings. You change them through **Acceleration**, **Context limit**, **Training shift** and the skip-layer controls described above, not as one editor.
-
-- **Default:** chosen by the model runtime (MossImageOptions::default)
-- **Models:** 2 of 51: MOSS-Image Base, MOSS-Image SFT.
-- **Setting key:** `advanced.mossImage`
-
 ### MOSS references
 
-The MOSS-Image edit panel, shown in Edit mode. Install the MOSS edit adapter once (its license is unspecified, so the panel asks you to acknowledge that), add one to four reference images in order, and write a prompt. **Advanced (optional)** holds **Reference maximum edge** and **Cache reference K/V**.
+The MOSS-Image edit panel, shown in Edit mode. Install the MOSS edit adapter once (its license is unspecified, so the panel asks you to acknowledge that), add one to four reference images in order, and write a prompt. **Advanced (optional)** holds three more settings. **Reference maximum edge** is how large, in pixels along the long side, MOSS-Image reads the references (16 to 4096, default 512); they keep their proportions, and a larger value costs more memory and time. **Cache reference K/V** reuses the references' attention data across the edit instead of recomputing it; it is a speed and memory setting, on by default. The NPY roles supply precomputed prompt embeddings, per-prompt negative strings or starting noise, or ask for raw latents instead of images; leave every role at None for normal editing, and note that supplied noise replaces the seed.
 
 - **Default:** chosen by the model runtime (EditOptions::default)
 - **Models:** 2 of 51: MOSS-Image Base, MOSS-Image SFT.
 - **Setting key:** `advanced.mossImageEdit`
-
-### MOSS edit tensors
-
-For advanced MOSS-Image edit workflows only: supply precomputed prompt embeddings, per-prompt negative strings or starting noise as NPY files, or ask for raw latents instead of images. It sits under **Advanced (optional)** in the MOSS edit panel; leave every role at None for normal editing. Supplying noise replaces the seed.
-
-- **Models:** 2 of 51: MOSS-Image Base, MOSS-Image SFT.
-- **Setting key:** `advanced.mossImageAdvanced`
 
 ### Prompt batch
 

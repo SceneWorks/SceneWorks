@@ -10,7 +10,7 @@ fn browser_panel_schema_is_generated_from_the_native_registry() {
     let expected = serde_json::to_value(panel_schema::schema()).unwrap();
     assert_eq!(
         browser, expected,
-        "cargo run -p sceneworks-options --example panel_schema > apps/web/src/optionPanels/optionPanelSchema.json"
+        "cargo run -p sceneworks-options --example panel_schema > apps/web/src/optionPanels/optionPanelSchema.json, then `npm run gen:help-reference` in apps/web (the Help model settings reference reads these schemas)"
     );
 
     let browser_image: Value = serde_json::from_str(include_str!(
@@ -20,7 +20,7 @@ fn browser_panel_schema_is_generated_from_the_native_registry() {
     let expected_image = serde_json::to_value(panel_schema::image_schema()).unwrap();
     assert_eq!(
         browser_image, expected_image,
-        "cargo run -p sceneworks-options --example panel_schema -- --domain image > apps/web/src/optionPanels/imagePanelSchema.json"
+        "cargo run -p sceneworks-options --example panel_schema -- --domain image > apps/web/src/optionPanels/imagePanelSchema.json, then `npm run gen:help-reference` in apps/web (the Help model settings reference reads these schemas)"
     );
 
     let browser_video: Value = serde_json::from_str(include_str!(
@@ -30,7 +30,7 @@ fn browser_panel_schema_is_generated_from_the_native_registry() {
     let expected_video = serde_json::to_value(panel_schema::video_schema()).unwrap();
     assert_eq!(
         browser_video, expected_video,
-        "cargo run -p sceneworks-options --example panel_schema -- --domain video > apps/web/src/optionPanels/videoPanelSchema.json"
+        "cargo run -p sceneworks-options --example panel_schema -- --domain video > apps/web/src/optionPanels/videoPanelSchema.json, then `npm run gen:help-reference` in apps/web (the Help model settings reference reads these schemas)"
     );
 
     let browser_audio: Value = serde_json::from_str(include_str!(
@@ -40,7 +40,7 @@ fn browser_panel_schema_is_generated_from_the_native_registry() {
     let expected_audio = serde_json::to_value(panel_schema::audio_schema()).unwrap();
     assert_eq!(
         browser_audio, expected_audio,
-        "cargo run -p sceneworks-options --example panel_schema -- --domain audio > apps/web/src/optionPanels/audioPanelSchema.json"
+        "cargo run -p sceneworks-options --example panel_schema -- --domain audio > apps/web/src/optionPanels/audioPanelSchema.json, then `npm run gen:help-reference` in apps/web (the Help model settings reference reads these schemas)"
     );
 
     let browser_training: Value = serde_json::from_str(include_str!(
@@ -50,7 +50,7 @@ fn browser_panel_schema_is_generated_from_the_native_registry() {
     let expected_training = serde_json::to_value(panel_schema::training_schema()).unwrap();
     assert_eq!(
         browser_training, expected_training,
-        "cargo run -p sceneworks-options --example panel_schema -- --domain training > apps/web/src/optionPanels/trainingPanelSchema.json"
+        "cargo run -p sceneworks-options --example panel_schema -- --domain training > apps/web/src/optionPanels/trainingPanelSchema.json, then `npm run gen:help-reference` in apps/web (the Help model settings reference reads these schemas)"
     );
 
     let browser_document: Value = serde_json::from_str(include_str!(
@@ -60,7 +60,7 @@ fn browser_panel_schema_is_generated_from_the_native_registry() {
     let expected_document = serde_json::to_value(panel_schema::document_schema()).unwrap();
     assert_eq!(
         browser_document, expected_document,
-        "cargo run -p sceneworks-options --example panel_schema -- --domain document > apps/web/src/optionPanels/documentPanelSchema.json"
+        "cargo run -p sceneworks-options --example panel_schema -- --domain document > apps/web/src/optionPanels/documentPanelSchema.json, then `npm run gen:help-reference` in apps/web (the Help model settings reference reads these schemas)"
     );
 
     let browser_character: Value = serde_json::from_str(include_str!(
@@ -70,7 +70,7 @@ fn browser_panel_schema_is_generated_from_the_native_registry() {
     let expected_character = serde_json::to_value(panel_schema::character_schema()).unwrap();
     assert_eq!(
         browser_character, expected_character,
-        "cargo run -p sceneworks-options --example panel_schema -- --domain character > apps/web/src/optionPanels/characterPanelSchema.json"
+        "cargo run -p sceneworks-options --example panel_schema -- --domain character > apps/web/src/optionPanels/characterPanelSchema.json, then `npm run gen:help-reference` in apps/web (the Help model settings reference reads these schemas)"
     );
 }
 
