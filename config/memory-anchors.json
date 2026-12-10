@@ -8377,7 +8377,7 @@
       }
     },
     {
-      "id": "qwen_image:mlx:bf16:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-73a0ce2270695ffa49e6",
+      "id": "qwen_image:mlx:bf16:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-a66a1e55c19345a341bc",
       "modelQuantId": "qwen_image:mlx:bf16",
       "modelId": "qwen_image",
       "modelFamily": "qwen-image",
@@ -8405,11 +8405,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/qwen-image-bf16-mlx-evidence.json",
-        "sha256": "f25d79cb2160f2485ef0b759cb0fa97072d192b261652d68a018d871525c9840",
-        "recordId": "imc-73a0ce2270695ffa49e6",
+        "path": "docs/calibration/sw-f398/qwen-image-bf16-mlx-evidence.json",
+        "sha256": "f924cb3b30402bef39a82e7d7768e2edae46c2015ec11c33c0ea9c30736005ad",
+        "recordId": "imc-a66a1e55c19345a341bc",
         "calibrationFingerprint": "qwen-image-mlx-shared-ladder-2026-08-01-v1",
-        "loaderClosureDigest": "7440706fd376b4aa618d9a77fed1ab528d111c315d9be27cfc7889de14fe09ec"
+        "loaderClosureDigest": "d163e5e92d1efc15542bba3afac10a6aa60e62eb27be6950188bb3520d75b97a"
       },
       "geometry": {
         "width": 1024,
@@ -8418,16 +8418,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 16596985144,
-        "denoise": 57110265632,
-        "decode": 63425368972
+        "conditioning": 56210588774,
+        "denoise": 57529089990,
+        "decode": 63704070086
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 19061129276,
-        "denoise": 64068115752,
-        "decode": 63425368972
+        "conditioning": 57188153198,
+        "denoise": 63210274298,
+        "decode": 63704070086
       },
-      "overallAllocatorEnvelopeBytes": 70383219092,
+      "overallAllocatorEnvelopeBytes": 69385254394,
       "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
       "componentBytes": {
         "conditioning": 20117286291,
