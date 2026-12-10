@@ -250,7 +250,9 @@ pub(super) fn flux_one_context(
         },
         has_reference: arm.identity,
         use_pid: false,
-        has_phases: selection.strategy != MemoryStrategy::Resident,
+        // Both `mlx-gen-flux` and `mlx-gen-pulid` route gates explicitly reject `has_phases: true`
+        // ("FLUX.1 memory routes are single-phase"), including for optimized selections.
+        has_phases: false,
         low_res_start: None,
         geometry: MemoryGeometry {
             width,

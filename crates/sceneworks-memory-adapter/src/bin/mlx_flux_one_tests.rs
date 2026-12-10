@@ -580,6 +580,28 @@ fn the_flux_one_admission_context_matches_each_declared_route() {
         assert!(!base.has_reference);
         assert_eq!(base.geometry.reference_count, 0);
         assert_eq!(base.overlay, None);
+        assert!(!base.has_phases);
+    }
+    let optimized = MemorySelection {
+        strategy: MemoryStrategy::BoundedAttention,
+        ..selection
+    };
+    for arm in [FLUX1_DEV_ARM, FLUX1_SCHNELL_ARM, PULID_FLUX_ARM] {
+        let ctx = flux_one_context(
+            arm,
+            &optimized,
+            &calibration,
+            &calibration.fingerprint,
+            1024,
+            1024,
+            1,
+            1,
+        );
+        assert!(
+            !ctx.has_phases,
+            "{} optimized admission context must remain single-phase",
+            arm.provider
+        );
     }
 }
 
