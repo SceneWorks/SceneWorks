@@ -121,6 +121,76 @@ describe.each(["advanced", "simple"])("in the %s UI, Help does not open under an
   });
 });
 
+// Codex review on PR #3661 (round 2): history navigation into Help moves the shell without any of
+// its own buttons, so the shell's dialogs and sheets must close on that path too. Help, then its
+// Back button to the studio, then a dialog or sheet, then the browser's Back (or a help address
+// typed over the page) returns to Help with nothing over it.
+describe("history navigation into Help clears what is open over the page", () => {
+  // Back/forward: the browser fires popstate in a later task.
+  async function travel(step) {
+    const before = window.location.href;
+    await act(async () => {
+      window.history.go(step);
+      for (let tick = 0; tick < 50 && window.location.href === before; tick += 1) await new Promise((resolve) => setTimeout(resolve, 1));
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    });
+    await settle();
+  }
+  async function typeHelpAddress() {
+    await act(async () => {
+      window.history.pushState(null, "", "#help/settings");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await settle();
+  }
+  const helpIcon = (ui) => container.querySelector(ui === "simple" ? ".su-topbar-help" : ".topbar .topbar-help");
+  const sheet = () => document.querySelector(".su-sheet");
+  const helpShown = () => container.querySelector(".help-home, .help-topic-title") !== null;
+
+  async function helpThenBackToStudio(ui) {
+    await renderApp(ui);
+    if (ui === "advanced") {
+      await click([...container.querySelectorAll(".nav-item")].find((button) => button.textContent === "Image"));
+      await settle();
+    }
+    await click(helpIcon(ui));
+    await settle();
+    expect(helpShown()).toBe(true);
+    await click(container.querySelector(".help-back"));
+    await settle();
+    expect(helpShown()).toBe(false);
+  }
+  async function openSimpleSheet() {
+    const model = [...container.querySelectorAll(".su-select")].find((node) => node.textContent.includes("Z-Image"));
+    await click(model);
+    await settle();
+    expect(sheet()).not.toBeNull();
+  }
+
+  it.each([
+    ["simple", "the studio picker", "Back", openPicker, picker],
+    ["simple", "a sheet", "Back", openSimpleSheet, sheet],
+    ["simple", "the studio picker", "a help address", openPicker, picker],
+    ["simple", "a sheet", "a help address", openSimpleSheet, sheet],
+    ["advanced", "the studio picker", "Back", openPicker, picker],
+    ["advanced", "the studio picker", "a help address", openPicker, picker],
+  ])("in the %s UI, closes %s when %s opens Help", async (ui, _name, entry, open, shown) => {
+    await helpThenBackToStudio(ui);
+    await open(ui);
+    if (entry === "Back") await travel(-1);
+    else await typeHelpAddress();
+    expect(helpShown()).toBe(true);
+    expect(shown()).toBeNull();
+    expect(anyDialog()).toBeNull();
+    // Forward again leaves Help for the studio with nothing reopened.
+    if (entry === "Back") {
+      await travel(1);
+      expect(helpShown()).toBe(false);
+      expect(shown()).toBeNull();
+    }
+  });
+});
+
 // Codex review on PR #3661: Help from a studio's builder with unsent picks waits for the page-exit
 // guard's discard question. Keeping the build leaves the studio, the builder and its picks as they
 // were (the studio did not unmount and release the builder); discarding opens Help.

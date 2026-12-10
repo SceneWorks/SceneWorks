@@ -268,15 +268,23 @@ export function SimpleShell({
     onScreenChange?.(screen);
   }, [onScreenChange, screen]);
 
+  // Navigating closes the drawer and every open overlay (design: "Screen switch clears
+  // any open sheet/preview").
+  const goTo = useCallback((next) => {
+    setScreen(next);
+    setDrawer(false);
+    setSheet(null);
+    setPreview(null);
+    setGuideOpen(false);
+    // The Prompt Builder's studio picker too, so it never stays over the next screen (Help).
+    setPromptBuilderPickerOpen(false);
+  }, []);
+
+  // A screen App asks for (browser Back/Forward onto or off a help address, a Settings link, a
+  // builder's return) moves the same way, so nothing this shell opened stays over it.
   useEffect(() => {
-    if (requestedScreen && SCREEN_BY_ID.has(requestedScreen)) {
-      setScreen(requestedScreen);
-      setDrawer(false);
-      setSheet(null);
-      setPreview(null);
-      setGuideOpen(false);
-    }
-  }, [requestedScreen]);
+    if (requestedScreen && SCREEN_BY_ID.has(requestedScreen)) goTo(requestedScreen);
+  }, [goTo, requestedScreen]);
 
   // Opening an asset. An audio asset also becomes the loaded take, so the grid rings it and
   // the viewer opens on its deck; `play` (the tile's play button) starts it immediately.
@@ -302,18 +310,6 @@ export function SimpleShell({
     setToastText(message);
     clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setToastText(null), TOAST_MS);
-  }, []);
-
-  // Navigating closes the drawer and every open overlay (design: "Screen switch clears
-  // any open sheet/preview").
-  const goTo = useCallback((next) => {
-    setScreen(next);
-    setDrawer(false);
-    setSheet(null);
-    setPreview(null);
-    setGuideOpen(false);
-    // The Prompt Builder's studio picker too, so it never stays over the next screen (Help).
-    setPromptBuilderPickerOpen(false);
   }, []);
 
   // Hand off to a full-workspace screen: point the workspace at `view` AND flip the shell,
