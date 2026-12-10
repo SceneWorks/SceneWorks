@@ -2,7 +2,8 @@ import React from "react";
 
 // Compact, dependency-free Markdown renderer for first-party prompt-guide
 // content shipped from /public/prompt-guides. It covers the subset those files
-// use — ATX headings, paragraphs, ordered/unordered lists, blockquotes, fenced
+// use — ATX headings, paragraphs, ordered/unordered lists (wrapped, nested and multi-block
+// items), blockquotes (holding paragraphs and lists), fenced
 // code blocks, GFM pipe tables, and inline bold/italic/code/links. It builds
 // React elements directly (never dangerouslySetInnerHTML), so untrusted markup
 // cannot inject HTML, and link hrefs are restricted to safe schemes.
@@ -19,8 +20,6 @@ import React from "react";
 // link opens in place instead of a new window. Without the options nothing changes.
 
 const HEADING = /^(#{1,6})\s+(.*)$/;
-const LIST_ITEM = /^\s*([-*+]|\d+\.)\s+/;
-const ORDERED_ITEM = /^\s*\d+\.\s+/;
 const FENCE = /^```/;
 const QUOTE = /^\s*>\s?/;
 // A table is a header row followed by a delimiter row — the delimiter is what makes it a table
@@ -62,7 +61,8 @@ function safeHref(url) {
 const INLINE_RULES = [
   { re: /`([^`]+)`/, node: (m, key) => <code key={key}>{m[1]}</code> },
   {
-    re: /\[([^\]]+)\]\(([^)\s]+)\)/,
+    // Link text may hold one level of brackets: [FLUX.1 [dev] model card](url).
+    re: /\[((?:[^[\]]|\[[^[\]]*\])+)\]\(([^)\s]+)\)/,
     node: (m, key, options) => {
       const internal = options.link?.(m[2]);
       if (internal) {
@@ -83,7 +83,18 @@ const INLINE_RULES = [
   },
   { re: /\*\*([^*]+)\*\*/, node: (m, key, options) => <strong key={key}>{renderInline(m[1], key, options)}</strong> },
   { re: /\*([^*]+)\*/, node: (m, key, options) => <em key={key}>{renderInline(m[1], key, options)}</em> },
-  { re: /_([^_]+)_/, node: (m, key, options) => <em key={key}>{renderInline(m[1], key, options)}</em> },
+  // <https://...> autolink, as in the PiD guide's reference list.
+  {
+    re: /<(https?:\/\/[^\s<>]+)>/,
+    node: (m, key) => (
+      <a key={key} href={m[1]} target="_blank" rel="noopener noreferrer">
+        {m[1]}
+      </a>
+    ),
+  },
+  // Underscore emphasis needs a non-word character on both sides, so snake_case names such as
+  // prefix_0001 or RealVisXL_V5.0_Lightning stay literal text.
+  { re: /(?<![A-Za-z0-9])_([^_]+)_(?![A-Za-z0-9])/, node: (m, key, options) => <em key={key}>{renderInline(m[1], key, options)}</em> },
 ];
 
 function renderInline(text, keyPrefix, options = {}) {
@@ -107,8 +118,98 @@ function renderInline(text, keyPrefix, options = {}) {
   return nodes;
 }
 
+// One list marker at the start of a line: `-`, `*`, `+` or `1.`. `width` is how far the item's
+// content is indented (marker plus one to four spaces); a following line indented at least that far
+// belongs to the item, which is how nested lists, tables and further paragraphs attach to it.
+function itemMarker(line) {
+  const match = /^(\s*)([-*+]|\d+\.)( +)/.exec(line);
+  if (!match) return null;
+  const [, lead, marker, gap] = match;
+  const spaces = gap.length > 4 ? 1 : gap.length;
+  const width = lead.length + marker.length + spaces;
+  return {
+    ordered: /\d/.test(marker),
+    number: Number.parseInt(marker, 10),
+    width,
+    rest: line.slice(width),
+  };
+}
+
+function indentOf(line) {
+  return line.length - line.trimStart().length;
+}
+
+function tableStartsAt(lines, i) {
+  return TABLE_ROW.test(lines[i]) && i + 1 < lines.length && TABLE_DELIMITER.test(lines[i + 1]);
+}
+
+// A line that ends the paragraph above it. Like CommonMark, an ordered item only interrupts a
+// paragraph when it starts at 1, so a wrapped line beginning "2024. ..." stays in its paragraph.
+function interruptsParagraph(lines, i) {
+  const line = lines[i];
+  const item = itemMarker(line);
+  return (
+    HEADING.test(line) ||
+    FENCE.test(line.trim()) ||
+    QUOTE.test(line) ||
+    tableStartsAt(lines, i) ||
+    (item !== null && (!item.ordered || item.number === 1))
+  );
+}
+
+// The list starting at lines[start]. Each item gathers its own lines — the marker line, lines
+// indented to its content column, and "lazy" lines (a wrapped paragraph line that is not indented,
+// which GitHub also accepts) — and is then parsed as blocks, so an item may hold several
+// paragraphs, a nested list or a table. A list is loose when a blank line separates its items or
+// the blocks inside one; a tight list renders item paragraphs without <p>.
+function parseList(lines, start) {
+  const first = itemMarker(lines[start]);
+  const items = [];
+  let loose = false;
+  let i = start;
+  while (i < lines.length) {
+    const marker = itemMarker(lines[i]);
+    if (!marker || marker.ordered !== first.ordered) break;
+    const body = [marker.rest];
+    let inFence = FENCE.test(marker.rest.trim());
+    i += 1;
+    while (i < lines.length) {
+      const line = lines[i];
+      if (!line.trim()) {
+        let next = i + 1;
+        while (next < lines.length && !lines[next].trim()) next += 1;
+        if (next >= lines.length || indentOf(lines[next]) < marker.width) break;
+        loose = true;
+        for (; i < next; i += 1) body.push("");
+        continue;
+      }
+      if (indentOf(line) >= marker.width) {
+        const text = line.slice(marker.width);
+        if (FENCE.test(text.trim())) inFence = !inFence;
+        body.push(text);
+        i += 1;
+        continue;
+      }
+      if (inFence || itemMarker(line) || HEADING.test(line) || FENCE.test(line.trim()) || QUOTE.test(line) || tableStartsAt(lines, i)) break;
+      body.push(line.trim()); // lazy continuation of the item's paragraph
+      i += 1;
+    }
+    items.push(body);
+    let next = i;
+    while (next < lines.length && !lines[next].trim()) next += 1;
+    const sibling = next < lines.length ? itemMarker(lines[next]) : null;
+    if (!sibling || sibling.ordered !== first.ordered) break;
+    if (next > i) loose = true;
+    i = next;
+  }
+  return { block: { type: "list", ordered: first.ordered, loose, items: items.map(parseLines) }, next: i };
+}
+
 function parseBlocks(content) {
-  const lines = content.replace(/\r\n/g, "\n").split("\n");
+  return parseLines(content.replace(/\r\n/g, "\n").split("\n"));
+}
+
+function parseLines(lines) {
   const blocks = [];
   let i = 0;
   while (i < lines.length) {
@@ -134,7 +235,7 @@ function parseBlocks(content) {
       blocks.push({ type: "code", text: code.join("\n") });
       continue;
     }
-    if (TABLE_ROW.test(line) && i + 1 < lines.length && TABLE_DELIMITER.test(lines[i + 1])) {
+    if (tableStartsAt(lines, i)) {
       const header = tableCells(line);
       const align = tableAlignments(lines[i + 1]);
       i += 2;
@@ -146,36 +247,32 @@ function parseBlocks(content) {
       blocks.push({ type: "table", header, align, rows });
       continue;
     }
-    if (LIST_ITEM.test(line)) {
-      const ordered = ORDERED_ITEM.test(line);
-      const items = [];
-      while (i < lines.length && LIST_ITEM.test(lines[i])) {
-        items.push(lines[i].replace(LIST_ITEM, ""));
-        i += 1;
-      }
-      blocks.push({ type: "list", ordered, items });
+    if (itemMarker(line)) {
+      const list = parseList(lines, i);
+      blocks.push(list.block);
+      i = list.next;
       continue;
     }
     if (QUOTE.test(line)) {
+      // Quote content is parsed as blocks again, so a quote may hold paragraphs (split by a bare
+      // `>`) and lists; an unmarked line right after quote text is a lazy continuation.
       const quote = [];
-      while (i < lines.length && QUOTE.test(lines[i])) {
-        quote.push(lines[i].replace(QUOTE, ""));
+      while (i < lines.length) {
+        if (QUOTE.test(lines[i])) {
+          quote.push(lines[i].replace(QUOTE, ""));
+        } else if (lines[i].trim() && quote.at(-1)?.trim() && !interruptsParagraph(lines, i)) {
+          quote.push(lines[i].trim());
+        } else {
+          break;
+        }
         i += 1;
       }
-      blocks.push({ type: "quote", text: quote.join(" ") });
+      blocks.push({ type: "quote", blocks: parseLines(quote) });
       continue;
     }
     const para = [];
-    while (
-      i < lines.length &&
-      lines[i].trim() &&
-      !HEADING.test(lines[i]) &&
-      !LIST_ITEM.test(lines[i]) &&
-      !FENCE.test(lines[i].trim()) &&
-      !QUOTE.test(lines[i]) &&
-      !(TABLE_ROW.test(lines[i]) && i + 1 < lines.length && TABLE_DELIMITER.test(lines[i + 1]))
-    ) {
-      para.push(lines[i]);
+    while (i < lines.length && lines[i].trim() && (para.length === 0 || !interruptsParagraph(lines, i))) {
+      para.push(lines[i].trim());
       i += 1;
     }
     blocks.push({ type: "paragraph", text: para.join(" ") });
@@ -197,18 +294,22 @@ function renderBlock(block, key, options) {
       const Tag = block.ordered ? "ol" : "ul";
       return (
         <Tag key={key}>
-          {block.items.map((item, index) => (
-            <li key={`${key}-${index}`}>{renderInline(item, `${key}-${index}`, options)}</li>
+          {block.items.map((children, index) => (
+            <li key={`${key}-${index}`}>
+              {children.map((child, childIndex) =>
+                child.type === "paragraph" && !block.loose ? (
+                  <React.Fragment key={childIndex}>{renderInline(child.text, `${key}-${index}`, options)}</React.Fragment>
+                ) : (
+                  renderBlock(child, `${key}-${index}-${childIndex}`, options)
+                ),
+              )}
+            </li>
           ))}
         </Tag>
       );
     }
     case "quote":
-      return (
-        <blockquote key={key}>
-          <p>{renderInline(block.text, key, options)}</p>
-        </blockquote>
-      );
+      return <blockquote key={key}>{block.blocks.map((child, index) => renderBlock(child, `${key}-${index}`, options))}</blockquote>;
     case "table":
       return (
         // Wrapped so a wide table scrolls inside its own box rather than widening the modal.
