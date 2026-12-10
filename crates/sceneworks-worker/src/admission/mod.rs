@@ -106,6 +106,8 @@ pub(crate) fn memory_refusal_gb(
 
 /// A route's own refusal because no measurement prices this request's memory on this host,
 /// keeping its message verbatim, as a typed [`AdmissionRefusal`] (`unpriced_recipe`).
+/// Only SCAIL-2 pricing calls it, and that module builds only on the native lanes and in tests.
+#[cfg(any(native_lane, test))]
 pub(crate) fn memory_unpriced_refusal(
     domain: BudgetDomain,
     binding_phase: &str,
