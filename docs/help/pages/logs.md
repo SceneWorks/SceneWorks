@@ -3,7 +3,7 @@ id: logs
 title: Logs
 kind: page
 summary: Read this session's live activity log, filter it by source and level, search it and copy entries.
-keywords: [logs, log, errors, debug, troubleshooting, worker, events, copy]
+keywords: [logs, log, errors, debug, troubleshooting, worker, events, copy, live, paused, search logs]
 related: [queue, generation-stats, settings]
 appliesTo:
   - advanced:Logs
@@ -11,40 +11,73 @@ order: 190
 ---
 
 The Logs page shows this session's activity as it happens: routing decisions, worker phases and
-errors. Open it from **Logs** in the **System** section of the sidebar. Use it when a job
-fails or stalls and you need to see what the workers reported, or when you are asked to share
-log text while reporting a problem.
+errors. Open it from **Logs** in the **System** section of the sidebar. Use it when a job fails
+or stalls and you need to see what the workers reported, or when you are asked to share log
+text while reporting a problem.
 
 The Simple UI has no Logs screen. To open it from the Simple UI, switch to the Advanced UI (see
 [Simple and Advanced UI](help:simple-and-advanced-ui)).
 
+## Finding out why a job failed
+
+1. Note the job's short id on its card in the [Queue](help:queue#job-cards).
+2. Open Logs and choose **error** under the level buttons, or type the id into the search box.
+3. Choose **● Live** so the list stops moving while you read.
+4. Choose the row that explains the problem to expand it, then **Copy** to put it on the
+   clipboard for a bug report.
+
 ## Filter the stream
 
-The bar at the top stays in view while the list scrolls.
+The **Filter the stream** bar at the top stays in view while the list scrolls.
 
-- **Source** buttons choose where entries come from: **All sources**, **api**, **worker** or
-  **mlx-worker**.
-- **Level** buttons choose how serious entries are: **All levels**, **info**, **warn** or
-  **error**.
-- **Search logs** holds the search box, labelled "Search log text…". It matches the message and
-  the raw text of each entry.
-- The **Live** button toggles between **● Live** and **Paused**. While it reads **● Live** the
-  page checks for new entries every couple of seconds and scrolls to the newest. Choose it to
-  pause, so you can read without the list moving, and again to resume.
+### Source
+
+The **Source** buttons choose where entries come from:
+
+- **All sources** shows everything.
+- **api** is the SceneWorks server: requests, the queue and job routing.
+- **worker** is the inference worker that runs jobs.
+- **mlx-worker** is the Apple Silicon worker on a Mac.
+
+### Level
+
+The **Level** buttons choose how serious entries are: **All levels**, **info**, **warn** or
+**error**. Choosing one level also loads that level's full history for the session, so an old
+error is still there after many newer info entries.
+
+### Search logs
+
+The search box, labelled "Search log text…", narrows the list to entries whose text contains
+what you type. It searches every entry the page holds for this session, not only the rows on
+screen, and it does not care about upper or lower case. Clear the box to see everything again.
+
+### Live
+
+The **● Live** button pauses and resumes the list. While it reads **● Live**, the page checks
+for new entries every couple of seconds and scrolls to the newest. Choose it to pause: it reads
+**Paused**, the page stops fetching, and the list stays still so you can read. Choose it again
+to resume; entries that arrived while paused are then added.
 
 ## The log list
 
-Each row shows the time, a chip for the source, a chip for the level and the message. The list
-is a window onto the session's most recent entries. When more entries match than are shown, a
-line says "Showing the latest" some number "of" the total.
+Each row shows the time, a chip for the source, a chip for the level and the message. Warnings
+and errors are coloured so they stand out.
 
-Rows for GPU routing decisions and lock contention between workers are highlighted, because
-they explain why a job went to a particular GPU or waited.
+Rows for GPU routing decisions and lock contention between workers are highlighted, because they
+explain why a job went to a particular GPU or had to wait.
 
-Choose a row to expand it. An expanded row shows the structured detail of the event when it
-has one, and a **Copy** button that copies that entry to the clipboard. The button briefly
-reads **Copied**, or "Couldn't copy" if the clipboard was not available. Choose the row again
-to collapse it.
+The page holds up to the latest 5,000 entries of the session and draws the newest 400. When more
+entries match than are drawn, a line says "Showing the latest" with the two counts. Search or
+filter to reach an older entry.
 
-An empty list says "No log entries yet for this session." If the page cannot reach the logs, a
-red message beginning "Couldn't load logs" shows the reason, and the page keeps retrying.
+The list says "No log entries yet for this session." when it has nothing to show, which is also
+what it says when the filters or the search match nothing. If the page cannot reach the logs, a
+red message beginning "Couldn't load logs" shows the reason, and the page keeps retrying, waiting
+longer between tries.
+
+### Copy
+
+Choose a row to expand it. An expanded row shows the structured detail of the event when it has
+one, and a **Copy** button. **Copy** puts the entry on the clipboard: the structured detail when
+there is one, otherwise the raw log line. The button briefly reads **Copied**, or "Couldn't
+copy" if the clipboard was not available. Choose the row again to collapse it.

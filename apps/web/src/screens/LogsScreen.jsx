@@ -6,6 +6,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useAppStatic } from "../context/AppContext.js";
 import { isDesktop, tauriInvoke } from "../runtime.js";
 import { WorkPanel } from "../components/WorkPanel.jsx";
+import { HelpLink } from "../help/HelpLink.jsx";
 import { writeClipboardText } from "../clipboard.js";
 
 // In-app Logs viewer (sc-3452). Shows the current session's activity — most
@@ -370,7 +371,10 @@ export function LogsScreen() {
 
       <div className="logs-list" aria-live="polite">
         {visibleEntries.length === 0 && !error ? (
-          <p className="logs-empty">No log entries yet for this session.</p>
+          <p className="logs-empty">
+            No log entries yet for this session.{" "}
+            <HelpLink anchor="the-log-list" topic="logs">About the log list</HelpLink>
+          </p>
         ) : null}
         {hiddenCount > 0 ? (
           <p className="logs-windowed" role="status">
