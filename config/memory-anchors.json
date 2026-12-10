@@ -25158,6 +25158,74 @@
       }
     },
     {
+      "id": "regime:qwen_image:candle:q8:base:base:resident:qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-751b8f2b95ba0090c9a0",
+      "modelQuantId": "qwen_image:candle:q8",
+      "modelId": "qwen_image",
+      "modelFamily": "qwen-image",
+      "route": "qwen_image",
+      "provider": "qwen_image",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/qwen-image-q8-candle-resident-evidence.json",
+        "sha256": "a553dea6d148a14704f4371e48ecc965b11b9518342c5be57db985702301cb9f",
+        "recordId": "imc-751b8f2b95ba0090c9a0",
+        "calibrationFingerprint": "qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
+        "loaderClosureDigest": "3945fca7afa6a33928df50efe9707a401bd9ae261c938ae87a33b96bd44483a6"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 51293192192,
+        "denoise": 52100595712,
+        "decode": 62133370880
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 51293192192,
+        "denoise": 52100595712,
+        "decode": 62133370880
+      },
+      "overallAllocatorEnvelopeBytes": 62133370880,
+      "componentBytes": {
+        "conditioning": 13409744486,
+        "transformer": 24903811189,
+        "decoder": 254000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 60,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:qwen_image:mlx:bf16:base:base:optimized:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-5ea462dfe3101260a9b1",
       "modelQuantId": "qwen_image:mlx:bf16",
       "modelId": "qwen_image",
