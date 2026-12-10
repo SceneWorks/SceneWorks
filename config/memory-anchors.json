@@ -28686,6 +28686,75 @@
       }
     },
     {
+      "id": "regime:z_image:mlx:q4:base:base:optimized:z-image-mlx-independent-materialization-v4:imc-e209563c0a6e898db115",
+      "modelQuantId": "z_image:mlx:q4",
+      "modelId": "z_image",
+      "modelFamily": "z-image",
+      "route": "z_image",
+      "provider": "z_image",
+      "backend": "mlx",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/z-image-q4-mlx-optimized-evidence.json",
+        "sha256": "8ce37c6e1a11c3a5d093f7b319e9789aa1a6b192474267244aafc51abddd1773",
+        "recordId": "imc-e209563c0a6e898db115",
+        "calibrationFingerprint": "z-image-mlx-independent-materialization-v4",
+        "loaderClosureDigest": "a0a565dec38cb636368cb3942c8b3333d5df01331771bda5f190bb2ee57b8dec"
+      },
+      "geometry": {
+        "width": 768,
+        "height": 768,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 579948490,
+        "denoise": 1527652840,
+        "decode": 2641710402
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 589278434,
+        "denoise": 1527652840,
+        "decode": 2641710402
+      },
+      "overallAllocatorEnvelopeBytes": 2651040346,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 2241455454,
+        "transformer": 3505866223,
+        "decoder": 160000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 30,
+        "headDim": 128,
+        "transformerBlocks": 30,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:z_image_edit:candle:bf16:base:base:optimized:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-efed9c406488b59bacf9",
       "modelQuantId": "z_image_edit:candle:bf16",
       "modelId": "z_image_edit",
