@@ -370,7 +370,7 @@ export function ImageSamplingSettings({
           <span className="field-label">
             Guidance method
             {guidanceMethod === "cfg_pp" ? (
-              <InfoTip label="About CFG++" tone="warn">
+              <InfoTip help="image-model-settings#guidance-method" label="About CFG++" tone="warn">
                 CFG++ reparameterizes guidance — use a low CFG (~1.5–2.5); high values over-saturate.
               </InfoTip>
             ) : null}

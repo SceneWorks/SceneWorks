@@ -108,7 +108,8 @@ describe("help integrity (SW-7491)", () => {
 const REVIEWED_HELP_TARGET_USES = [
   // InfoTip forwards its own `help` prop to HelpLink.
   "src/components/InfoTip.jsx HelpLink computed",
-  // The generated option renderers take InfoTip as a parameter; none passes `help` today.
+  // The generated option renderers take InfoTip as a parameter; their literal `help` targets are
+  // still scanned and checked above.
   "src/optionPanels/structuredRenderers.jsx InfoTip forwarded",
   "src/screens/imageStudio/imageOptionRenderers.jsx InfoTip forwarded",
   // RefModField forwards its `helpTarget` prop; RefModPanel passes the REFMOD_HELP_TARGETS values,

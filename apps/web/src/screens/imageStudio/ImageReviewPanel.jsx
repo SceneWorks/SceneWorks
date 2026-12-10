@@ -1,6 +1,7 @@
 import React from "react";
 import { AssetCard } from "../../components/assetPanels.jsx";
 import { WorkerProgressCard } from "../../components/WorkerProgressCard.jsx";
+import { HelpLink } from "../../help/HelpLink.jsx";
 
 export function ImageReviewPanel({
   localJobGroups,
@@ -51,7 +52,9 @@ export function ImageReviewPanel({
                 </div>
               </div>
             ) : localJobGroups.length ? null : (
-              <div className="empty-panel">No fresh image batch</div>
+              <div className="empty-panel">
+                No fresh image batch <HelpLink anchor="latest-batch" topic="image-studio" />
+              </div>
             )}
           </section>
   );

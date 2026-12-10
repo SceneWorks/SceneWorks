@@ -161,6 +161,9 @@ import {
 } from "./imageStudio/samplingControls.js";
 import { usePidState, useStrictControlState } from "./imageStudio/useImageControlState.js";
 import { ModelAvailabilityGate } from "../components/ModelAvailabilityGate.jsx";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView } from "../help/useHelpSubView.js";
+import { imageStudioHelp } from "./imageStudio/imageStudio.help.js";
 import { imageBatchValidation, imageGenerateValidation, imageDatasetBatchValidation } from "../imageStudioValidation.js";
 import { useImageReferenceStatus } from "../hooks/useImageReferenceStatus.js";
 import { useDatasetSourceAssets } from "../hooks/useDatasetSourceAssets.js";
@@ -2229,6 +2232,13 @@ export function ImageStudio() {
     setSettingsTab,
   });
   const refModError = refModState.error;
+  // Help sub-view (SW-7499): the open settings tab, Batch and the mode; the open prompt tool is
+  // reported by ImagePromptComposer. Nothing is reported while the model gate covers the studio.
+  useHelpSubView(imageStudioHelp, modelReady ? {
+    batch: datasetBatchMode ? "dataset" : batchMode ? "prompts" : null,
+    tab: settingsTab === "refmods" && !refModState.available ? null : settingsTab,
+    mode,
+  } : {});
   const qwenRewriteModel = useMemo(() => {
     if (!qwenRewriterAppliesTo(selectedModel)) return undefined;
     const id = qwenRewriteReferenceIds.length
@@ -3444,7 +3454,12 @@ export function ImageStudio() {
       ready={modelReady}
       initializing={modelCatalogStatus === "idle" || modelCatalogStatus === "loading"}
       title="Image Studio needs an image model"
-      description={refModState.notice ?? "Download a recommended image model to start generating."}
+      description={refModState.notice ?? (
+        <>
+          Download a recommended image model to start generating.{" "}
+          <HelpLink anchor="getting-an-image-model" topic="image-studio" />
+        </>
+      )}
       offers={modelOffers}
       downloadJobs={modelDownloadJobs}
       onDownload={createModelDownloadJob}
@@ -4017,7 +4032,11 @@ export function ImageStudio() {
                     toggleLora={toggleLora}
                     effectiveLoraWeight={effectiveLoraWeight}
                     setLoraWeight={setLoraWeight}
-                    loraEmptyMessage={loraEmptyMessage}
+                    loraEmptyMessage={(
+                      <>
+                        {loraEmptyMessage} <HelpLink anchor="loras" topic="image-studio" />
+                      </>
+                    )}
                     createLoraDownloadJob={createLoraDownloadJob}
                     activeProject={activeProject}
                     createLoraImportJob={createLoraImportJob}

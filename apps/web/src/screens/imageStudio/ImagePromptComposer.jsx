@@ -12,6 +12,8 @@ import { onPromptKeyDown, ModeTabs } from "../../components/generationStudio.jsx
 import { tierLabel } from "../../quantTier.js";
 import { H3_IMAGE_EXPAND_COPY, h3ImageProposedResolution } from "../../minimaxH3ImageExpand.js";
 import { H3ExpanderModelPicker } from "../../components/H3ExpanderModelPicker.jsx";
+import { useHelpSubView } from "../../help/useHelpSubView.js";
+import { imageStudioHelp } from "./imageStudio.help.js";
 
 import { SUBMIT_SHORTCUT_ARIA, SUBMIT_SHORTCUT_LABEL } from "../../components/submitShortcut.js";
 
@@ -222,6 +224,8 @@ export function ImagePromptComposer({
     },
   ].filter(Boolean);
   const activeTool = tools.find((tool) => tool.id === promptTool) ?? null;
+  // Help sub-view (SW-7499): the open prompt tool card. ImageStudio reports the other facets.
+  useHelpSubView(imageStudioHelp, { tool: activeTool?.id ?? null });
 
   // Scene suggestions sit in the prompt box footer (UI-refinement 4a). Free-text prompts only;
   // structured models get the builder + magic-prompt. Edit mode swaps them for the built-in edit
