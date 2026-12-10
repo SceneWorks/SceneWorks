@@ -1,3 +1,5 @@
+import { beforeAll } from "vitest";
+
 // Legacy UI tests exercise controls and transport without a running API. These are
 // finite, source-backed refusal fixtures for the old catalog's authored mutations,
 // not browser policy. Mounted API tests cover representative LTX and Iris refusals.
@@ -37,3 +39,12 @@ function fixtureResult(kind, payload) {
 }
 
 globalThis.__sceneworksOptionsTestServer = async ({ kind, requests }) => requests.map((payload) => fixtureResult(kind, payload));
+
+// Forms validate through dynamic imports of these modules. The first import in a test file fetches
+// the module from the vitest main process, and host load sets how long that takes, so a test that
+// reads a form right after an edit races it. Load both once per file, after the file's vi.mock
+// registrations, so each later validation resolves without a module fetch.
+beforeAll(async () => {
+  await import("../src/portableValidation.js");
+  await import("../src/portableValidationServer.js");
+});
