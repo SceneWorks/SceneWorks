@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listFilmRuns } from "../../api/films.js";
+import { HelpLink } from "../../help/HelpLink.jsx";
 import { AssetMedia, assetCanRenderAsVideo } from "../assetMedia.jsx";
 import {
   analyzeFilmTake,
@@ -270,7 +271,7 @@ export function FilmReview({ active = true, draft, focusShotId = "", onChange, p
         ))}
       </details>
 
-      {!view ? <p>Render a shot to review takes.</p> : (
+      {!view ? <p>Render a shot to review takes. <HelpLink anchor="review" topic="video-editor" /></p> : (
         <div className="ve-film-review-runs">
           <div className="ve-film-actions">
             <button disabled={Boolean(disabledReason)} onClick={() => mutate((signal) => analyzeFilmTake(projectId, runId, [], token, { signal }), "Assistive review started.")} title={disabledReason} type="button">Analyze selected takes</button>

@@ -87,7 +87,7 @@
           },
           {
             "role": "combobox",
-            "label": "DurationHeavier than 5B — keep clips at 5s or less. Generates at 16fps.3s · 48 frames4s · 64 frames5s · 80 frames",
+            "label": "DurationHeavier than 5B — keep clips at 5s or less. Generates at 16fps.Learn more3s · 48 frames4s · 64 frames5s · 80 frames",
             "value": "5",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-video-baseline-project",
@@ -285,7 +285,7 @@
           },
           {
             "role": "checkbox",
-            "label": "Lightning (fast 4-step)On: ~10× faster, 4 steps, CFG off, small quality trade-off. Steps and guidance are governed by the recipe.",
+            "label": "Lightning (fast 4-step)On: ~10× faster, 4 steps, CFG off, small quality trade-off. Steps and guidance are governed by the recipe.Learn more",
             "value": true,
             "disabled": false,
             "persistenceKey": "sceneworks-studio-video-baseline-project"
@@ -404,7 +404,7 @@
           },
           {
             "role": "combobox",
-            "label": "DurationClip lengths follow the 17n+5 frame spacing: 124–481 frames at 24fps (5.17s to 20.04s). Choose 481 frames for at least 20 seconds. Start at 576x320; longer clips and larger canvases require more memory and time.5.17s · 124 frames5.88s · 141 frames6.58s · 158 frames7.29s · 175 frames8s · 192 frames8.71s · 209 frames9.42s · 226 frames10.13s · 243 frames10.83s · 260 frames11.54s · 277 frames12.25s · 294 frames12.96s · 311 frames13.67s · 328 frames14.38s · 345 frames15.08s · 362 frames15.79s · 379 frames16.5s · 396 frames17.21s · 413 frames17.92s · 430 frames18.63s · 447 frames19.33s · 464 frames20.04s · 481 frames",
+            "label": "DurationClip lengths follow the 17n+5 frame spacing: 124–481 frames at 24fps (5.17s to 20.04s). Choose 481 frames for at least 20 seconds. Start at 576x320; longer clips and larger canvases require more memory and time.Learn more5.17s · 124 frames5.88s · 141 frames6.58s · 158 frames7.29s · 175 frames8s · 192 frames8.71s · 209 frames9.42s · 226 frames10.13s · 243 frames10.83s · 260 frames11.54s · 277 frames12.25s · 294 frames12.96s · 311 frames13.67s · 328 frames14.38s · 345 frames15.08s · 362 frames15.79s · 379 frames16.5s · 396 frames17.21s · 413 frames17.92s · 430 frames18.63s · 447 frames19.33s · 464 frames20.04s · 481 frames",
             "value": "5.1667",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-video-baseline-project",
@@ -732,7 +732,7 @@
           },
           {
             "role": "combobox",
-            "label": "DurationBest for short clips. Start with 4-8 seconds; 10 seconds is the normal ceiling for the current workflow.4s · 100 frames6s · 150 frames8s · 200 frames10s · 250 frames12s · 300 frames15s · 375 frames",
+            "label": "DurationBest for short clips. Start with 4-8 seconds; 10 seconds is the normal ceiling for the current workflow.Learn more4s · 100 frames6s · 150 frames8s · 200 frames10s · 250 frames12s · 300 frames15s · 375 frames",
             "value": "6",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-video-baseline-project",
@@ -1098,7 +1098,7 @@
           },
           {
             "role": "combobox",
-            "label": "DurationDistilled is the default. Dev runs the guided 30-step recipe and its bundled stage-two refinement.4s · 100 frames6s · 150 frames8s · 200 frames10s · 250 frames12s · 300 frames15s · 375 frames",
+            "label": "DurationDistilled is the default. Dev runs the guided 30-step recipe and its bundled stage-two refinement.Learn more4s · 100 frames6s · 150 frames8s · 200 frames10s · 250 frames12s · 300 frames15s · 375 frames",
             "value": "6",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-video-baseline-project",
@@ -1452,7 +1452,7 @@
           },
           {
             "role": "combobox",
-            "label": "DurationProduces a fixed ~25-frame clip from one image; adjust playback fps for pacing.4s · 28 frames",
+            "label": "DurationProduces a fixed ~25-frame clip from one image; adjust playback fps for pacing.Learn more4s · 28 frames",
             "value": "4",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-video-baseline-project",
@@ -1721,7 +1721,7 @@
           },
           {
             "role": "combobox",
-            "label": "DurationUse shorter clips until local looping behavior is validated.4s · 96 frames5s · 120 frames6s · 144 frames7s · 168 frames8s · 192 frames",
+            "label": "DurationUse shorter clips until local looping behavior is validated.Learn more4s · 96 frames5s · 120 frames6s · 144 frames7s · 168 frames8s · 192 frames",
             "value": "5",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-video-baseline-project",
@@ -2013,7 +2013,7 @@
           },
           {
             "role": "combobox",
-            "label": "DurationBest for short clips. Start with 4-8 seconds; 10 seconds is the normal ceiling for the current workflow.4s · 100 frames6s · 150 frames8s · 200 frames10s · 250 frames12s · 300 frames15s · 375 frames",
+            "label": "DurationBest for short clips. Start with 4-8 seconds; 10 seconds is the normal ceiling for the current workflow.Learn more4s · 100 frames6s · 150 frames8s · 200 frames10s · 250 frames12s · 300 frames15s · 375 frames",
             "value": "6",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-video-baseline-project",

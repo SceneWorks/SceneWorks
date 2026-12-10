@@ -322,7 +322,9 @@ export function SimpleShell({
       goTo,
       openSheet: setSheet,
       closeSheet: () => setSheet(null),
-      openGuide: () => setGuideOpen(true),
+      // `report` (optional): the opening screen's help sub-view report, mounted while the guide is
+      // open (SW-7500). A click handler passes an event here, which has no report.
+      openGuide: (options) => setGuideOpen({ report: React.isValidElement(options?.report) ? options.report : null }),
       openPreview,
       loadedTakeId,
       openInAdvanced,
@@ -571,6 +573,8 @@ export function SimpleShell({
 
         {sheet ? (
           <SimpleSheet onClose={() => setSheet(null)} phone={phone} title={sheet.title}>
+            {/* The opening screen's help sub-view report for this sheet, if it gave one (SW-7500). */}
+            {sheet.report ?? null}
             {/* A screen may supply its own body (the Add LoRA picker + import, epic 15404)
                 instead of the three option shapes. The chrome — bottom sheet vs centered card,
                 Escape, backdrop, focus — is the same either way, which is the point: Simple
@@ -588,7 +592,7 @@ export function SimpleShell({
           </SimpleSheet>
         ) : null}
 
-        {guideOpen ? <PromptGuideSheet onClose={() => setGuideOpen(false)} phone={phone} /> : null}
+        {guideOpen ? <PromptGuideSheet onClose={() => setGuideOpen(false)} phone={phone}>{guideOpen.report}</PromptGuideSheet> : null}
 
         {previewAsset ? (
           <SimplePreview

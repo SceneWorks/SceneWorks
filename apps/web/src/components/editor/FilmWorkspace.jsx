@@ -24,6 +24,9 @@ import { FilmRenderOptions } from "./FilmRenderOptions.jsx";
 import { FilmReview, normalizedPlan } from "./FilmReview.jsx";
 import { FilmShots } from "./FilmShots.jsx";
 import { filmRunSummary } from "./filmShotState.js";
+import { HelpLink } from "../../help/HelpLink.jsx";
+import { useHelpSubView } from "../../help/useHelpSubView.js";
+import { videoEditorHelp } from "./videoEditor.help.js";
 
 const FilmSound = lazy(() => import("./FilmSound.jsx").then((module) => ({ default: module.FilmSound })));
 
@@ -116,6 +119,10 @@ export function FilmWorkspace({ screenActive = true, blankTimelineLabel = "New t
   // creating a draft (or a hand-off from a timeline clip) is what enters the step view.
   const [engaged, setEngaged] = useState(false);
   const [focusShotId, setFocusShotId] = useState("");
+  // In Film mode the help icon opens the active workflow step's section, or the start screen's
+  // while "How do you want to start?" shows (SW-7500).
+  const showSteps = Boolean(draft && (engaged || !showStart));
+  useHelpSubView(videoEditorHelp, { step: mode === "film" ? (showSteps ? activeView : "start") : null });
   const explicitRunDraftId = useRef("");
   const viewTabs = useRef([]);
   const selectedDraftId = useRef("");
@@ -683,7 +690,7 @@ export function FilmWorkspace({ screenActive = true, blankTimelineLabel = "New t
         runActive={Boolean(lastRun?.controllerActive)} screenActive={screenActive && !busy}
         setNotice={setNotice} token={token}
       /></div> : null}
-      {draft && (engaged || !showStart) ? (
+      {showSteps ? (
         <div className="ve-film-body">
           <aside className="ve-film-steps">
             <span className="ve-film-eyebrow">Film workflow</span>
@@ -847,7 +854,10 @@ export function FilmWorkspace({ screenActive = true, blankTimelineLabel = "New t
         <div className="ve-film-start">
           <div className="ve-film-start-head">
             <h2>How do you want to start?</h2>
-            <p>Both paths end in the same editable timeline. You can switch between Film and Timeline at any time.</p>
+            <p>
+              Both paths end in the same editable timeline. You can switch between Film and Timeline at any time.{" "}
+              <HelpLink anchor="starting-out" topic="video-editor" />
+            </p>
           </div>
           <div className="ve-film-start-cards">
             <article className="work-panel ve-film-start-card">

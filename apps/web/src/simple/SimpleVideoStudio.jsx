@@ -29,10 +29,25 @@ import {
   newestLocalJob,
 } from "./studioParts.jsx";
 import { GeneratedOptionPanel } from "../optionPanels/GeneratedOptionPanel.jsx";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView } from "../help/useHelpSubView.js";
+import { simpleVideoHelp } from "./simpleVideo.help.js";
 import { SIMPLE_VIDEO_OPTION_REGISTRY } from "../optionPanels/simpleSchema.js";
 import { buildOptionContext } from "../optionPanels/predicates.js";
 
-const SIMPLE_VIDEO_COMPONENTS = Object.freeze({ Chips, SheetSelect });
+// The open sheet's help report (SW-7500). A sheet mounts it while open, so the report lasts
+// exactly as long as the sheet.
+function SheetHelpReport({ sheet }) {
+  useHelpSubView(simpleVideoHelp, { sheet });
+  return null;
+}
+
+// The settings row's two sheets: Size & aspect carries a title, the model picker does not.
+function VideoSheetSelect(props) {
+  return <SheetSelect {...props} report={<SheetHelpReport sheet={props.title === "Size & aspect" ? "size" : "model"} />} />;
+}
+
+const SIMPLE_VIDEO_COMPONENTS = Object.freeze({ Chips, SheetSelect: VideoSheetSelect });
 
 // Simple Video Studio (design handoff): the Image pattern with Duration in place of
 // Variations, one full-width reference-image tile, and a single 16:9 result.
@@ -77,6 +92,8 @@ export function SimpleVideoStudio() {
   const [lastFrameAssetId, setLastFrameAssetId] = useStudioState("video", "lastFrameAssetId", null);
   const [refineOpen, setRefineOpen] = useStudioState("video", "refineOpen", false);
   const [submitting, setSubmitting] = useState(false);
+  // The help icon opens the open Refine panel's section, else the mode tab's (SW-7500).
+  useHelpSubView(simpleVideoHelp, { panel: refineOpen ? "refine" : null, mode });
 
   const models = useMemo(
     () => videoModels.filter((entry) => videoModelServesMode(entry, mode, macCapabilities)),
@@ -158,6 +175,7 @@ export function SimpleVideoStudio() {
   const openLoraPicker = () =>
     openSheet({
       title: "Add LoRA",
+      report: <SheetHelpReport sheet="lora" />,
       body: (
         <SimpleLoraSheet
           atLimit={lora.atLimit}
@@ -250,6 +268,9 @@ export function SimpleVideoStudio() {
           {/* Licence-required attribution (sc-17227 §IV.2, sc-17161). Simple is an alternative
               shell, not a subset view, so a licence obligation discharged only in Advanced would
               be undischarged for every Simple user. */}
+          {models.length ? null : (
+            <HelpLink anchor="video-studio-needs-a-video-model" topic="video-studio">How to add a video model</HelpLink>
+          )}
           <ModelAttribution model={selectedModel} />
           {/* sc-17162 — the model's own `ui.description`, which until now rendered ONLY on the
               advanced Models screen. For MiniMax-H3 that string is the withheld-component
@@ -379,7 +400,7 @@ export function SimpleVideoStudio() {
               <Icon.Sparkle size={13} />
               Refine
             </button>
-            <button className="su-pill-btn" onClick={openGuide} type="button">
+            <button className="su-pill-btn" onClick={() => openGuide({ report: <SheetHelpReport sheet="guide" /> })} type="button">
               <Icon.Book size={13} />
               Prompt guide
             </button>
@@ -408,7 +429,7 @@ export function SimpleVideoStudio() {
         <ReferenceTile
           asset={sourceAsset}
           assets={recentImageAssets}
-          hint={supportsLastFrame ? "Choose a first frame, a last frame, or both" : mode === "image_to_video" ? "Required for Image → Video" : "Optional start frame"}
+          hint={supportsLastFrame ? "Choose a first frame, a last frame, or both" : mode === "image_to_video" ? "Required for Image → Video" : "Used in Image → Video only"}
           label="Reference image"
           onChange={setSourceAssetId}
           required={mode === "image_to_video" && !supportsLastFrame}
@@ -445,7 +466,12 @@ export function SimpleVideoStudio() {
       </button>
       {portableRefusal ? <p className="su-error" role="alert">{portableRefusal.detail}</p> : null}
       {portableFeedbackStatus(portableFeedback) ? <p role="status">{portableFeedbackStatus(portableFeedback)}</p> : null}
-      {needsSource ? <p className="su-empty">Attach a start frame to render an Image → Video clip.</p> : null}
+      {needsSource ? (
+        <p className="su-empty">
+          Attach a start frame to render an Image → Video clip.{" "}
+          <HelpLink anchor="simple-image--video" topic="video-studio" />
+        </p>
+      ) : null}
 
       {/* Live run strip: progress + Cancel + the outcome, right under Generate. */}
       <StudioRunStatus job={latestJob} />
