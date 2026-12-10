@@ -495,7 +495,7 @@ models that take several pictures. MOSS edit models add
 
 ### Simple style strip
 
-The **Style & Presets** strip picks a style.
+The **Style** strip picks a style, or **None** for no style.
 
 ### Simple generate and results
 
