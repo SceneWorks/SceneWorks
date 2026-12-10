@@ -3,6 +3,7 @@ import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from "
 import { AssetThumbnail } from "../../components/assetMedia.jsx";
 import { Icon } from "../../components/Icons.jsx";
 import { Modal } from "../../components/Modal.jsx";
+import { HelpLink } from "../../help/HelpLink.jsx";
 import { errorMessage } from "../../errorMessage.js";
 import { itemSplit } from "../../training/irisCurricula.js";
 import { assetDisplayName } from "../../training/datasetHelpers.js";
@@ -682,9 +683,9 @@ export const DatasetTrainingExtras = React.memo(function DatasetTrainingExtras({
           </tbody>
         </table>
         {!rows.length ? (
-          <div className="empty-panel compact-panel">No {unit}s yet.</div>
+          <div className="empty-panel compact-panel">No {unit}s yet. <HelpLink topic="data-sets" anchor="add-images" /></div>
         ) : !shownColumns.length ? (
-          <div className="empty-panel compact-panel">Turn on an extra above to attach it.</div>
+          <div className="empty-panel compact-panel">Turn on an extra above to attach it. <HelpLink topic="data-sets" anchor="training-extras" /></div>
         ) : null}
       </div>
       {dialog ? (

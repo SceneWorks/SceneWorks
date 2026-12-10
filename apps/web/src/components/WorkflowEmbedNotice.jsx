@@ -82,6 +82,7 @@ export function WorkflowEmbedDecisionModal({ error, onChoose, onOpenSettings, sa
     <Modal
       className="workflow-embed-decision-modal"
       describedBy="workflow-embed-decision-description"
+      help={false}
       labelledBy="workflow-embed-decision-title"
       onClose={() => {}}
     >
