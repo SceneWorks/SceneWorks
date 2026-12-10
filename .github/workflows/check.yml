@@ -55,6 +55,11 @@ jobs:
       - name: Run web test suite
         run: npm --prefix apps/web run test
       - name: Build web production bundle
+        # Measure the bundle budgets on the configuration every shipped build uses (desktop
+        # sidecar, Docker API image): an empty VITE_API_BASE_URL. The unset dev default chunks
+        # differently, so a pass here without it let a desktop-only first-paint overrun reach main.
+        env:
+          VITE_API_BASE_URL: ""
         run: npm --prefix apps/web run build
 
   # `parity` IS THE REQUIRED STATUS CHECK, and it is an aggregator — the work fans out into
