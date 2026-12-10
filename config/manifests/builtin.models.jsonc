@@ -16034,18 +16034,20 @@
           "estimatedSizeBytes": 113660189412,
           "footprint": { "diskSizeBytes": 113660189412 }
         },
-        // The DFlash2 block draft (D6), published. RadixArk's repository declares no licence, so it
-        // downloads from there and SceneWorks must not re-host it. Soft: the model runs without it.
+        // Domain-adapted Apache-2.0 DFlash2 block draft for Qwen4-35B-A3B: LoRA-distilled on
+        // SceneWorks/qwen4-35b-a3b-heretic-candle/bf16 onto upstream Apache-2.0
+        // RadixArk/Qwen4-35B-A3B-Dflash2@162f0a55c9d0649a91eaf7d4514df15f6c5c95c8. Soft: the
+        // model runs without it.
         {
           "provider": "huggingface",
-          "repo": "RadixArk/Qwen4-35B-A3B-Dflash2",
-          "revision": "cb9d9b21871526620506c9a6fb4d3f5ffff1bdc7",
+          "repo": "SceneWorks/qwen4-35b-a3b-dflash2-domain",
+          "revision": "8852177e00438f39fcfeffd6f6c391ac6f9a0633",
           "coRequisite": true,
           "required": "soft",
-          "license": "unspecified",
-          "files": ["config.json", "model.safetensors"],
-          "estimatedSizeBytes": 790328424,
-          "footprint": { "diskSizeBytes": 790328424 }
+          "license": "Apache-2.0",
+          "files": ["config.json", "model.safetensors", "LICENSE"],
+          "estimatedSizeBytes": 790340069,
+          "footprint": { "diskSizeBytes": 790340069 }
         }
       ],
       "paths": {

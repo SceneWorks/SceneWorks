@@ -142649,19 +142649,20 @@
         },
         {
           "coRequisite": true,
-          "estimatedSizeBytes": 790328424,
+          "estimatedSizeBytes": 790340069,
           "files": [
             "config.json",
-            "model.safetensors"
+            "model.safetensors",
+            "LICENSE"
           ],
           "footprint": {
-            "diskSizeBytes": 790328424
+            "diskSizeBytes": 790340069
           },
-          "license": "unspecified",
+          "license": "Apache-2.0",
           "provider": "huggingface",
-          "repo": "RadixArk/Qwen4-35B-A3B-Dflash2",
+          "repo": "SceneWorks/qwen4-35b-a3b-dflash2-domain",
           "required": "soft",
-          "revision": "cb9d9b21871526620506c9a6fb4d3f5ffff1bdc7"
+          "revision": "8852177e00438f39fcfeffd6f6c391ac6f9a0633"
         }
       ],
       "family": "vision-caption",

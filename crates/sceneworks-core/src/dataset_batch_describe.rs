@@ -148,9 +148,11 @@ pub const QWEN38_27B_DESCRIBER: TieredDescriber = TieredDescriber {
 };
 
 /// The Qwen4 35B-A3B describer (SW-F394). It describes images only: Refine prompt, the film planner
-/// and the MiniMax-H3-Image expander stay on Qwen3.8 (D5). Inference measured RadixArk's DFlash2
-/// draft faster than MTP and than plain decoding on all six backend and tier pairs (CUDA and MLX;
-/// q4, q8, bf16), with the draft loaded at q8.
+/// and the MiniMax-H3-Image expander stay on Qwen3.8 (D5). Inference measured DFlash2 faster than
+/// MTP and than plain decoding on all six backend and tier pairs (CUDA and MLX; q4, q8, bf16),
+/// with the draft loaded at q8. Ships the Apache-2.0 domain-adapted draft
+/// (`SceneWorks/qwen4-35b-a3b-dflash2-domain`), LoRA-distilled onto upstream Apache-2.0
+/// `RadixArk/Qwen4-35B-A3B-Dflash2`.
 pub const QWEN4_35B_A3B_DESCRIBER: TieredDescriber = TieredDescriber {
     model_id: QWEN4_35B_A3B_DESCRIBER_MODEL_ID,
     repo: QWEN4_35B_A3B_DESCRIBER_REPO,
@@ -159,7 +161,7 @@ pub const QWEN4_35B_A3B_DESCRIBER: TieredDescriber = TieredDescriber {
     tiers: &["q4", "q8", "bf16"],
     default_tier: "q4",
     image_soft_token_budget: None,
-    block_draft_repos: &["RadixArk/Qwen4-35B-A3B-Dflash2"],
+    block_draft_repos: &["SceneWorks/qwen4-35b-a3b-dflash2-domain"],
     no_block_draft:
         "block draft: none installed (the DFlash2 draft downloads with the model's tiers)",
     block_draft_measured: true,
@@ -982,10 +984,10 @@ mod tests {
         }
         let drafts = block_draft_rows(QWEN4_35B_A3B_DESCRIBER_MODEL_ID);
         assert_eq!(drafts.len(), 1);
-        assert_eq!(drafts[0].repo, "RadixArk/Qwen4-35B-A3B-Dflash2");
+        assert_eq!(drafts[0].repo, "SceneWorks/qwen4-35b-a3b-dflash2-domain");
         assert_eq!(
             drafts[0].revision,
-            "cb9d9b21871526620506c9a6fb4d3f5ffff1bdc7"
+            "8852177e00438f39fcfeffd6f6c391ac6f9a0633"
         );
     }
 

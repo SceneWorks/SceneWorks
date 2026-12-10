@@ -1,7 +1,7 @@
 {
   "_comment": "Per-provider inference compile-closure digests (sc-17774). Calibration currency compares a record's captured closureDigest against the entry here for the SAME provider, so a change to one model's code path can no longer demote another's. Regenerate on every inference pin bump: node scripts/inference-closure-digest.mjs --repo <inference> --write. Derivation, and what this unit deliberately does NOT see, are documented in scripts/inference-closure-digest.mjs.",
   "digestVersion": "inference-closure-digest v4",
-  "inferenceRevision": "9e679ac954921ceba12f8d4fc806260a4be70c0e",
+  "inferenceRevision": "fe45407d6c76b240142aeccf90d0d8fc241b7970",
   "providers": {
     "candle:bernini": {
       "crate": "crates/media/candle-gen/candle-gen-bernini",
@@ -1016,7 +1016,7 @@
     },
     "candle:minimax_h3": {
       "crate": "crates/media/candle-gen/candle-gen-minimax-h3",
-      "digest": "c28d1cf1510bb454570c90c6c15ea3731f2738601f3fe7a22702ede0eab03a95",
+      "digest": "390f93daaac530f877c3507d0376cce5604ef4ca14571998f4f6c7501d1857f2",
       "sharedContractDigest": "2983720541f91c1e80dc965cf041782a5238a2882203c622a9ee7f27aac334d0",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -1058,7 +1058,7 @@
     },
     "candle:minimax_h3_image": {
       "crate": "crates/media/candle-gen/candle-gen-minimax-h3",
-      "digest": "b1c1670a08e9e11148fb64919c27cc81219f9e1f92f779be4e0d1b0a42d12fae",
+      "digest": "883195744081e1fe5a05301fe187ddc020086d5a5c663eea26f1206ecd4bef28",
       "sharedContractDigest": "2983720541f91c1e80dc965cf041782a5238a2882203c622a9ee7f27aac334d0",
       "closureCrates": [
         "crates/contracts/core-llm",

@@ -148,7 +148,8 @@ import qwen38DspineApache20 from "../../../desktop/licenses/qwen3.8-27b-dspine-d
 import qwen38Dflash2Apache20 from "../../../desktop/licenses/qwen3.8-27b-dflash2-draft/Apache-2.0.txt?url&no-inline";
 import qwen38Dflash2DomainApache20 from "../../../desktop/licenses/qwen3.8-27b-dflash2-domain-draft/Apache-2.0.txt?url&no-inline";
 import qwen4DescriberApache20 from "../../../desktop/licenses/qwen4-35b-a3b-describer/Apache-2.0.txt?url&no-inline";
-import qwen4Dflash2NoLicense from "../../../desktop/licenses/qwen4-35b-a3b-dflash2-draft/NO-LICENSE-DECLARED.txt?url&no-inline";
+import qwen4Dflash2Apache20 from "../../../desktop/licenses/qwen4-35b-a3b-dflash2-draft/Apache-2.0.txt?url&no-inline";
+import qwen4Dflash2DomainApache20 from "../../../desktop/licenses/qwen4-35b-a3b-dflash2-domain-draft/Apache-2.0.txt?url&no-inline";
 import gemma431bDescriberApache20 from "../../../desktop/licenses/gemma4-31b-describer/Apache-2.0.txt?url&no-inline";
 import gemma426bA4bDescriberApache20 from "../../../desktop/licenses/gemma4-26b-a4b-describer/Apache-2.0.txt?url&no-inline";
 import gemma431bAssistantDraftApache20 from "../../../desktop/licenses/gemma4-31b-assistant-draft/Apache-2.0.txt?url&no-inline";
@@ -312,7 +313,8 @@ const DOCUMENT_URL = {
   "qwen3.8-27b-dflash2-apache": qwen38Dflash2Apache20,
   "qwen3.8-27b-dflash2-domain-apache": qwen38Dflash2DomainApache20,
   "qwen4-35b-a3b-describer-apache": qwen4DescriberApache20,
-  "qwen4-35b-a3b-dflash2-no-license": qwen4Dflash2NoLicense,
+  "qwen4-35b-a3b-dflash2-apache": qwen4Dflash2Apache20,
+  "qwen4-35b-a3b-dflash2-domain-apache": qwen4Dflash2DomainApache20,
   "gemma4-31b-describer-apache": gemma431bDescriberApache20,
   "gemma4-26b-a4b-describer-apache": gemma426bA4bDescriberApache20,
   "gemma4-31b-assistant-draft-apache": gemma431bAssistantDraftApache20,

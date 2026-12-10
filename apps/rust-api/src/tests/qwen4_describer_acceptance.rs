@@ -1379,7 +1379,7 @@ fn the_hub_check_accepts_only_the_selected_tier_and_its_block_draft() {
     for (describer, expected_draft) in [
         (
             &QWEN4_35B_A3B_DESCRIBER,
-            Some("RadixArk/Qwen4-35B-A3B-Dflash2"),
+            Some("SceneWorks/qwen4-35b-a3b-dflash2-domain"),
         ),
         (
             &GEMMA4_31B_DESCRIBER,
