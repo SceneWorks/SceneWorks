@@ -8445,7 +8445,7 @@
       }
     },
     {
-      "id": "qwen_image:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-83afba80473d1c22afbe",
+      "id": "qwen_image:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-81bccd43d04240b23fae",
       "modelQuantId": "qwen_image:mlx:q4",
       "modelId": "qwen_image",
       "modelFamily": "qwen-image",
@@ -8473,11 +8473,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/qwen-image-q4-mlx-evidence.json",
-        "sha256": "5f92d6340473ea32f9cd768a5d889f35636a6451f3c16f65393a31c5864f950a",
-        "recordId": "imc-83afba80473d1c22afbe",
+        "path": "docs/calibration/sw-f398/qwen-image-q4-mlx-evidence.json",
+        "sha256": "2eab7cb5be61f86cd97ecb757d4523314e0ab633210fe1c1c111c527b43cc49e",
+        "recordId": "imc-81bccd43d04240b23fae",
         "calibrationFingerprint": "qwen-image-mlx-shared-ladder-2026-08-01-v1",
-        "loaderClosureDigest": "7440706fd376b4aa618d9a77fed1ab528d111c315d9be27cfc7889de14fe09ec"
+        "loaderClosureDigest": "d163e5e92d1efc15542bba3afac10a6aa60e62eb27be6950188bb3520d75b97a"
       },
       "geometry": {
         "width": 1024,
@@ -8486,16 +8486,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 16600409400,
-        "denoise": 27618018428,
-        "decode": 34187768972
+        "conditioning": 26849928294,
+        "denoise": 27875436674,
+        "decode": 34343409606
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 19064553532,
-        "denoise": 32862185096,
-        "decode": 34187768972
+        "conditioning": 27827492718,
+        "denoise": 31845472950,
+        "decode": 34343409606
       },
-      "overallAllocatorEnvelopeBytes": 39431935640,
+      "overallAllocatorEnvelopeBytes": 38313445882,
       "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
       "componentBytes": {
         "conditioning": 9846779488,
