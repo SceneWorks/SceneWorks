@@ -2311,7 +2311,14 @@ async fn verify_training_primary_path(
     let prefix = selected
         .strip_prefix(&snapshot)
         .map_err(|_| incomplete("training base path is outside its pinned publisher snapshot"))?;
-    let actual = capture_local_source_files_offloaded(state, &selected, &allowed).await?;
+    let mut actual = capture_local_source_files_offloaded(state, &selected, &allowed).await?;
+    if prefix.as_os_str().is_empty()
+        && repo == sceneworks_core::training::ideogram::BASE_REPO
+        && revision == sceneworks_core::training::ideogram::BASE_REVISION
+        && download.get("variant").and_then(Value::as_str) == Some("bf16")
+    {
+        actual.retain(|file| !is_ideogram_snapshot_documentation(&file.relative_path));
+    }
     let remote = members
         .iter()
         .find(|member| member.role == ArtifactMemberRole::Primary)
@@ -2352,6 +2359,19 @@ async fn verify_training_primary_path(
         ));
     }
     Ok(())
+}
+
+// The full publisher snapshot includes documentation and example art. Compare the model
+// files against their exact pinned records.
+fn is_ideogram_snapshot_documentation(path: &Path) -> bool {
+    [".gitattributes", "README.md", "magic_prompt_lora/README.md"]
+        .into_iter()
+        .any(|name| path == Path::new(name))
+        || (path.starts_with("assets")
+            && matches!(
+                path.extension().and_then(std::ffi::OsStr::to_str),
+                Some("svg" | "webp")
+            ))
 }
 
 /// The variant a model slot's binding freezes: the job's admitted selection
@@ -4788,6 +4808,39 @@ async fn capture_selected_request_overlays_offloaded(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ideogram_training_excludes_only_publisher_documentation() {
+        use super::is_ideogram_snapshot_documentation;
+        use std::path::Path;
+
+        for name in [
+            ".gitattributes",
+            "README.md",
+            "assets/benchmark/rapidata_multistep_edit.svg",
+            "assets/demo/album_cover.webp",
+        ] {
+            assert!(
+                is_ideogram_snapshot_documentation(Path::new(name)),
+                "{name}"
+            );
+        }
+        assert!(is_ideogram_snapshot_documentation(
+            &Path::new("magic_prompt_lora").join("README.md")
+        ));
+        for name in [
+            "model_licenses/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL",
+            "magic_prompt_lora/adapter_config.json",
+            "transformer/model.safetensors",
+            "text_encoder/README.md",
+            "assets/model.safetensors",
+        ] {
+            assert!(
+                !is_ideogram_snapshot_documentation(Path::new(name)),
+                "{name}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn image_detector_requires_both_exact_local_files_offline() {
         use sceneworks_core::image_ai_analysis as analysis;
