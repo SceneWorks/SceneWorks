@@ -25,6 +25,7 @@ import { deriveWorkerHardware, findWorkerForJob } from "../workers.js";
 // `job.progress` is a 0..1 fraction (the same value WorkerProgressCard renders); `percent`
 // is the one place that conversion lives.
 import { percent } from "../formatting.js";
+import { HelpLink } from "../help/HelpLink.jsx";
 
 // Audio Studio results zone (epic 14361 / sc-14364) — the "Latest audio" surface.
 //
@@ -469,7 +470,11 @@ export function AudioResults({
         />
       ))}
 
-      {runs.length === 0 ? <div className="empty-panel">No audio yet</div> : null}
+      {runs.length === 0 ? (
+        <div className="empty-panel">
+          No audio yet. <HelpLink anchor="takes-and-results" topic="audio-studio">How takes work</HelpLink>
+        </div>
+      ) : null}
     </section>
   );
 }

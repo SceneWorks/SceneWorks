@@ -34,6 +34,9 @@ import { GeneratedOptionControl } from "../optionPanels/GeneratedOptionControl.j
 import { GeneratedOptionPanel } from "../optionPanels/GeneratedOptionPanel.jsx";
 import { CHARACTER_OPTION_REGISTRY } from "../optionPanels/characterSchema.js";
 import { buildOptionContext } from "../optionPanels/predicates.js";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView } from "../help/useHelpSubView.js";
+import { characterStudioHelp } from "./characterStudio.help.js";
 import {
   createPoseEditorRenderer,
   createStructuredRendererRegistry,
@@ -194,7 +197,11 @@ export function CharacterReferences({
             </div>
           </article>
         ))}
-        {selectedCharacter.references?.length ? null : <div className="empty-panel compact-panel">No references</div>}
+        {selectedCharacter.references?.length ? null : (
+          <div className="empty-panel compact-panel">
+            No references. <HelpLink anchor="approved-set" topic="characters" />
+          </div>
+        )}
       </div>
     </section>
   );
@@ -280,7 +287,11 @@ export function CharacterLooks({
             </div>
           </article>
         ))}
-        {selectedCharacter.looks?.length ? null : <div className="empty-panel compact-panel">No looks</div>}
+        {selectedCharacter.looks?.length ? null : (
+          <div className="empty-panel compact-panel">
+            No looks. <HelpLink anchor="saved-presets" topic="characters" />
+          </div>
+        )}
       </div>
     </section>
   );
@@ -377,7 +388,11 @@ export function CharacterLoras({
             </article>
           );
         })}
-        {selectedCharacter.loras?.length ? null : <div className="empty-panel compact-panel">No linked LoRAs</div>}
+        {selectedCharacter.loras?.length ? null : (
+          <div className="empty-panel compact-panel">
+            No linked LoRAs. <HelpLink anchor="character-adapters" topic="characters" />
+          </div>
+        )}
       </div>
     </section>
   );
@@ -556,7 +571,8 @@ export function CharacterTest({
             <div className="empty-panel compact-panel">
               {showingTrash
                 ? "Trashcan is empty — discarded images for this character will appear here."
-                : "No images for this character yet — generate an angle set or a test above."}
+                : "No images for this character yet — generate an angle set or a test above."}{" "}
+              <HelpLink anchor="test" topic="characters" />
             </div>
           )}
         </div>
@@ -948,8 +964,11 @@ export function CharacterAngleSet({ angleModel, angleModels, ...props }) {
 // shared worker scorer through `compareFaceLikeness` — no new scoring here. Non-fatal: a no-face /
 // non-frontal candidate is an honest N/A result (rendered by the badge), and a hard failure surfaces an
 // inline error, never crashing the panel.
-export function LikenessCompare({ candidateAsset, approvedReferences = [], projectId, compareFaceLikeness }) {
+export function LikenessCompare({ candidateAsset, approvedReferences = [], projectId, compareFaceLikeness, active = true }) {
   const [open, setOpen] = React.useState(false);
+  // The help icon opens the likeness section while a comparison is open on the visible Assets tab
+  // (SW-7501). Every tab panel stays mounted, so `active` says whether this one is showing.
+  useHelpSubView(characterStudioHelp, { likeness: active && open && approvedReferences.length ? "open" : null });
   // Default the source to the first approved reference (the primary identity face).
   const [sourceAssetId, setSourceAssetId] = React.useState(approvedReferences[0]?.assetId ?? "");
   // "idle" | "running" | "done" | "error"
@@ -1061,6 +1080,7 @@ export function LikenessCompare({ candidateAsset, approvedReferences = [], proje
 }
 
 export function CharacterAssets({
+  active = true,
   selectedCharacter,
   assets = [],
   approvedReferences = [],
@@ -1242,6 +1262,7 @@ export function CharacterAssets({
                     identity face. Only meaningful for still images and outside the Trashcan view. */}
                 {!showingTrash && asset.type === "image" ? (
                   <LikenessCompare
+                    active={active}
                     approvedReferences={approvedReferences}
                     candidateAsset={asset}
                     compareFaceLikeness={compareFaceLikeness}
@@ -1258,7 +1279,8 @@ export function CharacterAssets({
             ? "No character assets match your search."
             : showingTrash
             ? "Trashcan is empty — discarded media for this character will appear here."
-            : "No media yet. Angle sets, pose generations, character tests, and any character image or video render collect here automatically."}
+            : "No media yet. Angle sets, pose generations, character tests, and any character image or video render collect here automatically."}{" "}
+          {searchNeedle ? null : <HelpLink anchor="assets" topic="characters" />}
         </p>
       )}
       <AssetBatchModal batch={batch} />
@@ -1316,7 +1338,10 @@ export function CharacterDatasets({
           })}
         </ul>
       ) : (
-        <p className="muted">No datasets yet for this character. Create one from its images to start a LoRA.</p>
+        <p className="muted">
+          No datasets yet for this character. Create one from its images to start a LoRA.{" "}
+          <HelpLink anchor="training-datasets" topic="characters" />
+        </p>
       )}
       <div className="detail-actions">
         <button

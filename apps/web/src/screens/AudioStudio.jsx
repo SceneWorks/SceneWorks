@@ -36,6 +36,9 @@ import { AUDIO_OPTION_REGISTRY } from "../optionPanels/audioSchema.js";
 import { buildOptionContext } from "../optionPanels/predicates.js";
 import { AUDIO_CUSTOM_RENDERERS } from "./audioStudio/audioOptionRenderers.jsx";
 import { issue, summarize } from "../validation/issues.js";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView } from "../help/useHelpSubView.js";
+import { audioStudioHelp } from "./audioStudio/audioStudio.help.js";
 
 export function AudioStudio() {
   const {
@@ -183,6 +186,13 @@ export function AudioStudio() {
   // user was.
   const [surface, setSurface] = useState(saved.songLab === true ? "yue2" : "standard");
   const [guideOpen, setGuideOpen] = useState(false);
+  // The help icon opens the section for the Song Lab or the active mode tab (SW-7501). The lab
+  // reports its own tab and licence screen. A mode is reported only when a standard model serves the
+  // modes; while a model gate shows, the icon opens the page topic.
+  useHelpSubView(audioStudioHelp, {
+    surface: (modelReady || songLabInstalled) && surface === "yue2" ? surface : null,
+    mode: modelReady && surface === "standard" ? mode : null,
+  });
   // Guards a Speech run in flight so a second submit (double-click / ⌘↵) can't double-enqueue
   // (mirrors VideoStudio's `submitting`). Cleared in submit's finally.
   const [submitting, setSubmitting] = useState(false);
@@ -581,7 +591,12 @@ export function AudioStudio() {
       ready={modelReady || songLabInstalled}
       initializing={modelCatalogStatus === "idle" || modelCatalogStatus === "loading"}
       title="Audio Studio needs an audio model"
-      description="Download a recommended audio model to start generating speech, music and sound."
+      description={
+        <>
+          Download a recommended audio model to start generating speech, music and sound.{" "}
+          <HelpLink anchor="models-you-need" topic="audio-studio">Which model does what</HelpLink>
+        </>
+      }
       offers={modelOffers}
       downloadJobs={modelDownloadJobs}
       onDownload={createModelDownloadJob}
@@ -608,7 +623,13 @@ export function AudioStudio() {
               <ModelAvailabilityGate
                 ready={false}
                 title="No standard audio model installed"
-                description="Speech, Music, Sound FX and Voice Clone need a standard audio model. The experimental Song Lab (YuE2) is separate and does not serve them."
+                description={
+                  <>
+                    Speech, Music, Sound FX and Voice Clone need a standard audio model. The experimental Song Lab
+                    (YuE2) is separate and does not serve them.{" "}
+                    <HelpLink anchor="models-you-need" topic="audio-studio">Which model does what</HelpLink>
+                  </>
+                }
                 offers={modelOffers}
                 downloadJobs={modelDownloadJobs}
                 onDownload={createModelDownloadJob}
