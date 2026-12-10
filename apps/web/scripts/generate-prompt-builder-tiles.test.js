@@ -271,6 +271,15 @@ describe("tilePrompt", () => {
     expect(stocky).toBe(
       `An adult woman with a short, solid, stocky build. ${FRAMINGS.build.text.replace("{phrase}", "a short, solid, stocky build")} ${FRAMINGS.build.outfit} ${STUDIO}`,
     );
+    // The arm framing names the tattoos again: without it the dev-Mac run drew a plain bare arm.
+    const tattoos = tilePrompt({
+      stepId: "subject",
+      categoryId: "subject-skin-detail",
+      optionId: "subject-skin-tattoos",
+      phrase: "a sleeve of fine-line tattoos down one arm",
+      variant: "man",
+    });
+    expect(tattoos).toContain("held relaxed at the side, showing a sleeve of fine-line tattoos down one arm, the dark tattoo ink");
     const hair = tilePrompt({ stepId: "subject", categoryId: "subject-hair", phrase: "full, springy curls" });
     expect(hair).toBe(
       `An adult person with full, springy curls. ${PERSON_NEUTRAL} ${FRAMINGS.portrait.text} ${FRAMINGS.portrait.outfit} ${STUDIO}`,

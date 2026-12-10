@@ -203,8 +203,10 @@ export const FRAMINGS = Object.freeze({
     text: "Close-up photograph of the face, framed from the hairline to the chin, facing the camera, the skin of the cheeks and forehead sharp and clearly visible in fine detail.",
     outfit: "Fully clothed in a plain grey crew-neck t-shirt.",
   },
+  // The first dev-Mac run showed a plain bare arm on all three tattoo tiles: the arm framing never
+  // named the tattoos, so like the build framing it names the trait again. {phrase} is the option's.
   arm: {
-    text: "Close-up photograph of one bare arm from the shoulder to the hand, held relaxed at the side, the skin of the arm sharp and clearly visible.",
+    text: "Close-up photograph of one bare arm from the shoulder to the hand, held relaxed at the side, showing {phrase}, the dark tattoo ink sharp and clearly visible on the skin.",
     outfit: "Fully clothed in a plain grey short-sleeved t-shirt.",
   },
   ear: {
