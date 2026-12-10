@@ -226,7 +226,9 @@ pub(crate) fn task_join_error(label: &str, error: tokio::task::JoinError) -> Wor
 
 /// A worker error raised inside a provider loader, as the engine error the loader returns: a
 /// memory refusal travels typed in `Backend` (restored by [`classify_engine_error`]); any other
-/// error becomes `Unsupported` text.
+/// error becomes `Unsupported` text. Its loaders (MOSS, the off-macOS Wan cold load) build only on
+/// the native lanes.
+#[cfg(any(native_lane, test))]
 pub(crate) fn loader_error(error: WorkerError) -> gen_core::Error {
     match error {
         refused @ WorkerError::AdmissionRefused(_) => gen_core::Error::backend(refused),
