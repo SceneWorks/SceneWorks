@@ -5,6 +5,7 @@ import React, { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "./App.jsx";
 import { appConfirm } from "./appConfirm.jsx";
+import { viewTitles } from "./components/shell/ShellChrome.jsx";
 import { useAppStaticOptional } from "./context/AppContext.js";
 import { usePageLeaveGuard } from "./hooks/usePageLeaveGuard.js";
 import { FakeEventSource, response, settle } from "./main.testSupport.jsx";
@@ -407,6 +408,61 @@ it.each([
   expect(topicTitle()).toBe("Queue");
   expect(window.location.hash).toBe("#help/queue");
   expect(shell(shellAfter)).toBe(true);
+});
+
+// E15: Help opened from a page's help icon stays open when the window crosses the phone width,
+// at the same topic, with no history entry added. Back/Forward still move between topics, and
+// "Back to ..." returns to the page Help was opened from in the shell now on screen, or to that
+// shell's home when it has no such page.
+it.each([
+  ["desktop to phone", "Queue", 1440, 375, "Queue", "Queue"],
+  ["desktop to phone", "Logs", 1440, 375, "Image Studio", "Image Studio"],
+  ["phone to desktop", "Audio", 375, 1440, viewTitles.Audio.title, viewTitles.Audio.title],
+  ["phone to desktop", "Model Manager", 375, 1440, viewTitles.Models.title, viewTitles.Models.title],
+])("keeps Help opened by the help icon across a shell swap from %s (opened on %s)", async (_name, page, before, after, backLabel, landsOn) => {
+  window.innerWidth = before;
+  await renderApp();
+  const simpleBefore = before < after;
+  expect(container.querySelector(".su-root") !== null).toBe(simpleBefore);
+  if (simpleBefore) {
+    await click([...container.querySelectorAll(".su-nav-item")].find((button) => button.textContent.trim() === page));
+  } else {
+    await click(navItem(page));
+  }
+  await settle();
+  await click(container.querySelector(simpleBefore ? ".su-topbar-help" : ".topbar .topbar-help"));
+  await settle();
+  const firstTopic = topicTitle();
+  const firstAddress = window.location.hash;
+  expect(firstAddress).toMatch(/^#help\//);
+  await click(treeItem(firstTopic === "Getting started" ? "Queue" : "Getting started"));
+  const secondTopic = topicTitle();
+  const secondAddress = window.location.hash;
+  expect(secondAddress).not.toBe(firstAddress);
+  const entries = window.history.length;
+
+  window.innerWidth = after;
+  await act(async () => window.dispatchEvent(new window.Event("resize")));
+  await settle();
+  await settle();
+  expect(container.querySelector(".su-root") !== null).toBe(!simpleBefore);
+  expect(topicTitle()).toBe(secondTopic);
+  expect(window.location.hash).toBe(secondAddress);
+  expect(window.history.length).toBe(entries);
+  expect(container.querySelector(".help-back").textContent).toBe(`Back to ${backLabel}`);
+
+  await travel(-1);
+  expect(topicTitle()).toBe(firstTopic);
+  expect(window.location.hash).toBe(firstAddress);
+  await travel(1);
+  expect(topicTitle()).toBe(secondTopic);
+  expect(window.location.hash).toBe(secondAddress);
+
+  await click(container.querySelector(".help-back"));
+  await settle();
+  expect(topicTitle()).toBeNull();
+  expect(window.location.hash).toBe("");
+  expect(simpleBefore ? topbarTitle() : container.querySelector(".su-topbar-title strong").textContent).toBe(landsOn);
 });
 
 it("asks the page leave guard before back/forward reopens Help, and drops the address on cancel", async () => {

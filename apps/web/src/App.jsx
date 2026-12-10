@@ -5,6 +5,7 @@ import { isSettingsRefusal, SettingsRefusal } from "./components/SettingsRefusal
 import { hydrationDomainsForRoute } from "./appHydration.js";
 import { useAppDomainValue } from "./context/useAppDomainValue.js";
 import { navSections, viewTitles, ProjectSwitcher } from "./components/shell/ShellChrome.jsx";
+import { PAGE_FOR_SIMPLE_SCREEN } from "./shellPages.js";
 import { useThemeAccent } from "./hooks/useThemeAccent.js";
 import { useWebView2RepaintPump } from "./hooks/useWebView2RepaintPump.js";
 import { useShellHydration } from "./hooks/useShellHydration.js";
@@ -1861,6 +1862,20 @@ export function App() {
   const showSimpleShell = uiMode === SIMPLE_MODE && !shellGated;
   // Help is the page on screen in the shell being rendered.
   const helpShown = showSimpleShell ? simpleActiveScreen === "help" : activeView === "Help";
+  // Help stays open when the window crosses the phone width and the other shell takes over (E15),
+  // however Help was opened. Each shell keeps its own page, so the shell taking over shows Help
+  // instead of its last page, at the same topic and section (the help state is App's). This is
+  // adjusted while rendering, so no commit shows that page in between and the address and its
+  // history stay as they were. An explicit switch (the sidebar's Simple / Advanced, a Simple
+  // control opening an Advanced page) shows that shell's own page, as before.
+  const renderedShell = showSimpleShell ? SIMPLE_MODE : ADVANCED_MODE;
+  const [lastShell, setLastShell] = useState({ shell: renderedShell, locked: uiModeLocked, help: helpShown });
+  if (lastShell.shell !== renderedShell || lastShell.locked !== uiModeLocked || lastShell.help !== helpShown) {
+    const carry = lastShell.help && !helpShown && lastShell.shell !== renderedShell && lastShell.locked !== uiModeLocked;
+    if (carry && showSimpleShell) setSimpleActiveScreen("help");
+    else if (carry) setActiveView("Help");
+    setLastShell({ shell: renderedShell, locked: uiModeLocked, help: helpShown || carry });
+  }
 
   // The unavailable-model-library prompt and its post-relocation restart disclosure (sc-19709).
   // Built once and rendered in BOTH shells for the same reason the workflow offer is: the handler
@@ -1965,9 +1980,19 @@ export function App() {
     onHelp ? help.origin : { mode: ADVANCED_MODE, page: activeView, label: helpPageLabel },
   )));
   const openHelpHome = () => enterHelp(help.openHome);
+  // Where "Back to ..." returns. Help opened in the Simple shell and carried here by a width change
+  // returns to the Advanced page for the Simple screen it was opened from, or to the Library when
+  // there is none.
+  const advancedHelpOrigin = useMemo(() => {
+    const origin = help.origin;
+    if (!origin || origin.mode === ADVANCED_MODE) return origin;
+    const mapped = PAGE_FOR_SIMPLE_SCREEN[origin.page];
+    const page = mapped && mapped !== "Help" ? mapped : "Library";
+    return { mode: ADVANCED_MODE, page, label: viewTitles[page]?.title ?? page };
+  }, [help.origin]);
   const returnFromHelp = useCallback(() => {
-    if (help.origin) navTo(help.origin.page);
-  }, [help.origin, navTo]);
+    if (advancedHelpOrigin) navTo(advancedHelpOrigin.page);
+  }, [advancedHelpOrigin, navTo]);
   // Back/forward onto a help address opens Help in whichever shell shows it (SW-7492); off one,
   // returns to the page shown before Help. The Help screen writes the address; a refused open
   // clears it.
@@ -2351,7 +2376,7 @@ export function App() {
 
         {workflowEmbedNotice}
 
-        {onHelp ? <HelpScreen help={help} mode={ADVANCED_MODE} onBack={returnFromHelp} onOpenPage={navTo} /> : null}
+        {onHelp ? <HelpScreen help={help} mode={ADVANCED_MODE} onBack={returnFromHelp} onOpenPage={navTo} origin={advancedHelpOrigin} /> : null}
         {/* A first-run screen stays mounted (hidden) while Help is open, so its step, typed
             name and started downloads survive Help -> Back (SW-7491). */}
         {showSetupWizard ? (

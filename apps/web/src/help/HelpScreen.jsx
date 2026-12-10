@@ -126,7 +126,10 @@ function TopicTree({ current, onOpen, withSummaries = false }) {
   );
 }
 
-export function HelpScreen({ help, mode = "advanced", onBack, onOpenPage }) {
+// `origin` is the page "Back to ..." returns to, in this shell's terms: each shell maps the page
+// Help was opened from in the other shell, after a width change carried Help across. Left out,
+// it is `help.origin` when that page is in this shell.
+export function HelpScreen({ help, mode = "advanced", onBack, onOpenPage, origin: shellOrigin }) {
   const titleId = useId();
   const rootRef = useRef(null);
   const { context, showTopic, settle } = help;
@@ -228,7 +231,7 @@ export function HelpScreen({ help, mode = "advanced", onBack, onOpenPage }) {
     [onOpenPage, showTopic, topic],
   );
 
-  const origin = help.origin?.mode === mode ? help.origin : null;
+  const origin = shellOrigin !== undefined ? shellOrigin : help.origin?.mode === mode ? help.origin : null;
   const back = origin && onBack ? (
     <button className="help-back" onClick={onBack} type="button">
       <Icon.ArrowLeft size={16} />

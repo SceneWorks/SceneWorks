@@ -28,6 +28,7 @@ import { PromptGuideSheet } from "./PromptGuideSheet.jsx";
 import { SimplePreview } from "./SimplePreview.jsx";
 import { SimpleModeSwitch } from "./SimpleModeSwitch.jsx";
 import { SimpleImageStudio } from "./SimpleImageStudio.jsx";
+import { SIMPLE_SCREEN_FOR_PAGE } from "../shellPages.js";
 import { SimpleVideoStudio } from "./SimpleVideoStudio.jsx";
 import { SimpleAudioStudio } from "./SimpleAudioStudio.jsx";
 import { SimpleAssets } from "./SimpleAssets.jsx";
@@ -98,19 +99,6 @@ export const SIMPLE_SCREENS = [
 const SCREEN_BY_ID = new Map(
   SIMPLE_SCREENS.flatMap((group) => group.items).filter((item) => !item.opens).map((item) => [item.id, item]),
 );
-
-// Advanced page id -> the Simple screen that does the same job (help `app:` links, SW-7492).
-const SIMPLE_SCREEN_FOR_PAGE = Object.freeze({
-  Image: "image",
-  Video: "video",
-  Audio: "audio",
-  Library: "assets",
-  Models: "models",
-  Queue: "queue",
-  Settings: "settings",
-  Help: "help",
-  Licenses: "licenses",
-});
 
 const TOAST_MS = 1900;
 // How long the studios go quiet before their settings are written through to the durable
@@ -387,8 +375,18 @@ export function SimpleShell({
     const origin = active.id === "help" ? help.origin : { mode: SIMPLE_MODE, page: active.id, label: active.title };
     enterHelp(() => help.openFor({ mode: SIMPLE_MODE, page: active.id, reports, ...target }, origin));
   });
+  // Where "Back to ..." returns. Help opened in the Advanced shell and carried here by a width
+  // change (App) returns to the Simple screen for the page it was opened from, or to Image Studio
+  // when Simple has no such screen.
+  const helpOrigin = useMemo(() => {
+    const origin = help.origin;
+    if (!origin || origin.mode === SIMPLE_MODE) return origin;
+    const mapped = SIMPLE_SCREEN_FOR_PAGE[origin.page];
+    const screen = SCREEN_BY_ID.get(mapped && mapped !== "help" ? mapped : "image");
+    return { mode: SIMPLE_MODE, page: screen.id, label: screen.title };
+  }, [help.origin]);
   const returnFromHelp = () => {
-    if (help.origin && SCREEN_BY_ID.has(help.origin.page)) goTo(help.origin.page);
+    if (helpOrigin && SCREEN_BY_ID.has(helpOrigin.page)) goTo(helpOrigin.page);
   };
   // An `app:<page>` link in a topic (SW-7492) names an Advanced page: open the Simple screen
   // for it, or hand the page to the Advanced workspace like any other Simple control does.
@@ -592,7 +590,7 @@ export function SimpleShell({
               {screen === "licenses" ? <SimpleLicenses /> : null}
               {screen === "help" ? (
                 <div className="su-screen">
-                  <HelpScreen help={help} mode={SIMPLE_MODE} onBack={returnFromHelp} onOpenPage={openPageFromHelp} />
+                  <HelpScreen help={help} mode={SIMPLE_MODE} onBack={returnFromHelp} onOpenPage={openPageFromHelp} origin={helpOrigin} />
                 </div>
               ) : null}
             </div>
