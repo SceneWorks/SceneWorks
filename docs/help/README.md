@@ -198,6 +198,14 @@ when the tip is pinned. A tip without `help` is unchanged.
 <InfoTip help="settings#device">Caps how much unified memory SceneWorks uses.</InfoTip>
 ```
 
+A `Modal`'s **Help for this dialog** button (and a Simple sheet's "?") opens Help with no target,
+so the page's sub-view reports pick the section. A dialog that has its own section declares a
+`dialog=<value>` facet (Image Studio's Prompt guide, the Assets Batch dialog, the Video Editor's
+Guides). A dialog that can sit over any page, so no page can report it, passes its section as
+`help="<topic>#<anchor>"` instead; the model library prompts take theirs from
+`components/modelLibraryHelpTargets.js`, which the integrity test checks. Confirmations and
+required choices set `help={false}`.
+
 Write `topic`, `anchor` and `help` as **string literals**. The integrity test parses each
 `<HelpLink>` and `<InfoTip>` tag (also under an `import { X as Y }` name) and checks its
 target. It cannot check a computed value (`topic={name}`), a spread (`{...props}`) or a

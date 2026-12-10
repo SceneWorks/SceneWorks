@@ -1020,6 +1020,7 @@ export function VideoStudio() {
   // the mode (SW-7500). A RefMods tab left open on a model without RefMods shows no panel, so it
   // is not reported; the comparison only while its panel shows.
   useHelpSubView(videoStudioHelp, {
+    dialog: guideOpen ? "guide" : null,
     tab: settingsTab === "refmods" && !showRefMods ? null : settingsTab,
     comparison: comparisonAsset?.recipe?.mode === "replace_person" && comparisonSource ? comparisonMode : null,
     mode,

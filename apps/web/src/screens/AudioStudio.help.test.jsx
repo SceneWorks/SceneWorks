@@ -123,6 +123,13 @@ describe("Audio Studio help sub-views (SW-7501)", () => {
     }
   });
 
+  // SW-7505: the Prompt guide dialog's own help button resolves to its section.
+  it("opens the Prompt guide section while the Prompt guide dialog is open", async () => {
+    await render([KOKORO, MOSS, ACESTEP, OPENVOICE]);
+    await click(buttonWithText(container, "Prompt guide"));
+    expect(target()).toEqual({ topic: "audio-studio", anchor: "prompt-guide" });
+  });
+
   it("opens the page topic while the model gate covers the page", async () => {
     await render([]);
     expect(container.textContent).toContain("Audio Studio needs an audio model");

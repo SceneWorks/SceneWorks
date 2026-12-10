@@ -65,7 +65,11 @@ export function LibraryScreen() {
   const [showRejected, setShowRejected] = useState(false);
   const [assetMode, setAssetMode] = useState("assets");
   const [isImporting, setIsImporting] = useState(false);
-  useHelpSubView(libraryHelp, { selection: batch.selectedAssetIds.size ? "batch" : null, collection: assetMode });
+  useHelpSubView(libraryHelp, {
+    dialog: batch.batchOpen ? "batch" : null,
+    selection: batch.selectedAssetIds.size ? "batch" : null,
+    collection: assetMode,
+  });
   // Free-text search over prompt + tags. Normalized once here; the matcher expects it
   // pre-lowercased/trimmed and treats an empty needle as "match everything".
   const searchNeedle = searchQuery.trim().toLowerCase();

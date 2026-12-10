@@ -7,6 +7,7 @@ keywords: [assets, library, trashcan, trash, tags, search, preview, batch, disca
 related: [workspaces, image-studio, video-studio, characters, data-sets]
 appliesTo:
   - advanced:Library
+  - advanced:Library/dialog=batch#batch-operations
   - advanced:Library/selection=batch#batch-actions
   - advanced:Library/collection=assets#assets-and-trashcan
   - advanced:Library/collection=trashcan#trashcan

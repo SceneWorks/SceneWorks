@@ -41,3 +41,16 @@ it("has no help button with help={false} or outside a shell", async () => {
   await act(async () => root.render(<Modal label="Bare" onClose={() => {}}><p>Body</p></Modal>));
   expect(helpButton()).toBeNull();
 });
+
+// SW-7505: an App-level dialog (the model library prompts) names its own section, since no page
+// can report it as a sub-view.
+it("opens the named section when help is a topic#anchor target", async () => {
+  const actions = { open: vi.fn(), reports: new Set() };
+  await act(async () => root.render(
+    <HelpActionsContext.Provider value={actions}>
+      <Modal help="models#model-library-location" label="Model library updated" onClose={() => {}}><p>Body</p></Modal>
+    </HelpActionsContext.Provider>,
+  ));
+  await click(helpButton());
+  expect(actions.open).toHaveBeenCalledWith({ topic: "models", anchor: "model-library-location" });
+});

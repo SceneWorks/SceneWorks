@@ -35,6 +35,7 @@ import {
 } from "./helpSourceChecks.js";
 import { buildHelpCorpus, GETTING_STARTED_TOPIC, HELP_GROUPS, scanTopicBody } from "./topicFormat.js";
 import { REFMOD_HELP_TARGETS } from "../screens/training/refModHelpTargets.js";
+import { MODEL_LIBRARY_HELP_TARGETS } from "../components/modelLibraryHelpTargets.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const HELP_ROOT = resolve(HERE, "../../../../docs/help");
@@ -149,6 +150,15 @@ describe("help links and sub-views (SW-7493)", () => {
     });
     expect(refModTargets.length).toBeGreaterThan(0);
     expect(helpTargetErrors(refModTargets, topics)).toEqual([]);
+  });
+
+  it("points each model library dialog's help button at an existing topic and anchor (SW-7505)", () => {
+    const dialogTargets = Object.entries(MODEL_LIBRARY_HELP_TARGETS).map(([dialog, target]) => {
+      const [topic, anchor = null] = target.split("#", 2);
+      return { path: "src/components/modelLibraryHelpTargets.js", line: dialog, component: "Modal", topic, anchor };
+    });
+    expect(dialogTargets.length).toBeGreaterThan(0);
+    expect(helpTargetErrors(dialogTargets, topics)).toEqual([]);
   });
 
   it("has valid sub-view declarations, each claimed by a topic, and every appliesTo sub-view is declared", () => {

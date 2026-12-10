@@ -97,7 +97,8 @@ export function DeviceTab({
                       <>For native MOSS training only: limits its admission budget using the actual
                         selected GPU&apos;s total VRAM, not host RAM or another GPU. Other CUDA jobs
                         retain their existing memory policy. Changes apply to new jobs without a restart.</>
-                    )}
+                    )}{" "}
+                    <HelpLink anchor="the-memory-target" topic="memory-admission">How the memory target and memory checks work</HelpLink>
                   </p>
                   {macGpuMemory && gpuTelemetry ? (
                     <div className="settings-inset settings-inset--spaced">

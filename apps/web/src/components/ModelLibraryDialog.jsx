@@ -1,5 +1,6 @@
 import React, { useEffect } from "react";
 import { Modal } from "./Modal.jsx";
+import { MODEL_LIBRARY_HELP_TARGETS } from "./modelLibraryHelpTargets.js";
 import { HelpLink } from "../help/HelpLink.jsx";
 
 // The blocked prompt for a model that is installed on a library the app cannot reach right now
@@ -71,6 +72,7 @@ export function ModelLibraryDialog({
   return (
     <Modal
       className="discard-confirm-modal model-library-modal"
+      help={MODEL_LIBRARY_HELP_TARGETS.missing}
       describedBy="model-library-body"
       labelledBy="model-library-title"
       onClose={onCancel}
@@ -162,6 +164,7 @@ function ReplacementConfirmation({ state, onBack, onConfirm }) {
   return (
     <Modal
       className="discard-confirm-modal model-library-modal"
+      help={MODEL_LIBRARY_HELP_TARGETS.missing}
       describedBy="model-library-body"
       labelledBy="model-library-title"
       onClose={onBack}

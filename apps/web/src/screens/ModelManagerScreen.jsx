@@ -526,6 +526,11 @@ function ModelTierDownloadPanel({
           );
         })}
       </ul>
+      {variants.some((variant) => !tierFits(variant, unifiedMemoryGb, { backend, model })) ? (
+        <p className="helper-copy">
+          <HelpLink anchor="warnings-before-you-start" topic="memory-admission">What “may exceed memory” means</HelpLink>
+        </p>
+      ) : null}
       <div className="model-tier-actions">
         <button
           type="button"

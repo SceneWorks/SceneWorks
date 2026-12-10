@@ -110,6 +110,16 @@ describe("Video Editor help icon (SW-7500)", () => {
     expect(target()).toEqual({ topic: "video-editor", anchor: "timeline-mode" });
   });
 
+  // SW-7505: the Guides dialog's own help button resolves to its section.
+  it("opens the Guides section while the Guides dialog is open", async () => {
+    await render(context());
+    await click(byText(container, "button", "Guides"));
+    expect(target()).toEqual({ topic: "video-editor", anchor: "guides" });
+    const close = [...document.body.querySelectorAll('[role="dialog"] button')].find((node) => node.textContent.trim() === "Close");
+    await click(close);
+    expect(target()).toEqual({ topic: "video-editor", anchor: "timeline-mode" });
+  });
+
   it("reports nothing without a project, and links the empty state to workspaces", async () => {
     await render(context({ activeProject: null }));
     expect(shell.subViews("advanced", "Editor")).toEqual([]);

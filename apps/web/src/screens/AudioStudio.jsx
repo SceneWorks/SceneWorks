@@ -190,6 +190,7 @@ export function AudioStudio() {
   // reports its own tab and licence screen. A mode is reported only when a standard model serves the
   // modes; while a model gate shows, the icon opens the page topic.
   useHelpSubView(audioStudioHelp, {
+    dialog: guideOpen ? "guide" : null,
     surface: (modelReady || songLabInstalled) && surface === "yue2" ? surface : null,
     mode: modelReady && surface === "standard" ? mode : null,
   });

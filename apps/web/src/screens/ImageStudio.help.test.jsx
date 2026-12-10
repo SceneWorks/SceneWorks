@@ -13,6 +13,7 @@ import { HelpActionsContext, useHelpActions } from "../help/helpActions.js";
 import { resolveHelpTarget } from "../help/helpContext.js";
 import { reportedSubViews } from "../help/useHelpSubView.js";
 import { ImageStudio } from "./ImageStudio.jsx";
+import { waitForLazyScreenImports } from "../components/LazyScreen.jsx";
 import { openPromptTool, promptToolButton, settingsTab } from "./imageStudio/studioTestUtils.js";
 
 const MODEL = {
@@ -76,6 +77,17 @@ it("opens the section for the open prompt tool, Batch, settings tab or mode", as
   expect(target()).toEqual({ topic: "image-studio", anchor: "dataset-batch" });
   await click(container.querySelector(".batch-toggle"));
   expect(target()).toEqual({ topic: "image-studio", anchor: "edit" });
+});
+
+// SW-7505: the Prompt guide dialog's own help button resolves to its section, not the open tab's.
+it("opens the Prompt guide section while the Prompt guide dialog is open", async () => {
+  await render(context());
+  await click(button("button", "Prompt guide"));
+  expect(target()).toEqual({ topic: "image-studio", anchor: "prompt-guide" });
+  await act(async () => waitForLazyScreenImports());
+  const close = [...document.body.querySelectorAll('[role="dialog"] button')].find((node) => node.textContent.trim() === "Close");
+  await click(close);
+  expect(target()).toEqual({ topic: "image-studio", anchor: "model--output" });
 });
 
 it("links the empty results and the empty LoRA list to their sections", async () => {

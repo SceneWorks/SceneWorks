@@ -72,6 +72,21 @@ it("opens the Assets section for the collection and the batch bar", async () => 
   await expectHelpAt("Assets", "batch-actions", "Assets");
 });
 
+// SW-7505: the Batch operations dialog's own help button opens its section.
+it("opens the Batch operations section from the Batch dialog's help button", async () => {
+  await renderApp();
+  await click(navItem("Assets"));
+  await settle();
+  await click(container.querySelector("input[aria-label='Select Harbour at dusk']"));
+  await click(button("Batch…"));
+  await settle();
+  const dialogHelp = document.body.querySelector('[role="dialog"] button[aria-label="Help for this dialog"]');
+  expect(dialogHelp).not.toBeNull();
+  await click(dialogHelp);
+  expect(container.querySelector(".help-topic-title").textContent).toBe("Assets");
+  expect(document.activeElement).toBe(container.querySelector("#help-batch-operations"));
+});
+
 it("opens the Pose Library and Key Point Library tab sections", async () => {
   await renderApp();
   await click(navItem("Pose Library"));

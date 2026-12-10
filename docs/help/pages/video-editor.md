@@ -7,6 +7,7 @@ keywords: [video editor, film, timeline, script, references, plan, shots, review
 related: [video-studio, film-editor-guide, film-script-writing-guide, audio-studio, assets, queue, models, workspaces]
 appliesTo:
   - advanced:Editor
+  - advanced:Editor/dialog=guides#guides
   - advanced:Editor/mode=film#film-mode
   - advanced:Editor/mode=timeline#timeline-mode
   - advanced:Editor/step=start#starting-out

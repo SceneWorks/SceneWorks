@@ -58,3 +58,36 @@ it("opens the Simple UI section for the open prompt helper or tab", async () => 
   // With no source picked, the Edit tab's empty state links to the same section.
   expect(container.querySelector('a.help-link[href="#help/image-studio/simple-edit-tab"]')).not.toBeNull();
 });
+
+// SW-7505: an open sheet covers the top-bar icon, so the sheet's own "?" resolves the screen's
+// reports, the open sheet first. The stand-in shell mounts the report the screen hands its sheet.
+it.each([
+  ["model", (c) => [...c.querySelectorAll(".su-select")].find((node) => node.textContent.includes("Z Image")), "simple-settings-bar", "sheet=model"],
+  ["Size & aspect", (c) => [...c.querySelectorAll(".su-select")].find((node) => !node.textContent.includes("Z Image")), "simple-settings-bar", "sheet=size"],
+  ["Prompt guide", () => button("Prompt guide"), "simple-prompt-helpers", "sheet=guide"],
+])("opens the section for the open %s sheet", async (_name, opener, anchor, subView) => {
+  const studioState = createStudioStateStore();
+  let showReport;
+  function SheetHost() {
+    const [report, setReport] = React.useState(null);
+    showReport = setReport;
+    return report;
+  }
+  const open = (options) => showReport(options?.report ?? null);
+  await act(async () => root.render(
+    <Shell>
+      <AppContext.Provider value={{ imageModels: [model], models: [model], activeProject: { id: "project-1" } }}>
+        <SimpleUiContext.Provider value={{ studioState, breakpoint: "desktop", openSheet: open, openGuide: open, closeSheet: vi.fn(), toast: vi.fn() }}>
+          <SimpleImageStudio />
+          <SheetHost />
+        </SimpleUiContext.Provider>
+      </AppContext.Provider>
+    </Shell>,
+  ));
+  expect(target()).toEqual({ topic: "image-studio", anchor: "simple-text-tab" });
+  await click(opener(container));
+  expect(reportedSubViews({ mode: "simple", page: "image", reports: [...shell.reports] })[0]).toBe(subView);
+  expect(target()).toEqual({ topic: "image-studio", anchor });
+  await act(async () => showReport(null));
+  expect(target()).toEqual({ topic: "image-studio", anchor: "simple-text-tab" });
+});

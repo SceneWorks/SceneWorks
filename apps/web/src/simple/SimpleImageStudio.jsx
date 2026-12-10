@@ -93,7 +93,19 @@ import {
 } from "../optionPanels/structuredRenderers.jsx";
 import { issue, summarize } from "../validation/issues.js";
 
-const SIMPLE_IMAGE_COMPONENTS = Object.freeze({ Chips, SheetSelect });
+// The open sheet's help report (SW-7505), as on Simple Video: a sheet mounts it while open, so the
+// report lasts exactly as long as the sheet.
+function SheetHelpReport({ sheet }) {
+  useHelpSubView(simpleImageHelp, { sheet });
+  return null;
+}
+
+// The settings row's two sheets: Size & aspect carries a title, the model picker does not.
+function ImageSheetSelect(props) {
+  return <SheetSelect {...props} report={<SheetHelpReport sheet={props.title === "Size & aspect" ? "size" : "model"} />} />;
+}
+
+const SIMPLE_IMAGE_COMPONENTS = Object.freeze({ Chips, SheetSelect: ImageSheetSelect });
 const SIMPLE_IMAGE_CUSTOM_RENDERERS = createStructuredRendererRegistry({
   mossImageEdit: createMossImageEditRenderer(MossImageEditControls),
 });
@@ -487,6 +499,7 @@ export function SimpleImageStudio() {
   const openLoraPicker = () =>
     openSheet({
       title: "Add LoRA",
+      report: <SheetHelpReport sheet="lora" />,
       body: (
         <SimpleLoraSheet
           atLimit={lora.atLimit}
@@ -971,7 +984,7 @@ export function SimpleImageStudio() {
           <label className="su-field-label" htmlFor="su-image-prompt">
             Prompt
           </label>
-          <button className="su-pill-btn" onClick={openGuide} type="button">
+          <button className="su-pill-btn" onClick={() => openGuide({ report: <SheetHelpReport sheet="guide" /> })} type="button">
             <Icon.Book size={13} />
             Prompt guide
           </button>

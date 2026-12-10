@@ -2235,6 +2235,7 @@ export function ImageStudio() {
   // Help sub-view (SW-7499): the open settings tab, Batch and the mode; the open prompt tool is
   // reported by ImagePromptComposer. Nothing is reported while the model gate covers the studio.
   useHelpSubView(imageStudioHelp, modelReady ? {
+    dialog: guideOpen ? "guide" : null,
     batch: datasetBatchMode ? "dataset" : batchMode ? "prompts" : null,
     tab: settingsTab === "refmods" && !refModState.available ? null : settingsTab,
     mode,

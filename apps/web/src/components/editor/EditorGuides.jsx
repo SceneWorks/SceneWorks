@@ -1,6 +1,8 @@
 import React, { useId, useState } from "react";
 import { Modal } from "../Modal.jsx";
 import { Markdown } from "../Markdown.jsx";
+import { useHelpSubView } from "../../help/useHelpSubView.js";
+import { videoEditorHelp } from "./videoEditor.help.js";
 import { scriptGuide, operatorGuide } from "virtual:editor-guides";
 
 const guides = {
@@ -22,6 +24,8 @@ export function EditorGuides() {
   const titleId = useId();
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState("script");
+  // The open dialog has its own section in the Video Editor topic (SW-7505).
+  useHelpSubView(videoEditorHelp, { dialog: open ? "guides" : null });
   return (
     <>
       <button className="ve-ghost-btn" aria-haspopup="dialog" onClick={() => setOpen(true)} type="button">Guides</button>

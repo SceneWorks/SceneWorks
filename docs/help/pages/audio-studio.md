@@ -7,6 +7,7 @@ keywords: [audio, speech, text to speech, sound fx, sfx, music, voice clone, son
 related: [models, queue, assets, video-editor, audio-model-settings, prompt-guides]
 appliesTo:
   - advanced:Audio
+  - advanced:Audio/dialog=guide#prompt-guide
   - advanced:Audio/mode=speech#speech
   - advanced:Audio/mode=music#music
   - advanced:Audio/mode=sfx#sound-fx

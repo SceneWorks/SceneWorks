@@ -114,6 +114,13 @@ describe("Video Studio help icon (SW-7500)", () => {
     expect(target()).toEqual({ topic: "video-studio", anchor: "upscale-video" });
   });
 
+  // SW-7505: the Prompt guide dialog's own help button resolves to its section.
+  it("opens the Prompt guide section while the Prompt guide dialog is open", async () => {
+    await render(context());
+    await click(byText(container, "button", "Prompt guide"));
+    expect(target()).toEqual({ topic: "video-studio", anchor: "prompt-guide" });
+  });
+
   it("links the empty batch and the missing-model gate to their sections", async () => {
     await render(context());
     const batchLink = byText(container, ".empty-panel a.help-link", "How to make a clip");

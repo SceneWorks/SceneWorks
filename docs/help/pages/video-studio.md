@@ -7,6 +7,7 @@ keywords: [video, text to video, image to video, first last frame, reference to 
 related: [video-model-settings, models, presets, characters, refmods-guide, prompt-guides, queue, assets, video-editor, image-studio]
 appliesTo:
   - advanced:Video
+  - advanced:Video/dialog=guide#prompt-guide
   - advanced:Video/panel=refine#refine
   - advanced:Video/results=upscale#upscale-video
   - advanced:Video/tab=model#model--output

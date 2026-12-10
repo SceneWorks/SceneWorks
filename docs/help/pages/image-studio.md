@@ -7,6 +7,7 @@ keywords: [image, text to image, generate, edit image, character, batch, samplin
 related: [models, presets, characters, queue, assets, glossary, image-editor, refmods-guide, prompt-guides]
 appliesTo:
   - advanced:Image
+  - advanced:Image/dialog=guide#prompt-guide
   - advanced:Image/tool=imageReference#image-reference
   - advanced:Image/tool=structure#structure-control
   - advanced:Image/tool=describe#prompt-from-image
@@ -25,6 +26,10 @@ appliesTo:
   - advanced:Image/mode=edit_image#edit
   - advanced:Image/mode=character_image#with-character
   - simple:image#simple-ui
+  - simple:image/sheet=model#simple-settings-bar
+  - simple:image/sheet=size#simple-settings-bar
+  - simple:image/sheet=lora#simple-settings-bar
+  - simple:image/sheet=guide#simple-prompt-helpers
   - simple:image/tool=refine#simple-prompt-helpers
   - simple:image/tool=qwenRewrite#simple-prompt-helpers
   - simple:image/tool=h3Expand#simple-prompt-helpers
