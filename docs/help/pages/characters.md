@@ -118,6 +118,11 @@ conditioning and LoRA loading are not active in this test.
 **Show this character's images** reveals the results, with **Images** and **Trashcan** views.
 **Approve as Reference** on a result adds it to the approved set.
 
+## Model settings
+
+[Character test settings](help:character-model-settings) explains each setting of the
+**Test** tab: what it does, its range and default, and which models offer it.
+
 ## Archived characters
 
 At the bottom of the page, **Show archived characters** lists archived characters (and

@@ -72,6 +72,11 @@ The **Advanced** section is collapsed by default and is headed "GPU · system pr
 - **System prompt** steers how the model composes. It is prefilled with the default; edit it
   to change behavior, and choose **Reset to default** to restore it.
 
+## Model settings
+
+[Document Studio model settings](help:document-model-settings) explains each setting of a
+document job: what it does, its range and default, and which models offer it.
+
 ## Compose document
 
 Choose **Compose document** to start the job. The button reads **Submitting…** while the job

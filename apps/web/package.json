@@ -11,7 +11,8 @@
     "test": "vitest run --environment jsdom",
     "gen:styles": "node scripts/generate-styles.mjs",
     "gen:preview-support": "node scripts/generate-preview-support.mjs",
-    "gen:style-thumbnails": "node scripts/generate-style-thumbnails.mjs"
+    "gen:style-thumbnails": "node scripts/generate-style-thumbnails.mjs",
+    "gen:help-reference": "node scripts/generate-model-settings-reference.mjs"
   },
   "dependencies": {
     "konva": "^9.3.22",

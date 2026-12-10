@@ -143,6 +143,11 @@ something on.
   that offer an alternative.
 - **Transparent background (RGBA)** keeps an alpha channel for models that can produce one.
 
+## Model settings
+
+[Image Studio model settings](help:image-model-settings) explains each setting in these tabs:
+what it does, its range and default, and which models offer it.
+
 ## Generate
 
 Choose **Generate** to queue the run. The shortcut is shown on the button. While the model

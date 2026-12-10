@@ -1,0 +1,13 @@
+{
+  "complete": true,
+  "intro": "This reference explains the settings of a character test, the job the **Test** tab in [Characters](help:characters#test) queues to make sample images of a character. The tab shows **Prompt**, **Look**, **Model**, **Count** and **Resolution**; **Resolution** sets the width and height below. The test runs as an ordinary image job: your prompt is sent as written, and the character's reference images are not used to condition the result.",
+  "controls": {
+    "characterTest.prompt": "Describes the test images to make, such as framing, setting and lighting; it is required and can be up to 4000 characters. It starts with a neutral reference-portrait prompt. Your text is sent as written; the test adds nothing from the character's description.",
+    "characterTest.model": "The image model that renders the test. Any installed image model can be used; the Test tab starts with the first available one. A badge marks a model with an update available.",
+    "characterTest.count": "How many test images one run makes, from 1 to 8 (default 4).",
+    "characterTest.width": "The width of the test images in pixels (256 to 4096, default 1024). The Test tab sets it through **Resolution**, which offers 768 x 768, 1024 x 1024 (the default), 1280 x 720 and 720 x 1280.",
+    "characterTest.height": "The height of the test images in pixels (256 to 4096, default 1024). The Test tab sets it through **Resolution** together with the width.",
+    "characterTest.requestedGpu": "Which graphics card runs the test. The Test tab has no field for it: the test uses SceneWorks' shared GPU choice, the one the studios' GPU fields set, and **Auto** lets SceneWorks pick.",
+    "characterTest.lookId": "Files the test under one of the character's saved looks, so its images are recorded with that look; **Character defaults** uses none. The look is recorded only: its description is not added to your prompt, so describe the outfit or styling in the prompt if you want it to show."
+  }
+}

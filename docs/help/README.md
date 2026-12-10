@@ -134,6 +134,43 @@ All under `apps/web/src/help/` unless noted.
 | `helpPages.js` | `HELP_GATE_PAGES`: the first-run page ids `SetupWizard` and `FirstWorkspace`. |
 | `HelpScreen.jsx` | The lazy Help page. Imports `virtual:help-topics` (`topics`, `contexts`) and renders topics with `components/Markdown.jsx`. |
 | `apps/web/vite-plugin-editor-guides.js` | Builds `virtual:help-topics` and fails the build on any topic error. |
+| `modelSettingsReference.js` | Builds the model settings reference topics (below) from the panel schemas, the catalog fixture and the explanations. |
+| `modelSettingsReferenceFiles.js` | Node-only: reads those inputs; shared by `npm run gen:help-reference` and its test. |
+
+## Model settings reference (generated)
+
+`docs/help/reference/model-settings/<studio>.md` (Image, Document, Character test, Video, Audio,
+Training) are generated. Do not edit them by hand: edit the explanations and run
+`npm run gen:help-reference` in `apps/web`, then commit both.
+
+- **Controls** come from the option panel schemas (`apps/web/src/optionPanels/*PanelSchema.json`).
+  A control is one option id (`advanced.steps`), however many models show it. Each studio's
+  selection rule is in `MODEL_SETTINGS_STUDIOS` (`apps/web/src/help/modelSettingsReference.js`).
+- **Facts** (default, range, choices, setting key) come from the schema, and the list of models
+  that offer a control comes from evaluating its `appliesWhen` against the native catalog fixture
+  (`apps/web/src/testUtils/catalogBaseline/candidate-catalog.json`). A schema or catalog change
+  therefore needs a regenerate too.
+- **Explanations** are hand-written, one JSON file per studio in
+  `docs/help/reference/explanations/<studio>.json`:
+
+  ```json
+  {
+    "complete": true,
+    "intro": "Optional Markdown paragraph that opens the topic.",
+    "controls": {
+      "advanced.steps": "One to four plain sentences: what it does and when to change it.",
+      "advanced.h3ImageSampler": { "heading": "Sampler (MiniMax-H3-Image)", "text": "..." }
+    }
+  }
+  ```
+
+  The section heading is the control's visible label; give `heading` only when two controls share
+  a label (otherwise the generator appends the option id to both). Write Markdown that the help
+  renderer supports, and put option names and values with underscores in backticks.
+- **The test** (`apps/web/src/help/modelSettingsReference.test.js`) fails when a committed topic
+  is stale, when an explanations file names a control that no longer exists, or when a studio
+  whose file says `"complete": true` has a control without an explanation. Set `complete` once
+  every control of the studio is explained.
 
 ## Writing the content
 
