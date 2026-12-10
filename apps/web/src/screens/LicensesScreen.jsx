@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useState } from "react";
 
 import { bundledLicenses, licensesIntro } from "../data/bundledLicenses.js";
 import { safeExternalUrl } from "../urls.js";
+import { HelpLink } from "../help/HelpLink.jsx";
 
 const documentCache = new Map();
 
@@ -60,7 +61,10 @@ export function LicensesScreen() {
   if (!selected) {
     return (
       <section className="page-frame licenses-screen">
-        <p className="licenses-empty">No bundled third-party components are recorded.</p>
+        <p className="licenses-empty">
+          No bundled third-party components are recorded.{" "}
+          <HelpLink anchor="bundled-components" topic="licenses">What this list covers</HelpLink>
+        </p>
       </section>
     );
   }
@@ -146,10 +150,14 @@ export function LicensesScreen() {
           ) : documentError ? (
             <div className="licenses-empty">
               <p>Could not load this bundled license text: {documentError}</p>
-              <button type="button" onClick={() => setRetryDocument((value) => value + 1)}>Retry license text</button>
+              <button type="button" onClick={() => setRetryDocument((value) => value + 1)}>Retry license text</button>{" "}
+              <HelpLink anchor="license-documents" topic="licenses">About license documents</HelpLink>
             </div>
           ) : (
-            <p className="licenses-empty">No license text on file for this component.</p>
+            <p className="licenses-empty">
+              No license text on file for this component.{" "}
+              <HelpLink anchor="license-documents" topic="licenses">About license documents</HelpLink>
+            </p>
           )}
         </div>
       </div>

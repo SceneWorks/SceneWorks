@@ -5,6 +5,7 @@ import { WorkflowEmbedDetails } from "../../components/WorkflowEmbedNotice.jsx";
 import { formatBytes } from "../../formatting.js";
 import { isDesktop } from "../../runtime.js";
 import { policyNeedsRestart } from "../../modelCache.js";
+import { HelpLink } from "../../help/HelpLink.jsx";
 
 export function SettingsTab({
   DesktopUpdatesGroup,
@@ -322,7 +323,10 @@ export function SettingsTab({
                 ))}
               </div>
             ) : (
-              <p className="settings-note">No credentials saved.</p>
+              <p className="settings-note">
+                No credentials saved.{" "}
+                <HelpLink anchor="service-credentials" topic="settings">When you need one</HelpLink>
+              </p>
             )}
             <div className="settings-inset settings-credential-form">
               <div className="settings-inset-title">Add a token</div>

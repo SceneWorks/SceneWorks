@@ -15,6 +15,9 @@ import { OverflowMenu } from "../../components/OverflowMenu.jsx";
 import { WorkPanel } from "../../components/WorkPanel.jsx";
 import { ValidationSummary } from "../../validation/Validation.jsx";
 import { DatasetTrainingExtras } from "./DatasetTrainingExtras.jsx";
+import { HelpLink } from "../../help/HelpLink.jsx";
+import { useHelpSubView } from "../../help/useHelpSubView.js";
+import { dataSetsHelp } from "./dataSets.help.js";
 import {
   DatasetDoctorDistributions,
   DatasetDoctorReadout,
@@ -284,6 +287,26 @@ export function DatasetEditorPanel({
   // in the Tab order, arrows wrap, Home/End jump to the ends, and selection follows focus. A tab
   // names its panel only while that panel is mounted.
   const resultsPanelMounted = { grid: resultsTab === "grid", extras: resultsTab === "extras" || extrasVisitedFor === doctorKey };
+  // The help icon follows the open dialog (and the Add images tab), the expanded Doctor readout,
+  // the health-tile filter and the results tab, most specific first (dataSets.help.js).
+  const [addTab, setAddTab] = React.useState(null);
+  const moveDialogOpen = Boolean(moveDialogFor && moveDialogFor === activeDataset?.id && onMoveDataset);
+  const renameFilesDialogOpen = Boolean(renameFilesDialogFor && renameFilesDialogFor === activeDataset?.id);
+  const promptBatchOpen = Boolean(promptBatchDialogOpen && activeDataset?.id);
+  const openDialog = addDialogOpen ? "add"
+    : referencePickerFor ? "references"
+      : captionDialog ? "caption"
+        : promptBatchOpen ? "prompt-batch"
+          : parquetDialogOpen ? "parquet"
+            : moveDialogOpen ? "move"
+              : renameFilesDialogOpen ? "rename-files" : null;
+  useHelpSubView(dataSetsHelp, {
+    add: addDialogOpen ? addTab : null,
+    dialog: openDialog,
+    doctor: doctorExpanded ? "findings" : null,
+    filter: resultsTab === "grid" && visibleFilter !== "all" ? visibleFilter : null,
+    tab: resultsTab,
+  });
   function selectResultsTab(id) {
     setResultsTab(id);
     if (id === "extras") setExtrasVisitedFor(doctorKey);
@@ -638,7 +661,8 @@ export function DatasetEditorPanel({
       {loadingDatasets ? <div className="empty-panel compact-panel">Loading training datasets</div> : null}
       {!loadingDatasets && datasets.length === 0 ? (
         <div className="empty-panel compact-panel">
-          No training datasets yet — open the dataset selector and pick “New dataset” to start one.
+          No training datasets yet — open the dataset selector and pick “New dataset” to start one.{" "}
+          <HelpLink topic="data-sets" anchor="choosing-and-naming-a-data-set" />
         </div>
       ) : null}
 
@@ -749,7 +773,8 @@ export function DatasetEditorPanel({
           >
             {!memberAssets.length ? (
               <div className="empty-panel compact-panel">
-                {video ? "No clips in this dataset." : "No images yet — use “Add images” to add them from the library or files, or import Parquet shards."}
+                {video ? "No clips in this dataset." : "No images yet — use “Add images” to add them from the library or files, or import Parquet shards."}{" "}
+                {video ? <HelpLink topic="data-sets" anchor="images--captions" /> : <HelpLink topic="data-sets" anchor="add-images" />}
               </div>
             ) : !visibleAssets.length ? (
               <div className="empty-panel compact-panel">
@@ -758,7 +783,8 @@ export function DatasetEditorPanel({
                   flagged: "No images carry an unresolved quality finding.",
                   duplicates: `No two ${unit}s share a filename.`,
                   holdout: `No ${unit}s are held out.`,
-                }[visibleFilter]}
+                }[visibleFilter]}{" "}
+                <HelpLink topic="data-sets" anchor="caption-filters" />
               </div>
             ) : (
               <DatasetCaptionWindow key={activeDataset?.id ?? "draft"} assets={visibleAssets} renderItem={(asset) => {
@@ -801,9 +827,10 @@ export function DatasetEditorPanel({
           fileAccept="image/*,.txt,text/plain,.json,application/json"
           fileHint="Drag images with caption .txt or .json sidecars here, or"
           initialTab={addDialogTab}
+          onTabChange={setAddTab}
         />
       ) : null}
-      {moveDialogFor && moveDialogFor === activeDataset?.id && onMoveDataset ? (
+      {moveDialogOpen ? (
         <DatasetMoveDialog
           busy={savingDataset || deletingDataset}
           dataset={activeDataset}
@@ -814,7 +841,7 @@ export function DatasetEditorPanel({
           onMove={onMoveDataset}
         />
       ) : null}
-      {renameFilesDialogFor && renameFilesDialogFor === activeDataset?.id ? (
+      {renameFilesDialogOpen ? (
         <DatasetRenameFilesDialog
           disabled={renameFilesDisabled}
           onApply={applyOrderedNames}
@@ -890,7 +917,7 @@ export function DatasetEditorPanel({
           settings={captionSettings}
         />
       ) : null}
-      {promptBatchDialogOpen && activeDataset?.id ? (
+      {promptBatchOpen ? (
         <DatasetPromptBatchDialog
           dataset={activeDataset}
           dirty={dirty}

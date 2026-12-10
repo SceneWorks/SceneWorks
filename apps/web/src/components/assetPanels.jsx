@@ -1470,6 +1470,7 @@ function FullscreenPreviewComponent({
     <>
     <Modal
       className={`preview-modal${datasetMode ? " is-dataset" : ""}${isFullscreen ? " is-fullscreen" : ""}`}
+      help={false}
       label="Asset preview"
       onClose={onClose}
     >

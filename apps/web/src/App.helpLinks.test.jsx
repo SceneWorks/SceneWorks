@@ -7,18 +7,24 @@ import React, { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "./App.jsx";
 import { InfoTip } from "./components/InfoTip.jsx";
+import { Modal } from "./components/Modal.jsx";
 import { HelpLink } from "./help/HelpLink.jsx";
 import { FakeEventSource, response, settle } from "./main.testSupport.jsx";
 import { click, mountRoot, unmountRoot } from "./testUtils/dom.js";
 
-// Logs stands in for any page that links to help.
+// Logs stands in for any page that links to help or opens a dialog.
 vi.mock("./screens/LogsScreen.jsx", () => ({
-  LogsScreen: () => (
-    <section data-logs-page="">
-      <HelpLink anchor="device" topic="settings">Device settings help</HelpLink>
-      <InfoTip help="settings#server">Remote access note.</InfoTip>
-    </section>
-  ),
+  LogsScreen: function LogsScreen() {
+    const [dialog, setDialog] = React.useState(false);
+    return (
+      <section data-logs-page="">
+        <HelpLink anchor="device" topic="settings">Device settings help</HelpLink>
+        <InfoTip help="settings#server">Remote access note.</InfoTip>
+        <button data-open-dialog="" onClick={() => setDialog(true)} type="button">Open dialog</button>
+        {dialog ? <Modal label="Logs dialog" onClose={() => setDialog(false)}><p>Dialog body</p></Modal> : null}
+      </section>
+    );
+  },
 }));
 
 let root, container;
@@ -93,4 +99,23 @@ it("opens the active Settings tab's section from the help icon and never leaks i
   await click(helpIcon());
   expect(container.querySelector(".help-topic-title").textContent).toBe("Queue");
   expect(document.activeElement).toBe(container.querySelector(".help-topic-title"));
+});
+
+// SW-7502: a dialog's backdrop covers the top bar, so the dialog carries its own help button.
+// Help replaces the page, so the dialog goes with it: no overlay or focus trap is left, and Back
+// returns to the page.
+it("opens Help from a dialog's own help button and leaves no overlay behind", async () => {
+  await renderApp();
+  await click(navItem("Logs"));
+  await click(container.querySelector("[data-open-dialog]"));
+  const dialogHelp = document.body.querySelector('.modal-backdrop [role="dialog"] button[aria-label="Help for this dialog"]');
+  expect(dialogHelp).toBeTruthy();
+  await click(dialogHelp);
+  expect(topbarTitle()).toBe("Help");
+  expect(container.querySelector(".help-topic-title").textContent).toBe("Logs");
+  expect(document.body.querySelector(".modal-backdrop")).toBeNull();
+  expect(container.contains(document.activeElement)).toBe(true);
+  await click(container.querySelector(".help-back"));
+  expect(topbarTitle()).toBe("Logs");
+  expect(document.body.querySelector(".modal-backdrop")).toBeNull();
 });

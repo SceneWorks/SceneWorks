@@ -133,7 +133,7 @@ const STATUS_LABEL = {
   pending_workflow: "Creating source image",
   running: "Running",
   completed: "Complete",
-  canceled: "Cancelled",
+  canceled: "Canceled",
   failed: "Failed",
   interrupted: "Interrupted",
 };
