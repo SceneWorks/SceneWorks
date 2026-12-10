@@ -5854,21 +5854,30 @@ mod tests {
         let store = packaged_memory_anchors().expect("packaged store loads");
         let registry = MinimumRegistry::default_providers();
 
-        // 1. Packaged optimized anchor: ltx_2_3 MLX q8 (704x1280, 177 frames, text_to_video).
+        // 1. Packaged optimized anchor: ltx_2_3 MLX q8 (at its actual measured anchor geometry).
+        let opt = store
+            .optimized_anchor_for(&ModelQuantKey::video(
+                "ltx_2_3",
+                AnchorBackend::Mlx,
+                "q8",
+                None,
+                None,
+            ))
+            .expect("ltx_2_3 MLX q8 optimized anchor");
         let anchor_payload = json_obj(json!({
             "model": "ltx_2_3",
             "mode": "text_to_video",
-            "width": 704,
-            "height": 1280,
-            "frames": 177,
+            "width": opt.geometry.width,
+            "height": opt.geometry.height,
+            "frames": opt.geometry.frames,
             "variant": "q8",
         }));
         let larger_payload = json_obj(json!({
             "model": "ltx_2_3",
             "mode": "text_to_video",
-            "width": 1280,
-            "height": 1280,
-            "frames": 241,
+            "width": 3840,
+            "height": 2160,
+            "frames": 961,
             "variant": "q8",
         }));
         let min_anchor = registry
@@ -5892,15 +5901,6 @@ mod tests {
             .expect("ltx_2_3 MLX q8 larger min")
             .clone();
 
-        let opt = store
-            .optimized_anchor_for(&ModelQuantKey::video(
-                "ltx_2_3",
-                AnchorBackend::Mlx,
-                "q8",
-                None,
-                None,
-            ))
-            .expect("ltx_2_3 MLX q8 optimized anchor");
         assert_eq!(min_anchor.basis, EvidenceBasis::Measured);
         assert_eq!(
             min_anchor.minimum_bytes,

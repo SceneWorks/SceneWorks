@@ -392,7 +392,7 @@ fn context(
         },
         has_reference: false,
         use_pid: false,
-        has_phases: false,
+        has_phases: selection.strategy != MemoryStrategy::Resident,
         low_res_start: None,
         geometry,
         reference_resources: None,
@@ -596,7 +596,7 @@ pub(super) fn run(request: &Value) -> Result<Value, String> {
     let cleanup_bounds =
         LifecycleMemoryBounds::from_clean_warm(clean_warm_peak, clean_post_cleanup);
     let (maximum_error, mean_error, rms_error) = image_max_mean_rms_abs(&selected, &baseline)?;
-    if !flux2_quality_passes(maximum_error, mean_error, rms_error) {
+    if !flux2_selection_quality_passes(&selection, maximum_error, mean_error, rms_error) {
         return Err(format!(
             "{} warm repeat exceeded the determinism envelope: max={maximum_error:.6}, \
              mean={mean_error:.6}, rms={rms_error:.6}",
@@ -623,7 +623,7 @@ pub(super) fn run(request: &Value) -> Result<Value, String> {
         ));
     }
     let (warm_maximum, warm_mean, warm_rms) = image_max_mean_rms_abs(&selected, &warm)?;
-    if !flux2_quality_passes(warm_maximum, warm_mean, warm_rms) {
+    if !flux2_selection_quality_passes(&selection, warm_maximum, warm_mean, warm_rms) {
         return Err(format!(
             "{} second warm repeat changed the deterministic output",
             route.provider
@@ -633,7 +633,7 @@ pub(super) fn run(request: &Value) -> Result<Value, String> {
     // verified here and the numbers land in diagnostics.
     let mutated = qwen_negative_mutation(&selected);
     let (mutated_maximum, mutated_mean, mutated_rms) = image_max_mean_rms_abs(&mutated, &baseline)?;
-    if flux2_quality_passes(mutated_maximum, mutated_mean, mutated_rms) {
+    if flux2_selection_quality_passes(&selection, mutated_maximum, mutated_mean, mutated_rms) {
         return Err(format!(
             "{} output mutation did not breach the determinism envelope",
             route.provider

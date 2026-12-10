@@ -165,7 +165,7 @@ pub(super) fn sd3_context(
         mode: MemoryMode::TextToImage,
         has_reference: false,
         use_pid: false,
-        has_phases: false,
+        has_phases: selection.strategy != MemoryStrategy::Resident,
         low_res_start: None,
         geometry: MemoryGeometry {
             width,
@@ -387,7 +387,16 @@ pub(super) fn run_sd3(request: &Value) -> Result<Value, String> {
     // only max/mean through `image_max_mean_abs` and published no `rootMeanSquareError` at all, so
     // three successfully rendered SD3.5 anchors were refused at record validation.
     let (maximum_error, mean_error, rms_error) = image_max_mean_rms_abs(&selected, &baseline)?;
-    if maximum_error > MAX_THRESHOLD || mean_error > MEAN_THRESHOLD || rms_error > SD3_RMS_THRESHOLD
+    let (sd3_max_threshold, sd3_mean_threshold) = if selection.strategy != MemoryStrategy::Resident
+        && selection.parameters.decode_tile_edge.is_some()
+    {
+        (QWEN_MAX_THRESHOLD, Z_IMAGE_MEAN_THRESHOLD)
+    } else {
+        (MAX_THRESHOLD, MEAN_THRESHOLD)
+    };
+    if maximum_error > sd3_max_threshold
+        || mean_error > sd3_mean_threshold
+        || rms_error > SD3_RMS_THRESHOLD
     {
         return Err(format!(
             "{} selected rung exceeded unselected parity: max={maximum_error:.6}, mean={mean_error:.6}, rms={rms_error:.6}",
@@ -396,8 +405,8 @@ pub(super) fn run_sd3(request: &Value) -> Result<Value, String> {
     }
     let mutated = qwen_negative_mutation(&selected);
     let (mutated_maximum, mutated_mean, mutated_rms) = image_max_mean_rms_abs(&mutated, &baseline)?;
-    if mutated_maximum <= MAX_THRESHOLD
-        && mutated_mean <= MEAN_THRESHOLD
+    if mutated_maximum <= sd3_max_threshold
+        && mutated_mean <= sd3_mean_threshold
         && mutated_rms <= SD3_RMS_THRESHOLD
     {
         return Err(format!(

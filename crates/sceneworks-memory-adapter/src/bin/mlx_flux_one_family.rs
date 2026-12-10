@@ -250,7 +250,7 @@ pub(super) fn flux_one_context(
         },
         has_reference: arm.identity,
         use_pid: false,
-        has_phases: false,
+        has_phases: selection.strategy != MemoryStrategy::Resident,
         low_res_start: None,
         geometry: MemoryGeometry {
             width,
@@ -415,22 +415,23 @@ pub(super) fn run_flux_one(request: &Value) -> Result<Value, String> {
     reset_peak_memory();
     let pre_rung_active = get_active_memory() as u64;
     let pre_rung_cache = get_cache_memory() as u64;
+    let mut gen_request = flux_one_request(arm, width, height);
+    if selection.strategy != MemoryStrategy::Resident {
+        gen_request.memory = contract.generation_memory(&selection);
+    }
     let selected = one_image(
         generator
-            .generate(
-                &flux_one_request(arm, width, height),
-                &mut |progress| match progress {
-                    Progress::Step { current: 1, .. } => {
-                        conditioning.set(PhaseMemory::capture());
-                        reset_peak_memory();
-                    }
-                    Progress::Decoding => {
-                        denoise.set(PhaseMemory::capture());
-                        reset_peak_memory();
-                    }
-                    _ => {}
-                },
-            )
+            .generate(&gen_request, &mut |progress| match progress {
+                Progress::Step { current: 1, .. } => {
+                    conditioning.set(PhaseMemory::capture());
+                    reset_peak_memory();
+                }
+                Progress::Decoding => {
+                    denoise.set(PhaseMemory::capture());
+                    reset_peak_memory();
+                }
+                _ => {}
+            })
             .map_err(|error| format!("generate measured {} render: {error}", arm.provider))?,
     )?;
     let decode = PhaseMemory::capture();
@@ -469,7 +470,7 @@ pub(super) fn run_flux_one(request: &Value) -> Result<Value, String> {
     let cleanup_bounds =
         LifecycleMemoryBounds::from_clean_warm(clean_warm_peak, clean_post_cleanup);
     let (maximum_error, mean_error, rms_error) = image_max_mean_rms_abs(&selected, &baseline)?;
-    if !flux2_quality_passes(maximum_error, mean_error, rms_error) {
+    if !flux2_selection_quality_passes(&selection, maximum_error, mean_error, rms_error) {
         return Err(format!(
             "{} warm repeat exceeded the determinism envelope: max={maximum_error:.6}, \
              mean={mean_error:.6}, rms={rms_error:.6}",
@@ -500,7 +501,7 @@ pub(super) fn run_flux_one(request: &Value) -> Result<Value, String> {
         ));
     }
     let (warm_maximum, warm_mean, warm_rms) = image_max_mean_rms_abs(&selected, &warm)?;
-    if !flux2_quality_passes(warm_maximum, warm_mean, warm_rms) {
+    if !flux2_selection_quality_passes(&selection, warm_maximum, warm_mean, warm_rms) {
         return Err(format!(
             "{} second warm repeat changed the deterministic output",
             arm.provider
@@ -511,7 +512,7 @@ pub(super) fn run_flux_one(request: &Value) -> Result<Value, String> {
     // `negativeMutation` null, so the breach is verified here and the numbers land in diagnostics.
     let mutated = qwen_negative_mutation(&selected);
     let (mutated_maximum, mutated_mean, mutated_rms) = image_max_mean_rms_abs(&mutated, &baseline)?;
-    if flux2_quality_passes(mutated_maximum, mutated_mean, mutated_rms) {
+    if flux2_selection_quality_passes(&selection, mutated_maximum, mutated_mean, mutated_rms) {
         return Err(format!(
             "{} output mutation did not breach the determinism envelope",
             arm.provider

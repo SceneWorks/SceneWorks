@@ -6306,10 +6306,13 @@
         "engagedRungs": [
           "resident",
           "staged_residency",
+          "bounded_decode",
           "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
+          "decodeTileEdge": 768,
+          "decodeOverlap": 256,
           "transformerWindowSize": 1,
           "transformerWindowComponent": "both"
         }
@@ -6355,10 +6358,13 @@
         "engagedRungs": [
           "resident",
           "staged_residency",
+          "bounded_decode",
           "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
+          "decodeTileEdge": 768,
+          "decodeOverlap": 256,
           "transformerWindowSize": 1,
           "transformerWindowComponent": "both"
         }
@@ -6404,10 +6410,13 @@
         "engagedRungs": [
           "resident",
           "staged_residency",
+          "bounded_decode",
           "bounded_transformer_residency"
         ],
         "parameters": {
           "stageResidency": true,
+          "decodeTileEdge": 768,
+          "decodeOverlap": 256,
           "transformerWindowSize": 1,
           "transformerWindowComponent": "both"
         }

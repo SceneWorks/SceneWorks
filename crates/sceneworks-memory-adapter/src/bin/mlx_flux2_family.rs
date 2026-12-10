@@ -5,13 +5,16 @@ pub(super) fn flux2_quality_passes(maximum: f64, mean: f64, rms: f64) -> bool {
     maximum <= FLUX2_MAX_THRESHOLD && mean <= FLUX2_MEAN_THRESHOLD && rms <= FLUX2_RMS_THRESHOLD
 }
 
-/// Optimized FLUX.2 captures compare a tiled/chunked/windowed request against an unselected
-/// resident baseline; allow localized 12/255 single-pixel Metal reduction variance (measured
-/// 5–6/255 on `flux2_klein_9b_kv` while mean stayed <= 0.07/255 and RMS <= 0.26/255) while
-/// keeping `FLUX2_MEAN_THRESHOLD` and `FLUX2_RMS_THRESHOLD` strict.
+/// Optimized captures compare a tiled/chunked/windowed request against an unselected resident
+/// baseline. When tiled VAE decode (`decode_tile_edge`) is engaged, seam pixels can drift within
+/// the SC-19753 decode bar (`QWEN_MAX_THRESHOLD` = 48/255, `Z_IMAGE_MEAN_THRESHOLD` = 4/255,
+/// `SDXL_RMS_THRESHOLD` = 3e-2). Non-tiled optimized captures allow localized 12/255 single-pixel
+/// Metal reduction variance while keeping `FLUX2_MEAN_THRESHOLD` and `FLUX2_RMS_THRESHOLD` strict.
 pub(super) fn flux2_max_threshold(selection: &MemorySelection) -> f64 {
     if selection.strategy == MemoryStrategy::Resident {
         FLUX2_MAX_THRESHOLD
+    } else if selection.parameters.decode_tile_edge.is_some() {
+        QWEN_MAX_THRESHOLD
     } else {
         12.0 / 255.0
     }
@@ -23,9 +26,14 @@ pub(super) fn flux2_selection_quality_passes(
     mean: f64,
     rms: f64,
 ) -> bool {
-    maximum <= flux2_max_threshold(selection)
-        && mean <= FLUX2_MEAN_THRESHOLD
-        && rms <= FLUX2_RMS_THRESHOLD
+    let (mean_limit, rms_limit) = if selection.strategy != MemoryStrategy::Resident
+        && selection.parameters.decode_tile_edge.is_some()
+    {
+        (Z_IMAGE_MEAN_THRESHOLD, SDXL_RMS_THRESHOLD)
+    } else {
+        (FLUX2_MEAN_THRESHOLD, FLUX2_RMS_THRESHOLD)
+    };
+    maximum <= flux2_max_threshold(selection) && mean <= mean_limit && rms <= rms_limit
 }
 
 /// The FLUX.2 arm's lifecycle blockers: the standing scope blocker, plus a warm-repeat retention
