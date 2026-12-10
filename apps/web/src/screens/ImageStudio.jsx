@@ -184,7 +184,6 @@ import {
   controlOverlayBaseModelFor,
   visionCaptionModelUsable,
 } from "../modelEligibility.js";
-import { ControlPanel } from "../components/ControlPanel.jsx";
 import { pidToggleVisible } from "../pidEligibility.js";
 import { allPossibleTiers, installedTiers, isBelowFloor, modelQualityFloor, nativeTierEligibility, sourcePrecisionLabel, suggestTier, tierPickerOptions } from "../quantTier.js";
 import { useHostMemory } from "../hooks/useHostMemory.js";
@@ -220,6 +219,9 @@ import { fixedStepsForModel, guidanceDefaultFromModel, guidanceMethodDefaultFrom
 
 // Fetched when its settings tab is first opened (SW-7367): only MiniMax-H3-Image shows it.
 const ImageRefModSettings = trackedLazy(() => import("./imageStudio/ImageRefModSettings.jsx"));
+// Fetched when the Structure prompt tool first opens: the pose library picker and the control
+// overlay picker come with it, and most models never offer the tool (SW-F404 route budget).
+const ControlPanel = trackedLazy(() => import("../components/ControlPanel.jsx"), "ControlPanel");
 // Fetched only when Edit mode is active; keeps template corpus out of the initial Image Studio route chunk.
 const EditPromptTemplates = trackedLazy(
   () => import("../components/EditPromptTemplates.jsx"),
@@ -3407,39 +3409,41 @@ export function ImageStudio() {
   // toggle. The request wiring lives in submit() — controlMode / sourceAssetId|advanced.controlImage
   // / advanced.controlScale.
   const structurePanel = showControlPanel ? (
-    <ControlPanel
-      embedded
-      supportedModes={controlModes}
-      controlMode={activeControlMode}
-      onControlModeChange={setControlMode}
-      selectedPoseIds={selectedPoseIds}
-      onTogglePose={(id) =>
-        setSelectedPoseIds((ids) =>
-          ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id],
-        )
-      }
-      onClearPoses={() => setSelectedPoseIds([])}
-      loadUserPoses={loadUserPoses}
-      extraPoses={workflowPoses}
-      preferredPoseCategory={workflowPoses.length ? WORKFLOW_POSE_CATEGORY : null}
-      poseBlockText={macPoseBlock ? macPoseBlock.text : null}
-      controlImageAssetId={controlImageAssetId}
-      onControlImageChange={setControlImageAssetId}
-      controlImagePassthrough={effectiveControlPassthrough}
-      onControlImagePassthroughChange={setControlImagePassthrough}
-      controlImageAssets={
-        activeControlMode === "depth" ? [...depthControlAssets, ...editImageAssets] : editImageAssets
-      }
-      importAsset={importAsset}
-      projectId={activeProject?.id}
-      characters={characters}
-      controlScaleConfig={controlScaleConfig}
-      controlScale={effectiveControlScale}
-      onControlScaleChange={setControlScale}
-      controlOverlayBaseModel={controlOverlayBaseModel}
-      selectedOverlayId={controlOverlayId}
-      onOverlayChange={setControlOverlayId}
-    />
+    <React.Suspense fallback={<p className="muted">Loading Structure…</p>}>
+      <ControlPanel
+        embedded
+        supportedModes={controlModes}
+        controlMode={activeControlMode}
+        onControlModeChange={setControlMode}
+        selectedPoseIds={selectedPoseIds}
+        onTogglePose={(id) =>
+          setSelectedPoseIds((ids) =>
+            ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id],
+          )
+        }
+        onClearPoses={() => setSelectedPoseIds([])}
+        loadUserPoses={loadUserPoses}
+        extraPoses={workflowPoses}
+        preferredPoseCategory={workflowPoses.length ? WORKFLOW_POSE_CATEGORY : null}
+        poseBlockText={macPoseBlock ? macPoseBlock.text : null}
+        controlImageAssetId={controlImageAssetId}
+        onControlImageChange={setControlImageAssetId}
+        controlImagePassthrough={effectiveControlPassthrough}
+        onControlImagePassthroughChange={setControlImagePassthrough}
+        controlImageAssets={
+          activeControlMode === "depth" ? [...depthControlAssets, ...editImageAssets] : editImageAssets
+        }
+        importAsset={importAsset}
+        projectId={activeProject?.id}
+        characters={characters}
+        controlScaleConfig={controlScaleConfig}
+        controlScale={effectiveControlScale}
+        onControlScaleChange={setControlScale}
+        controlOverlayBaseModel={controlOverlayBaseModel}
+        selectedOverlayId={controlOverlayId}
+        onOverlayChange={setControlOverlayId}
+      />
+    </React.Suspense>
   ) : null;
 
   const panelValidationIssues = portableRefusal

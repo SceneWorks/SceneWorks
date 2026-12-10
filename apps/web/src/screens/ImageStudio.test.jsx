@@ -3511,7 +3511,11 @@ describe("ImageStudio strict-control panel (epic 8236, sc-8245)", () => {
   // The structure-control panel is the Structure prompt tool's assist panel, closed by default;
   // open it so the gated inner content (mode tabs, control-image upload, slider) mounts before
   // the assertions below.
-  const expandControlPanel = async () => openPromptTool("Structure");
+  // The panel loads on first open (ImageStudio's lazy ControlPanel); wait out its loading line.
+  const expandControlPanel = async () => {
+    await openPromptTool("Structure");
+    await vi.waitFor(() => expect(document.body.textContent).not.toContain("Loading Structure…"));
+  };
   const generate = async () =>
     click([...document.body.querySelectorAll("button")].find((b) => b.textContent.startsWith("Generate")));
 

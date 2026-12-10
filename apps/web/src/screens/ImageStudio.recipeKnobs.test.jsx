@@ -254,7 +254,11 @@ describe("a replayed recipe reaches every allow-listed control", () => {
     act(async () => node.dispatchEvent(new MouseEvent("click", { bubbles: true })));
   // The strict-control panel is the Structure prompt tool's assist panel (closed by default), so the
   // tool has to be opened before its controls are in the DOM at all.
-  const openStructureControl = () => openPromptTool("Structure");
+  // The panel loads on first open (ImageStudio's lazy ControlPanel); wait out its loading line.
+  const openStructureControl = async () => {
+    await openPromptTool("Structure");
+    await vi.waitFor(() => expect(document.body.textContent).not.toContain("Loading Structure…"));
+  };
   const structureToolOpen = () => promptToolButton("Structure")?.getAttribute("aria-pressed");
   const activeControlModeLabel = () =>
     document.body.querySelector(".control-mode-tab.active")?.textContent.trim();
