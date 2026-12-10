@@ -155,12 +155,12 @@ impl Estimate {
 }
 
 /// Exact geometry, settings and load peak retained beside each existing campaign capture.
-/// These facts must be authenticated against the executed request before calling `derive`.
-pub struct EndpointFacts<'a> {
-    pub record_id: &'a str,
-    pub geometry: Geometry<'a>,
-    pub regime: RequestRegime,
-    pub load_peak_bytes: u64,
+/// These facts must be authenticated against the executed request before estimating.
+struct EndpointFacts<'a> {
+    record_id: &'a str,
+    geometry: Geometry<'a>,
+    regime: RequestRegime,
+    load_peak_bytes: u64,
 }
 
 /// These are estimates based on two measurements. The spread is disagreement between the
@@ -399,16 +399,7 @@ impl<'a> PackagedEndpoints<'a> {
         request: Geometry<'_>,
         regime: RequestRegime,
     ) -> Option<DerivedEstimate<'a>> {
-        derive(
-            self.store,
-            self.backend,
-            &self.resident.0.tier,
-            weights,
-            request,
-            regime,
-            &self.resident.1.facts(self.resident.0),
-            &self.optimized.1.facts(self.optimized.0),
-        )
+        derive(self, weights, request, regime)
     }
 }
 
@@ -708,16 +699,17 @@ fn endpoint<'a>(
 /// Use the two endpoints as independent intercepts, with a component/shape correction from
 /// each endpoint to the requested composition. The larger estimate and existing allocator
 /// margin form the admission estimate. Load peaks are retained as a separate lower bound.
-pub fn derive<'a>(
-    store: &'a MemoryAnchorStore,
-    backend: AnchorBackend,
-    tier: &str,
+fn derive<'a>(
+    endpoints: &PackagedEndpoints<'a>,
     weights: WorkingSet,
     request: Geometry<'_>,
     regime: RequestRegime,
-    resident: &EndpointFacts<'_>,
-    optimized: &EndpointFacts<'_>,
 ) -> Option<DerivedEstimate<'a>> {
+    let store = endpoints.store;
+    let backend = endpoints.backend;
+    let tier = &endpoints.resident.0.tier;
+    let resident = &endpoints.resident.1.facts(endpoints.resident.0);
+    let optimized = &endpoints.optimized.1.facts(endpoints.optimized.0);
     if resident.geometry != optimized.geometry
         || resident.regime != RequestRegime::resident()
         || !optimized.regime.staged
