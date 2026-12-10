@@ -8,25 +8,32 @@ import { App } from "./App.jsx";
 import { FakeEventSource, response, settle } from "./main.testSupport.jsx";
 import { click, mountRoot, unmountRoot } from "./testUtils/dom.js";
 
-let root, container;
+let root, container, projects, storedPreferences, preferenceWrites;
 beforeEach(() => {
+  projects = [{ id: "project", name: "Project" }];
+  storedPreferences = { simpleUi: false };
+  preferenceWrites = [];
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   ({ root, container } = mountRoot());
   localStorage.clear();
   window.innerWidth = 1440;
   FakeEventSource.instances = [];
   window.EventSource = FakeEventSource;
-  vi.stubGlobal("fetch", vi.fn(async (url) => {
+  vi.stubGlobal("fetch", vi.fn(async (url, options = {}) => {
     const path = new URL(url).pathname;
     if (path.endsWith("/health")) return response({ status: "ok" });
     if (path.endsWith("/access")) return response({ authRequired: false });
-    if (path.endsWith("/projects")) return response([{ id: "project", name: "Project" }]);
-    if (path.endsWith("/ui-preferences")) return response({ simpleUi: false });
+    if (path.endsWith("/projects")) return response(projects);
+    if (path.endsWith("/ui-preferences")) {
+      if (options.method && options.method !== "GET") preferenceWrites.push(JSON.parse(options.body));
+      return response(storedPreferences);
+    }
     if (path.endsWith("/jobs/events/ticket")) return response({ ticket: "ticket" });
     return response([]);
   }));
 });
-afterEach(() => { unmountRoot(root, container); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+// Opening Help writes `#help/...` to the address (SW-7492); start each test without it.
+afterEach(() => { unmountRoot(root, container); window.history.replaceState(null, "", "/"); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 const navItem = (label) => [...container.querySelectorAll(".nav-item")].find((button) => button.textContent === label);
 const topbarTitle = () => container.querySelector(".topbar-title h1").textContent;
@@ -119,4 +126,40 @@ it("follows help: links inside a topic and opens the Help topic from the icon on
   const relatedTitle = related.textContent;
   await click(related);
   expect(container.querySelector(".help-topic-title").textContent).toBe(relatedTitle);
+});
+
+it("keeps the first-workspace screen's typed name across Help and Back", async () => {
+  projects = [];
+  await renderApp();
+  const nameInput = () => container.querySelector('input[aria-label="Workspace name"]');
+  const input = nameInput();
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set.call(input, "My film");
+    input.dispatchEvent(new window.Event("input", { bubbles: true }));
+  });
+  expect(helpIcon().getAttribute("aria-label")).toBe("Help for Create your first workspace");
+  await click(helpIcon());
+  expect(container.querySelector(".help-topic-title").textContent).toBe("Create your first workspace");
+  // The gate stays mounted, hidden, while Help is open.
+  expect(container.querySelector(".first-run-host").hidden).toBe(true);
+  expect(nameInput()).toBe(input);
+  await click(container.querySelector(".help-back"));
+  expect(container.querySelector(".first-run-host").hidden).toBe(false);
+  expect(nameInput()).toBe(input);
+  expect(nameInput().value).toBe("My film");
+});
+
+it("never persists Help as the page to reopen, and ignores a stored Help", async () => {
+  storedPreferences = { simpleUi: false, activeView: "Help" };
+  await renderApp();
+  // A stored "Help" (from before this rule) is not restored: the default page opens instead.
+  expect(topbarTitle()).toBe("Assets");
+  await click(navItem("Logs"));
+  await click(helpIcon());
+  await click(navItem("Help"));
+  await settle();
+  const views = preferenceWrites.map((write) => write.activeView).filter(Boolean);
+  expect(views).toContain("Logs");
+  expect(views).not.toContain("Help");
+  expect(views.at(-1)).toBe("Logs");
 });

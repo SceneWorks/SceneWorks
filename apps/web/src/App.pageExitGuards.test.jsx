@@ -31,7 +31,8 @@ beforeEach(() => {
     return response([]);
   }));
 });
-afterEach(() => { unmountRoot(root, container); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+// Opening Help writes `#help/...` to the address (SW-7492); start each test without it.
+afterEach(() => { unmountRoot(root, container); window.history.replaceState(null, "", "/"); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 // "help" and "help-nav" (SW-7491): the top-bar help icon and the sidebar Help item.
 it.each(["status", "simple", "collapsed-simple", "help", "help-nav"])("honors a cancelled leave guard for the %s control", async (control) => {
