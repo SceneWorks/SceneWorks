@@ -70,7 +70,9 @@ Describe the motion in the prompt box: what moves, where the camera goes, how it
 **Prompt guide** opens the writing tips for the selected model, and **Saved presets** opens the
 [Presets](help:presets) page. **Refine** under the prompt rewrites what you typed for clarity
 and detail; it opens a card where you review the rewrite and choose to apply it or keep your
-original. **Motion** sets how strong the movement is.
+original. **Motion** picks a camera move, such as **Slow push-in** or **Pan left**. SceneWorks
+saves it with the clip's settings, but the current video engines do not read it, so describe
+the camera move in the prompt as well.
 
 Choose the render button to start. It reads **Render clip** in most modes and **Replace
 person** in Replace person mode. It shows **Queueing…** while it submits, and the run goes to the
@@ -84,9 +86,10 @@ current values. A marked tab means something needs your attention, such as a mod
 ### Model & output
 
 - **Model** lists the installed models that support the current mode.
-- **Resolution** and **Duration** set the clip size and length. Some models also offer a frame
-  rate choice (values such as 24 fps) and a quantization or precision choice, and a
-  **Quant tier** picker when more than one tier is installed.
+- **Resolution** and **Duration** set the clip size and length, and **Frames** sets the frame
+  rate (values such as 24 fps). Some models also offer a quantization or precision choice, and
+  a **Quant tier** picker when the model has more than one tier; tiers you have not downloaded
+  are listed but cannot be picked.
 - **Text encoder model** and **Enhance prompt before generation** appear for models that
   support them.
 
@@ -112,6 +115,11 @@ when the model supports them. A preview shows the **Prompt sent** after styles a
 Seed, steps, guidance and other denoising controls, plus options that belong to one model
 family, such as an LTX pipeline choice or a **Lightning** fast mode. Controls shown depend on
 the selected model; with no changes the model defaults apply.
+
+## Model settings
+
+[Video Studio model settings](help:video-model-settings) explains each setting in these tabs:
+what it does, its range and default, and which models offer it.
 
 ## Replace person
 

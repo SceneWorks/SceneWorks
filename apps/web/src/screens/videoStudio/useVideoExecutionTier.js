@@ -33,8 +33,9 @@ export function useVideoExecutionTier({
   }, [fixedRecipeSource, setRecipeTierRequest]);
 
   // The same hosted q4/q8/bf16 matrices drive both native video backends. Candle Wan tiers must use
-  // this explicit picker too: sending the unrelated Torch GGUF `advanced.quantization` field to the
-  // Candle worker would otherwise be ignored and silently replaced by its default tier.
+  // this explicit picker too: any `advanced.quantization` other than "auto" (a Torch GGUF overlay)
+  // makes the job ineligible for the Candle lane (video_eligibility.rs `torch_quant_requested`,
+  // jobs_store/routing/candle.rs), so it is refused at submit or never claimed by a worker.
   const nativeTierLane =
     !fixedSource && (activeBackend === "mlx" ||
     (activeBackend === "candle" && candleVideoTierPickerAvailable(selectedModel)));
