@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:2ef9a5dfeeb028ead1b39e8025eaaeae38cbb4be3d73c37359b30926bb4035c2",
+    "sceneWorksRevision": "source-tree:887cc5a4f33dc2066db36f0ed1f379b9e2e46cd581eed6eaca126762c0777996",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "5d2385697ecd0828dfe7fc986f1cc3bbf54288f5e6c67845ae972ea7ab81aac8"
+        "sha256": "168a74d82601a942d86dd2518c69c47f252663b682a5467b76122cb786ba0581"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "7d0ae41bf404b08fb83414c7736114705e984cef1874be6973ca828fce125066"
+        "sha256": "da856d41f522805cb5b18285016e8743aa9260d90e52ad49ffa16d967a6c4095"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -193,7 +193,7 @@
     "anchors": 240,
     "analyticOnlyCells": 91,
     "anchoredCells": 4224,
-    "staleAnchors": 34,
+    "staleAnchors": 33,
     "attestedAnchors": 0,
     "fullModels": 0
   },
@@ -5926,7 +5926,7 @@
       "cells": 8
     },
     {
-      "id": "iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-39c0f13c4788fcf08eb0",
+      "id": "iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-54560a48a3aa44f6df5b",
       "modelId": "iris_3b",
       "backend": "mlx",
       "tier": "bf16",
@@ -5938,8 +5938,8 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-25690/iris-3b-bf16-mlx-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/iris-3b-bf16-mlx-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 6
     },
@@ -97664,10 +97664,10 @@
       "strategyParameters": {},
       "implementation": "structurally-na",
       "anchor": {
-        "id": "iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-39c0f13c4788fcf08eb0",
+        "id": "iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-54560a48a3aa44f6df5b",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-39c0f13c4788fcf08eb0",
-        "current": false,
+        "source": "config/memory-anchors.json#iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-54560a48a3aa44f6df5b",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -97689,7 +97689,7 @@
         ],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-39c0f13c4788fcf08eb0"
+            "source": "config/memory-anchors.json#iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-54560a48a3aa44f6df5b"
           }
         ]
       }
@@ -97721,10 +97721,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-39c0f13c4788fcf08eb0",
+        "id": "iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-54560a48a3aa44f6df5b",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-39c0f13c4788fcf08eb0",
-        "current": false,
+        "source": "config/memory-anchors.json#iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-54560a48a3aa44f6df5b",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -97741,7 +97741,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-39c0f13c4788fcf08eb0"
+            "source": "config/memory-anchors.json#iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-54560a48a3aa44f6df5b"
           }
         ]
       }
@@ -97779,10 +97779,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-39c0f13c4788fcf08eb0",
+        "id": "iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-54560a48a3aa44f6df5b",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-39c0f13c4788fcf08eb0",
-        "current": false,
+        "source": "config/memory-anchors.json#iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-54560a48a3aa44f6df5b",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -97799,7 +97799,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-39c0f13c4788fcf08eb0"
+            "source": "config/memory-anchors.json#iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-54560a48a3aa44f6df5b"
           }
         ]
       }
@@ -97831,10 +97831,10 @@
       "strategyParameters": {},
       "implementation": "structurally-na",
       "anchor": {
-        "id": "iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-39c0f13c4788fcf08eb0",
+        "id": "iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-54560a48a3aa44f6df5b",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-39c0f13c4788fcf08eb0",
-        "current": false,
+        "source": "config/memory-anchors.json#iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-54560a48a3aa44f6df5b",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -97856,7 +97856,7 @@
         ],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-39c0f13c4788fcf08eb0"
+            "source": "config/memory-anchors.json#iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-54560a48a3aa44f6df5b"
           }
         ]
       }
@@ -97888,10 +97888,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-39c0f13c4788fcf08eb0",
+        "id": "iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-54560a48a3aa44f6df5b",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-39c0f13c4788fcf08eb0",
-        "current": false,
+        "source": "config/memory-anchors.json#iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-54560a48a3aa44f6df5b",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -97908,7 +97908,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-39c0f13c4788fcf08eb0"
+            "source": "config/memory-anchors.json#iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-54560a48a3aa44f6df5b"
           }
         ]
       }
@@ -97946,10 +97946,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-39c0f13c4788fcf08eb0",
+        "id": "iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-54560a48a3aa44f6df5b",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-39c0f13c4788fcf08eb0",
-        "current": false,
+        "source": "config/memory-anchors.json#iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-54560a48a3aa44f6df5b",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -97966,7 +97966,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-39c0f13c4788fcf08eb0"
+            "source": "config/memory-anchors.json#iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-54560a48a3aa44f6df5b"
           }
         ]
       }
@@ -265067,13 +265067,13 @@
       "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": "iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-39c0f13c4788fcf08eb0",
-      "residentPeakBytes": 16380565102,
+      "residentAnchorId": "iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-54560a48a3aa44f6df5b",
+      "residentPeakBytes": 16527365720,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
-      "minimumBytes": 16380565102,
+      "minimumBytes": 16527365720,
       "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-39c0f13c4788fcf08eb0",
+      "minimumSource": "config/memory-anchors.json#iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-54560a48a3aa44f6df5b",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },

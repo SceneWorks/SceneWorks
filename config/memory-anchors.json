@@ -5171,7 +5171,7 @@
       }
     },
     {
-      "id": "iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-39c0f13c4788fcf08eb0",
+      "id": "iris_3b:mlx:bf16:base:base:iris-3b-mlx-derived-2026-10-12-v1:imc-54560a48a3aa44f6df5b",
       "modelQuantId": "iris_3b:mlx:bf16",
       "modelId": "iris_3b",
       "modelFamily": "iris",
@@ -5199,11 +5199,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-25690/iris-3b-bf16-mlx-evidence.json",
-        "sha256": "5b028eebb0f7d5dc6f0362f68b6a55ff038bf4fa888e77080c43889c713d7fd7",
-        "recordId": "imc-39c0f13c4788fcf08eb0",
+        "path": "docs/calibration/sw-f398/iris-3b-bf16-mlx-evidence.json",
+        "sha256": "d064eeaedcc3810c93d0883c0c82dd8f17c6c7921565dcc9d334a38ea6ada742",
+        "recordId": "imc-54560a48a3aa44f6df5b",
         "calibrationFingerprint": "iris-3b-mlx-derived-2026-10-12-v1",
-        "loaderClosureDigest": "dc5ae5090010d3afcefacdbfdd64370f1319ab80c58feb485adb28c0fa01e663"
+        "loaderClosureDigest": "e008c24a292761f3f68320875883196c0a4e73f3c891f507d17cb430468acac0"
       },
       "geometry": {
         "width": 1024,
@@ -5212,16 +5212,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 16355399278,
-        "denoise": 16380565102,
-        "decode": 14228559400
+        "conditioning": 16502199896,
+        "denoise": 16527365720,
+        "decode": 14228559408
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 23032906790,
-        "denoise": 23194715166,
-        "decode": 14314870312
+        "conditioning": 22999237216,
+        "denoise": 23227613784,
+        "decode": 14314870320
       },
-      "overallAllocatorEnvelopeBytes": 23194715166,
+      "overallAllocatorEnvelopeBytes": 23227613784,
       "componentBytes": {
         "conditioning": 8882829131,
         "transformer": 11950114087,
