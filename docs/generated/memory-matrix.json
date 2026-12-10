@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:ca4c55935133c9d68703a5506d9d21877aaced35be32457b224ec77ed56b3446",
+    "sceneWorksRevision": "source-tree:1dff34b975cf1030ea667488361d7a2ed18cc4ce6d298074180fc3e7fa0568e0",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "bdf423abac5c294db7124097a378b368e8352ee467b5852644c63a07617c8947"
+        "sha256": "d948b06531c828ca95c146de832b24cdab4c9f8f4db64bb2363907a978299122"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "440e85b6cf367a302b7d939e80ad64b4e581e9b3dd02ffbc85c72789c5fda280"
+        "sha256": "ea295a8d420ea73d3547c4b70600fd2b49c874399b08e8350c827e24976379a7"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -193,7 +193,7 @@
     "anchors": 240,
     "analyticOnlyCells": 91,
     "anchoredCells": 4224,
-    "staleAnchors": 38,
+    "staleAnchors": 37,
     "attestedAnchors": 0,
     "fullModels": 0
   },
@@ -6880,7 +6880,7 @@
       "cells": 28
     },
     {
-      "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
+      "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
       "modelId": "qwen_image_edit_2511",
       "backend": "mlx",
       "tier": "q4",
@@ -6892,8 +6892,8 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/qwen-image-edit-2511-q4-mlx-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/qwen-image-edit-2511-q4-mlx-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 28
     },
@@ -158624,10 +158624,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
+        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -158645,7 +158645,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69"
+            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5"
           }
         ]
       }
@@ -158689,10 +158689,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
+        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -158710,7 +158710,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69"
+            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5"
           }
         ]
       }
@@ -158737,10 +158737,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
+        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -158758,7 +158758,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69"
+            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5"
           }
         ]
       }
@@ -158791,10 +158791,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
+        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -158812,7 +158812,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69"
+            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5"
           }
         ]
       }
@@ -158860,10 +158860,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
+        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -158881,7 +158881,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69"
+            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5"
           }
         ]
       }
@@ -158925,10 +158925,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
+        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -158946,7 +158946,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69"
+            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5"
           }
         ]
       }
@@ -159002,10 +159002,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
+        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -159023,7 +159023,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69"
+            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5"
           }
         ]
       }
@@ -159050,10 +159050,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
+        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -159071,7 +159071,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69"
+            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5"
           }
         ]
       }
@@ -159104,10 +159104,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
+        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -159125,7 +159125,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69"
+            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5"
           }
         ]
       }
@@ -159173,10 +159173,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
+        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -159194,7 +159194,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69"
+            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5"
           }
         ]
       }
@@ -159238,10 +159238,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
+        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -159259,7 +159259,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69"
+            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5"
           }
         ]
       }
@@ -159315,10 +159315,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
+        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -159336,7 +159336,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69"
+            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5"
           }
         ]
       }
@@ -159363,10 +159363,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
+        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -159384,7 +159384,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69"
+            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5"
           }
         ]
       }
@@ -159417,10 +159417,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
+        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -159438,7 +159438,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69"
+            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5"
           }
         ]
       }
@@ -159486,10 +159486,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
+        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -159507,7 +159507,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69"
+            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5"
           }
         ]
       }
@@ -159551,10 +159551,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
+        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -159572,7 +159572,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69"
+            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5"
           }
         ]
       }
@@ -159599,10 +159599,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
+        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -159620,7 +159620,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69"
+            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5"
           }
         ]
       }
@@ -159653,10 +159653,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
+        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -159674,7 +159674,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69"
+            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5"
           }
         ]
       }
@@ -159722,10 +159722,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
+        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -159743,7 +159743,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69"
+            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5"
           }
         ]
       }
@@ -159787,10 +159787,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
+        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -159808,7 +159808,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69"
+            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5"
           }
         ]
       }
@@ -159864,10 +159864,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
+        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -159885,7 +159885,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69"
+            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5"
           }
         ]
       }
@@ -159912,10 +159912,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
+        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -159933,7 +159933,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69"
+            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5"
           }
         ]
       }
@@ -159966,10 +159966,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
+        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -159987,7 +159987,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69"
+            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5"
           }
         ]
       }
@@ -160035,10 +160035,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
+        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -160056,7 +160056,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69"
+            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5"
           }
         ]
       }
@@ -160100,10 +160100,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
+        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -160121,7 +160121,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69"
+            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5"
           }
         ]
       }
@@ -160177,10 +160177,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
+        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -160198,7 +160198,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69"
+            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5"
           }
         ]
       }
@@ -160225,10 +160225,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
+        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -160246,7 +160246,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69"
+            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5"
           }
         ]
       }
@@ -160279,10 +160279,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
+        "id": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
@@ -160300,7 +160300,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69"
+            "source": "config/memory-anchors.json#qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5"
           }
         ]
       }
@@ -266471,8 +266471,8 @@
       "tier": "q4",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4583aa876304458a3e69",
-      "residentPeakBytes": 31960536592,
+      "residentAnchorId": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
+      "residentPeakBytes": 32011582530,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
       "minimumBytes": null,
