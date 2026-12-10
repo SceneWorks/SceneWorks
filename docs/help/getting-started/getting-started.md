@@ -3,8 +3,8 @@ id: getting-started
 title: Getting started
 kind: task
 summary: Follow a first session from setup to your first image, video and audio, and find where the results go.
-keywords: [getting started, first run, tutorial, first image, setup, begin, overview]
-related: [setup-wizard, first-workspace, simple-and-advanced-ui, workspaces, image-studio, video-studio, audio-studio, models, assets, queue]
+keywords: [getting started, first run, tutorial, first image, first video, first audio, setup, begin, overview]
+related: [setup-wizard, first-workspace, simple-and-advanced-ui, first-image, first-video, first-audio, workspaces, models-and-downloads, assets-and-trash, jobs-and-queue]
 appliesTo: []
 order: 0
 ---
@@ -31,39 +31,54 @@ task, and the Advanced UI shows every control. Use the **Simple** and **Advanced
 bottom of the sidebar to change, or set a default in [Settings](help:settings). On a phone you
 always get the Simple UI. See [Simple and Advanced UI](help:simple-and-advanced-ui).
 
+New install? SceneWorks opens in the Advanced UI. The walkthroughs below give the steps for both.
+
 ## 3. Download a model
 
-A studio needs at least one model before it can generate. Open **Models** in the sidebar (it
-is called **Model Manager** in the Simple UI) and download one for the kind of media you want. If you used the setup wizard, the
-models you ticked are already downloading in the background. Some models ask you to accept
-their license, and some need a service credential saved in [Settings](help:settings). See
-[Models](help:models).
+A studio needs at least one installed model before it can generate. If you used the setup
+wizard, the models you ticked are already downloading in the background.
 
-## 4. Generate your first image
+- In the Advanced UI, a studio with no usable model shows a card such as **Image Studio needs an
+  image model**, with a **Download** button for each recommended model and **Browse all models**
+  for the full list on [Models](app:Models).
+- In the Simple UI, the studio's **Model** field reads, for example, **No image model
+  installed**. Open **Model Manager** in the sidebar and choose **Download** on a model.
 
-Open **Image** (called Image Studio), choose a model, describe what you want in the prompt box
-and choose **Generate**. The job appears in the studio with a progress bar, and the finished
-images appear beside it. See [Image Studio](help:image-studio).
+Downloads run as jobs, so you can watch them in the [Queue](help:queue). A big model can take a
+while. Some models ask you to accept their license first, and some need a Hugging Face access
+token saved in Settings. See [Models and downloads](help:models-and-downloads) and
+[License acknowledgment](help:license-acknowledgment).
 
-## 5. Make a video
+## 4. Make your first image, video and audio
 
-Open **Video** (Video Studio). The simplest start is to describe a clip, or to choose a still
-image and have it animated. Video renders take longer than images, so watch the progress on the
-job. See [Video Studio](help:video-studio).
+Each walkthrough names the buttons and fields in both interfaces:
 
-## 6. Make audio
+- [Your first image](help:first-image): describe a picture and generate variations.
+- [Your first video](help:first-video): render a clip from a description, or animate a still.
+- [Your first audio](help:first-audio): speech, sound effects or music from text.
 
-Open **Audio** (Audio Studio) to generate speech, sound effects or music from a text
-description. See [Audio Studio](help:audio-studio).
+## 5. Find your results
 
-## 7. Find your results
+Everything you generate is saved as an [asset](help:assets-and-trash) in the current workspace.
+Open **Assets** to browse, preview and reuse your results; see [Assets](help:assets). To watch a
+job that is still running, or find out why one is waiting, open the Queue; see
+[Jobs, the queue and workers](help:jobs-and-queue).
 
-Everything you generate is saved as an asset in the current workspace. Open **Assets** to
-browse, preview and reuse your results; see [Assets](help:assets). To watch a job that is still
-running, or find out why one is waiting, open the [Queue](help:queue).
+A generated image or video keeps a record of the settings that made it, called its recipe. Open
+it in the preview and choose **Use this recipe** to load those settings back into the studio.
+See [Recipes and replay](help:recipes-and-replay).
+
+## 6. The first time you generate
+
+The first time you start a generation, SceneWorks asks **Include the recipe in generated
+images?** Choose **Ok, got it** to embed the prompt and settings in the files it saves, or **No
+thanks!** to leave them out. Your generation then continues. You can change this later in
+Settings. See [Workflow embedding and sharing](help:workflow-sharing).
 
 ## Next steps
 
-- Read the [Glossary](help:glossary) for terms such as quant tier and LoRA.
+- Read the concepts, starting with [Quant tiers](help:quant-tiers), [LoRAs](help:loras) and
+  [Characters and likeness](help:characters-and-likeness).
+- Read the [Glossary](help:glossary) for short definitions of the terms SceneWorks uses.
 - Open [Help](help:help) at any time from the question-mark button in the top bar to read about
   the page you are on.

@@ -268,6 +268,7 @@ export function FirstRunProjectGate({ onCreate, disabled }) {
           SceneWorks keeps your images, videos, characters, and timelines inside a
           workspace. Create one to start generating.
         </p>
+        <a href="#help/workspaces">About workspaces</a>
         <form className="first-run-form" onSubmit={submit}>
           <input
             aria-label="Workspace name"
