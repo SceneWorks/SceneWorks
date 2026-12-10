@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:8afb257dc52023995531735ece534c2eb7b8ac9b46b0348e1076beba383beba2",
+    "sceneWorksRevision": "source-tree:36ab5a2d30bde79d81131a3beed8fd2897f4775dacd6dce997b72b2546603f7c",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "f8b9e75355f6e86b15dd80a8a0d09aed2a31c2aea7d0b073523ec21e08a13283"
+        "sha256": "86e7febd214d5969c85c87d36021b28c34ba6a48b29e6af131fc628971938ea5"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "cde9e387b6053e5383de9bbc187083e0a6113479763f99474ba9a25db16a5958"
+        "sha256": "cabb8618feb440626898faa7c99df4a43a598efbb19979ad4c76ecaf1153e083"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -260668,11 +260668,11 @@
       "decoder": null,
       "residentAnchorId": null,
       "residentPeakBytes": null,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 99988013056,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#flux2_dev:candle:bf16:base:base:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-dd87c66f8fb1b72583bd",
+      "optimizedAnchorId": "regime:flux2_dev:candle:bf16:base:base:optimized:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-1c5f91133319700d7152",
+      "optimizedPeakBytes": 100014227456,
+      "minimumBytes": 100014227456,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:flux2_dev:candle:bf16:base:base:optimized:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-1c5f91133319700d7152",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
