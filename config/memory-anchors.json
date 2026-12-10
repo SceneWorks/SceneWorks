@@ -12794,7 +12794,7 @@
       "stagedResidencyStructurallyNotApplicable": true
     },
     {
-      "id": "sensenova_u1_8b:candle:q8:base:base:sensenova-u1-quality-q8-candle-request-memory-ladder-v1:imc-a00612f6d6e10da0719e",
+      "id": "sensenova_u1_8b:candle:q8:base:base:sensenova-u1-quality-q8-candle-request-memory-ladder-v1:imc-3a9b3f209d66882e813a",
       "modelQuantId": "sensenova_u1_8b:candle:q8",
       "modelId": "sensenova_u1_8b",
       "modelFamily": "sensenova-u1",
@@ -12822,11 +12822,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/sensenova-u1-8b-q8-candle-evidence.json",
-        "sha256": "7574d18a17a6ccd4a0fe34a7ca3281f852505189323198f80f84dee69e4c4197",
-        "recordId": "imc-a00612f6d6e10da0719e",
+        "path": "docs/calibration/sw-f398/sensenova-u1-8b-q8-candle-evidence.json",
+        "sha256": "5518639cafdcd9ef6605e19c5c2bd581fc929b599c926fc86310574a776bfb2a",
+        "recordId": "imc-3a9b3f209d66882e813a",
         "calibrationFingerprint": "sensenova-u1-quality-q8-candle-request-memory-ladder-v1",
-        "loaderClosureDigest": "ab8f30b5a60684c48326708a8254a66626b965a527f9f360c87ad91aab1bc754"
+        "loaderClosureDigest": "10102e0d5514e5a33d4aa10cd11fecadfe69241fc24e4f55744acb7dd92fcf11"
       },
       "geometry": {
         "width": 1024,
@@ -12835,16 +12835,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 26738688000,
-        "denoise": 26738688000,
-        "decode": 26738688000
+        "conditioning": 21664628736,
+        "denoise": 21664628736,
+        "decode": 21027094528
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 26738688000,
-        "denoise": 26738688000,
-        "decode": 26738688000
+        "conditioning": 21664628736,
+        "denoise": 21664628736,
+        "decode": 21027094528
       },
-      "overallAllocatorEnvelopeBytes": 26738688000,
+      "overallAllocatorEnvelopeBytes": 21664628736,
       "componentBytes": {
         "conditioning": 0,
         "transformer": 19927712542,
