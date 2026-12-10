@@ -28686,6 +28686,77 @@
       }
     },
     {
+      "id": "regime:sana_1600m:candle:bf16:base:base:resident:sana-candle-dense-base-full-ladder-v1:imc-eaa024e32e2a8de58043",
+      "modelQuantId": "sana_1600m:candle:bf16",
+      "modelId": "sana_1600m",
+      "modelFamily": "sana",
+      "route": "sana_1600m",
+      "provider": "sana_1600m",
+      "backend": "candle",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/sana-1600m-bf16-candle-resident-evidence.json",
+        "sha256": "a5f32528d2dfb32955a26bdce15e4bc7faa1d5b28288a878b2f4fa0a5329f710",
+        "recordId": "imc-eaa024e32e2a8de58043",
+        "calibrationFingerprint": "sana-candle-dense-base-full-ladder-v1",
+        "loaderClosureDigest": "5c337d88143e8689c8fb296d4436a31cdcd45cbb187a35453c98084d54cd6a67"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 19450036224,
+        "denoise": 19720568832,
+        "decode": 30659313664
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 19450036224,
+        "denoise": 19720568832,
+        "decode": 30659313664
+      },
+      "overallAllocatorEnvelopeBytes": 30659313664,
+      "componentBytes": {
+        "conditioning": 13119660594,
+        "transformer": 12110455933,
+        "decoder": 600000000
+      },
+      "modeComponentBytes": {
+        "image_to_image": 300000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 70,
+        "headDim": 32,
+        "transformerBlocks": 20,
+        "patchSize": 1,
+        "latentChannels": 32,
+        "vaeSpatialScale": 32,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
       "id": "regime:sana_1600m:mlx:bf16:base:base:optimized:sana-base-bf16-mlx-full-ladder-v1-resident:imc-384542fcae6d847718f3",
       "modelQuantId": "sana_1600m:mlx:bf16",
       "modelId": "sana_1600m",
