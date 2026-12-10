@@ -22658,6 +22658,78 @@
       }
     },
     {
+      "id": "regime:illustrious_xl_v1:mlx:q8:base:base:optimized:sdxl-mlx-unet-shared-ladder-v5:imc-6ec2cfcc9b75fb3eff7b",
+      "modelQuantId": "illustrious_xl_v1:mlx:q8",
+      "modelId": "illustrious_xl_v1",
+      "modelFamily": "sdxl",
+      "route": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/illustrious-xl-v1-q8-mlx-optimized-evidence.json",
+        "sha256": "ab8797498195ac8d27eba108f86d591e3872c8b42dfdec41f91ff305ff52ec11",
+        "recordId": "imc-6ec2cfcc9b75fb3eff7b",
+        "calibrationFingerprint": "sdxl-mlx-unet-shared-ladder-v5",
+        "loaderClosureDigest": "3bd2f61c5d06a2df772d276e1359f85e84b61844dd9c3d2077766104088b9d32"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 5772549520,
+        "denoise": 5772680592,
+        "decode": 4395496484
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 9840417878,
+        "denoise": 5772680592,
+        "decode": 4395496484
+      },
+      "overallAllocatorEnvelopeBytes": 9840548950,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 1200111124,
+        "transformer": 4017763328,
+        "decoder": 167772160
+      },
+      "modeComponentBytes": {
+        "character_image": 167772160,
+        "edit_image": 167772160,
+        "image_detail": 167772160,
+        "image_inpaint": 167772160
+      },
+      "architectureFacts": {
+        "headDim": 64,
+        "latentChannels": 4,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:illustrious_xl_v2:candle:bf16:base:base:resident:sdxl-candle-illustrious-xl-rev2-staged-decode-attention-v3:imc-a50d1e499d7c185500dd",
       "modelQuantId": "illustrious_xl_v2:candle:bf16",
       "modelId": "illustrious_xl_v2",
