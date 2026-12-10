@@ -49,7 +49,10 @@ describe("enumerateTiles on the shipped catalog", () => {
     for (const [key, fix] of Object.entries(TILE_RERENDERS)) {
       expect([key, keys.has(key)]).toEqual([key, true]);
       expect(typeof fix.reason === "string" && fix.reason.trim().length > 0).toBe(true);
-      expect(fix.seed !== undefined || Boolean(fix.append) || Boolean(fix.phrase)).toBe(true);
+      // An entry changes the render, or records a tile that still fails after the last render
+      // and ships as the best attempt.
+      const changes = fix.seed !== undefined || Boolean(fix.append) || Boolean(fix.phrase);
+      expect([key, changes || fix.reason.includes("Shipped as the best attempt")]).toEqual([key, true]);
     }
     const key = "subject/woman/subject-build-stocky";
     const plain = enumerateTiles(PROMPT_BUILDER_CATALOG, { rerenders: {} }).find((tile) => tile.key === key);

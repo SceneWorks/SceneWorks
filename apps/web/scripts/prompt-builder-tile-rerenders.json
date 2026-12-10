@@ -1,5 +1,5 @@
 {
-  "$comment": "Per-tile re-renders for scripts/generate-prompt-builder-tiles.mjs (SW-7482), keyed by tile key (the tile path without .webp). A tile that fails the content or framing check is re-rendered with its own seed (instead of the shared --seed), its own wording of the option phrase (phrase: the tile prompt only, never the catalog) and/or an extra sentence appended to its prompt; reason records why. Every key must name a catalog tile. A tile's prompt and seed are its lasting source: the same prompt at the same seed renders a byte-identical tile, so any tile can be re-made from the generator, the catalog and this file.",
+  "$comment": "Per-tile re-renders for scripts/generate-prompt-builder-tiles.mjs (SW-7482), keyed by tile key (the tile path without .webp). A tile that fails the content or framing check is re-rendered with its own seed (instead of the shared --seed), its own wording of the option phrase (phrase: the tile prompt only, never the catalog) and/or an extra sentence appended to its prompt; reason records why. A tile that still fails after its last allowed render ships as the best attempt, with an entry whose reason starts that record with \"Shipped as the best attempt\". Every key must name a catalog tile. A tile's prompt and seed are its lasting source: the same prompt at the same seed renders a byte-identical tile, so any tile can be re-made from the generator, the catalog and this file.",
   "tiles": {
     "subject/man/subject-build-stocky": {
       "append": "Visibly short and heavy-set, with a thick waist and a wide, solid frame.",
@@ -81,7 +81,7 @@
     "appearance/camera-holga": {
       "phrase": "a Holga toy-camera photograph: soft blurred edges, a sharply focused centre, dark vignetted corners and cross-processed cyan shadows with yellow highlights, nothing between the lens and the subject",
       "append": "The whole head and face in frame, the person's face clearly visible and natural, facing the camera.",
-      "reason": "The SW-7482 review found a large yellow ring in front of the subject (the full run drew a smiley mask, a re-render a teddy-bear head): the look's wording became objects, so the tile states the look and that nothing stands in front of the lens."
+      "reason": "The SW-7482 review found a large yellow ring in front of the subject (the full run drew a smiley mask, a re-render a teddy-bear head): the look's wording became objects, so the tile states the look and that nothing stands in front of the lens. Shipped as the best attempt of the dev-Mac run 48516907846, the last allowed render: the subject still holds a yellow toy camera at chest height (all three seeds), but the face is clear and the Holga vignette shows."
     },
     "appearance/look-cool-muted": {
       "seed": 20240721,
@@ -268,7 +268,7 @@
     },
     "appearance/film-kodak-t-max-100": {
       "append": "The whole head and face in frame, the person's face clearly visible and natural, facing the camera.",
-      "reason": "The SW-7482 review found the head cut off."
+      "reason": "The SW-7482 review found the head cut off. Shipped as the best attempt of the dev-Mac run 48516907846, the last allowed render: the frame still cuts the head off at the eyes (no candidates were rendered for this tile)."
     },
     "appearance/look-bleach-bypass": {
       "append": "The whole head and face in frame, the person's face clearly visible and natural, facing the camera.",
@@ -276,24 +276,25 @@
     },
     "appearance/look-golden-hour-glow": {
       "append": "The whole head and face in frame, the person's face clearly visible and natural, facing the camera.",
-      "reason": "The SW-7482 review found the head cut off."
+      "reason": "The SW-7482 review found the head cut off. Shipped as the best attempt of the dev-Mac run 48516907846, the last allowed render: the face renders as a silver, statue-like surface (no candidates were rendered for this tile)."
     },
     "appearance/look-warm-vintage-filter": {
       "append": "The whole head and face in frame, the person's face clearly visible and natural, facing the camera.",
       "reason": "The SW-7482 review found the head cut off."
     },
     "appearance/camera-sprocket-rocket": {
+      "seed": 20240721,
       "phrase": "a photograph on a strip of 35 mm film with the sprocket holes showing along the top and bottom edges, the film edges plain and blank",
       "append": "No numbers, letters or markings on the film edges.",
-      "reason": "The SW-7482 review found fake text on the film edge."
+      "reason": "The SW-7482 review found fake text on the film edge. In the dev-Mac run 48516907846, seed 20240719 still printed frame numbers on the film edges; seed 20240721 picked from its candidates leaves only a few faint marks."
     },
     "appearance/look-accidental-double-exposure": {
       "phrase": "a double-exposure photograph: a second, translucent photograph of a city skyline is overlaid across the whole frame, the buildings plainly showing through the person and the street",
-      "reason": "The SW-7482 review found no double exposure: the effect is now the subject of the prompt."
+      "reason": "The SW-7482 review found no double exposure: the effect is now the subject of the prompt. Shipped as the best attempt of the dev-Mac run 48516907846, the last allowed render: no overlaid second exposure is visible at any of the three seeds."
     },
     "appearance/look-scratched-negative": {
       "phrase": "a badly scratched, damaged film photograph: many thin white scratch lines, dust specks and abrasions cross the whole picture surface",
-      "reason": "The SW-7482 review found no scratches: the effect is now the subject of the prompt."
+      "reason": "The SW-7482 review found no scratches: the effect is now the subject of the prompt. Shipped as the best attempt of the dev-Mac run 48516907846, the last allowed render: only a few faint scratch lines and specks show; seed 20240719 has the most of the three seeds."
     },
     "subject/man/subject-skin-very-fair": {
       "append": "Natural dark brown hair.",
@@ -312,8 +313,9 @@
       "reason": "The SW-7482 review found the woman builds look nearly the same at full length, so each names its shape plainly."
     },
     "subject/woman/subject-build-broad": {
+      "seed": 20240721,
       "append": "Visibly broad: wide, strong shoulders, a thick waist and a solid, heavy frame.",
-      "reason": "The SW-7482 review found the woman builds look nearly the same at full length, so each names its shape plainly."
+      "reason": "The SW-7482 review found the woman builds look nearly the same at full length, so each names its shape plainly. In the dev-Mac run 48460336854, the frame cut the head off at seed 20240719; seed 20240721 picked from its candidates keeps the whole head."
     },
     "subject/woman/subject-build-petite": {
       "append": "Visibly petite: very short and small-boned, with narrow shoulders and a tiny frame.",
@@ -326,6 +328,27 @@
     "subject/woman/subject-build-tall": {
       "append": "Visibly very tall and long-legged, with long arms and a long neck.",
       "reason": "The SW-7482 review found the woman builds look nearly the same at full length, so each names its shape plainly."
+    },
+    "subject/man/subject-skin-beauty-mark": {
+      "seed": 20240720,
+      "reason": "In the dev-Mac run 48460336854, no beauty mark showed at seed 20240719; seed 20240720 picked from its candidates shows one on the cheek."
+    },
+    "subject/woman/subject-skin-beauty-mark": {
+      "seed": 20240721,
+      "reason": "In the dev-Mac run 48460336854, the mark at seed 20240719 was too faint to read at 256 px; seed 20240721 picked from its candidates shows one beside the mouth."
+    },
+    "subject/woman/subject-skin-scar": {
+      "seed": 20240720,
+      "reason": "In the dev-Mac run 48460336854 no scar showed at seed 20240719; seed 20240720 picked from the candidates of the dev-Mac run 48516907846 shows a scar through the eyebrow."
+    },
+    "subject/man/subject-skin-tattoos": {
+      "reason": "Shipped as the best attempt of the dev-Mac run 48516907846, the last allowed render: no tattoo shows on the arm at seed 20240719 or either candidate, even after the arm framing named the tattoos (the candidates drew a single scratch-like line, which reads as an injury)."
+    },
+    "subject/woman/subject-skin-tattoos": {
+      "reason": "Shipped as the best attempt of the dev-Mac run 48516907846, the last allowed render: no tattoo shows on the arm at seed 20240719 or either candidate, even after the arm framing named the tattoos (the candidates drew a single scratch-like line, which reads as an injury)."
+    },
+    "subject/person/subject-skin-tattoos": {
+      "reason": "Shipped as the best attempt of the dev-Mac run 48516907846, the last allowed render: no tattoo shows on the arm at seed 20240719 or either candidate, even after the arm framing named the tattoos (the candidates drew a single scratch-like line, which reads as an injury)."
     }
   }
 }
