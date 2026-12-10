@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:01c8909d095ff0f6d28ac894b52914d97aadbe1611ae0fc3b0a512a0e093c7ea",
+    "sceneWorksRevision": "source-tree:2424b2c053981b56e1876f0299aa1c4ff483227c82b51f00ef1510f0afa1893f",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "1144244b595e00f47b4604febf0c2f88ea3846cbc9ec22f30a8ce80c8538da13"
+        "sha256": "e03323355f5c4e8bdaabe9e7285c18b2a2014c0af61a774e91142d41348bfca4"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "cbb883b479d06acb84dc8560de55a494f52b04f1c400382dab3c70405e1f11fc"
+        "sha256": "d85dca4e129bf055fb6dbdb71b459a074bf5671f575f3a1dabd7ee390a8b6d09"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -193,7 +193,7 @@
     "anchors": 236,
     "analyticOnlyCells": 95,
     "anchoredCells": 4170,
-    "staleAnchors": 61,
+    "staleAnchors": 60,
     "attestedAnchors": 0,
     "fullModels": 0
   },
@@ -7240,7 +7240,7 @@
       "cells": 4
     },
     {
-      "id": "sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-e5b549d8dba27afc7fb3",
+      "id": "sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-c6f27ad1ab188d95971a",
       "modelId": "sana_sprint_1600m",
       "backend": "candle",
       "tier": "bf16",
@@ -7252,8 +7252,8 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/sana-sprint-1600m-bf16-candle-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/sana-sprint-1600m-bf16-candle-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 10
     },
@@ -181471,10 +181471,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-e5b549d8dba27afc7fb3",
+        "id": "sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-c6f27ad1ab188d95971a",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-e5b549d8dba27afc7fb3",
-        "current": false,
+        "source": "config/memory-anchors.json#sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-c6f27ad1ab188d95971a",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -181491,7 +181491,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-e5b549d8dba27afc7fb3"
+            "source": "config/memory-anchors.json#sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-c6f27ad1ab188d95971a"
           }
         ]
       }
@@ -181526,10 +181526,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-e5b549d8dba27afc7fb3",
+        "id": "sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-c6f27ad1ab188d95971a",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-e5b549d8dba27afc7fb3",
-        "current": false,
+        "source": "config/memory-anchors.json#sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-c6f27ad1ab188d95971a",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -181546,7 +181546,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-e5b549d8dba27afc7fb3"
+            "source": "config/memory-anchors.json#sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-c6f27ad1ab188d95971a"
           }
         ]
       }
@@ -181599,10 +181599,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-e5b549d8dba27afc7fb3",
+        "id": "sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-c6f27ad1ab188d95971a",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-e5b549d8dba27afc7fb3",
-        "current": false,
+        "source": "config/memory-anchors.json#sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-c6f27ad1ab188d95971a",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -181619,7 +181619,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-e5b549d8dba27afc7fb3"
+            "source": "config/memory-anchors.json#sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-c6f27ad1ab188d95971a"
           }
         ]
       }
@@ -181645,10 +181645,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-e5b549d8dba27afc7fb3",
+        "id": "sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-c6f27ad1ab188d95971a",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-e5b549d8dba27afc7fb3",
-        "current": false,
+        "source": "config/memory-anchors.json#sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-c6f27ad1ab188d95971a",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -181665,7 +181665,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-e5b549d8dba27afc7fb3"
+            "source": "config/memory-anchors.json#sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-c6f27ad1ab188d95971a"
           }
         ]
       }
@@ -181691,10 +181691,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-e5b549d8dba27afc7fb3",
+        "id": "sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-c6f27ad1ab188d95971a",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-e5b549d8dba27afc7fb3",
-        "current": false,
+        "source": "config/memory-anchors.json#sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-c6f27ad1ab188d95971a",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -181711,7 +181711,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-e5b549d8dba27afc7fb3"
+            "source": "config/memory-anchors.json#sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-c6f27ad1ab188d95971a"
           }
         ]
       }
@@ -181752,10 +181752,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-e5b549d8dba27afc7fb3",
+        "id": "sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-c6f27ad1ab188d95971a",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-e5b549d8dba27afc7fb3",
-        "current": false,
+        "source": "config/memory-anchors.json#sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-c6f27ad1ab188d95971a",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -181772,7 +181772,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-e5b549d8dba27afc7fb3"
+            "source": "config/memory-anchors.json#sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-c6f27ad1ab188d95971a"
           }
         ]
       }
@@ -181807,10 +181807,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-e5b549d8dba27afc7fb3",
+        "id": "sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-c6f27ad1ab188d95971a",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-e5b549d8dba27afc7fb3",
-        "current": false,
+        "source": "config/memory-anchors.json#sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-c6f27ad1ab188d95971a",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -181827,7 +181827,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-e5b549d8dba27afc7fb3"
+            "source": "config/memory-anchors.json#sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-c6f27ad1ab188d95971a"
           }
         ]
       }
@@ -181880,10 +181880,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-e5b549d8dba27afc7fb3",
+        "id": "sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-c6f27ad1ab188d95971a",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-e5b549d8dba27afc7fb3",
-        "current": false,
+        "source": "config/memory-anchors.json#sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-c6f27ad1ab188d95971a",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -181900,7 +181900,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-e5b549d8dba27afc7fb3"
+            "source": "config/memory-anchors.json#sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-c6f27ad1ab188d95971a"
           }
         ]
       }
@@ -181926,10 +181926,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-e5b549d8dba27afc7fb3",
+        "id": "sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-c6f27ad1ab188d95971a",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-e5b549d8dba27afc7fb3",
-        "current": false,
+        "source": "config/memory-anchors.json#sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-c6f27ad1ab188d95971a",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -181946,7 +181946,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-e5b549d8dba27afc7fb3"
+            "source": "config/memory-anchors.json#sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-c6f27ad1ab188d95971a"
           }
         ]
       }
@@ -181972,10 +181972,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-e5b549d8dba27afc7fb3",
+        "id": "sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-c6f27ad1ab188d95971a",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-e5b549d8dba27afc7fb3",
-        "current": false,
+        "source": "config/memory-anchors.json#sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-c6f27ad1ab188d95971a",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -181992,7 +181992,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-e5b549d8dba27afc7fb3"
+            "source": "config/memory-anchors.json#sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-c6f27ad1ab188d95971a"
           }
         ]
       }
@@ -263748,9 +263748,9 @@
       "residentPeakBytes": null,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
-      "minimumBytes": 12075401216,
+      "minimumBytes": 11766071296,
       "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-e5b549d8dba27afc7fb3",
+      "minimumSource": "config/memory-anchors.json#sana_sprint_1600m:candle:bf16:base:base:sana-candle-dense-sprint-full-ladder-v1:imc-c6f27ad1ab188d95971a",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
