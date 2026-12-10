@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:f70610a7c5491b7f7d903615e14ba58d82b70e855234f5cc9e789be27b0c2cb2",
+    "sceneWorksRevision": "source-tree:b5decaea49235fa3e517fadd64b517daaf1ebd11f067578f0f5cf58346fb6470",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "869df49247d2ab9d4d798980d0f40d7a5db1393faa582e1c1426e4365fc697f8"
+        "sha256": "638cc5ac935ad0a57d80236874b89ab5ce3a357cbf32e457cc300a0d2628aec1"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "0ab55092d83414e0eac85d9854602de388e69bd1b780d2ee85e092969cd027d9"
+        "sha256": "aec18386e59e0a93bd0dafa812c4f40ba8e9cb5d06f59a75710a548b37c69746"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -266239,13 +266239,13 @@
       "decoder": null,
       "residentAnchorId": "qwen_image_2_1:mlx:bf16:base:base:qwen-image-2-1-mlx-derived-2026-09-22-v1:imc-4ae1024db54d74632ef9",
       "residentPeakBytes": 37323202392,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 32631428720,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#qwen_image_2_1:mlx:bf16:base:base:qwen-image-2-1-mlx-derived-2026-09-22-v1:imc-4ae1024db54d74632ef9",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "optimizedAnchorId": "regime:qwen_image_2_1:mlx:bf16:base:base:optimized:qwen-image-2-1-mlx-derived-2026-09-22-v1:imc-04c5ba00190462a91f43",
+      "optimizedPeakBytes": 19798069240,
+      "minimumBytes": 19798069240,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:qwen_image_2_1:mlx:bf16:base:base:optimized:qwen-image-2-1-mlx-derived-2026-09-22-v1:imc-04c5ba00190462a91f43",
+      "residentDerivedOptimizedBytes": 32631428720,
+      "residentDerivedGapBytes": 12833359480
     },
     {
       "modelQuantId": "qwen_image_2_1:mlx:q4",
