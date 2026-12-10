@@ -4483,7 +4483,7 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
+        "transformerWindowed": true,
         "staged": true,
         "attentionChunked": false
       },
@@ -4554,7 +4554,7 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
+        "transformerWindowed": true,
         "staged": true,
         "attentionChunked": false
       },
@@ -4625,7 +4625,7 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
+        "transformerWindowed": true,
         "staged": true,
         "attentionChunked": false
       },
@@ -22498,6 +22498,78 @@
       "componentBytes": {
         "conditioning": 1200111124,
         "transformer": 4017763328,
+        "decoder": 167772160
+      },
+      "modeComponentBytes": {
+        "character_image": 167772160,
+        "edit_image": 167772160,
+        "image_detail": 167772160,
+        "image_inpaint": 167772160
+      },
+      "architectureFacts": {
+        "headDim": 64,
+        "latentChannels": 4,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:illustrious_xl_v1:mlx:bf16:base:base:optimized:sdxl-mlx-unet-shared-ladder-v5:imc-1ec3926acadcb57753eb",
+      "modelQuantId": "illustrious_xl_v1:mlx:bf16",
+      "modelId": "illustrious_xl_v1",
+      "modelFamily": "sdxl",
+      "route": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/illustrious-xl-v1-bf16-mlx-optimized-evidence.json",
+        "sha256": "1c2dba60b04fba3514267770077aca7a7673ff432cfe5c4a4e6deb2aca8b181c",
+        "recordId": "imc-1ec3926acadcb57753eb",
+        "calibrationFingerprint": "sdxl-mlx-unet-shared-ladder-v5",
+        "loaderClosureDigest": "3bd2f61c5d06a2df772d276e1359f85e84b61844dd9c3d2077766104088b9d32"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 3127144562,
+        "denoise": 3127144562,
+        "decode": 4395365412
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 5161274400,
+        "denoise": 3127144562,
+        "decode": 4395365412
+      },
+      "overallAllocatorEnvelopeBytes": 6429495250,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 1596367013,
+        "transformer": 5344359132,
         "decoder": 167772160
       },
       "modeComponentBytes": {
