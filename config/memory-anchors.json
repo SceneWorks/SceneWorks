@@ -1932,7 +1932,7 @@
       }
     },
     {
-      "id": "flux2_klein_9b:mlx:bf16:base:base:flux2-klein-9b-bf16-mlx-shared-ladder-rehost-t2i-v1:imc-674fc134cc94d24ef3a3",
+      "id": "flux2_klein_9b:mlx:bf16:base:base:flux2-klein-9b-bf16-mlx-shared-ladder-rehost-t2i-v1:imc-7f2ec634f33b7738b644",
       "modelQuantId": "flux2_klein_9b:mlx:bf16",
       "modelId": "flux2_klein_9b",
       "modelFamily": "flux2-klein",
@@ -1960,11 +1960,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/flux2-klein-9b-bf16-mlx-evidence.json",
-        "sha256": "538f43a7545b32ba8378515d034cf0486eef8953364bb7501f09c0dad0d4cab9",
-        "recordId": "imc-674fc134cc94d24ef3a3",
+        "path": "docs/calibration/sw-f398/flux2-klein-9b-bf16-mlx-evidence.json",
+        "sha256": "edd2ba85887e478ffe15af54f28738c1ec25c19f45f6644b9d947aa351001ad7",
+        "recordId": "imc-7f2ec634f33b7738b644",
         "calibrationFingerprint": "flux2-klein-9b-bf16-mlx-shared-ladder-rehost-t2i-v1",
-        "loaderClosureDigest": "b741e32b867a89a537d3e2dced5b942d62c1be794dd05f1d730cbf20204374e8"
+        "loaderClosureDigest": "79eb84d5f87b5d22659b47ba1df8117ae13d484eb18f0de567b3c84997c8d5de"
       },
       "geometry": {
         "width": 768,
@@ -1973,16 +1973,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 15138041888,
-        "denoise": 37327446232,
-        "decode": 43978656160
+        "conditioning": 30986157130,
+        "denoise": 34022962462,
+        "decode": 40424994982
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 15138043936,
-        "denoise": 45088810660,
-        "decode": 74658817928
+        "conditioning": 31962125386,
+        "denoise": 34022962462,
+        "decode": 65690444328
       },
-      "overallAllocatorEnvelopeBytes": 74658817928,
+      "overallAllocatorEnvelopeBytes": 65690444328,
       "componentBytes": {
         "conditioning": 16104294170,
         "transformer": 18160161510,
