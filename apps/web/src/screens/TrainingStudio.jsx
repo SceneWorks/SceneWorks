@@ -96,6 +96,7 @@ import {
   irisCaptionFieldOptions,
   irisObjective,
   irisPreviousRuns,
+  isIrisGenerationTarget,
   trainingLaneFromCapabilities,
 } from "../training/irisOptions.js";
 import { irisTrainingResourceIds } from "../training/irisTaskOptions.js";
@@ -729,6 +730,10 @@ export function TrainingStudio({ mode = "training" } = {}) {
   // model's own `maxReferenceAssets`, capped by the target contract — Qwen Image 2.1: 10). 0 hides
   // the dataset editor's edit-pair affordances (sc-24161).
   const datasetReferenceLimit = datasetReferenceCap(usableTrainingTargets, models);
+  // SW-7508: a data set records no training target, and Data Sets has no target picker, so holdout
+  // (an Iris generation split) is offered while an Iris generation target is usable on this
+  // machine, the same way the Iris depth and restoration extras are offered on every image set.
+  const irisHoldoutAvailable = usableTrainingTargets.some(isIrisGenerationTarget);
   const selectedTarget = useMemo(
     () => trainingTargets.find((target) => target.id === selectedTargetId) ?? firstTarget,
     [firstTarget, selectedTargetId, trainingTargets],
@@ -2607,12 +2612,12 @@ export function TrainingStudio({ mode = "training" } = {}) {
   const captionDownloadAvailable = Boolean(onDownloadCaptionModel);
   const captionSession = useMemo(() => ({
     captionDraftById, namedCaptionsById, holdoutById,
-    onToggleHoldout: irisSelected ? sessionHandlers.onToggleHoldout : undefined, onPreview: sessionHandlers.onPreview, updateCaption: sessionHandlers.updateCaption, captioning, addDialogOpen,
+    onToggleHoldout: irisHoldoutAvailable ? sessionHandlers.onToggleHoldout : undefined, onPreview: sessionHandlers.onPreview, updateCaption: sessionHandlers.updateCaption, captioning, addDialogOpen,
     selectedAssetIds, addAssets: sessionHandlers.addAssets, handleImport: sessionHandlers.handleImport, captionDialog, updateCaptionSetting: sessionHandlers.updateCaptionSetting, runCaptionJob: sessionHandlers.runCaptionJob, toggleCaptionExtraOption: sessionHandlers.toggleCaptionExtraOption,
     displayedCaptionPrompt, captionSettings, captionModelMissing, onDownloadCaptionModel: captionDownloadAvailable ? sessionHandlers.onDownloadCaptionModel : undefined, captionModelSizeLabel,
     captionModelName: captionModel?.name ?? "JoyCaption",
     loopCaptionModel, onDownloadLoopModel: createModelDownloadJob,
-  }), [captionDownloadAvailable, captionDraftById, namedCaptionsById, holdoutById, irisSelected,
+  }), [captionDownloadAvailable, captionDraftById, namedCaptionsById, holdoutById, irisHoldoutAvailable,
   sessionHandlers, captioning, addDialogOpen, selectedAssetIds, captionDialog, displayedCaptionPrompt,
   captionSettings, captionModelMissing, captionModelSizeLabel, captionModel, loopCaptionModel, createModelDownloadJob]);
   const doctorSession = useMemo(() => ({

@@ -2919,11 +2919,20 @@ pub fn build_training_plan(
         _ => Vec::new(),
     };
 
+    // SW-7508: the holdout split is an Iris generation input. Another target's trainer never reads
+    // it, and FLUX.3 Klein refuses any per-item option, so a data set marked for Iris holdout stays
+    // trainable by every target.
+    let keeps_item_split =
+        iris::iris_objective(input.target) == Some(iris::IrisObjective::Generation);
     let items = input
         .dataset
         .items
         .iter()
         .map(|item| {
+            let mut extra = item.extra.clone();
+            if !keeps_item_split {
+                extra.remove(iris::curricula::ITEM_SPLIT_KEY);
+            }
             Ok(TrainingPlanItem {
                 image_path: resolve_item_path(input.dataset_root, &item.path)?,
                 caption: caption_with_trigger_words(
@@ -2936,7 +2945,7 @@ pub fn build_training_plan(
                 // metadata losslessly and resolves any path-bearing fields under the dataset root
                 // before handing the request to the native trainer. LTX-2.5 uses
                 // `ltxPreparedBundlePath` for preprocessed video/audio latents and conditioning.
-                extra: item.extra.clone(),
+                extra,
                 // ControlNet training: resolve the per-item control-conditioning sidecar the same
                 // way as the target image (relative → absolute under the dataset root). `None` for
                 // a LoRA item; a control-branch kernel's validate rejects a plan item missing it.
