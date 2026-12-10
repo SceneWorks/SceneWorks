@@ -89,6 +89,25 @@ describe("model settings reference (SW-7495)", () => {
       }
     },
   );
+
+  // Gates restate the studio's own visibility rules, so check them against the studio's behaviour
+  // on real catalog models: VideoStudio hides clip strength for MiniMax-H3 (keyed on the model id)
+  // and the style axis for a promptless model such as Stable Video Diffusion.
+  it("hides Video clip strength for MiniMax-H3 and Appearance for promptless models, as the studio does", () => {
+    const gates = STUDIO_CONTROL_GATES.video;
+    const model = (id) => inputs.catalog.models.find((entry) => entry.id === id);
+    const clip = gateFor(gates, "advanced.videoConditioningStrength");
+    const rightClip = gateFor(gates, "advanced.bridgeRightVideoConditioningStrength");
+    for (const id of ["minimax_h3", "minimax_h3_ref"]) {
+      expect(clip(model(id), { mode: "extend_clip" }), id).toBe(false);
+      expect(rightClip(model(id), { mode: "video_bridge" }), id).toBe(false);
+    }
+    expect(clip(model("ltx_2_3"), { mode: "extend_clip" })).toBe(true);
+    expect(rightClip(model("ltx_2_3"), { mode: "video_bridge" })).toBe(true);
+    const appearance = gateFor(gates, "advanced.appearance");
+    expect(appearance(model("svd"), {})).toBe(false);
+    expect(appearance(model("ltx_2_3"), {})).toBe(true);
+  });
 });
 
 // The selection and rendering rules, on a small synthetic schema, catalog and panel source.

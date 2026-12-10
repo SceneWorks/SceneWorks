@@ -288,8 +288,8 @@ What loads and what comes out.
 - **Frames** sets the frame rate, when the model offers more than one. See
   [Frames](help:video-model-settings#frames).
 - **Source precision** shows the fixed precision of a model that has only one.
-- **Quant tier** picks which installed tier runs, when more than one is installed; higher
-  precision uses more memory. See [Quant tier](help:video-model-settings#quant-tier).
+- **Quant tier** picks which tier runs, when the model has more than one; higher precision uses
+  more memory. Tiers you have not downloaded are listed but cannot be picked. See [Quant tier](help:video-model-settings#quant-tier).
 - **Quantization** lists precision variants on some models. The choice is saved, but no video
   model reads it today, so it does not change what loads. See
   [Quantization](help:video-model-settings#quantization).
@@ -373,6 +373,11 @@ A group of controls that belong to one model family. It appears only when one ap
 - **Transformer**, **VAE decoder**, **Choose duration from the prompt**, **Auto duration minimum
   (seconds)**, **Auto duration maximum (seconds)** and **Temporal upsampling** (LTX-2.5). Choosing
   a **Duration** under Model & output turns duration from the prompt off.
+
+## Model settings
+
+[Video Studio model settings](help:video-model-settings) explains each setting in these tabs:
+what it does, its range and default, and which models offer it.
 
 ## Results
 
