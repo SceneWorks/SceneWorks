@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:400221313094d37ecbd9968bd0be7125712e0cdc511239e33e757c772a713fa1",
+    "sceneWorksRevision": "source-tree:92bcc7b1aed161117a375ac4f3491c7564c481288f562d966d3b0580ad76c7f9",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "83ea5704769bf474c547c7cd0acb38c2fd0d864a125464ae1cdbb2b14d17cdfb"
+        "sha256": "0e04ceecd2a733eca42ff4ea4aa801ae59f8ff3b921837c56855b051562c4a9f"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "01a9ff7c24aa02bf5db419882fbd5997ba6066d1e00d48334bb29ec7bb357ae0"
+        "sha256": "43e4b9d37b7b5d1f8228da3312a19efa19af7888c45a28f42586ef3f3e80c293"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -154,10 +154,10 @@
       "video": 11
     },
     "cells": 10660,
-    "publishedCells": 4116,
-    "elidedCells": 6544,
+    "publishedCells": 4134,
+    "elidedCells": 6526,
     "elidedByState": {
-      "Implemented": 1195,
+      "Implemented": 1177,
       "Missing": 5349
     },
     "publicationPredicate": "A coordinate is published when it carries a claim a per-lane census cannot: a measured memory anchor covers its (model, tier, backend lane), or it is structurally exempt. A bare `Implemented` or `Missing` state is a property of the whole lane, replicated across every tier x mode x overlay, and is counted in `summary.elidedByState` and the per-(entry, backend, rung) `coverage` census instead of restated thousands of times.",
@@ -190,9 +190,9 @@
         "reason": "a utility-modality entry with its own engine memory-strategy contract (a composed, resident-only route registered by mlx-gen-iris and candle-gen-iris): outside the image/video matrix universe by modality, and anchored — planned, armed and closed over on both lanes"
       }
     ],
-    "anchors": 233,
-    "analyticOnlyCells": 98,
-    "anchoredCells": 4116,
+    "anchors": 234,
+    "analyticOnlyCells": 97,
+    "anchoredCells": 4134,
     "staleAnchors": 83,
     "attestedAnchors": 0,
     "fullModels": 0
@@ -6696,6 +6696,24 @@
       },
       "source": "docs/calibration/sc-25909/qwen-image-2-1-turbo-q8-mlx-evidence.json",
       "current": false,
+      "currencyAttestation": null,
+      "cells": 18
+    },
+    {
+      "id": "qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6",
+      "modelId": "qwen_image_2_1",
+      "backend": "candle",
+      "tier": "bf16",
+      "provider": "qwen_image_2_1",
+      "mode": "text_to_image",
+      "geometry": {
+        "width": 2048,
+        "height": 2048,
+        "frames": 1,
+        "fps": null
+      },
+      "source": "docs/calibration/sw-f398/qwen-image-2-1-bf16-candle-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 18
     },
@@ -14344,11 +14362,12 @@
       "backend": "candle",
       "rung": "bounded_decode",
       "coordinates": 18,
-      "published": 0,
-      "elided": 18,
+      "published": 6,
+      "elided": 12,
       "implemented": 18,
       "states": {
-        "Implemented": 18
+        "Anchored": 6,
+        "Implemented": 12
       }
     },
     {
@@ -14368,11 +14387,12 @@
       "backend": "candle",
       "rung": "resident",
       "coordinates": 18,
-      "published": 0,
-      "elided": 18,
+      "published": 6,
+      "elided": 12,
       "implemented": 18,
       "states": {
-        "Implemented": 18
+        "Anchored": 6,
+        "Implemented": 12
       }
     },
     {
@@ -14380,11 +14400,12 @@
       "backend": "candle",
       "rung": "staged_residency",
       "coordinates": 18,
-      "published": 0,
-      "elided": 18,
+      "published": 6,
+      "elided": 12,
       "implemented": 18,
       "states": {
-        "Implemented": 18
+        "Anchored": 6,
+        "Implemented": 12
       }
     },
     {
@@ -147051,6 +147072,1020 @@
       }
     },
     {
+      "id": "qwen_image_2_1:qwen_image_2_1:candle:bf16:edit_image:lora:bounded_decode",
+      "modelId": "qwen_image_2_1",
+      "resolvedRoute": "qwen_image_2_1",
+      "provider": "qwen_image_2_1",
+      "backend": "candle",
+      "tier": "bf16",
+      "mode": "edit_image",
+      "overlay": "lora",
+      "rung": "bounded_decode",
+      "geometryEnvelope": {
+        "defaultResolution": "2048x2048",
+        "resolutions": [
+          "2048x2048",
+          "2400x1792",
+          "1792x2400",
+          "2528x1696",
+          "1696x2528",
+          "2752x1536",
+          "1536x2752"
+        ]
+      },
+      "strategyParameters": {
+        "decodeTileEdge": 512,
+        "decodeOverlap": 64,
+        "publishedRanges": {
+          "decodeTileEdges": [
+            768,
+            640,
+            512,
+            384,
+            256
+          ],
+          "decodeOverlaps": [
+            64
+          ]
+        }
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6",
+        "tier": "bf16",
+        "source": "config/memory-anchors.json#qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": true
+      },
+      "derivationDefined": true,
+      "state": "Anchored",
+      "owningFamilyStory": 15817,
+      "owningModelStory": 24109,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "inference:crates/media/candle-gen/candle-gen-qwen-image-2-1/src/memory_strategy.rs"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6"
+          }
+        ]
+      }
+    },
+    {
+      "id": "qwen_image_2_1:qwen_image_2_1:candle:bf16:edit_image:lora:resident",
+      "modelId": "qwen_image_2_1",
+      "resolvedRoute": "qwen_image_2_1",
+      "provider": "qwen_image_2_1",
+      "backend": "candle",
+      "tier": "bf16",
+      "mode": "edit_image",
+      "overlay": "lora",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "2048x2048",
+        "resolutions": [
+          "2048x2048",
+          "2400x1792",
+          "1792x2400",
+          "2528x1696",
+          "1696x2528",
+          "2752x1536",
+          "1536x2752"
+        ]
+      },
+      "strategyParameters": {
+        "publishedRanges": {}
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6",
+        "tier": "bf16",
+        "source": "config/memory-anchors.json#qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": true
+      },
+      "derivationDefined": true,
+      "state": "Anchored",
+      "owningFamilyStory": 15817,
+      "owningModelStory": 24109,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "inference:crates/media/candle-gen/candle-gen-qwen-image-2-1/src/memory_strategy.rs"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6"
+          }
+        ]
+      }
+    },
+    {
+      "id": "qwen_image_2_1:qwen_image_2_1:candle:bf16:edit_image:lora:staged_residency",
+      "modelId": "qwen_image_2_1",
+      "resolvedRoute": "qwen_image_2_1",
+      "provider": "qwen_image_2_1",
+      "backend": "candle",
+      "tier": "bf16",
+      "mode": "edit_image",
+      "overlay": "lora",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "2048x2048",
+        "resolutions": [
+          "2048x2048",
+          "2400x1792",
+          "1792x2400",
+          "2528x1696",
+          "1696x2528",
+          "2752x1536",
+          "1536x2752"
+        ]
+      },
+      "strategyParameters": {
+        "publishedRanges": {}
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6",
+        "tier": "bf16",
+        "source": "config/memory-anchors.json#qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": true
+      },
+      "derivationDefined": true,
+      "state": "Anchored",
+      "owningFamilyStory": 15817,
+      "owningModelStory": 24109,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "inference:crates/media/candle-gen/candle-gen-qwen-image-2-1/src/memory_strategy.rs"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6"
+          }
+        ]
+      }
+    },
+    {
+      "id": "qwen_image_2_1:qwen_image_2_1:candle:bf16:edit_image:none:bounded_decode",
+      "modelId": "qwen_image_2_1",
+      "resolvedRoute": "qwen_image_2_1",
+      "provider": "qwen_image_2_1",
+      "backend": "candle",
+      "tier": "bf16",
+      "mode": "edit_image",
+      "overlay": "none",
+      "rung": "bounded_decode",
+      "geometryEnvelope": {
+        "defaultResolution": "2048x2048",
+        "resolutions": [
+          "2048x2048",
+          "2400x1792",
+          "1792x2400",
+          "2528x1696",
+          "1696x2528",
+          "2752x1536",
+          "1536x2752"
+        ]
+      },
+      "strategyParameters": {
+        "decodeTileEdge": 512,
+        "decodeOverlap": 64,
+        "publishedRanges": {
+          "decodeTileEdges": [
+            768,
+            640,
+            512,
+            384,
+            256
+          ],
+          "decodeOverlaps": [
+            64
+          ]
+        }
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6",
+        "tier": "bf16",
+        "source": "config/memory-anchors.json#qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": true
+      },
+      "derivationDefined": true,
+      "state": "Anchored",
+      "owningFamilyStory": 15817,
+      "owningModelStory": 24109,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "inference:crates/media/candle-gen/candle-gen-qwen-image-2-1/src/memory_strategy.rs"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6"
+          }
+        ]
+      }
+    },
+    {
+      "id": "qwen_image_2_1:qwen_image_2_1:candle:bf16:edit_image:none:resident",
+      "modelId": "qwen_image_2_1",
+      "resolvedRoute": "qwen_image_2_1",
+      "provider": "qwen_image_2_1",
+      "backend": "candle",
+      "tier": "bf16",
+      "mode": "edit_image",
+      "overlay": "none",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "2048x2048",
+        "resolutions": [
+          "2048x2048",
+          "2400x1792",
+          "1792x2400",
+          "2528x1696",
+          "1696x2528",
+          "2752x1536",
+          "1536x2752"
+        ]
+      },
+      "strategyParameters": {
+        "publishedRanges": {}
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6",
+        "tier": "bf16",
+        "source": "config/memory-anchors.json#qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": true
+      },
+      "derivationDefined": true,
+      "state": "Anchored",
+      "owningFamilyStory": 15817,
+      "owningModelStory": 24109,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "inference:crates/media/candle-gen/candle-gen-qwen-image-2-1/src/memory_strategy.rs"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6"
+          }
+        ]
+      }
+    },
+    {
+      "id": "qwen_image_2_1:qwen_image_2_1:candle:bf16:edit_image:none:staged_residency",
+      "modelId": "qwen_image_2_1",
+      "resolvedRoute": "qwen_image_2_1",
+      "provider": "qwen_image_2_1",
+      "backend": "candle",
+      "tier": "bf16",
+      "mode": "edit_image",
+      "overlay": "none",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "2048x2048",
+        "resolutions": [
+          "2048x2048",
+          "2400x1792",
+          "1792x2400",
+          "2528x1696",
+          "1696x2528",
+          "2752x1536",
+          "1536x2752"
+        ]
+      },
+      "strategyParameters": {
+        "publishedRanges": {}
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6",
+        "tier": "bf16",
+        "source": "config/memory-anchors.json#qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": true
+      },
+      "derivationDefined": true,
+      "state": "Anchored",
+      "owningFamilyStory": 15817,
+      "owningModelStory": 24109,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "inference:crates/media/candle-gen/candle-gen-qwen-image-2-1/src/memory_strategy.rs"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6"
+          }
+        ]
+      }
+    },
+    {
+      "id": "qwen_image_2_1:qwen_image_2_1:candle:bf16:image_to_image:lora:bounded_decode",
+      "modelId": "qwen_image_2_1",
+      "resolvedRoute": "qwen_image_2_1",
+      "provider": "qwen_image_2_1",
+      "backend": "candle",
+      "tier": "bf16",
+      "mode": "image_to_image",
+      "overlay": "lora",
+      "rung": "bounded_decode",
+      "geometryEnvelope": {
+        "defaultResolution": "2048x2048",
+        "resolutions": [
+          "2048x2048",
+          "2400x1792",
+          "1792x2400",
+          "2528x1696",
+          "1696x2528",
+          "2752x1536",
+          "1536x2752"
+        ]
+      },
+      "strategyParameters": {
+        "decodeTileEdge": 512,
+        "decodeOverlap": 64,
+        "publishedRanges": {
+          "decodeTileEdges": [
+            768,
+            640,
+            512,
+            384,
+            256
+          ],
+          "decodeOverlaps": [
+            64
+          ]
+        }
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6",
+        "tier": "bf16",
+        "source": "config/memory-anchors.json#qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": true
+      },
+      "derivationDefined": true,
+      "state": "Anchored",
+      "owningFamilyStory": 15817,
+      "owningModelStory": 24109,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "inference:crates/media/candle-gen/candle-gen-qwen-image-2-1/src/memory_strategy.rs"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6"
+          }
+        ]
+      }
+    },
+    {
+      "id": "qwen_image_2_1:qwen_image_2_1:candle:bf16:image_to_image:lora:resident",
+      "modelId": "qwen_image_2_1",
+      "resolvedRoute": "qwen_image_2_1",
+      "provider": "qwen_image_2_1",
+      "backend": "candle",
+      "tier": "bf16",
+      "mode": "image_to_image",
+      "overlay": "lora",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "2048x2048",
+        "resolutions": [
+          "2048x2048",
+          "2400x1792",
+          "1792x2400",
+          "2528x1696",
+          "1696x2528",
+          "2752x1536",
+          "1536x2752"
+        ]
+      },
+      "strategyParameters": {
+        "publishedRanges": {}
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6",
+        "tier": "bf16",
+        "source": "config/memory-anchors.json#qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": true
+      },
+      "derivationDefined": true,
+      "state": "Anchored",
+      "owningFamilyStory": 15817,
+      "owningModelStory": 24109,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "inference:crates/media/candle-gen/candle-gen-qwen-image-2-1/src/memory_strategy.rs"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6"
+          }
+        ]
+      }
+    },
+    {
+      "id": "qwen_image_2_1:qwen_image_2_1:candle:bf16:image_to_image:lora:staged_residency",
+      "modelId": "qwen_image_2_1",
+      "resolvedRoute": "qwen_image_2_1",
+      "provider": "qwen_image_2_1",
+      "backend": "candle",
+      "tier": "bf16",
+      "mode": "image_to_image",
+      "overlay": "lora",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "2048x2048",
+        "resolutions": [
+          "2048x2048",
+          "2400x1792",
+          "1792x2400",
+          "2528x1696",
+          "1696x2528",
+          "2752x1536",
+          "1536x2752"
+        ]
+      },
+      "strategyParameters": {
+        "publishedRanges": {}
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6",
+        "tier": "bf16",
+        "source": "config/memory-anchors.json#qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": true
+      },
+      "derivationDefined": true,
+      "state": "Anchored",
+      "owningFamilyStory": 15817,
+      "owningModelStory": 24109,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "inference:crates/media/candle-gen/candle-gen-qwen-image-2-1/src/memory_strategy.rs"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6"
+          }
+        ]
+      }
+    },
+    {
+      "id": "qwen_image_2_1:qwen_image_2_1:candle:bf16:image_to_image:none:bounded_decode",
+      "modelId": "qwen_image_2_1",
+      "resolvedRoute": "qwen_image_2_1",
+      "provider": "qwen_image_2_1",
+      "backend": "candle",
+      "tier": "bf16",
+      "mode": "image_to_image",
+      "overlay": "none",
+      "rung": "bounded_decode",
+      "geometryEnvelope": {
+        "defaultResolution": "2048x2048",
+        "resolutions": [
+          "2048x2048",
+          "2400x1792",
+          "1792x2400",
+          "2528x1696",
+          "1696x2528",
+          "2752x1536",
+          "1536x2752"
+        ]
+      },
+      "strategyParameters": {
+        "decodeTileEdge": 512,
+        "decodeOverlap": 64,
+        "publishedRanges": {
+          "decodeTileEdges": [
+            768,
+            640,
+            512,
+            384,
+            256
+          ],
+          "decodeOverlaps": [
+            64
+          ]
+        }
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6",
+        "tier": "bf16",
+        "source": "config/memory-anchors.json#qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": true
+      },
+      "derivationDefined": true,
+      "state": "Anchored",
+      "owningFamilyStory": 15817,
+      "owningModelStory": 24109,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "inference:crates/media/candle-gen/candle-gen-qwen-image-2-1/src/memory_strategy.rs"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6"
+          }
+        ]
+      }
+    },
+    {
+      "id": "qwen_image_2_1:qwen_image_2_1:candle:bf16:image_to_image:none:resident",
+      "modelId": "qwen_image_2_1",
+      "resolvedRoute": "qwen_image_2_1",
+      "provider": "qwen_image_2_1",
+      "backend": "candle",
+      "tier": "bf16",
+      "mode": "image_to_image",
+      "overlay": "none",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "2048x2048",
+        "resolutions": [
+          "2048x2048",
+          "2400x1792",
+          "1792x2400",
+          "2528x1696",
+          "1696x2528",
+          "2752x1536",
+          "1536x2752"
+        ]
+      },
+      "strategyParameters": {
+        "publishedRanges": {}
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6",
+        "tier": "bf16",
+        "source": "config/memory-anchors.json#qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": true
+      },
+      "derivationDefined": true,
+      "state": "Anchored",
+      "owningFamilyStory": 15817,
+      "owningModelStory": 24109,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "inference:crates/media/candle-gen/candle-gen-qwen-image-2-1/src/memory_strategy.rs"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6"
+          }
+        ]
+      }
+    },
+    {
+      "id": "qwen_image_2_1:qwen_image_2_1:candle:bf16:image_to_image:none:staged_residency",
+      "modelId": "qwen_image_2_1",
+      "resolvedRoute": "qwen_image_2_1",
+      "provider": "qwen_image_2_1",
+      "backend": "candle",
+      "tier": "bf16",
+      "mode": "image_to_image",
+      "overlay": "none",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "2048x2048",
+        "resolutions": [
+          "2048x2048",
+          "2400x1792",
+          "1792x2400",
+          "2528x1696",
+          "1696x2528",
+          "2752x1536",
+          "1536x2752"
+        ]
+      },
+      "strategyParameters": {
+        "publishedRanges": {}
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6",
+        "tier": "bf16",
+        "source": "config/memory-anchors.json#qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": true
+      },
+      "derivationDefined": true,
+      "state": "Anchored",
+      "owningFamilyStory": 15817,
+      "owningModelStory": 24109,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "inference:crates/media/candle-gen/candle-gen-qwen-image-2-1/src/memory_strategy.rs"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6"
+          }
+        ]
+      }
+    },
+    {
+      "id": "qwen_image_2_1:qwen_image_2_1:candle:bf16:text_to_image:lora:bounded_decode",
+      "modelId": "qwen_image_2_1",
+      "resolvedRoute": "qwen_image_2_1",
+      "provider": "qwen_image_2_1",
+      "backend": "candle",
+      "tier": "bf16",
+      "mode": "text_to_image",
+      "overlay": "lora",
+      "rung": "bounded_decode",
+      "geometryEnvelope": {
+        "defaultResolution": "2048x2048",
+        "resolutions": [
+          "2048x2048",
+          "2400x1792",
+          "1792x2400",
+          "2528x1696",
+          "1696x2528",
+          "2752x1536",
+          "1536x2752"
+        ]
+      },
+      "strategyParameters": {
+        "decodeTileEdge": 512,
+        "decodeOverlap": 64,
+        "publishedRanges": {
+          "decodeTileEdges": [
+            768,
+            640,
+            512,
+            384,
+            256
+          ],
+          "decodeOverlaps": [
+            64
+          ]
+        }
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6",
+        "tier": "bf16",
+        "source": "config/memory-anchors.json#qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": true
+      },
+      "derivationDefined": true,
+      "state": "Anchored",
+      "owningFamilyStory": 15817,
+      "owningModelStory": 24109,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "inference:crates/media/candle-gen/candle-gen-qwen-image-2-1/src/memory_strategy.rs"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6"
+          }
+        ]
+      }
+    },
+    {
+      "id": "qwen_image_2_1:qwen_image_2_1:candle:bf16:text_to_image:lora:resident",
+      "modelId": "qwen_image_2_1",
+      "resolvedRoute": "qwen_image_2_1",
+      "provider": "qwen_image_2_1",
+      "backend": "candle",
+      "tier": "bf16",
+      "mode": "text_to_image",
+      "overlay": "lora",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "2048x2048",
+        "resolutions": [
+          "2048x2048",
+          "2400x1792",
+          "1792x2400",
+          "2528x1696",
+          "1696x2528",
+          "2752x1536",
+          "1536x2752"
+        ]
+      },
+      "strategyParameters": {
+        "publishedRanges": {}
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6",
+        "tier": "bf16",
+        "source": "config/memory-anchors.json#qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": true
+      },
+      "derivationDefined": true,
+      "state": "Anchored",
+      "owningFamilyStory": 15817,
+      "owningModelStory": 24109,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "inference:crates/media/candle-gen/candle-gen-qwen-image-2-1/src/memory_strategy.rs"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6"
+          }
+        ]
+      }
+    },
+    {
+      "id": "qwen_image_2_1:qwen_image_2_1:candle:bf16:text_to_image:lora:staged_residency",
+      "modelId": "qwen_image_2_1",
+      "resolvedRoute": "qwen_image_2_1",
+      "provider": "qwen_image_2_1",
+      "backend": "candle",
+      "tier": "bf16",
+      "mode": "text_to_image",
+      "overlay": "lora",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "2048x2048",
+        "resolutions": [
+          "2048x2048",
+          "2400x1792",
+          "1792x2400",
+          "2528x1696",
+          "1696x2528",
+          "2752x1536",
+          "1536x2752"
+        ]
+      },
+      "strategyParameters": {
+        "publishedRanges": {}
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6",
+        "tier": "bf16",
+        "source": "config/memory-anchors.json#qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": true
+      },
+      "derivationDefined": true,
+      "state": "Anchored",
+      "owningFamilyStory": 15817,
+      "owningModelStory": 24109,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "inference:crates/media/candle-gen/candle-gen-qwen-image-2-1/src/memory_strategy.rs"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6"
+          }
+        ]
+      }
+    },
+    {
+      "id": "qwen_image_2_1:qwen_image_2_1:candle:bf16:text_to_image:none:bounded_decode",
+      "modelId": "qwen_image_2_1",
+      "resolvedRoute": "qwen_image_2_1",
+      "provider": "qwen_image_2_1",
+      "backend": "candle",
+      "tier": "bf16",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "rung": "bounded_decode",
+      "geometryEnvelope": {
+        "defaultResolution": "2048x2048",
+        "resolutions": [
+          "2048x2048",
+          "2400x1792",
+          "1792x2400",
+          "2528x1696",
+          "1696x2528",
+          "2752x1536",
+          "1536x2752"
+        ]
+      },
+      "strategyParameters": {
+        "decodeTileEdge": 512,
+        "decodeOverlap": 64,
+        "publishedRanges": {
+          "decodeTileEdges": [
+            768,
+            640,
+            512,
+            384,
+            256
+          ],
+          "decodeOverlaps": [
+            64
+          ]
+        }
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6",
+        "tier": "bf16",
+        "source": "config/memory-anchors.json#qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": true
+      },
+      "derivationDefined": true,
+      "state": "Anchored",
+      "owningFamilyStory": 15817,
+      "owningModelStory": 24109,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "inference:crates/media/candle-gen/candle-gen-qwen-image-2-1/src/memory_strategy.rs"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6"
+          }
+        ]
+      }
+    },
+    {
+      "id": "qwen_image_2_1:qwen_image_2_1:candle:bf16:text_to_image:none:resident",
+      "modelId": "qwen_image_2_1",
+      "resolvedRoute": "qwen_image_2_1",
+      "provider": "qwen_image_2_1",
+      "backend": "candle",
+      "tier": "bf16",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "2048x2048",
+        "resolutions": [
+          "2048x2048",
+          "2400x1792",
+          "1792x2400",
+          "2528x1696",
+          "1696x2528",
+          "2752x1536",
+          "1536x2752"
+        ]
+      },
+      "strategyParameters": {
+        "publishedRanges": {}
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6",
+        "tier": "bf16",
+        "source": "config/memory-anchors.json#qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": true
+      },
+      "derivationDefined": true,
+      "state": "Anchored",
+      "owningFamilyStory": 15817,
+      "owningModelStory": 24109,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "inference:crates/media/candle-gen/candle-gen-qwen-image-2-1/src/memory_strategy.rs"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6"
+          }
+        ]
+      }
+    },
+    {
+      "id": "qwen_image_2_1:qwen_image_2_1:candle:bf16:text_to_image:none:staged_residency",
+      "modelId": "qwen_image_2_1",
+      "resolvedRoute": "qwen_image_2_1",
+      "provider": "qwen_image_2_1",
+      "backend": "candle",
+      "tier": "bf16",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "2048x2048",
+        "resolutions": [
+          "2048x2048",
+          "2400x1792",
+          "1792x2400",
+          "2528x1696",
+          "1696x2528",
+          "2752x1536",
+          "1536x2752"
+        ]
+      },
+      "strategyParameters": {
+        "publishedRanges": {}
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6",
+        "tier": "bf16",
+        "source": "config/memory-anchors.json#qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": true
+      },
+      "derivationDefined": true,
+      "state": "Anchored",
+      "owningFamilyStory": 15817,
+      "owningModelStory": 24109,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "inference:crates/media/candle-gen/candle-gen-qwen-image-2-1/src/memory_strategy.rs"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6"
+          }
+        ]
+      }
+    },
+    {
       "id": "qwen_image_2_1:qwen_image_2_1:mlx:bf16:edit_image:lora:bounded_decode",
       "modelId": "qwen_image_2_1",
       "resolvedRoute": "qwen_image_2_1",
@@ -254569,6 +255604,24 @@
       "qwen_image:qwen_image:mlx:q8:text_to_image:none:staged_residency"
     ],
     "qwen_image_2_1": [
+      "qwen_image_2_1:qwen_image_2_1:candle:bf16:edit_image:lora:bounded_decode",
+      "qwen_image_2_1:qwen_image_2_1:candle:bf16:edit_image:lora:resident",
+      "qwen_image_2_1:qwen_image_2_1:candle:bf16:edit_image:lora:staged_residency",
+      "qwen_image_2_1:qwen_image_2_1:candle:bf16:edit_image:none:bounded_decode",
+      "qwen_image_2_1:qwen_image_2_1:candle:bf16:edit_image:none:resident",
+      "qwen_image_2_1:qwen_image_2_1:candle:bf16:edit_image:none:staged_residency",
+      "qwen_image_2_1:qwen_image_2_1:candle:bf16:image_to_image:lora:bounded_decode",
+      "qwen_image_2_1:qwen_image_2_1:candle:bf16:image_to_image:lora:resident",
+      "qwen_image_2_1:qwen_image_2_1:candle:bf16:image_to_image:lora:staged_residency",
+      "qwen_image_2_1:qwen_image_2_1:candle:bf16:image_to_image:none:bounded_decode",
+      "qwen_image_2_1:qwen_image_2_1:candle:bf16:image_to_image:none:resident",
+      "qwen_image_2_1:qwen_image_2_1:candle:bf16:image_to_image:none:staged_residency",
+      "qwen_image_2_1:qwen_image_2_1:candle:bf16:text_to_image:lora:bounded_decode",
+      "qwen_image_2_1:qwen_image_2_1:candle:bf16:text_to_image:lora:resident",
+      "qwen_image_2_1:qwen_image_2_1:candle:bf16:text_to_image:lora:staged_residency",
+      "qwen_image_2_1:qwen_image_2_1:candle:bf16:text_to_image:none:bounded_decode",
+      "qwen_image_2_1:qwen_image_2_1:candle:bf16:text_to_image:none:resident",
+      "qwen_image_2_1:qwen_image_2_1:candle:bf16:text_to_image:none:staged_residency",
       "qwen_image_2_1:qwen_image_2_1:mlx:bf16:edit_image:lora:bounded_decode",
       "qwen_image_2_1:qwen_image_2_1:mlx:bf16:edit_image:lora:resident",
       "qwen_image_2_1:qwen_image_2_1:mlx:bf16:edit_image:lora:staged_residency",
@@ -259878,9 +260931,9 @@
       "residentPeakBytes": null,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
-      "minimumBytes": null,
-      "minimumBasis": "none",
-      "minimumSource": null,
+      "minimumBytes": 20982367496,
+      "minimumBasis": "anchor_derived",
+      "minimumSource": "config/memory-anchors.json#qwen_image_2_1:candle:bf16:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-35accd7e1d2571ad02d6",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
