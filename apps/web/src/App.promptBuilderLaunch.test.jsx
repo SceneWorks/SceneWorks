@@ -325,6 +325,22 @@ describe("Prompt Builder from the main navigation (SW-7473)", () => {
     expect(builderTarget()).toBe("For Video Studio · LTX");
   });
 
+  it("returns into the studio without crypto.randomUUID, as over plain-HTTP LAN mode", async () => {
+    // randomUUID is defined only in a secure context; a LAN URL such as http://192.168.x.x has none.
+    const real = globalThis.crypto;
+    vi.stubGlobal("crypto", { getRandomValues: real.getRandomValues.bind(real), subtle: real.subtle });
+    expect(globalThis.crypto.randomUUID).toBeUndefined();
+    await renderApp();
+    await navigate("Image");
+    await openNavEntry(advancedNavEntry());
+    await chooseTarget("Video Studio", "LTX");
+    await pickSubjectTile();
+    await returnWith("Replace prompt");
+
+    expect(builder()).toBeNull();
+    expect(container.querySelector('.video-studio textarea[aria-label="Prompt"]').value).toBe(subjectPhrase);
+  });
+
   it("Advanced: Append lands in Character Studio's Test prompt with the picked model", async () => {
     await renderApp();
     await openNavEntry(advancedNavEntry());

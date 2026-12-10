@@ -894,7 +894,9 @@ export function App() {
       model: model ?? null,
       ...batchLaunch,
       onReturn: (result) => {
-        const launch = { id: crypto.randomUUID(), view, promptBuilder: { model: model?.id ?? null, result } };
+        // crypto.randomUUID exists only in a secure context, so plain-HTTP LAN mode has none.
+        const id = globalThis.crypto?.randomUUID?.() ?? `prompt-builder-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        const launch = { id, view, promptBuilder: { model: model?.id ?? null, result } };
         const land = () => {
           if (shell === "simple") setSimpleActiveScreen(view);
           else setActiveView(view);
