@@ -81,7 +81,8 @@ export function EditorScreen() {
   useHelpSubView(videoEditorHelp, { mode: activeProject ? mode : null });
   const [film, setFilm] = useState({ draft: null, run: null });
   const [filmViewRequest, setFilmViewRequest] = useState(null);
-  const modeChosen = useRef(false);
+  // A mode restored on the way back from Help was the operator's choice.
+  const modeChosen = useRef(restoredMode != null);
   // Timelines hydrate after this screen mounts. Until the operator picks a mode or works in
   // Film, follow the project: an existing timeline opens on Timeline, as it did before Film
   // mode existed. A film run delivering the project's first timeline must not pull the

@@ -110,6 +110,28 @@ describe("Video Editor help icon (SW-7500)", () => {
     expect(target()).toEqual({ topic: "video-editor", anchor: "timeline-mode" });
   });
 
+  // E4: Back from Help restores the Film mode and step, and the timeline hydrating after the
+  // editor mounts again does not switch it to Timeline.
+  it("keeps the Film mode and step restored from Help while the timeline loads", async () => {
+    await render(context());
+    await click(byText(container, '[aria-label="Editor mode"] button', "Film"));
+    await act(async () => {});
+    await click(byText(container, '[aria-label="Film workspace views"] [role="tab"]', "References"));
+    shell.leaveForHelp();
+    const { HelpShell } = shell;
+    await act(async () => root.render(<HelpShell />));
+
+    const selectedMode = () => container.querySelector('[aria-label="Editor mode"] button[aria-pressed="true"]')?.textContent.trim();
+    const selectedStep = () => container.querySelector('[aria-label="Film workspace views"] [role="tab"][aria-selected="true"]')?.textContent.trim();
+    await render(context({ activeTimeline: null, timelines: [] }));
+    expect(selectedMode()).toBe("Film");
+    expect(selectedStep()).toMatch(/^References/);
+    await render(context());
+    expect(selectedMode()).toBe("Film");
+    expect(selectedStep()).toMatch(/^References/);
+    expect(target()).toEqual({ topic: "video-editor", anchor: "references" });
+  });
+
   // SW-7505: the Guides dialog's own help button resolves to its section.
   it("opens the Guides section while the Guides dialog is open", async () => {
     await render(context());

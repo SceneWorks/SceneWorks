@@ -119,8 +119,12 @@ export function FilmWorkspace({ screenActive = true, blankTimelineLabel = "New t
     return () => document.removeEventListener("visibilitychange", changed);
   }, []);
   // A project with no timeline opens on the start paths even when drafts exist; picking or
-  // creating a draft (or a hand-off from a timeline clip) is what enters the step view.
-  const [engaged, setEngaged] = useState(false);
+  // creating a draft (or a hand-off from a timeline clip) is what enters the step view. A step
+  // restored on the way back from Help was in the step view, so it starts engaged, and the
+  // project load below keeps it engaged for that project.
+  const restoredEngaged = Boolean(restoredStep && restoredStep !== "start");
+  const [engaged, setEngaged] = useState(restoredEngaged);
+  const engagedProject = useRef(restoredEngaged ? activeProject?.id : undefined);
   const [focusShotId, setFocusShotId] = useState("");
   // In Film mode the help icon opens the active workflow step's section, or the start screen's
   // while "How do you want to start?" shows (SW-7500).
@@ -236,7 +240,8 @@ export function FilmWorkspace({ screenActive = true, blankTimelineLabel = "New t
     setLastRun(null);
     setPendingRunOperation(null);
     setBusy(false);
-    setEngaged(false);
+    if (engagedProject.current !== activeProject?.id) engagedProject.current = undefined;
+    setEngaged(engagedProject.current !== undefined);
     setFocusShotId("");
     if (!activeProject?.id) return undefined;
     filmRequest(activeProject.id, null, token)

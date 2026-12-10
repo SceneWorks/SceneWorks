@@ -220,8 +220,11 @@ export function SettingsScreen({
   const restoredTab = useRestoredSubView(settingsHelp, "tab");
   const [tab, setTab] = useState(restoredTab ?? "appearance");
   const sharingHeadingRef = useRef(null);
+  // A sharing request made before Help opened was answered then: on the way back the restored
+  // tab stands.
+  const answeredSharingRequest = useRef(restoredTab ? sharingFocusRequest : 0);
   useEffect(() => {
-    if (!sharingFocusRequest) return undefined;
+    if (!sharingFocusRequest || sharingFocusRequest === answeredSharingRequest.current) return undefined;
     setTab("settings");
     const timer = setTimeout(() => {
       sharingHeadingRef.current?.scrollIntoView?.({ block: "start" });

@@ -56,6 +56,10 @@ export function useHelpSubView(declaration, facets) {
 //   const restoredTab = useRestoredSubView(settingsHelp, "tab");
 //   const [tab, setTab] = useState(restoredTab ?? "appearance");
 //
+// A non-null value is the user's own choice: a page that follows loading data until the user
+// picks (a "chosen" or "engaged" flag, an effect that resets on load) seeds that flag from it,
+// or the page hydrating after mount overwrites the restored value.
+//
 // Only for lasting view state (tabs, modes). A dialog, sheet or open panel stays closed: Back
 // returns to the page, not to an overlay the user was in when they asked for help. A value is used
 // once, so a part of the page that mounts again later starts as usual.

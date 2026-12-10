@@ -29,5 +29,10 @@ export function createHelpShell() {
   const subViews = (mode, page) => reportedSubViews({ mode, page, reports: [...state.actions.reports] });
   // The section the top-bar help icon would open now.
   const iconTarget = (mode, page) => resolveHelpTarget({ contexts: corpus.contexts, topics }, { mode, page, subView: subViews(mode, page) });
-  return { HelpShell, iconTarget, subViews, opened: state.opened };
+  // Help opening over the page, as App's enterHelp does: the page's reports are kept for the way
+  // back (useRestoredSubView). Render the page again afterwards to come back to it.
+  const leaveForHelp = () => {
+    state.actions.returning.current = { screen: "page", reports: [...state.actions.reports], used: new Set() };
+  };
+  return { HelpShell, iconTarget, leaveForHelp, subViews, opened: state.opened };
 }
