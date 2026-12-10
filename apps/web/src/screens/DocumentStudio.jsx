@@ -28,6 +28,9 @@ import { portableFeedbackBlocks, portableFeedbackStatus } from "../portableFeedb
 import { DEFAULT_CAPABILITIES, documentModelUsable, downloadOffersFor } from "../modelEligibility.js";
 import { selectStackedJobs } from "../components/generationStudio.jsx";
 import { issue, summarize } from "../validation/issues.js";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView } from "../help/useHelpSubView.js";
+import { documentStudioHelp } from "./documentStudio.help.js";
 
 const MAX_IMAGES_DEFAULT = 6;
 const MAX_IMAGES_LIMIT = 10;
@@ -200,6 +203,8 @@ export function DocumentStudio() {
   const [resolution, setResolution] = useState(saved.resolution ?? DEFAULT_INTERLEAVE_RESOLUTION);
   const [systemMessage, setSystemMessage] = useState(saved.systemMessage ?? DEFAULT_INTERLEAVE_SYSTEM_MESSAGE);
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  // The help icon opens the Advanced section while it is open (SW-7501).
+  useHelpSubView(documentStudioHelp, { advanced: modelReady && advancedOpen ? "open" : null });
   const [pickerFrameId, setPickerFrameId] = useState(null);
   const [dragIndex, setDragIndex] = useState(null);
   const [dragOverIndex, setDragOverIndex] = useState(null);
@@ -382,7 +387,12 @@ export function DocumentStudio() {
       ready={modelReady}
       initializing={modelCatalogStatus === "idle" || modelCatalogStatus === "loading"}
       title="Document Studio needs an interleave-capable model"
-      description="Interleaved text-image documents need a model like SenseNova-U1. Download one to get started."
+      description={
+        <>
+          Interleaved text-image documents need a model like SenseNova-U1. Download one to get started.{" "}
+          <HelpLink anchor="models-you-need" topic="document-studio" />
+        </>
+      }
       offers={modelOffers}
       downloadJobs={modelDownloadJobs}
       onDownload={createModelDownloadJob}
@@ -740,7 +750,10 @@ export function DocumentStudio() {
             })}
           </div>
         ) : (
-          <p className="empty-panel">Your generated document will appear here.</p>
+          <p className="empty-panel">
+            Your generated document will appear here.{" "}
+            <HelpLink anchor="compose-document" topic="document-studio">How a document is composed</HelpLink>
+          </p>
         )}
       </section>
 

@@ -13,6 +13,8 @@ import { Chips, ModelDescription, SheetSelect, StudioRunStatus, jobIsRunning, ne
 import { GeneratedOptionPanel } from "../optionPanels/GeneratedOptionPanel.jsx";
 import { SIMPLE_AUDIO_OPTION_REGISTRY } from "../optionPanels/simpleSchema.js";
 import { buildOptionContext } from "../optionPanels/predicates.js";
+import { useHelpSubView } from "../help/useHelpSubView.js";
+import { simpleAudioHelp } from "./simpleAudio.help.js";
 
 const SIMPLE_AUDIO_COMPONENTS = Object.freeze({ Chips, SheetSelect });
 
@@ -54,6 +56,8 @@ export function SimpleAudioStudio() {
   const [voice, setVoice] = useStudioState("audio", "voice", "");
   const [duration, setDuration] = useStudioState("audio", "duration", 8);
   const [submitting, setSubmitting] = useState(false);
+  // The help icon opens the Simple UI subsection for the active tab (SW-7501).
+  useHelpSubView(simpleAudioHelp, { mode });
 
   // Per-mode eligibility comes from the model's own `audio` sub-block, exactly as the
   // advanced studio resolves it — never a hardcoded id list.
