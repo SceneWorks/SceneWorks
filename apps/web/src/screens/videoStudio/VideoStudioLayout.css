@@ -73,21 +73,6 @@
   box-shadow: var(--shadow-glow);
 }
 
-/* ── Prompt box footer: Motion select ───────────────────────────────────── */
-.video-studio .video-motion-field {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-muted);
-}
-
-.video-studio .video-motion-field select {
-  width: 150px;
-  height: 32px;
-}
-
 /* Under the prompt box: the status lines (Generate errors, portable status, Veda receipt,
    Start new generation) then the Refine card. */
 .video-studio .video-status-line {

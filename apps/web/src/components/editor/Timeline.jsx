@@ -59,8 +59,6 @@ export function Timeline({
   timeline,
   duration,
   zoom,
-  snap,
-  onToggleSnap,
   onZoomIn,
   onZoomOut,
   playheadSeconds,
@@ -71,10 +69,8 @@ export function Timeline({
   onSelectGap,
   onSelectKey,
   assetsById,
-  trackVisible,
   trackMuted,
   trackSoloed,
-  onToggleVisible,
   onToggleMute,
   onToggleSolo,
   onAddAudioTrack,
@@ -177,12 +173,6 @@ export function Timeline({
           AI
         </div>
         <div className="ve-timeline-hd-right">
-          <button className={`ve-snap${snap ? " on" : ""}`} onClick={onToggleSnap} type="button">
-            <span className={`ve-switch${snap ? " on" : ""}`} aria-hidden="true">
-              <span className="ve-switch-knob" />
-            </span>
-            Snap
-          </button>
           <button className="ve-ghost-btn" onClick={onZoomOut} title="Zoom out" type="button">
             <Icon.Minus size={14} />
           </button>
@@ -201,28 +191,12 @@ export function Timeline({
               <strong>V2</strong>
               <span className="ve-head-sub">overlay</span>
             </div>
-            <button
-              className={`ve-track-btn${trackVisible?.[OVERLAY_TRACK_ID] === false ? " off" : ""}`}
-              onClick={() => onToggleVisible?.(OVERLAY_TRACK_ID)}
-              title="Toggle visibility"
-              type="button"
-            >
-              <Icon.Image size={13} />
-            </button>
           </div>
           <div className="ve-track-head ve-head-v1">
             <div className="ve-head-name">
               <strong>V1</strong>
               <span className="ve-head-sub">main video</span>
             </div>
-            <button
-              className={`ve-track-btn${mainTrack && trackVisible?.[mainTrack.id] === false ? " off" : ""}`}
-              onClick={() => onToggleVisible?.(mainTrack?.id)}
-              title="Toggle visibility"
-              type="button"
-            >
-              <Icon.Image size={13} />
-            </button>
           </div>
           {audioTracks.map((track, index) => (
             <div className="ve-track-head ve-head-audio" key={track.id}>

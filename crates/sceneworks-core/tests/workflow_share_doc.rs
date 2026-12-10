@@ -1381,7 +1381,7 @@ fn the_settings_copy_does_not_overclaim_about_person_replacement() {
         "personTrackId": "track_9f3c1b2a",
         "replacementMode": "full_person_keep_outfit",
         "advanced": {
-            "motion": "static",
+            "transformerVariant": "distilled",
             "replacementModeLabel": "Full Person, Keep Outfit",
             "selectedPersonTrack": {
                 "name": "Sarah Whitfield",

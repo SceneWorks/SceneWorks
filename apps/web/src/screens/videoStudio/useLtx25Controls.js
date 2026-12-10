@@ -8,10 +8,6 @@ export function useLtx25Controls({
   selectedModel,
   macCapabilities
 }) {
-  const [ltxPipeline, setLtxPipeline] = useState(saved.ltxPipeline ?? "auto");
-
-  const [distilledVariant, setDistilledVariant] = useState(saved.distilledVariant ?? "1.1");
-
   const [transformerVariant, setTransformerVariant] = useState(saved.transformerVariant ?? "distilled");
 
   const [vaeDecoder, setVaeDecoder] = useState(
@@ -37,8 +33,6 @@ export function useLtx25Controls({
   const [temporalUpsampleRounds, setTemporalUpsampleRounds] = useState(() =>
     clampLtx25TemporalUpsampleRounds(saved.temporalUpsampleRounds),
   );
-
-  const [precision, setPrecision] = useState(saved.precision ?? "fp8");
 
   const [enhancePrompt, setEnhancePrompt] = useState(saved.enhancePrompt ?? false);
 
@@ -102,15 +96,6 @@ export function useLtx25Controls({
     (option) => option.id === selectedTextEncoderModel,
   );
 
-  // LTX-2.3 native guidance knobs (epic 1753 sc-1769). The native ltx-core
-  // path has no diffusers scheduler to swap — these three values (cfg + STG +
-  // rescale) drive its sealed MultiModalGuiderParams instead.
-  const [ltxVideoCfg, setLtxVideoCfg] = useState(saved.videoCfgGuidanceScale ?? "");
-
-  const [ltxVideoStg, setLtxVideoStg] = useState(saved.videoStgGuidanceScale ?? "");
-
-  const [ltxVideoRescale, setLtxVideoRescale] = useState(saved.videoRescaleScale ?? "");
-
   // Clip-conditioning strengths for the LTX IC-LoRA extend/bridge paths (sc-3522,
   // sc-3755) and for Krea Realtime's video_to_video (sc-8445). The worker reads these from
   // `advanced` (default 1.0 when absent): the source/left clip uses videoConditioningStrength,
@@ -121,9 +106,5 @@ export function useLtx25Controls({
     saved.bridgeRightVideoConditioningStrength ?? "",
   );
 
-  // The generic LTX-2.3 guider knobs map to MultiModalGuiderParams. LTX-2.5 has its own sealed
-  // distilled/dev sampling contracts, so retaining or emitting these values there would be inert.
-  const showsLegacyLtxGuidanceControls =
-    selectedModel?.adapter === "ltx_video" && !isLtx25;
-  return { ltxPipeline, setLtxPipeline, distilledVariant, setDistilledVariant, transformerVariant, setTransformerVariant, vaeDecoder, setVaeDecoder, autoDuration, setAutoDuration, autoDurationMinSeconds, setAutoDurationMinSeconds, autoDurationMaxSeconds, setAutoDurationMaxSeconds, temporalUpsampleRounds, setTemporalUpsampleRounds, precision, setPrecision, enhancePrompt, setEnhancePrompt, textEncoderModel, setTextEncoderModel, ltx25Dev, ltx25AutoDurationEnabled, textEncoderOptions, supportsTextEncoderSelection, supportsStockPromptEnhancement, supportsPromptEnhancement, defaultTextEncoderId, selectedTextEncoderModel, selectedTextEncoderAvailable, ltxVideoCfg, setLtxVideoCfg, ltxVideoStg, setLtxVideoStg, ltxVideoRescale, setLtxVideoRescale, videoConditioningStrength, setVideoConditioningStrength, bridgeRightVideoConditioningStrength, setBridgeRightVideoConditioningStrength, showsLegacyLtxGuidanceControls };
+  return { transformerVariant, setTransformerVariant, vaeDecoder, setVaeDecoder, autoDuration, setAutoDuration, autoDurationMinSeconds, setAutoDurationMinSeconds, autoDurationMaxSeconds, setAutoDurationMaxSeconds, temporalUpsampleRounds, setTemporalUpsampleRounds, enhancePrompt, setEnhancePrompt, textEncoderModel, setTextEncoderModel, ltx25Dev, ltx25AutoDurationEnabled, textEncoderOptions, supportsTextEncoderSelection, supportsStockPromptEnhancement, supportsPromptEnhancement, defaultTextEncoderId, selectedTextEncoderModel, selectedTextEncoderAvailable, videoConditioningStrength, setVideoConditioningStrength, bridgeRightVideoConditioningStrength, setBridgeRightVideoConditioningStrength };
 }

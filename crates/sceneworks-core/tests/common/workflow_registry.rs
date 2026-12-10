@@ -208,7 +208,7 @@ pub const ADVANCED_BUILDERS: &[AdvancedBuilder] = &[
         lane: "POST /api/v1/jobs type=video_generate — the Video Studio, written by \
                `video_jobs/mod.rs::encode_media`",
         anchors: &[
-            "motion",
+            "durationHint",
             "selectedPersonTrack",
             "replacementModeLabel",
             "lightning",
@@ -224,7 +224,7 @@ pub const ADVANCED_BUILDERS: &[AdvancedBuilder] = &[
         shape: AdvancedBuilderShape::AssignedObject,
         lane: "POST /api/v1/jobs type=video_generate — the timeline editor's shared video payload \
                (queueTimelineVideoJob), written by `video_jobs/mod.rs::encode_media`",
-        anchors: &["resolution", "motion", "lightning"],
+        anchors: &["resolution", "mlxQuantize", "lightning"],
         minimum_keys: 6,
         spread_of: &[],
     },

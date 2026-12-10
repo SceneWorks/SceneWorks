@@ -1063,28 +1063,6 @@ pub const ADVANCED_KEY_RULES: &[AdvancedKeyRule] = &[
     // about a PERSON. `selectedPersonTrack` and `replacementModeLabel` are that, and they are
     // denied for a reason the other denials do not carry.
     allow_from(
-        "motion",
-        AdvancedShape::Scalar,
-        AdvancedKeySource::VideoStudioBuilder,
-        "Authored camera-motion preset (`static`, `slow push-in`, `handheld`) off a closed menu. \
-         It conditions the generation, so it decides what is made.",
-    ),
-    allow_from(
-        "ltxPipeline",
-        AdvancedShape::Scalar,
-        AdvancedKeySource::VideoStudioBuilder,
-        "Authored LTX pipeline selector. It picks which denoise path runs, so two values produce \
-         two different clips from one prompt — output, not budget.",
-    ),
-    allow_from(
-        "distilledVariant",
-        AdvancedShape::Scalar,
-        AdvancedKeySource::VideoStudioBuilder,
-        "Authored LTX distilled-checkpoint variant. A different checkpoint is a different model \
-         for replay purposes — the same class as `usePid`, which is also a decoder choice that \
-         changes the output rather than a memory accommodation.",
-    ),
-    allow_from(
         "transformerVariant",
         AdvancedShape::Scalar,
         AdvancedKeySource::VideoStudioBuilder,
@@ -1144,24 +1122,6 @@ pub const ADVANCED_KEY_RULES: &[AdvancedKeyRule] = &[
          not a tier this machine could afford.",
     ),
     allow_from(
-        "videoCfgGuidanceScale",
-        AdvancedShape::Scalar,
-        AdvancedKeySource::VideoStudioBuilder,
-        "Authored LTX native CFG scale — the video lane's `guidanceScale`.",
-    ),
-    allow_from(
-        "videoStgGuidanceScale",
-        AdvancedShape::Scalar,
-        AdvancedKeySource::VideoStudioBuilder,
-        "Authored LTX spatiotemporal-guidance scale.",
-    ),
-    allow_from(
-        "videoRescaleScale",
-        AdvancedShape::Scalar,
-        AdvancedKeySource::VideoStudioBuilder,
-        "Authored LTX guidance-rescale factor.",
-    ),
-    allow_from(
         "videoConditioningStrength",
         AdvancedShape::Scalar,
         AdvancedKeySource::VideoStudioBuilder,
@@ -1214,19 +1174,6 @@ pub const ADVANCED_KEY_RULES: &[AdvancedKeyRule] = &[
          less.\"), not a knob anybody set. It is not intent and it is not a value the run used — \
          the receiving install renders its own from its own catalog, and a stale hint from someone \
          else's build would be worse than none.",
-    ),
-    deny_from(
-        "precision",
-        AdvancedKeySource::VideoStudioBuilder,
-        "LTX weight precision (`fp8` / `bf16`): what THIS machine can afford to hold the weights \
-         in. The same hardware-budget class as `mlxQuantize`, and the receiving install picks its \
-         own.",
-    ),
-    deny_from(
-        "quantization",
-        AdvancedKeySource::VideoStudioBuilder,
-        "The torch lane's quant tier — `mlxQuantize` for a different backend, and denied for the \
-         identical reason.",
     ),
     deny_from(
         "selectedPersonTrack",

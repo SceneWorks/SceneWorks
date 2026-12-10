@@ -9,7 +9,7 @@ appliesTo: []
 order: 140
 ---
 
-This reference explains the settings Video Studio shows in its settings tabs, the **Upscale video** panel and the model-specific editors. Most of them appear only for some models, so each section lists the models that offer it, the default, and the allowed range or choices where the model's option schema states them. For the page itself, see [Video Studio](help:video-studio). Leaving a field blank uses the selected model's own default, which the field shows as its placeholder. A few settings are kept from earlier LTX-2.3 pipelines: SceneWorks still saves them with the clip, but the current engines do not read them, and their sections say so.
+This reference explains the settings Video Studio shows in its settings tabs, the **Upscale video** panel and the model-specific editors. Most of them appear only for some models, so each section lists the models that offer it, the default, and the allowed range or choices where the model's option schema states them. For the page itself, see [Video Studio](help:video-studio). Leaving a field blank uses the selected model's own default, which the field shows as its placeholder.
 
 ## Model & output
 
@@ -59,14 +59,6 @@ Chooses the text encoder model that rewrites your prompt when **Enhance prompt b
 - **Models:** depends on this machine: the field appears when SceneWorks finds an installed text encoder that fits the selected model.
 - **Setting key:** `advanced.textEncoderModel`
 
-### Quantization
-
-Picks a quantized weight variant for models whose catalog entry lists such variants. It appears only off Mac, and only when the studio shows no **Quant tier** picker for the model. Only **Auto (per-platform default)**, the default, currently runs: any other choice, including **Full precision (unquantized)**, asks for a weight variant no video worker on Windows or Linux loads, so SceneWorks refuses the job or it waits in the queue without starting. Leave it on Auto.
-
-- **Default:** `auto`
-- **Models:** none of the catalog's video models on this version: the Wan 2.2 models that list torch quantization variants use the quality tier picker instead. It appears on Windows or Linux for a video model that lists torch quantization variants but ships no Windows or Linux tier downloads, such as an imported checkpoint.
-- **Setting key:** `advanced.quantization`
-
 ### Model
 
 The video model that renders the clip. The list shows the installed models that support the current mode, and the other settings change with the model you pick. Any attribution the model's licence requires shows under the picker. When a recipe was made with a model that is no longer installed, its settings are restored and the studio asks you to pick a model.
@@ -112,7 +104,7 @@ Shifts the timesteps of the model's flow-matching noise schedule. Leave it blank
 
 ### Steps
 
-How many denoising steps the model takes. More steps can add detail but take longer; leave it blank for the model's default, shown as the placeholder. Distilled models run a fixed schedule and lock the field: LTX-2.3 always runs 8 steps, and LTX-2.5 runs 8 with the Distilled transformer or 30 with Dev. **Lightning** sets 4 steps while it is on, and a MiniMax-H3 **Turbo** adapter supplies its own count, which you can still change. Bernini runs its engine's own step count and does not read this field.
+How many denoising steps the model takes. More steps can add detail but take longer; leave it blank for the model's default, shown as the placeholder. Distilled models run a fixed schedule and lock the field: LTX-2.3 always runs 8 steps, and LTX-2.5 runs 8 with the Distilled transformer or 30 with Dev. **Lightning** sets 4 steps while it is on, and a MiniMax-H3 **Turbo** adapter supplies its own count, which you can still change. Bernini runs 40 steps when the field is blank.
 
 - **Default:** the selected model's default (`defaults.steps`)
 - **Models:** all 13 Video Studio models.
@@ -120,35 +112,11 @@ How many denoising steps the model takes. More steps can add detail but take lon
 
 ### Guidance
 
-How strongly the clip follows your prompt (classifier-free guidance). Higher values follow the prompt more closely but can look harsh; leave it blank for the model's default, shown as the placeholder. With **Lightning** on, it defaults to 1 (guidance off). Models with fixed guidance hide the field. LTX-2.3, LTX-2.3 10Eros and Bernini show it, but their current engines run their own guidance and do not read this value.
+How strongly the clip follows your prompt (classifier-free guidance). Higher values follow the prompt more closely but can look harsh; leave it blank for the model's default, shown as the placeholder. With **Lightning** on, it defaults to 1 (guidance off). Models with fixed guidance hide the field, including LTX-2.3 and LTX-2.3 10Eros, whose distilled engines have guidance built in. Bernini uses 4.0 when the field is blank.
 
 - **Default:** the selected model's default (`defaults.guidanceScale`)
-- **Models:** 8 of 13, all except Krea Realtime 14B, LTX-2.5, MiniMax-H3, MiniMax-H3 References, Stable Video Diffusion.
+- **Models:** 6 of 13: Bernini, SCAIL-2, Wan2.2, Wan2.2 14B (I2V), Wan2.2 14B (T2V), Wan2.2 VACE-Fun (A14B).
 - **Setting key:** `advanced.guidanceScale`
-
-### LTX pipeline
-
-A setting kept from an earlier LTX-2.3 pipeline, with the choices **Auto (follow quality)**, **Distilled (single-stage)** and **Two-stage (dev + upscaler)**. The current LTX-2.3 engine always runs its built-in distilled pipeline and does not read it, so SceneWorks only saves the choice with the clip.
-
-- **Default:** `auto`
-- **Models:** 1 of 13: LTX-2.3.
-- **Setting key:** `advanced.ltxPipeline`
-
-### Distilled variant
-
-A setting kept from an earlier LTX-2.3 pipeline that chose the distilled checkpoint: **1.1 (newer aesthetic + audio)** or **1.0 (original)**. The current LTX-2.3 engine loads the installed checkpoint and does not read it, so SceneWorks only saves the choice with the clip.
-
-- **Default:** `1.1`
-- **Models:** 1 of 13: LTX-2.3.
-- **Setting key:** `advanced.distilledVariant`
-
-### Precision
-
-A setting kept from an earlier LTX-2.3 pipeline: **FP8 (lower VRAM)** or **BF16 (higher quality, CPU offload)**. The current LTX-2.3 engine does not read it; on Mac, **Quant tier** chooses the precision that loads. It is hidden for imported models whose weight format fixes the precision.
-
-- **Default:** `fp8`
-- **Models:** 1 of 13: LTX-2.3.
-- **Setting key:** `advanced.precision`
 
 ### Transformer
 
@@ -208,30 +176,6 @@ Runs the Wan2.2 14B models with their Lightning distillation: 4 steps with guida
 - **Models:** 2 of 13: Wan2.2 14B (I2V), Wan2.2 14B (T2V).
 - **Setting key:** `advanced.lightning`
 
-### Video CFG
-
-A guidance strength (classifier-free guidance, placeholder 4.0) kept from an earlier LTX-2.3 pipeline. It appears for LTX-2.3 and LTX-2.3 10Eros, but their current engines run a distilled schedule with fixed guidance and do not read it, so SceneWorks only saves the value with the clip. LTX-2.5 hides it and refuses it.
-
-- **Range:** 0 to 30, in steps of 0.1
-- **Models:** 2 of 13: LTX-2.3, LTX-2.3 10Eros.
-- **Setting key:** `advanced.videoCfgGuidanceScale`
-
-### Video STG
-
-A spatio-temporal guidance (STG) strength (placeholder 0.0) kept from an earlier LTX-2.3 pipeline. It appears for LTX-2.3 and LTX-2.3 10Eros, but their current engines do not read it, so SceneWorks only saves the value with the clip. LTX-2.5 hides it and refuses it.
-
-- **Range:** 0 or more, in steps of 0.1
-- **Models:** 2 of 13: LTX-2.3, LTX-2.3 10Eros.
-- **Setting key:** `advanced.videoStgGuidanceScale`
-
-### Video rescale
-
-A guidance rescale factor (placeholder 0.7) kept from an earlier LTX-2.3 pipeline; it scaled back the effect of strong guidance. It appears for LTX-2.3 and LTX-2.3 10Eros, but their current engines do not read it, so SceneWorks only saves the value with the clip. LTX-2.5 hides it and refuses it.
-
-- **Range:** 0 to 2, in steps of 0.05
-- **Models:** 2 of 13: LTX-2.3, LTX-2.3 10Eros.
-- **Setting key:** `advanced.videoRescaleScale`
-
 ### Clip strength
 
 How closely the new footage holds to your source clip. In **Extend** and in **Bridge**, where it reads **Left clip strength**, 1 (the default) keeps the source frames fixed and lower values let the model change them. In **Video → Video** with Krea Realtime 14B it works the other way round: lower values keep more of the source. MiniMax-H3 does not show it.
@@ -259,10 +203,10 @@ Speeds up MiniMax-H3 by letting each attention step look at only part of the cli
 
 ### Negative prompt
 
-Describes what to keep out of the clip, such as blur or distorted hands. Models that do not use one hide the field, and LTX-2.5 shows it only with the **Dev** transformer. LTX-2.3 and LTX-2.3 10Eros show it, but their current engines run without a negative prompt and do not read it.
+Describes what to keep out of the clip, such as blur or distorted hands. Models that do not use one hide the field, including LTX-2.3 and LTX-2.3 10Eros, and LTX-2.5 shows it only with the **Dev** transformer.
 
 - **Default:** empty
-- **Models:** 9 of 13, all except Krea Realtime 14B, MiniMax-H3, MiniMax-H3 References, Stable Video Diffusion.
+- **Models:** 7 of 13, all except Krea Realtime 14B, LTX-2.3, LTX-2.3 10Eros, MiniMax-H3, MiniMax-H3 References, Stable Video Diffusion.
 - **Setting key:** `video.negativePrompt`
 
 ### Quality

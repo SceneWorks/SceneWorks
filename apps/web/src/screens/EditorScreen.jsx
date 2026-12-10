@@ -64,10 +64,8 @@ export function EditorScreen() {
   const [playheadSeconds, setPlayheadSeconds] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [zoom, setZoom] = useState(1);
-  const [snap, setSnap] = useState(true);
   const [history, setHistory] = useState([]);
   const [future, setFuture] = useState([]);
-  const [trackVisible, setTrackVisible] = useState({});
   const [trackSoloed, setTrackSoloed] = useState({});
   const [markers] = useState([]); // Local UI markers only — no persisted marker model yet (audit).
   const [timelineNotice, setTimelineNotice] = useState("");
@@ -1013,19 +1011,15 @@ export function EditorScreen() {
         onSelectKey={(item) => selectKeyframe(item)}
         onSelectMarker={selectMarker}
         onToggleMute={toggleTrackMute}
-        onToggleSnap={() => setSnap((value) => !value)}
         onToggleSolo={(id) => toggleMap(setTrackSoloed, id)}
-        onToggleVisible={(id) => toggleMap(setTrackVisible, id)}
         onZoomIn={() => setZoom((z) => Math.min(ZOOM_MAX, +(z + ZOOM_STEP).toFixed(2)))}
         onZoomOut={() => setZoom((z) => Math.max(ZOOM_MIN, +(z - ZOOM_STEP).toFixed(2)))}
         playheadSeconds={timelinePlayhead}
         selectedGapId={selectedGap?.id}
         selectedItemId={selectedItemId}
-        snap={snap}
         timeline={activeTimeline}
         trackMuted={Object.fromEntries((activeTimeline.tracks ?? []).filter((track) => track.kind === "audio").map((track) => [track.id, Boolean(track.muted)]))}
         trackSoloed={trackSoloed}
-        trackVisible={trackVisible}
         zoom={zoom}
       />
       </> : null}

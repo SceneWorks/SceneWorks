@@ -12,7 +12,6 @@ import { serializeLora, buildStudioPresetPayload } from "../../presetUtils.js";
 import { wanLightningAvailable } from "../../modelEligibility.js";
 import { useGenerationStudio } from "../generationStudio.jsx";
 import { loadStudioSettings, useStudioSettingsWriter } from "../../hooks/useStudioSettings.js";
-import { MOTIONS, DEFAULT_MOTION } from "./editorUtils.js";
 
 const EDITOR_DEFAULT_TIER = "q4";
 // Preset filtering is by workflow/mode; the editor drives multiple video modes, so it
@@ -58,7 +57,6 @@ export function useEditorGeneration({ context }) {
   const [resolution, setResolution] = useState(saved.resolution ?? "1280x720");
   const [fps, setFps] = useState(saved.fps ?? 24);
   const [duration, setDuration] = useState(saved.duration ?? 6);
-  const [motion, setMotion] = useState(MOTIONS.includes(saved.motion) ? saved.motion : DEFAULT_MOTION);
   const [seed, setSeed] = useState(saved.seed ?? "");
   const [prompt, setPrompt] = useState(saved.prompt ?? "Continue the action, matching motion and lighting");
   const [negativePrompt, setNegativePrompt] = useState(saved.negativePrompt ?? "");
@@ -85,6 +83,9 @@ export function useEditorGeneration({ context }) {
   // flags and keep both controls unless they explicitly declare an axis absent.
   const supportsGuidance = selectedModel?.video?.supportsGuidance !== false;
   const supportsNegativePrompt = selectedModel?.video?.supportsNegativePrompt !== false;
+  // Only the SVD adapter reads `quality` (Video Studio's `showQualitySegment`); every other engine
+  // ignores it, so the rail shows the segment for SVD alone (SW-7506).
+  const showQualitySegment = selectedModel?.adapter === "svd_video";
 
   const studio = useGenerationStudio({
     mode: PRESET_FILTER_MODE,
@@ -190,7 +191,6 @@ export function useEditorGeneration({ context }) {
   }, [availableTiers, quantTier]);
 
   const [width, height] = String(resolution).split("x").map(Number);
-  const motionPct = Math.round(((MOTIONS.indexOf(motion) + 1) / MOTIONS.length) * 100);
 
   // Apply a chosen preset's non-LoRA defaults to the scalar controls (the LoRA seeding
   // is handled inside useGenerationStudio). Runs on preset change only.
@@ -205,7 +205,6 @@ export function useEditorGeneration({ context }) {
     if (defaults.fps != null) setFps(defaults.fps);
     if (defaults.quality) setQuality(defaults.quality);
     if (supportsNegativePrompt && defaults.negativePrompt != null) setNegativePrompt(defaults.negativePrompt);
-    if (defaults.motion && MOTIONS.includes(defaults.motion)) setMotion(defaults.motion);
     if (defaults.sampler) setSampler(defaults.sampler);
     if (defaults.scheduler) setScheduler(defaults.scheduler);
     if (defaults.schedulerShift != null) setSchedulerShift(defaults.schedulerShift);
@@ -236,7 +235,6 @@ export function useEditorGeneration({ context }) {
         fps: Number(fps),
         quality,
         negativePrompt: supportsNegativePrompt ? negativePrompt : "",
-        motion,
         sampler,
         scheduler,
         ...(schedulerShift !== "" && schedulerShift != null ? { schedulerShift: Number(schedulerShift) } : {}),
@@ -258,7 +256,6 @@ export function useEditorGeneration({ context }) {
       resolution,
       fps,
       duration,
-      motion,
       seed,
       prompt,
       negativePrompt: supportsNegativePrompt ? negativePrompt : "",
@@ -288,7 +285,6 @@ export function useEditorGeneration({ context }) {
     const mlxQuantize = tierQuantize(resolvedTier);
     const advanced = {
       resolution,
-      motion,
       // On-disk tier fidelity (sc-12090, #1516): send the RESOLVED tier's mlxQuantize whenever it
       // maps to a known quant value — NOT only when the picker is shown. A model with a single
       // possible tier hides the picker, but the tier the state resolved must still ride the payload,
@@ -343,6 +339,7 @@ export function useEditorGeneration({ context }) {
     quality,
     setQuality,
     qualityChoices,
+    showQualitySegment,
     resolution,
     setResolution,
     resolutionOptions,
@@ -352,9 +349,6 @@ export function useEditorGeneration({ context }) {
     duration,
     setDuration,
     durationOptions,
-    motion,
-    setMotion,
-    motionPct,
     seed,
     setSeed,
     randomizeSeed,

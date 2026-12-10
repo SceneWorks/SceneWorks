@@ -53,8 +53,6 @@ export function AudioGenerationSettings({
   editRegionStartSecs,
   setEditRegionEndSecs,
   editRegionEndSecs,
-  setEditStrength,
-  editStrength,
   validationSummary,
 }) {
   const optionContext = buildOptionContext({
@@ -278,21 +276,6 @@ export function AudioGenerationSettings({
                 },
               ]}
               registry={AUDIO_OPTION_REGISTRY}
-              validationSummary={validationSummary}
-            />
-          ) : null}
-          {/* Edit strength (0..=1) — an optional weight on the whole AudioEdit, part of the
-              Conditioning::AudioEdit contract. Cleared ⇒ the model default; a model that ignores
-              it (the ACE-Step turbo) simply falls back to its own behaviour. */}
-          {sourceAudioAssetId ? (
-            <GeneratedOptionControl
-              binding={{
-                className: "settings-field settings-field-edit-strength",
-                value: editStrength,
-                onChange: setEditStrength,
-              }}
-              ctx={optionContext}
-              spec={AUDIO_OPTION_REGISTRY.require("audio.editStrength")}
               validationSummary={validationSummary}
             />
           ) : null}

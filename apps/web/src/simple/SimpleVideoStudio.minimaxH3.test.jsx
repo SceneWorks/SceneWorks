@@ -162,6 +162,18 @@ describe("SimpleVideoStudio with MiniMax-H3 (sc-17161)", () => {
     }));
   });
 
+  // SW-7506: a Text → Video request carries no image, so that tab offers no Reference image tile;
+  // Image → Video still does.
+  it("offers the Reference image tile on Image → Video only", async () => {
+    await openVideo(baseContext());
+    expect(container.textContent).not.toContain("Reference image");
+    expect(container.querySelector(".su-tiles")).toBeNull();
+
+    const imageTab = [...container.querySelectorAll(".su-tab")].find((tab) => tab.textContent.includes("Image"));
+    await click(imageTab);
+    expect(container.textContent).toContain("Reference image");
+  });
+
   it("keeps an ordinary text video run blocked until a prompt is written", async () => {
     await openVideo(baseContext());
     expect(container.querySelector(".su-generate").disabled).toBe(true);

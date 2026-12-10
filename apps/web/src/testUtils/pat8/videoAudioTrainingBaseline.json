@@ -38,7 +38,6 @@
         "advanced": {
           "resolution": "1280x720",
           "durationHint": "Heavier than 5B — keep clips at 5s or less. Generates at 16fps.",
-          "motion": "slow push-in",
           "selectedPersonTrack": null,
           "replacementModeLabel": "Face Only",
           "mlxQuantize": 0,
@@ -336,7 +335,6 @@
         "advanced": {
           "resolution": "1344x768",
           "durationHint": "Clip lengths follow the 17n+5 frame spacing: 124–481 frames at 24fps (5.17s to 20.04s). Choose 481 frames for at least 20 seconds. Start at 576x320; longer clips and larger canvases require more memory and time.",
-          "motion": "slow push-in",
           "selectedPersonTrack": null,
           "replacementModeLabel": "Face Only",
           "mlxQuantize": 0
@@ -678,12 +676,8 @@
         "advanced": {
           "resolution": "768x512",
           "durationHint": "Best for short clips. Start with 4-8 seconds; 10 seconds is the normal ceiling for the current workflow.",
-          "motion": "slow push-in",
           "selectedPersonTrack": null,
-          "replacementModeLabel": "Face Only",
-          "ltxPipeline": "auto",
-          "distilledVariant": "1.1",
-          "precision": "fp8"
+          "replacementModeLabel": "Face Only"
         }
       },
       "sections": {
@@ -829,14 +823,6 @@
             "tooltip": "LTX-2.3 is distilled: it runs a fixed 8-step schedule baked into its weights and cannot render any other step count."
           },
           {
-            "role": "number",
-            "label": "Guidance",
-            "value": "",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "step": "any"
-          },
-          {
             "role": "combobox",
             "label": "SamplerModel defaultEulerEuler ancestralHeun (2nd-order)DPM++ (2M)DPM++ SDEUniPCLCMDDIM",
             "value": "default",
@@ -902,97 +888,6 @@
             "persistenceKey": "sceneworks-studio-video-baseline-project",
             "min": "0",
             "step": "any"
-          },
-          {
-            "role": "number",
-            "label": "Video CFG",
-            "value": "",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "min": "0",
-            "max": "30",
-            "step": "0.1"
-          },
-          {
-            "role": "number",
-            "label": "Video STG",
-            "value": "",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "min": "0",
-            "step": "0.1"
-          },
-          {
-            "role": "number",
-            "label": "Video rescale",
-            "value": "",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "min": "0",
-            "max": "2",
-            "step": "0.05"
-          },
-          {
-            "role": "textbox",
-            "label": "Negative prompt",
-            "value": "",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project"
-          },
-          {
-            "role": "combobox",
-            "label": "LTX pipelineAuto (follow quality)Distilled (single-stage)Two-stage (dev + upscaler)",
-            "value": "auto",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "options": [
-              {
-                "id": "auto",
-                "label": "Auto (follow quality)"
-              },
-              {
-                "id": "distilled",
-                "label": "Distilled (single-stage)"
-              },
-              {
-                "id": "two_stage",
-                "label": "Two-stage (dev + upscaler)"
-              }
-            ]
-          },
-          {
-            "role": "combobox",
-            "label": "Distilled variant1.1 (newer aesthetic + audio)1.0 (original)",
-            "value": "1.1",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "options": [
-              {
-                "id": "1.1",
-                "label": "1.1 (newer aesthetic + audio)"
-              },
-              {
-                "id": "1.0",
-                "label": "1.0 (original)"
-              }
-            ]
-          },
-          {
-            "role": "combobox",
-            "label": "PrecisionFP8 (lower VRAM)BF16 (higher quality, CPU offload)",
-            "value": "fp8",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "options": [
-              {
-                "id": "fp8",
-                "label": "FP8 (lower VRAM)"
-              },
-              {
-                "id": "bf16",
-                "label": "BF16 (higher quality, CPU offload)"
-              }
-            ]
           }
         ]
       },
@@ -1040,7 +935,6 @@
         "advanced": {
           "resolution": "768x512",
           "durationHint": "Distilled is the default. Dev runs the guided 30-step recipe and its bundled stage-two refinement.",
-          "motion": "slow push-in",
           "selectedPersonTrack": null,
           "replacementModeLabel": "Face Only",
           "transformerVariant": "distilled",
@@ -1413,7 +1307,6 @@
         "advanced": {
           "resolution": "1024x576",
           "durationHint": "Produces a fixed ~25-frame clip from one image; adjust playback fps for pacing.",
-          "motion": "slow push-in",
           "selectedPersonTrack": null,
           "replacementModeLabel": "Face Only"
         }
@@ -1677,7 +1570,6 @@
         "advanced": {
           "resolution": "832x480",
           "durationHint": "Use shorter clips until local looping behavior is validated.",
-          "motion": "slow push-in",
           "selectedPersonTrack": null,
           "replacementModeLabel": "Face Only",
           "mlxQuantize": 0
@@ -1958,12 +1850,8 @@
         "advanced": {
           "resolution": "768x512",
           "durationHint": "Best for short clips. Start with 4-8 seconds; 10 seconds is the normal ceiling for the current workflow.",
-          "motion": "slow push-in",
           "selectedPersonTrack": null,
           "replacementModeLabel": "Face Only",
-          "ltxPipeline": "auto",
-          "distilledVariant": "1.1",
-          "precision": "fp8",
           "mlxQuantize": 0
         }
       },
@@ -2115,14 +2003,6 @@
             "tooltip": "LTX-2.3 is distilled: it runs a fixed 8-step schedule baked into its weights and cannot render any other step count."
           },
           {
-            "role": "number",
-            "label": "Guidance",
-            "value": "",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "step": "any"
-          },
-          {
             "role": "combobox",
             "label": "SamplerModel defaultEulerEuler ancestralHeun (2nd-order)DPM++ (2M)DPM++ SDEUniPCLCMDDIM",
             "value": "default",
@@ -2188,97 +2068,6 @@
             "persistenceKey": "sceneworks-studio-video-baseline-project",
             "min": "0",
             "step": "any"
-          },
-          {
-            "role": "number",
-            "label": "Video CFG",
-            "value": "",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "min": "0",
-            "max": "30",
-            "step": "0.1"
-          },
-          {
-            "role": "number",
-            "label": "Video STG",
-            "value": "",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "min": "0",
-            "step": "0.1"
-          },
-          {
-            "role": "number",
-            "label": "Video rescale",
-            "value": "",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "min": "0",
-            "max": "2",
-            "step": "0.05"
-          },
-          {
-            "role": "textbox",
-            "label": "Negative prompt",
-            "value": "",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project"
-          },
-          {
-            "role": "combobox",
-            "label": "LTX pipelineAuto (follow quality)Distilled (single-stage)Two-stage (dev + upscaler)",
-            "value": "auto",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "options": [
-              {
-                "id": "auto",
-                "label": "Auto (follow quality)"
-              },
-              {
-                "id": "distilled",
-                "label": "Distilled (single-stage)"
-              },
-              {
-                "id": "two_stage",
-                "label": "Two-stage (dev + upscaler)"
-              }
-            ]
-          },
-          {
-            "role": "combobox",
-            "label": "Distilled variant1.1 (newer aesthetic + audio)1.0 (original)",
-            "value": "1.1",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "options": [
-              {
-                "id": "1.1",
-                "label": "1.1 (newer aesthetic + audio)"
-              },
-              {
-                "id": "1.0",
-                "label": "1.0 (original)"
-              }
-            ]
-          },
-          {
-            "role": "combobox",
-            "label": "PrecisionFP8 (lower VRAM)BF16 (higher quality, CPU offload)",
-            "value": "fp8",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "options": [
-              {
-                "id": "fp8",
-                "label": "FP8 (lower VRAM)"
-              },
-              {
-                "id": "bf16",
-                "label": "BF16 (higher quality, CPU offload)"
-              }
-            ]
           }
         ]
       },
@@ -2762,16 +2551,6 @@
             "persistenceKey": "sceneworks-studio-audio-baseline-project",
             "min": "0",
             "step": "0.1"
-          },
-          {
-            "role": "number",
-            "label": "Edit strength",
-            "value": "",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-audio-baseline-project",
-            "min": "0",
-            "max": "1",
-            "step": "0.05"
           },
           {
             "role": "number",
