@@ -12,12 +12,15 @@ import { describe, expect, it } from "vitest";
 import { navSections } from "../components/shell/ShellChrome.jsx";
 import { SIMPLE_SCREENS } from "../simple/SimpleShell.jsx";
 import { HELP_GATE_PAGES, resolveHelpTarget } from "./helpContext.js";
+import { externalGuideFiles } from "./externalGuides.js";
 import { readHelpTopicFiles } from "./helpTopicFiles.js";
 import { buildHelpCorpus, GETTING_STARTED_TOPIC, HELP_GROUPS } from "./topicFormat.js";
 
 const HELP_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../../../docs/help");
 const files = readHelpTopicFiles(HELP_ROOT);
-const corpus = buildHelpCorpus(files);
+// The repository guides that are also topics (SW-7494), with their sidecar metadata.
+const external = externalGuideFiles(resolve(HELP_ROOT, ".."), HELP_ROOT).files;
+const corpus = buildHelpCorpus([...files, ...external]);
 const topics = new Map(corpus.topics.map((topic) => [topic.id, topic]));
 
 const advancedPages = navSections.flatMap((section) => section.items.map((item) => item.id));

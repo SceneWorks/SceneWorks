@@ -1222,7 +1222,9 @@ export function App() {
   }, [activeView]);
 
   useEffect(() => {
-    if (!navigationHydrated) return;
+    // Help is never the page a launch returns to (SW-7491): it would open with no way back and
+    // ahead of a first-run screen. The page Help was opened from stays the persisted one.
+    if (!navigationHydrated || activeView === "Help") return;
     persistNavigationPreferences({ activeView });
   }, [activeView, navigationHydrated]);
 
@@ -1339,7 +1341,7 @@ export function App() {
           }
         }
         const persistedView = prefs?.activeView;
-        if (navSections.some((section) => section.items.some((item) => item.id === persistedView))) {
+        if (persistedView !== "Help" && navSections.some((section) => section.items.some((item) => item.id === persistedView))) {
           setActiveView(persistedView);
         }
       })
@@ -2125,21 +2127,26 @@ export function App() {
           />
         ) : null}
 
-        {onHelp ? (
-          <HelpScreen help={help} mode={ADVANCED_MODE} onBack={returnFromHelp} />
-        ) : showSetupWizard ? (
-          <SetupWizard
-            token={token}
-            jobs={jobs}
-            macCapabilities={macCapabilities}
-            models={models}
-            onComplete={completeSetupWizard}
-            onCreateProject={createProject}
-            onDownloadModel={createModelDownloadJob}
-            onOpenQueue={() => navTo("Queue")}
-          />
+        {onHelp ? <HelpScreen help={help} mode={ADVANCED_MODE} onBack={returnFromHelp} /> : null}
+        {/* A first-run screen stays mounted (hidden) while Help is open, so its step, typed
+            name and started downloads survive Help -> Back (SW-7491). */}
+        {showSetupWizard ? (
+          <div className="first-run-host" hidden={onHelp}>
+            <SetupWizard
+              token={token}
+              jobs={jobs}
+              macCapabilities={macCapabilities}
+              models={models}
+              onComplete={completeSetupWizard}
+              onCreateProject={createProject}
+              onDownloadModel={createModelDownloadJob}
+              onOpenQueue={() => navTo("Queue")}
+            />
+          </div>
         ) : setupGateLoading ? null : needsFirstProject ? (
-          <FirstRunProjectGate disabled={!authenticated} onCreate={createProject} />
+          <div className="first-run-host" hidden={onHelp}>
+            <FirstRunProjectGate disabled={!authenticated} onCreate={createProject} />
+          </div>
         ) : (
           <>
         {/* Only the foreground top-level page is mounted. */}

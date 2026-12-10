@@ -258,3 +258,10 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.help-guide-list {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 16px;
+  padding-left: 20px;
+}
