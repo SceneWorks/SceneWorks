@@ -59,7 +59,7 @@ import { IRIS_TASK_SPECS } from "../training/irisTaskOptions.js";
 export const everyModel = () => true;
 
 function standalone(gate) {
-  return Object.assign((model, env) => gate(model, env), { standalone: true });
+  return Object.assign((...args) => gate(...args), { standalone: true });
 }
 
 function onThisMachine(text) {
