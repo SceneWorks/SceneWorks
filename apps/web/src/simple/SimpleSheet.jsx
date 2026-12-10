@@ -1,8 +1,9 @@
 import { useDialogFocus } from "../components/Modal.jsx";
-import React, { useRef } from "react";
+import React, { useContext, useRef } from "react";
 import { getMediaTicket, subscribeMediaTicket } from "../api.js";
 import { assetDisplayUrl } from "../components/assetMedia.jsx";
 import { Icon } from "../components/Icons.jsx";
+import { HelpActionsContext } from "../help/helpActions.js";
 
 // The Simple UI's one picker/overlay chrome (design handoff): a bottom sheet on phone
 // (drag handle, ≤76% height, slide-up) and a centered 460px modal card on tablet/desktop
@@ -11,7 +12,12 @@ import { Icon } from "../components/Icons.jsx";
 //
 // Backdrop click and Escape both close, and focus moves into the panel on open so a
 // keyboard user isn't left behind on the trigger.
-export function SimpleSheet({ title, onClose, phone, children, labelId = "su-sheet-title" }) {
+//
+// The sheet is modal and covers the top-bar help icon, so a titled sheet carries its own "?"
+// (SW-7500): it opens Help for the screen the way the icon does, and the screen's sub-view report
+// for the open sheet decides the section. `help={false}` leaves it out; a sheet that draws its own
+// header places `SheetHelpButton` there instead.
+export function SimpleSheet({ title, onClose, phone, children, labelId = "su-sheet-title", help = true }) {
   const panelRef = useRef(null);
 
   const onKeyDown = useDialogFocus(panelRef, onClose);
@@ -33,13 +39,34 @@ export function SimpleSheet({ title, onClose, phone, children, labelId = "su-she
       >
         {phone ? <div aria-hidden="true" className="su-sheet-handle" /> : null}
         {title ? (
-          <h2 className="su-sheet-title" id={labelId}>
-            {title}
-          </h2>
+          help ? (
+            <div className="su-sheet-head">
+              <h2 className="su-sheet-title" id={labelId}>
+                {title}
+              </h2>
+              <SheetHelpButton />
+            </div>
+          ) : (
+            <h2 className="su-sheet-title" id={labelId}>
+              {title}
+            </h2>
+          )
         ) : null}
         {children}
       </div>
     </>
+  );
+}
+
+// Opens Help for the current screen, with no target: Help resolves the section from the
+// sub-views the screen reports, including the open sheet's. Opening Help closes the sheet.
+export function SheetHelpButton() {
+  const actions = useContext(HelpActionsContext);
+  if (!actions) return null;
+  return (
+    <button aria-label="Help for this sheet" className="su-icon-btn" onClick={() => actions.open()} title="Help" type="button">
+      <Icon.Help size={15} />
+    </button>
   );
 }
 

@@ -8,6 +8,7 @@ vi.mock("../hooks/usePortableFeedback.js", () => ({ usePortableFeedback: vi.fn((
 
 import { AppContext } from "../context/AppContext.js";
 import { VideoStudio } from "./VideoStudio.jsx";
+import { VideoUpscalePanel } from "./VideoUpscalePanel.jsx";
 
 // SW-7500: the help icon follows Video Studio's sub-views (open Refine card, Upscale video view,
 // open settings tab, mode) to the matching section of the video-studio topic.
@@ -61,6 +62,7 @@ function context(overrides = {}) {
   };
 }
 
+const saveStudio = (state) => window.localStorage.setItem("sceneworks-studio-video-project_1", JSON.stringify(state));
 const byText = (root, selector, text) => [...root.querySelectorAll(selector)].find((node) => node.textContent.trim().startsWith(text));
 
 describe("Video Studio help icon (SW-7500)", () => {
@@ -122,5 +124,44 @@ describe("Video Studio help icon (SW-7500)", () => {
     expect(gateLink.getAttribute("href")).toBe("#help/video-studio/video-studio-needs-a-video-model");
     await click(gateLink);
     expect(shell.opened).toEqual([{ topic: "video-studio", anchor: "video-studio-needs-a-video-model" }]);
+  });
+
+  it("reports the Replace person comparison while it shows, and which view is picked", async () => {
+    saveStudio({ mode: "text_to_video", model: "ltx_2_3", settingsTab: null });
+    const replacement = { id: "rep", projectId: "project_1", type: "video", displayName: "Replacement", recipe: { mode: "replace_person" }, lineage: { sourceClipAssetId: "src" }, status: {} };
+    const source = { id: "src", projectId: "project_1", type: "video", displayName: "Source", status: {} };
+    await render(context({ assets: [source, replacement], recentVideoAssets: [replacement] }));
+    expect(shell.subViews("advanced", "Video")).toEqual(["comparison=side_by_side", "mode=text_to_video"]);
+    expect(target()).toEqual({ topic: "video-studio", anchor: "side-by-side-and-ab" });
+
+    await click(byText(container, '[aria-label="Comparison mode"] button', "A/B"));
+    expect(shell.subViews("advanced", "Video")).toEqual(["comparison=ab", "mode=text_to_video"]);
+
+    // Without the source clip there is no comparison panel, so nothing is reported for it.
+    await render(context({ assets: [replacement], recentVideoAssets: [replacement] }));
+    expect(shell.subViews("advanced", "Video")).toEqual(["mode=text_to_video"]);
+  });
+
+  it("does not report a RefMods tab the selected model cannot show", async () => {
+    saveStudio({ mode: "text_to_video", model: "ltx_2_3", settingsTab: "refmods" });
+    await render(context());
+    expect(shell.subViews("advanced", "Video")).toEqual(["mode=text_to_video"]);
+    expect(target()).toEqual({ topic: "video-studio", anchor: "text--video" });
+  });
+
+  it("links the Replace person readiness notice and empty selection frame", async () => {
+    saveStudio({ mode: "replace_person", model: "ltx_2_3" });
+    const model = { ...LTX, capabilities: [...LTX.capabilities, "replace_person"] };
+    await render(context({ videoModels: [model], personReadiness: { detect: { ready: false } } }));
+    expect(byText(container, ".guidance-strip.warning a.help-link", "Learn more").getAttribute("href")).toBe("#help/video-studio/replace-person");
+    expect(byText(container, ".empty-panel a.help-link", "Learn more").getAttribute("href")).toBe("#help/video-studio/analyze-source");
+  });
+
+  it("links the Upscale video platform notice", async () => {
+    const { HelpShell } = shell;
+    await act(async () => {
+      root.render(<HelpShell><VideoUpscalePanel macCapabilities={{ macGatingActive: true, features: { videoUpscale: { supported: false } } }} /></HelpShell>);
+    });
+    expect(byText(container, ".mac-feature-block a.help-link", "Learn more").getAttribute("href")).toBe("#help/video-studio/upscale-video");
   });
 });

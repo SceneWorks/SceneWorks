@@ -6,6 +6,7 @@ import { createHelpShell } from "../testUtils/helpIconTarget.jsx";
 vi.mock("../api.js", async (importOriginal) => ({ ...(await importOriginal()), apiFetch: vi.fn(async () => ({})) }));
 
 import { AppContext } from "../context/AppContext.js";
+import { SimpleShell } from "./SimpleShell.jsx";
 import { SimpleUiContext } from "./SimpleUiContext.js";
 import { createStudioStateStore } from "./useStudioState.js";
 import { SimpleVideoStudio } from "./SimpleVideoStudio.jsx";
@@ -109,5 +110,40 @@ describe("Simple Video help icon (SW-7500)", () => {
     const link = byText(container, "a.help-link", "How to add a video model");
     await click(link);
     expect(shell.opened).toEqual([{ topic: "video-studio", anchor: "video-studio-needs-a-video-model" }]);
+  });
+
+  // The real shell: its sheets cover the top-bar icon, so each carries a "?" that opens Help with
+  // the screen's reports, including the open sheet's.
+  async function openVideoInShell(value) {
+    await act(async () => {
+      root.render(
+        <AppContext.Provider value={value}>
+          <SimpleShell accent="teal" lockedToSimple={false} onAccentChange={() => {}} onModeChange={() => {}} onSimpleDefaultChange={() => {}} simpleDefault />
+        </AppContext.Provider>,
+      );
+    });
+    await click([...container.querySelectorAll(".su-nav-item")].find((node) => node.textContent.startsWith("Video")));
+  }
+  const shellContext = () => appContext({
+    jobs: [], imageModels: [], audioModels: [], models: [LTX], imageLocalJobs: [], audioLocalJobs: [], visibleWorkers: [],
+    macCapabilities: null, theme: "light", changeTheme: () => {}, createImageJob: vi.fn(), createAudioJob: vi.fn(),
+    createLoraDownloadJob: vi.fn(), jobAction: vi.fn(), deleteAsset: vi.fn(), updateAssetStatus: vi.fn(),
+    setSelectedAssetId: vi.fn(), setActiveView: vi.fn(), recentVideoAssets: [],
+  });
+
+  it.each([
+    ["Size & aspect", (c) => [...c.querySelectorAll(".su-select")].find((node) => !node.textContent.includes("LTX")), "size--aspect"],
+    ["Add LoRA", (c) => byText(c, "button", "Add LoRA"), "simple-loras"],
+    ["model", (c) => [...c.querySelectorAll(".su-select")].find((node) => node.textContent.includes("LTX")), "simple-model-picker"],
+    ["Prompt guide", (c) => byText(c, "button", "Prompt guide"), "simple-prompt-guide"],
+  ])("the ? in the %s sheet opens its section", async (_name, opener, anchor) => {
+    window.location.hash = "";
+    await openVideoInShell(shellContext());
+    await click(opener(container));
+    const help = container.querySelector('.su-sheet [aria-label="Help for this sheet"]');
+    expect(help).toBeTruthy();
+    await click(help);
+    await vi.waitFor(() => expect(window.location.hash).toBe(`#help/video-studio/${anchor}`));
+    expect(container.querySelector(".su-sheet")).toBeNull();
   });
 });

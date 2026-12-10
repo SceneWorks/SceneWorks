@@ -35,7 +35,19 @@ import { simpleVideoHelp } from "./simpleVideo.help.js";
 import { SIMPLE_VIDEO_OPTION_REGISTRY } from "../optionPanels/simpleSchema.js";
 import { buildOptionContext } from "../optionPanels/predicates.js";
 
-const SIMPLE_VIDEO_COMPONENTS = Object.freeze({ Chips, SheetSelect });
+// The open sheet's help report (SW-7500). A sheet mounts it while open, so the report lasts
+// exactly as long as the sheet.
+function SheetHelpReport({ sheet }) {
+  useHelpSubView(simpleVideoHelp, { sheet });
+  return null;
+}
+
+// The settings row's two sheets: Size & aspect carries a title, the model picker does not.
+function VideoSheetSelect(props) {
+  return <SheetSelect {...props} report={<SheetHelpReport sheet={props.title === "Size & aspect" ? "size" : "model"} />} />;
+}
+
+const SIMPLE_VIDEO_COMPONENTS = Object.freeze({ Chips, SheetSelect: VideoSheetSelect });
 
 // Simple Video Studio (design handoff): the Image pattern with Duration in place of
 // Variations, one full-width reference-image tile, and a single 16:9 result.
@@ -163,6 +175,7 @@ export function SimpleVideoStudio() {
   const openLoraPicker = () =>
     openSheet({
       title: "Add LoRA",
+      report: <SheetHelpReport sheet="lora" />,
       body: (
         <SimpleLoraSheet
           atLimit={lora.atLimit}
@@ -387,7 +400,7 @@ export function SimpleVideoStudio() {
               <Icon.Sparkle size={13} />
               Refine
             </button>
-            <button className="su-pill-btn" onClick={openGuide} type="button">
+            <button className="su-pill-btn" onClick={() => openGuide({ report: <SheetHelpReport sheet="guide" /> })} type="button">
               <Icon.Book size={13} />
               Prompt guide
             </button>

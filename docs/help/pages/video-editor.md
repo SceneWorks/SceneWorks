@@ -9,6 +9,7 @@ appliesTo:
   - advanced:Editor
   - advanced:Editor/mode=film#film-mode
   - advanced:Editor/mode=timeline#timeline-mode
+  - advanced:Editor/step=start#starting-out
   - advanced:Editor/step=script#script
   - advanced:Editor/step=references#references
   - advanced:Editor/step=plan#plan
@@ -40,7 +41,9 @@ explain how to work with them.
 
 ## Starting out
 
-When there is no film draft yet, Film mode asks **How do you want to start?**
+Film mode asks **How do you want to start?** while no film draft is open. That includes a project
+that has drafts but no timeline yet: the drafts wait under **Continue a film draft** until you
+choose one or start a new one.
 
 - **Start from a script** turns prose or a screenplay into a shot plan and renders consistent
   clips in sequence. Choose **New film draft**.
@@ -137,7 +140,8 @@ own and never starts rendering.
   not installed, **Install Qwen3.8-27B (large download)** downloads it. See
   [Choose a planner](help:film-editor-guide#choose-a-planner).
 - **Video model** is the model the plan is written for.
-- For an OpenAI-compatible server, fill **Connection label**, **Base URL**, **Credential**,
+- For an OpenAI-compatible server, pick an existing one under **Saved connection**, or choose
+  **Create or choose a connection** there and fill **Connection label**, **Base URL**, **Credential**,
   **Timeout (seconds)** and **Maximum output tokens**, tick **Endpoint supports model listing**
   and **Endpoint supports image input** if they apply, and choose **Save connection**. **Test and
   list models** checks it and fills **Listed model**; **Planner model ID** names the model to use.
@@ -222,7 +226,9 @@ in Timeline mode. See [Review and take history](help:film-editor-guide#review-an
   (**dialogue**, **ambience**, **music** or **sfx**), then **Copy into sound pack**.
 - **Add ambience bed**, **Add music bed** and **Add sound effect bed** lay a sound under the
   film. Each bed has a **Sound role**, **Gain**, **Muted**, **Timeline start**, **Source in**,
-  **Fade in** and **Fade out**.
+  **Fade in** and **Fade out**, and its own remove button (**Remove ambience bed**, **Remove music
+  bed**, **Remove sound effect 1** and so on). **Remove sound** deletes a sound entry from the
+  pack.
 
 See [Sound and dialogue](help:film-editor-guide#sound-and-dialogue), and
 [Audio Studio](help:audio-studio) for making speech and music.
@@ -266,12 +272,14 @@ previous edit, play/pause and next edit buttons. Clips made by AI show an **AI c
 The panel on the right acts on the selection. Its heading says what is selected (for example
 **VIDEO CLIP**, **GAP** or **AUDIO**), and its actions change with it.
 
-- **Image clip**: **Animate** turns the still into a clip, **Send to Video** opens it in Video
-  Studio, and **Variation** makes another version. **Extract frame** is not available for stills.
-- **Video clip**: **Extend clip** adds footage after it. **Regenerate** renders the clip again
-  from its start and replaces it; the earlier version stays in its version history. **Extract
-  frame** saves the current frame as an image, and **Variation** renders it again with a new
-  seed.
+- **Image clip**: **Animate** queues an Image → Video render from the still, at the clip's length,
+  that replaces it. **Variation** does the same with a new seed. **Send to Video** opens the still
+  in Video Studio. **Extract frame** is shown but disabled for stills.
+- **Video clip**: **Extend clip** queues an Extend render from the clip; the new clip lands after
+  it. **Regenerate** also queues an Extend render from the selected clip, at the same length, and
+  replaces the clip with the result; it does not render the clip again from its start. **Variation**
+  does the same with a new seed. The earlier asset stays in the item's version history. **Extract
+  frame** saves the current frame as an image.
 - **Film clip**: **Review this shot** and **Edit shot plan** open it in Film mode.
 - **Gap**: **Generate bridge** and **Generate to fill** both render a bridge clip that joins the
   clips on either side; they do the same thing today. **Ripple close gap** removes the gap by
@@ -287,8 +295,9 @@ The generation settings below the actions apply to these renders:
   ones under a **Preset name**.
 - **Resolution**, **Frame rate** and **Duration (s)**. **Motion** is saved with the request, but no
   video model reads it today.
-- LoRAs, **Prompt** ("Describe the motion to generate…"), **Seed** (with a randomize button) and
-  **Negative prompt**.
+- LoRAs: add one from the list, set its **Weight**, and remove it with its **×**. **Prompt**
+  ("Describe the motion to generate…"), **Seed** (with a randomize button) and **Negative
+  prompt**.
 - **Advanced** holds the sampler and scheduler, **Scheduler shift**, **Steps**, **Guidance**,
   **Source precision**, the generation tier and, on Wan 2.2, **Lightning (4-step)**. See
   [Video Studio model settings](help:video-model-settings) for what each does.
@@ -296,9 +305,16 @@ The generation settings below the actions apply to these renders:
 
 ### Storyboard
 
-The storyboard strip shows the key images synced to the timeline. Each key is marked done or still
-to generate; the rail generates the motion between them. **Add key image** is not connected yet
-and only shows a notice.
+The storyboard strip above the timeline shows one key card per clip on the main video track, in
+order, with its thumbnail, start time and name. Choosing a key moves the playhead to it and
+selects its clip, so the rail then offers that clip's actions.
+
+Between two keys, a pill marks the join. It shows the next clip's length (for example
+**▸ 1.8s**) when that clip was made by AI, and **＋ generate** otherwise. The pills are labels
+only: nothing in the strip generates motion between keys today, and **＋ generate** does nothing
+when chosen. To make a clip that joins two others, leave a gap between them on the timeline and
+use **Generate bridge**. The **+** at the end (**Add key image**) is not connected yet and only
+shows a notice.
 
 ### Timeline tracks
 
@@ -308,7 +324,7 @@ and the audio tracks **A1** and up. AI clips are marked in the legend.
 - Click the ruler to move the playhead, and a clip to select it.
 - **M** mutes an audio track and **S** solos it. Solo is for listening only; export includes all
   unmuted tracks.
-- **Add audio track** adds an audio track.
+- **+ Audio** (tooltip "Add audio track") adds an audio track.
 - The visibility toggle on the video tracks does not change preview or export today.
 - **Snap** turns snapping on and off, but clips are not dragged on the timeline, so it has no
   effect today. Use the trim fields and move buttons below instead.

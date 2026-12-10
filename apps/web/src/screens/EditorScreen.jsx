@@ -75,7 +75,8 @@ export function EditorScreen() {
   // opens on Film so the script path is the first thing an operator sees.
   const [mode, setMode] = useState(activeTimeline ? "timeline" : "film");
   // The help icon opens the Film or Timeline section; FilmWorkspace reports the Film step (SW-7500).
-  useHelpSubView(videoEditorHelp, { mode });
+  // Without a project neither mode shows, so nothing is reported.
+  useHelpSubView(videoEditorHelp, { mode: activeProject ? mode : null });
   const [film, setFilm] = useState({ draft: null, run: null });
   const [filmViewRequest, setFilmViewRequest] = useState(null);
   const modeChosen = useRef(false);

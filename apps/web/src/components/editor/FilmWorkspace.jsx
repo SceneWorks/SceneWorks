@@ -119,8 +119,10 @@ export function FilmWorkspace({ screenActive = true, blankTimelineLabel = "New t
   // creating a draft (or a hand-off from a timeline clip) is what enters the step view.
   const [engaged, setEngaged] = useState(false);
   const [focusShotId, setFocusShotId] = useState("");
-  // While Film shows its workflow steps, the help icon opens the active step's section (SW-7500).
-  useHelpSubView(videoEditorHelp, { step: mode === "film" && draft && (engaged || !showStart) ? activeView : null });
+  // In Film mode the help icon opens the active workflow step's section, or the start screen's
+  // while "How do you want to start?" shows (SW-7500).
+  const showSteps = Boolean(draft && (engaged || !showStart));
+  useHelpSubView(videoEditorHelp, { step: mode === "film" ? (showSteps ? activeView : "start") : null });
   const explicitRunDraftId = useRef("");
   const viewTabs = useRef([]);
   const selectedDraftId = useRef("");
@@ -688,7 +690,7 @@ export function FilmWorkspace({ screenActive = true, blankTimelineLabel = "New t
         runActive={Boolean(lastRun?.controllerActive)} screenActive={screenActive && !busy}
         setNotice={setNotice} token={token}
       /></div> : null}
-      {draft && (engaged || !showStart) ? (
+      {showSteps ? (
         <div className="ve-film-body">
           <aside className="ve-film-steps">
             <span className="ve-film-eyebrow">Film workflow</span>

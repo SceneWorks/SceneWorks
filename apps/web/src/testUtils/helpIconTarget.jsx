@@ -25,10 +25,9 @@ export function createHelpShell() {
     state.actions = useHelpActions((target) => state.opened.push(target));
     return <HelpActionsContext.Provider value={state.actions}>{children}</HelpActionsContext.Provider>;
   }
+  // The sub-views the page reports now, most specific first.
+  const subViews = (mode, page) => reportedSubViews({ mode, page, reports: [...state.actions.reports] });
   // The section the top-bar help icon would open now.
-  const iconTarget = (mode, page) => resolveHelpTarget(
-    { contexts: corpus.contexts, topics },
-    { mode, page, subView: reportedSubViews({ mode, page, reports: [...state.actions.reports] }) },
-  );
-  return { HelpShell, iconTarget, opened: state.opened };
+  const iconTarget = (mode, page) => resolveHelpTarget({ contexts: corpus.contexts, topics }, { mode, page, subView: subViews(mode, page) });
+  return { HelpShell, iconTarget, subViews, opened: state.opened };
 }

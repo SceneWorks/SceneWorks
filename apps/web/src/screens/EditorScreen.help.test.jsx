@@ -7,6 +7,9 @@ const { apiFetchMock } = vi.hoisted(() => ({ apiFetchMock: vi.fn() }));
 vi.mock("../api.js", async (importOriginal) => ({ ...(await importOriginal()), apiFetch: apiFetchMock }));
 
 import { AppContext } from "../context/AppContext.js";
+import { FilmPlanning } from "../components/editor/FilmPlanning.jsx";
+import { FilmReview } from "../components/editor/FilmReview.jsx";
+import { MediaBin } from "../components/editor/MediaBin.jsx";
 import { EditorScreen } from "./EditorScreen.jsx";
 
 // SW-7500: the help icon follows the Video Editor's mode and, in Film mode, the workflow step.
@@ -107,15 +110,42 @@ describe("Video Editor help icon (SW-7500)", () => {
     expect(target()).toEqual({ topic: "video-editor", anchor: "timeline-mode" });
   });
 
-  it("links the empty states to their sections", async () => {
+  it("reports nothing without a project, and links the empty state to workspaces", async () => {
     await render(context({ activeProject: null }));
+    expect(shell.subViews("advanced", "Editor")).toEqual([]);
+    expect(target()).toEqual({ topic: "video-editor", anchor: null });
     expect(byText(container, "a.help-link", "About workspaces").getAttribute("href")).toBe("#help/workspaces");
+  });
 
+  it("opens Starting out from the Film start screen, and links the empty Timeline", async () => {
     await render(context({ activeTimeline: null, timelines: [] }));
-    expect(target()).toEqual({ topic: "video-editor", anchor: "film-mode" });
-    const start = byText(container, "a.help-link", "Learn more");
+    expect(shell.subViews("advanced", "Editor")).toEqual(["step=start", "mode=film"]);
+    expect(target()).toEqual({ topic: "video-editor", anchor: "starting-out" });
+    const start = byText(container, ".ve-film-start a.help-link", "Learn more");
     expect(start.getAttribute("href")).toBe("#help/video-editor/starting-out");
     await click(start);
     expect(shell.opened).toEqual([{ topic: "video-editor", anchor: "starting-out" }]);
+
+    await click(byText(container, '[aria-label="Editor mode"] button', "Timeline"));
+    expect(target()).toEqual({ topic: "video-editor", anchor: "timeline-mode" });
+    expect(byText(container, ".empty-panel a.help-link", "Learn more").getAttribute("href")).toBe("#help/video-editor/timeline-mode");
+  });
+
+  it("links the empty media bin, the empty Review step and the missing Qwen planner", async () => {
+    const { HelpShell } = shell;
+    await act(async () => {
+      root.render(
+        <HelpShell>
+          <MediaBin assets={[]} />
+          <FilmReview draft={film} onChange={vi.fn()} projectId="proj_1" refreshTimelines={vi.fn()} setNotice={vi.fn()} setSelectedTimelineId={vi.fn()} token="" />
+          <FilmPlanning availability={{ providers: [] }} draft={{ planning: { provider: "native" }, productionPlan: { model: { id: "video" } } }} onChange={vi.fn()} onInstall={vi.fn()} />
+        </HelpShell>,
+      );
+    });
+    await act(async () => {});
+    expect(byText(container, ".ve-bin-empty a.help-link", "Learn more").getAttribute("href")).toBe("#help/video-editor/media-bin");
+    const review = [...container.querySelectorAll("p")].find((node) => node.textContent.startsWith("Render a shot to review takes."));
+    expect(review.querySelector("a.help-link").getAttribute("href")).toBe("#help/video-editor/review");
+    expect(byText(container, "a.help-link", "About the Qwen3.8-27B planner").getAttribute("href")).toBe("#help/film-editor-guide/native-qwen38-27b");
   });
 });

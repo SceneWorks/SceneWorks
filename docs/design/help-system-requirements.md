@@ -71,7 +71,7 @@ page) the user is on.
      wizard and the first-workspace screen.
   4. **Every sub-view:** each tab, mode, tool and major dialog listed in the
      appendix (for example Image Studio's Text/Edit/With-character modes and
-     six settings tabs; Video Studio's 15 modes; the Image Editor's 12 tools;
+     six settings tabs; Video Studio's 12 modes; the Image Editor's 12 tools;
      the Video Editor's Film steps).
   5. **Every function:** each user action and control on a page or sub-view
      has a named section with an anchor in its topic, by its visible label.
@@ -157,7 +157,7 @@ page) the user is on.
 | Page | Sub-views |
 |---|---|
 | Image Studio | modes Text / Edit / With character; tabs Model & output, LoRAs, RefMods, Style & look, Sampling, Upscale & finish; Batch; dataset batch; prompt tools (Image reference, Structure control, Prompt from image, Refine my prompt, Qwen rewriter, Expand prompt) |
-| Video Studio | 15 modes (Create, From video, People groups); tabs Model, Character & LoRAs, RefMods, Style, Sampling; comparison Side by Side / A/B; Refine; Upscale; Replace Person |
+| Video Studio | 12 modes (Create, From video, People groups); tabs Model, Character & LoRAs, RefMods, Style, Sampling; comparison Side by Side / A/B; Refine; Upscale; Replace Person |
 | Audio Studio | Speech, Sound FX, Music, Voice Clone; Song Lab (compose, cover, presets, license) |
 | Characters | Character, Assets, Angles, Poses, Test tabs; archived view; likeness compare |
 | Document Studio | quick-start templates; advanced options |
@@ -165,7 +165,7 @@ page) the user is on.
 | Data Sets | grid, Training extras; caption filters; Add dialog (File, Asset Library, Character, Dataset); caption, move, rename dialogs |
 | Image Editor | Move, Transform, Crop, Upscale, Detail, Color grade, DLSS 5, De-AI, Cutout, AI Edit, Boxes, Depth map; Layers; Properties; keyboard shortcuts |
 | Vector Studio | Convert image; Create from prompt |
-| Video Editor | Film (Script, References, Plan, Shots, Review, Sound); Timeline; Media bin |
+| Video Editor | Film (start screen, Script, References, Plan, Shots, Review, Sound); Timeline; Media bin (an always-visible section: reached by search and links, not reported as a sub-view) |
 | Assets | Assets / Trashcan; type and tag filters; preview; batch operations |
 | Dataset Catalogs | create/attach; source, analyzer, processing, storage, lifecycle; curation; video shot editor |
 | Pose Library | Poses / Create |
@@ -175,4 +175,4 @@ page) the user is on.
 | Queue | project filter; prioritize; worker cards (an always-visible section: reached by search and links, not reported as a sub-view) |
 | Stats | group-by options (an always-visible section: reached by search and links, not reported as a sub-view); run detail |
 | Settings | Appearance, Settings, Device, Server tabs |
-| Simple UI | Image (Text/Edit), Video (Text/Image), Audio (Music/Speech/SFX), Assets, Models tabs, Queue, Settings, sheets (Size & aspect, LoRA, Prompt guide, Refine) |
+| Simple UI | Image (Text/Edit), Video (Text/Image), Audio (Music/Speech/SFX), Assets, Models tabs, Queue, Settings, sheets (Size & aspect, LoRA, Prompt guide, Refine; a sheet covers the top-bar icon, so each titled sheet has its own "?" that resolves the screen's sub-views, including the open sheet) |

@@ -29,6 +29,10 @@ appliesTo:
   - advanced:Video/mode=replace_person#replace-person
   - advanced:Video/mode=animate_character#animate-character
   - simple:video#simple-ui
+  - simple:video/sheet=model#simple-model-picker
+  - simple:video/sheet=size#size--aspect
+  - simple:video/sheet=lora#simple-loras
+  - simple:video/sheet=guide#simple-prompt-guide
   - simple:video/panel=refine#rewrite-prompt
   - simple:video/mode=text_to_video#simple-text--video
   - simple:video/mode=image_to_video#simple-image--video
@@ -71,9 +75,10 @@ enable it. When you switch modes, the **Model** list shows only the models that 
 mode, and the studio moves to the first of them if the current model does not.
 
 All modes except **Text → Video** show an **Inputs** area under the prompt. Each picker opens
-your workspace's assets: **Select image**, **Select images**, **Select clip** or **Select clips**
-choose assets, and **Edit references**, **Edit clips** or **Edit characters** change a list you
-already picked. The pickers can also import a file from your computer.
+your workspace's assets: **Select image**, **Select images**, **Select clip**, **Select clips** or
+**Select audio** choose assets, and **Edit references**, **Edit clips**, **Edit audio**, **Edit
+characters** or **Change character** change what you already picked. The pickers can also import
+a file from your computer.
 
 ## Create
 
@@ -106,7 +111,8 @@ Guides a new clip with **Reference images** that you pick in order, for example 
 a location. Only some models offer this mode.
 
 - Models that accept them also show **Reference clips** (motion and pacing from short clips) and
-  **Reference audio**. The empty picker says how many each model takes.
+  **Reference audio** (**Select audio**, then **Edit audio** to change the list). The empty picker
+  says how many each model takes.
 - On the MiniMax-H3 reference model, the **First frame** and **Last frame** keyframes are optional
   and can be combined with references.
 
@@ -209,7 +215,8 @@ list picks one.
 ### Animate character
 
 Gives a still **Reference character** the motion of a **Driving video**: the person in the
-picture performs the moves of the person in the clip. Models that allow it accept up to six
+picture performs the moves of the person in the clip. Pick the character with **Select image**
+and replace it with **Change character**. Models that allow it accept up to six
 **Reference characters (ordered, up to 6)**, with **Edit characters** to change the list; with
 more than six, a warning asks you to remove one before rendering.
 
@@ -309,8 +316,8 @@ What loads and what comes out.
   its looks. A **Character reference** note confirms that both are saved with the recipe. In
   Replace person mode this is the replacement character.
 - **LoRAs** lists the LoRAs that work with the selected model. Choose **Add LoRA** to add one,
-  and set its **Weight** to control how strongly it applies. A warning dot on the tab means a
-  selected LoRA does not fit the current model.
+  and set its **Weight** to control how strongly it applies. The **×** on a LoRA removes it. A
+  warning dot on the tab means a selected LoRA does not fit the current model.
 - **Import LoRA** adds a LoRA from a **URL** or an **Upload**, with its **Scope** (this project or
   global), **Family**, **Name**, **Trigger keywords** and **Notes**. **Queue import** starts it;
   see [Models](help:models) for LoRAs in general.
@@ -332,7 +339,10 @@ and shows how they combine with your reference images and keyframes. The
   project** or **Global**. It works in Text → Video, Image → Video, First → Last and Reference →
   Video.
 - **General** stacks general presets on top.
-- **Prompt sent** shows exactly what will be sent once a style or preset changes your prompt.
+- When a style or look changes your prompt, **Style-composed prompt sent** (or
+  **Appearance-composed prompt sent**) shows the prompt that will be sent, with **Negative prompt
+  sent** when there is one. With general presets stacked, **Stacked** lists them in order and
+  **Prompt sent** shows the result.
 
 ### Sampling
 
@@ -438,13 +448,38 @@ see [Simple and Advanced UI](help:simple-and-advanced-ui) for how to switch.
 
 - The top switch has **Text → Video** and **Image → Video**.
 - **Prompt** holds your description. **Refine** opens the rewrite panel, and **Prompt guide**
-  shows tips for the selected model.
-- The settings bar holds the model picker, **Size & aspect** (a sheet of sizes) and a row of
-  durations in seconds. A note under the durations explains a model's limits when it has some.
-  **Add LoRA** opens a sheet to add LoRAs, each with a weight.
+  opens writing tips.
+- The settings bar holds the model picker, **Size & aspect**, a row of durations in seconds, and
+  the LoRAs. A note under the durations explains a model's limits when it has some.
 - **Style & Presets** picks a style from the catalog, or **None**.
 - **Generate video** starts the run and reads **Rendering…** while it works. Progress and a
   cancel control show beneath it, and the finished clip appears under the results.
+
+The pickers open as sheets over the screen. Each sheet has a **?** button that opens the help
+for that sheet.
+
+### Simple model picker
+
+The model field opens a sheet of the installed models that support the current mode; it reads
+**No video model installed** until there is one. Under it, the screen shows the model's required
+attribution, the model's own description (often its limits and typical render time), and
+**Source precision** for a model that ships at one fixed precision.
+
+### Size & aspect
+
+**Size & aspect** opens a sheet of the clip sizes the selected model can render, each labelled
+with its aspect and its size in pixels. Larger sizes take longer and use more memory.
+
+### Simple LoRAs
+
+**Add LoRA** opens a sheet that lists the LoRAs that work with the selected model, and can import
+a new one. Each added LoRA shows a weight to set how strongly it applies and a control to remove
+it. Some models show a note about which LoRAs they pair with.
+
+### Simple prompt guide
+
+**Prompt guide** opens a sheet of short tips for writing a prompt that lands, with an example.
+The [Prompt guides](help:prompt-guides) topic has the per-model guides of the Advanced UI.
 
 ### Simple Text → Video
 

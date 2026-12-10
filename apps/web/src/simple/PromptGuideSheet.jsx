@@ -1,6 +1,6 @@
 import React from "react";
 import { Icon } from "../components/Icons.jsx";
-import { SimpleSheet } from "./SimpleSheet.jsx";
+import { SheetHelpButton, SimpleSheet } from "./SimpleSheet.jsx";
 
 // Prompt guide (design handoff): four numbered tips plus a "Try" example, in the same
 // sheet/modal chrome as the pickers. Deliberately short and model-agnostic — the full
@@ -28,16 +28,21 @@ export const PROMPT_GUIDE_TIPS = [
 export const PROMPT_GUIDE_EXAMPLE =
   "“A lone lighthouse on a rocky cliff at golden hour, dramatic storm clouds, wide cinematic shot, 35mm, warm rim light.”";
 
-export function PromptGuideSheet({ onClose, phone }) {
+// `children` is the opening screen's help report for the guide (SimpleShell `openGuide`).
+export function PromptGuideSheet({ onClose, phone, children = null }) {
   return (
     <SimpleSheet labelId="su-guide-title" onClose={onClose} phone={phone}>
+      {children}
       <div className="su-sheet-head">
         <h2 className="su-sheet-title" id="su-guide-title">
           Prompt guide
         </h2>
-        <button aria-label="Close" className="su-icon-btn" onClick={onClose} type="button">
-          <Icon.Close size={15} />
-        </button>
+        <span className="su-sheet-actions">
+          <SheetHelpButton />
+          <button aria-label="Close" className="su-icon-btn" onClick={onClose} type="button">
+            <Icon.Close size={15} />
+          </button>
+        </span>
       </div>
       <p className="su-guide-intro">
         A few things that make a prompt land. Or tap <strong>Refine</strong> to auto-expand a short

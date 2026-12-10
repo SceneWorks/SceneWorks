@@ -2225,6 +2225,11 @@
   margin-bottom: 0;
 }
 
+.su-sheet-actions {
+  display: flex;
+  gap: 6px;
+}
+
 .su-icon-btn {
   width: 30px;
   height: 30px;
