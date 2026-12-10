@@ -29872,6 +29872,75 @@
         "vaeSpatialScale": 8,
         "activationDtypeWidth": 2
       }
+    },
+    {
+      "id": "regime:z_image_turbo:mlx:bf16:base:base:optimized:z-image-mlx-independent-materialization-v4:imc-ce1062509cab5c7e100d",
+      "modelQuantId": "z_image_turbo:mlx:bf16",
+      "modelId": "z_image_turbo",
+      "modelFamily": "z-image",
+      "route": "z_image_turbo",
+      "provider": "z_image_turbo",
+      "backend": "mlx",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/z-image-turbo-bf16-mlx-optimized-evidence.json",
+        "sha256": "5d925a713c39b934809b5e64a27e5b0e2b41f64c7e9095ddf841fa60ad23ddae",
+        "recordId": "imc-ce1062509cab5c7e100d",
+        "calibrationFingerprint": "z-image-mlx-independent-materialization-v4",
+        "loaderClosureDigest": "5f470c99a414a790bf7e3a1261602282fb6e046458b04b36037cc40684e82526"
+      },
+      "geometry": {
+        "width": 768,
+        "height": 768,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 1757687300,
+        "denoise": 3480450128,
+        "decode": 2644725058
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 1767017244,
+        "denoise": 3480450128,
+        "decode": 2644725058
+      },
+      "overallAllocatorEnvelopeBytes": 3489780072,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 7947578672,
+        "transformer": 12430828179,
+        "decoder": 160000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 30,
+        "headDim": 128,
+        "transformerBlocks": 30,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
     }
   ]
 }
