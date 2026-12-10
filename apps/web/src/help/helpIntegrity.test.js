@@ -14,6 +14,7 @@ import { navSections } from "../components/shell/ShellChrome.jsx";
 import { SIMPLE_SCREENS } from "../simple/SimpleShell.jsx";
 import { HELP_GATE_PAGES, resolveHelpTarget } from "./helpContext.js";
 import { externalGuideFiles } from "./externalGuides.js";
+import { searchHelp } from "./helpSearch.js";
 import { readHelpTopicFiles } from "./helpTopicFiles.js";
 import { buildHelpCorpus, GETTING_STARTED_TOPIC, HELP_GROUPS } from "./topicFormat.js";
 
@@ -65,6 +66,18 @@ describe("help integrity (SW-7491)", () => {
     expect(topics.get(GETTING_STARTED_TOPIC)?.group).toBe("getting-started");
     for (const group of HELP_GROUPS) {
       expect(corpus.topics.some((topic) => topic.group === group.folder), group.label).toBe(true);
+    }
+  });
+
+  // SW-7492: the Help topic's own search examples must find the section that explains the
+  // control first, not the Help topic that quotes them.
+  it("ranks each search example in the Help topic at the section named after it", () => {
+    const searchSection = /## Search help\n([\s\S]*?)\n## /.exec(topics.get("help").body)[1];
+    const examples = /such as \*\*([^*]+)\*\* or \*\*([^*]+)\*\*/.exec(searchSection.replace(/\s+/g, " ")).slice(1);
+    for (const label of examples) {
+      const [first] = searchHelp(corpus.topics, label);
+      expect(first.topic, label).not.toBe("help");
+      expect(first.heading, label).toBe(label);
     }
   });
 });

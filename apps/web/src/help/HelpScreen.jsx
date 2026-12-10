@@ -3,7 +3,7 @@ import { topics, contexts } from "virtual:help-topics";
 import { Icon } from "../components/Icons.jsx";
 import { Markdown } from "../components/Markdown.jsx";
 import { helpHref, parseAppLink, parseHelpLink, resolveHelpTarget } from "./helpContext.js";
-import { clearHelpAddress, readHelpAddress } from "./helpAddress.js";
+import { readHelpAddress } from "./helpAddress.js";
 import { HelpSearch } from "./HelpSearch.jsx";
 import { headingAnchor, helpAnchorId } from "./helpSlug.js";
 import { PromptGuideList } from "./PromptGuideList.jsx";
@@ -31,21 +31,28 @@ const PROMPT_GUIDES_TOPIC = "prompt-guides";
 const headingId = (text) => helpAnchorId(headingAnchor(text));
 const SCROLL_GAP = 12;
 
-// Scroll the Help screen's scroll container so a section heading sits just below whatever is
-// pinned at the container's top (the Advanced top bar is `position: sticky` inside the
-// `.workspace` scroller), or, with no section, so the top of the Help screen (search, Back,
-// title) shows. A plain scrollIntoView put the heading under the sticky top bar.
-function scrollHelpView(root, section) {
+// The Help screen's scroll container and what is pinned at its top: the Advanced top bar is
+// `position: sticky` inside the `.workspace` scroller; the Simple top bar sits outside the
+// `.su-body` scroller, so nothing is pinned there.
+function helpScroller(root) {
   const view = root.ownerDocument.defaultView;
   let scroller = root.parentElement;
   while (scroller && !/^(auto|scroll)$/.test(view.getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
   scroller ??= root.ownerDocument.scrollingElement;
+  const pinned = scroller
+    ? [...scroller.children].filter((child) => !child.contains(root) && view.getComputedStyle(child).position === "sticky")
+    : [];
+  return { scroller, pinned, pinnedHeight: () => pinned.reduce((height, child) => height + child.getBoundingClientRect().height, 0) };
+}
+
+// Scroll so a section heading sits just below whatever is pinned at the container's top, or,
+// with no section, so the top of the Help screen (search, Back, title) shows. A plain
+// scrollIntoView put the heading under the sticky top bar.
+function scrollHelpView(root, section) {
+  const { scroller, pinnedHeight } = helpScroller(root);
   if (!scroller) return;
-  const pinned = [...scroller.children]
-    .filter((child) => !child.contains(root) && view.getComputedStyle(child).position === "sticky")
-    .reduce((height, child) => height + child.getBoundingClientRect().height, 0);
   const top = (section ?? root).getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
-  scroller.scrollTop = Math.max(0, top - pinned - SCROLL_GAP);
+  scroller.scrollTop = Math.max(0, top - pinnedHeight() - SCROLL_GAP);
 }
 
 function TopicTree({ current, onOpen, withSummaries = false }) {
@@ -97,7 +104,7 @@ export function HelpScreen({ help, mode = "advanced", onBack, onOpenPage }) {
   // The address bar shows what Help shows (SW-7492, E11): `#help/<topic>/<anchor>`. A new
   // topic (or arriving in Help) pushes a history entry, so back/forward move between topics; a
   // section of the same topic, or the correction of an address naming a missing topic, replaces
-  // it. Leaving Help clears the address. Back/forward arrive in useHelpHistory (App).
+  // it. Back/forward arrive in useHelpHistory (App).
   useEffect(() => {
     const { history, location } = window;
     const current = readHelpAddress(location.hash);
@@ -105,7 +112,24 @@ export function HelpScreen({ help, mode = "advanced", onBack, onOpenPage }) {
     const replace = current && (current.topic === target.topic || (current.topic && !TOPICS.has(current.topic)));
     history[replace ? "replaceState" : "pushState"](history.state, "", helpHref(target.topic, target.anchor));
   }, [target.topic, target.anchor]);
-  useEffect(() => clearHelpAddress, []);
+  // Leaving Help for a page pushes an entry without the hash, so the last topic keeps its own
+  // entry and Back returns to it. (Leaving by Back lands on an entry without one: no write.)
+  useEffect(() => () => {
+    const { history, location } = window;
+    if (readHelpAddress(location.hash)) history.pushState(null, "", location.pathname + location.search);
+  }, []);
+
+  // Pinned below the Advanced sticky top bar: the topic rail sticks at its bottom edge, which
+  // follows the bar's height (`--help-pinned-top`, help.css). Simple pins nothing: 0.
+  useEffect(() => {
+    const root = rootRef.current;
+    const { pinned, pinnedHeight } = helpScroller(root);
+    const update = () => root.style.setProperty("--help-pinned-top", `${pinnedHeight()}px`);
+    update();
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(update) : null;
+    for (const element of pinned) observer?.observe(element);
+    return () => observer?.disconnect();
+  }, []);
 
   // Every navigation moves focus (and the view) to what it opened: the section heading, the
   // topic title, or the Help home title. Focus never scrolls by itself (scrollHelpView does).

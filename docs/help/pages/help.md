@@ -44,7 +44,7 @@ kept, and jobs you started keep running while you read.
 ## Search help
 
 The **Search help** box sits at the top of Help home and above every topic. Type a word or a
-control's label, such as **Quant tier** or **Clear completed**. The list under the box shows
+control's label, such as **Quant tier** or **Job cards**. The list under the box shows
 the matching sections, best match first: the topic, the section, and the text around the
 match. Search finds words you have only started typing and tolerates a one-letter typo. It
 reads the help bundled with SceneWorks, so it works without a network connection.

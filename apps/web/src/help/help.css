@@ -145,9 +145,11 @@
   align-items: start;
 }
 
+/* Sticks just below the Advanced sticky top bar, whose height HelpScreen measures into
+   --help-pinned-top (0 in the Simple UI, whose top bar is outside the scroller). */
 .help-rail {
   position: sticky;
-  top: 0;
+  top: var(--help-pinned-top, 0px);
   max-height: calc(100vh - 140px);
   overflow-y: auto;
 }

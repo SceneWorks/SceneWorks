@@ -26,6 +26,8 @@ export function HelpSearch({ topics, onChoose }) {
   };
 
   const onKeyDown = (event) => {
+    // An input method is composing (Japanese, Chinese…): its keys, Enter included, are its own.
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     const count = results.length;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       if (!typed || !count) return;
@@ -75,7 +77,16 @@ export function HelpSearch({ topics, onChoose }) {
         type="text"
         value={query}
       />
-      <ul aria-label="Help search results" className="help-search-results" hidden={!expanded} id={listId} role="listbox">
+      <ul
+        aria-label="Help search results"
+        className="help-search-results"
+        hidden={!expanded}
+        id={listId}
+        // Keep focus in the box for any press on the list (a result, or its scrollbar), so a
+        // click lands before blur closes the list.
+        onMouseDown={(event) => event.preventDefault()}
+        role="listbox"
+      >
         {expanded
           ? results.map((result, index) => (
             <li
@@ -84,8 +95,6 @@ export function HelpSearch({ topics, onChoose }) {
               id={optionId(index)}
               key={result.id}
               onClick={() => choose(result)}
-              // Keep focus in the box, so the click lands before blur closes the list.
-              onMouseDown={(event) => event.preventDefault()}
               onMouseMove={() => setActive(index)}
               role="option"
             >

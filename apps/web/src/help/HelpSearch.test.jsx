@@ -83,3 +83,24 @@ it("opens a result by mouse and says when nothing matches", async () => {
   expect(container.querySelector(".help-search-empty").textContent).toBe("No help topics match “zzzz”.");
   expect(container.querySelector("[aria-live]").textContent).toBe("No results");
 });
+
+it("leaves Enter to an input method that is composing", async () => {
+  await type("quant");
+  await act(async () => {
+    input().dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true }));
+    input().dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true, cancelable: true }));
+  });
+  expect(onChoose).not.toHaveBeenCalled();
+  expect(input().getAttribute("aria-expanded")).toBe("true");
+  await key("Enter");
+  expect(onChoose).toHaveBeenCalledWith("models", "quant-tier");
+});
+
+it("keeps focus in the box when the list itself (its scrollbar) or a result is pressed", async () => {
+  await type("tier");
+  const press = (element) => element.dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+  // dispatchEvent returns false when the default (moving focus out of the box) was prevented.
+  expect(press(listbox())).toBe(false);
+  expect(press(options()[0])).toBe(false);
+  expect(input().getAttribute("aria-expanded")).toBe("true");
+});

@@ -94,11 +94,17 @@ it("opens the topic and section named by the address at load, over the remembere
   expect(window.location.hash).toBe("#help/queue/job-cards");
 });
 
-it("scrolls an opened section or topic to just below the sticky top bar", async () => {
-  // jsdom has no layout: give the workspace scroller, the sticky top bar, the Help screen and
-  // one heading the geometry they have at 1440x900, moving with the scroller's scrollTop.
+// jsdom has no layout: give each shell's scroller, what is pinned in it, the Help screen and one
+// heading the geometry they have at 1440x900, moving with the scroller's scrollTop.
+//   Advanced: `.workspace` scrolls and holds the sticky `.topbar` (63.5px tall).
+//   Simple:   `.su-body` scrolls below `.su-topbar`, which sits outside it: nothing is pinned.
+it.each([
+  ["Advanced", { simpleUi: false }, ".workspace", 0, 63.5],
+  ["Simple", { simpleUi: true }, ".su-body", 64, 0],
+])("scrolls an opened section or topic to just below what is pinned (%s)", async (_shell, shellPrefs, scrollerSelector, scrollerTop, pinned) => {
+  prefs = shellPrefs;
   const style = document.head.appendChild(document.createElement("style"));
-  style.textContent = ".workspace { overflow-y: auto; } .topbar { position: sticky; }";
+  style.textContent = ".workspace, .su-body { overflow-y: auto; } .topbar { position: sticky; }";
   const scrollTops = new WeakMap();
   const scrollTop = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop");
   Object.defineProperty(Element.prototype, "scrollTop", {
@@ -106,26 +112,29 @@ it("scrolls an opened section or topic to just below the sticky top bar", async 
     get() { return scrollTops.get(this) ?? 0; },
     set(value) { scrollTops.set(this, value); },
   });
-  const workspace = () => container.querySelector(".workspace");
+  const scroller = () => container.querySelector(scrollerSelector);
   const box = (top, height) => ({ top, height, bottom: top + height, left: 0, right: 1440, width: 1440, x: 0, y: top, toJSON() {} });
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function rect() {
-    const scrolled = workspace()?.scrollTop ?? 0;
-    if (this.classList.contains("workspace")) return box(0, 900);
+    const scrolled = scroller()?.scrollTop ?? 0;
+    if (this.matches(scrollerSelector)) return box(scrollerTop, 900 - scrollerTop);
     if (this.classList.contains("topbar")) return box(0, 63.5);
-    if (this.classList.contains("help-screen")) return box(80 - scrolled, 3000);
-    if (this.id === "help-job-cards") return box(1400 - scrolled, 30);
+    if (this.classList.contains("help-screen")) return box(scrollerTop + 80 - scrolled, 3000);
+    if (this.id === "help-job-cards") return box(scrollerTop + 1400 - scrolled, 30);
     return box(0, 0);
   });
   try {
     // A section: its heading lands 12px below the top bar's bottom edge, not under it.
     await renderApp("/#help/queue/job-cards");
+    expect(container.querySelector(".su-root") !== null).toBe(shellPrefs.simpleUi);
     expect(document.activeElement.id).toBe("help-job-cards");
-    expect(workspace().scrollTop).toBe(1400 - 63.5 - 12);
+    expect(scroller().scrollTop).toBe(1400 - pinned - 12);
+    // The topic rail sticks below the same pinned edge (help.css `top: var(--help-pinned-top)`).
+    expect(container.querySelector(".help-screen").style.getPropertyValue("--help-pinned-top")).toBe(`${pinned}px`);
 
     // A topic: the top of Help (search, Back, title) shows below the top bar.
     await click(container.querySelector(".help-tree-item"));
     expect(document.activeElement.classList.contains("help-topic-title")).toBe(true);
-    expect(workspace().scrollTop).toBe(80 - 63.5 - 12);
+    expect(scroller().scrollTop).toBe(Math.max(0, 80 - pinned - 12));
   } finally {
     Object.defineProperty(Element.prototype, "scrollTop", scrollTop);
     style.remove();
@@ -214,6 +223,27 @@ it("follows an app: link through the page leave guard", async () => {
   expect(window.location.hash).toBe("");
 });
 
+it("returns to the last topic read when Back follows leaving Help for a page", async () => {
+  await renderApp();
+  await click(navItem("Help"));
+  await click(treeItem("Getting started"));
+  await click(treeItem("Queue"));
+  expect(window.location.hash).toBe("#help/queue");
+  await click(navItem("Logs"));
+  expect(topbarTitle()).toBe("Logs");
+  expect(window.location.hash).toBe("");
+
+  await travel(-1);
+  expect(topbarTitle()).toBe("Help");
+  expect(topicTitle()).toBe("Queue");
+  expect(window.location.hash).toBe("#help/queue");
+  await travel(-1);
+  expect(topicTitle()).toBe("Getting started");
+  await travel(2);
+  expect(topbarTitle()).toBe("Logs");
+  expect(window.location.hash).toBe("");
+});
+
 it("asks the page leave guard before back/forward reopens Help, and drops the address on cancel", async () => {
   await renderApp();
   await click(navItem("Help"));
@@ -223,8 +253,8 @@ it("asks the page leave guard before back/forward reopens Help, and drops the ad
   guard.armed = true;
 
   await travel(-1);
-  // Leaving replaced the Getting started entry, so Back lands on Help home.
-  expect(window.location.hash).toBe("#help");
+  // Back lands on the last topic's own entry.
+  expect(window.location.hash).toBe("#help/getting-started");
   expect(document.querySelector(".app-confirm-modal")).not.toBeNull();
   await click([...document.querySelectorAll(".app-confirm-modal button")].find((button) => button.textContent === "Cancel"));
   expect(topbarTitle()).toBe("Logs");
