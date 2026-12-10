@@ -69,6 +69,7 @@ test("Docker source, toolchain and embedded-data inputs cannot be skipped", () =
   for (const file of ["crates/sceneworks-core/src/lib.rs", "apps/rust-api/src/main.rs", "apps/rust-worker/src/main.rs", "apps/web/src/App.jsx", "apps/web/package-lock.json", "apps/desktop/Cargo.toml", "apps/desktop/build.rs", "rust-toolchain.toml", ".cargo/config.toml", ".dockerignore", "docs/calibration/sc-22738/anchor.json", "docs/generated/video-memory-curves.json"]) {
     assert.equal(dockerSmokeDecision(1, [file]).run, true, file);
   }
+  assert.equal(dockerSmokeDecision(1, ["docs/mcp-server.md"]).run, false);
 });
 
 
@@ -85,7 +86,7 @@ test("every existing local Docker COPY input reaches the smoke selector", () => 
       }
     }
   }
-  for (const file of ["docs/generated/krea-candle-five-rung-sc-11045.json", "docs/generated/qwen-candle-five-rung-sc-15817.json", "docs/film-script-writing.md", "docs/film-editor.md", "apps/desktop/licenses/selector-probe"]) {
+  for (const file of ["docs/generated/krea-candle-five-rung-sc-11045.json", "docs/generated/qwen-candle-five-rung-sc-15817.json", "docs/film-script-writing.md", "docs/film-editor.md", "docs/refmods.md", "docs/help/selector-probe", "apps/desktop/licenses/selector-probe"]) {
     assert.ok(inputs.has(file), `audit must see the actual COPY input ${file}`);
   }
   for (const input of inputs) assert.equal(dockerSmokeDecision(1, [input]).run, true, input);
