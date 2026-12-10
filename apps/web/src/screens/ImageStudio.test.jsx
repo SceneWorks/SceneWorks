@@ -3374,13 +3374,16 @@ describe("ImageStudio Image-reference (img2img) tile (epic 8588, sc-8593/sc-1019
   });
 
   it("restarts a pending reference probe when the model resolution options change", async () => {
+    // Extensionless URL keeps useImageReferenceStatus from decoding the file through its own
+    // Image after an async HEAD; that probe lands at a timing-dependent point and would be
+    // counted among the aspect-snap probes this test asserts by index.
     const { probes, restore } = installFakeImageProbes();
     const portrait = {
       id: "portrait",
       type: "image",
       projectId: "project_1",
       displayName: "Portrait reference",
-      url: "/portrait.png",
+      url: "/portrait",
       status: {},
     };
     const oldCatalogModel = {
