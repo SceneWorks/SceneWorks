@@ -37,6 +37,8 @@ const topbarTitle = () => container.querySelector(".topbar-title h1").textConten
 const helpIcon = () => container.querySelector(".topbar .topbar-help");
 const button = (text, scope = container) =>
   [...scope.querySelectorAll("button")].find((element) => element.textContent.trim() === text);
+// The help link an empty state shows, found by its target.
+const helpLink = (href) => container.querySelector(`a.help-link[href="${href}"]`);
 const tab = (text) =>
   [...container.querySelectorAll("[role=tab]")].find((element) => element.textContent.trim().startsWith(text));
 
@@ -61,6 +63,7 @@ it("opens the Assets section for the collection and the batch bar", async () => 
   await settle();
   await expectHelpAt("Assets", "assets-and-trashcan", "Assets");
   await click(button("Trashcan"));
+  expect(helpLink("#help/assets/import-search-and-filters"), "empty grid").not.toBeNull();
   await expectHelpAt("Assets", "trashcan", "Assets");
   await click(button("Assets", container.querySelector("[aria-label='Asset collection']")));
   const check = container.querySelector("input[aria-label='Select Harbour at dusk']");
@@ -73,6 +76,7 @@ it("opens the Pose Library and Key Point Library tab sections", async () => {
   await renderApp();
   await click(navItem("Pose Library"));
   await settle();
+  expect(helpLink("#help/pose-library/create"), "no saved poses").not.toBeNull();
   await expectHelpAt("Pose Library", "poses", "Pose Library");
   await click(button("Trashcan"));
   await expectHelpAt("Pose Library", "trashcan", "Pose Library");
@@ -81,6 +85,7 @@ it("opens the Pose Library and Key Point Library tab sections", async () => {
 
   await click(navItem("Key Point Library"));
   await settle();
+  expect(helpLink("#help/key-point-library/capture"), "no captured presets").not.toBeNull();
   for (const [label, anchor] of [["Capture", "capture"], ["Collections", "collections"], ["Library", "library"]]) {
     await click(tab(label));
     await expectHelpAt("Key Point Library", anchor, "Key Point Library");
@@ -91,6 +96,7 @@ it("opens the Presets list or editor section", async () => {
   await renderApp();
   await click(navItem("Presets"));
   await settle();
+  expect(helpLink("#help/presets"), "no presets yet").not.toBeNull();
   await expectHelpAt("Presets", "preset-list", "Presets");
   await click(button("New preset"));
   await expectHelpAt("Presets", "editor", "Presets");
@@ -102,9 +108,12 @@ it("opens the Models tab section, and the Add a model choice while the panel is 
   await settle();
   for (const [label, anchor] of [["Video Models", "video-models"], ["LoRAs", "loras"], ["RefMods", "refmods"], ["Image Models", "image-models"]]) {
     await click(tab(label));
+    if (anchor === "loras") expect(helpLink("#help/models/import-lora"), "no user LoRAs").not.toBeNull();
+    if (anchor === "refmods") expect(helpLink("#help/models/import-refmods"), "no RefMods").not.toBeNull();
     await expectHelpAt("Models", anchor, "Models");
   }
   await click(container.querySelector(".checkpoint-import-toggle"));
+  expect(helpLink("#help/models/use-existing-model-library"), "no linked libraries").not.toBeNull();
   await expectHelpAt("Models", "use-existing-model-library", "Models");
   // Help unmounted the page, so the panel is closed again: the tab section opens.
   await expectHelpAt("Models", "image-models", "Models");

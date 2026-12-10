@@ -42,13 +42,17 @@ images, and training dataset images are kept out of this list; open them from
 ### Trashcan
 
 In the **Trashcan**, each asset's buttons are **Restore**, which moves it back to **Assets**,
-and **Purge**, which deletes it permanently.
+and **Purge**, which removes it from SceneWorks.
 
-**Empty Trash (n)** appears next to the switch. It permanently deletes every discarded asset
-that matches your current type, tag and search filters, so narrow the filters first if you
-only want to purge some of them. SceneWorks asks **Empty trash?** before it deletes anything;
-**Delete permanently** confirms. While it runs, the button shows **Emptying Trash** with a
-count. Purged files cannot be recovered.
+**Empty Trash (n)** appears next to the switch. It purges every discarded asset that matches
+your current type, tag and search filters, so narrow the filters first if you only want to
+purge some of them. SceneWorks asks **Empty trash?** before it removes anything; **Delete
+permanently** confirms. While it runs, the button shows **Emptying Trash** with a count.
+
+Purging removes an asset from SceneWorks for good, but its files go to your computer's trash
+(the macOS Trash or the Windows Recycle Bin), not straight to deletion, so you can still get a
+file back from there. If the files cannot be moved to the trash, SceneWorks says **Move to
+trash failed** and asks before it deletes them permanently.
 
 ## Import, search and filters
 
@@ -231,6 +235,6 @@ the left and right arrow keys, or a swipe on a touch screen) to step through the
 - **Favorite** / **Favorited** toggles the star.
 - **Download** saves the file.
 - **Delete** moves the asset to the **Trashcan**. Simple mode cannot purge; open the Advanced UI
-  and its [Trashcan](#trashcan) to restore or permanently delete.
+  and its [Trashcan](#trashcan) to restore or purge.
 - **Analyze for AI** appears for images when image analysis is available.
 - **Original** and **Upscaled** switch versions when the image has an upscale.

@@ -14,10 +14,13 @@ order: 150
 
 A **preset** bundles a model, text to wrap around your prompt, starting settings and LoRAs so
 you can reuse a look without setting it up again. Use **Presets** to build and organize them.
-Apply one from a card here with **Use in Studio**, or with **Saved presets** in
-[Image Studio](help:image-studio). Presets that stay with one workspace have the scope
-**project**; presets that follow you into every workspace have the scope **global**. SceneWorks
-also ships **builtin** presets, which you can use and duplicate but not edit.
+Apply one from a card here with **Use in Studio**, or in [Image Studio](help:image-studio) or
+[Video Studio](help:video-studio) on the **Style & look** settings tab: pick a model preset
+under **Style preset**, and turn general presets on or off under **General**. The **Saved
+presets** button in those studios opens this page; it does not apply a preset. Presets that
+stay with one workspace have the scope **project**; presets that follow you into every
+workspace have the scope **global**. SceneWorks ships no presets of its own, so the list holds
+only presets you make.
 
 To make a preset:
 
@@ -57,10 +60,9 @@ variations or duration and fps, quality, and the number of LoRAs.
 - **Use in Studio** opens the studio for the preset's workflow with the preset applied. It is
   turned off when the preset's model is not installed; hover it to see which model, and
   install it from [Models](help:models).
-- **Edit** opens the preset in the editor. It is not shown for builtin presets.
-- **Duplicate** copies the preset. This is how you start from a builtin one.
-- **Archive** removes the preset from the list straight away. It is not shown for builtin
-  presets.
+- **Edit** opens the preset in the editor.
+- **Duplicate** copies the preset, so you can start a variation without changing the original.
+- **Archive** removes the preset from the list straight away, without asking first.
 
 ## Editor
 

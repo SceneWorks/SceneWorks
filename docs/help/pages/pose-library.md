@@ -57,8 +57,9 @@ While the library loads, the grid says **Loading poses…**. If it cannot load, 
 ### Trashcan
 
 **Trashcan** lists discarded poses. A pose there has **Restore**, which returns it to
-**Poses**, and **Purge**, which deletes it permanently. **Empty Trash (n)** permanently deletes
-every discarded pose in the current **Pose category** filter after you confirm. An empty
+**Poses**, and **Purge**, which removes it from the library and moves its files to your
+computer's trash. **Empty Trash (n)** purges every discarded pose in the current **Pose
+category** filter after you confirm. An empty
 Trashcan says **Trashcan is empty.**
 
 ## Create

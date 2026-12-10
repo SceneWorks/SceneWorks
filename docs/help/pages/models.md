@@ -241,15 +241,18 @@ to reclaim the disk space of a tier you are not using.
 **Delete** removes the model after you confirm. What it removes depends on where the model
 came from, and the confirmation says which:
 
-- A model SceneWorks downloaded or copied in: **Delete model?** removes its files from this
-  computer.
+- A model SceneWorks downloaded or copied in: **Delete model?** moves its files to your
+  computer's trash.
 - A model from a linked library: **Remove from SceneWorks?** forgets SceneWorks' record of it.
   Your file is never moved or deleted, and you can add it again by rescanning the library.
 - A built-in model: its catalog entry stays; only its downloaded files go.
 
 The confirmation also names any presets that use the model; those presets keep a broken
 reference until you change them. Models that cannot be removed show **Protected**. Deleting a
-single tier asks **Delete tier?** and removes only that tier, permanently.
+single tier asks **Delete tier?** and removes only that tier. A tier skips the trash: its files
+are deleted permanently.
+
+If files cannot be moved to the trash, SceneWorks asks before it deletes them permanently.
 
 ### Local copy
 
@@ -276,6 +279,14 @@ controls. It names what is missing, for example **No supported model installed**
 
 While SceneWorks is still checking what is installed, the card says **Initializing models…**
 instead.
+
+Sometimes only one option on a page needs a model, and the rest of the page still works. Then
+SceneWorks keeps the page and shows a short notice beside that option instead, for example
+"Pose ControlNet training needs a model that isn't installed yet." This happens in Training
+Studio job settings, Dataset Catalogs, and the places that describe images or refine a prompt
+with a utility model, such as describing a data set's images. The notice lists each missing model with its download size and a **Download** button,
+which turns into the download's progress. **Open the Model Manager**, when shown, opens this
+page.
 
 ## Add a model
 

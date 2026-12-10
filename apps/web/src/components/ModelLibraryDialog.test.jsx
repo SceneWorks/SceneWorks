@@ -345,4 +345,11 @@ describe("ModelLibraryDialog — library replacement", () => {
     });
     expect(dialog.textContent).toContain("after a restart");
   });
+
+  it("links to the Models help section on a missing library (SW-7503)", async () => {
+    const dialog = await render({ state: blocked() });
+    const link = dialog.querySelector("a.help-link");
+    expect(link.textContent).toBe("About model library locations");
+    expect(link.getAttribute("href")).toBe("#help/models/when-a-models-library-is-missing");
+  });
 });
