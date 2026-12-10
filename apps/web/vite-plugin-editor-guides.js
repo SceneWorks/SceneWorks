@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { readHelpTopicFiles } from "./src/help/helpTopicFiles.js";
 import { externalGuideFiles } from "./src/help/externalGuides.js";
-import { buildPromptGuideIndex } from "./src/help/promptGuideIndex.js";
+import { buildPromptGuideIndex, promptGuideInputs } from "./src/help/promptGuideIndex.js";
 import { buildHelpCorpus } from "./src/help/topicFormat.js";
 
 // Bundle only these first-party documents as in-app help. Do not expose the repository docs
@@ -37,7 +37,9 @@ const modules = {
 };
 const HELP_MODULE = "virtual:help-topics";
 const PROMPT_GUIDES_MODULE = "virtual:prompt-guides";
-const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+// `config/manifests` sits two levels above apps/web (in the dev container, above /app).
+const webRoot = dirname(fileURLToPath(import.meta.url));
+const repoRoot = resolve(webRoot, "../..");
 
 export default function editorGuidesPlugin({ helpRoot = docs("help") } = {}) {
   return {
@@ -59,7 +61,8 @@ export default function editorGuidesPlugin({ helpRoot = docs("help") } = {}) {
         return `export const topics = ${JSON.stringify(topics)};\nexport const contexts = ${JSON.stringify(contexts)};`;
       }
       if (id === PROMPT_GUIDES_MODULE) {
-        return `export const promptGuides = ${JSON.stringify(buildPromptGuideIndex(repoRoot))};`;
+        for (const file of promptGuideInputs(repoRoot, webRoot)) this.addWatchFile(file);
+        return `export const promptGuides = ${JSON.stringify(buildPromptGuideIndex(repoRoot, webRoot))};`;
       }
       if (!Object.hasOwn(modules, id)) return null;
       const files = modules[id];

@@ -20,7 +20,9 @@ export const EXTERNAL_GUIDES_SIDECAR = "external-guides.json";
 const FIELDS = ["id", "title", "kind", "summary", "keywords", "related", "appliesTo", "order"];
 const ENTRY_KEYS = new Set(["file", "group", ...FIELDS]);
 const GITHUB_DOCS = "https://github.com/SceneWorks/SceneWorks/blob/main/docs/";
-const DOC_LINK = /\]\(([^)\s#]+\.md)(#[^)\s]*)?\)/g;
+// A relative link to another Markdown doc, `x.md` or `./x.md`, with an optional anchor. A target
+// with a URL scheme (`https://...`) has a colon and never matches; `../x.md` is left alone.
+const DOC_LINK = /\]\((?:\.\/)?(?!\.\.\/)([^)\s#:]+\.md)(#[^)\s]*)?\)/g;
 
 function frontMatter(entry) {
   const lines = ["---"];
@@ -36,24 +38,33 @@ function frontMatter(entry) {
 
 // A guide's Markdown as a help topic body. `ids` maps a doc file name to its topic id.
 export function externalGuideBody(markdown, ids) {
-  let fenced = false;
+  let fence = null; // the open code fence's marker character, "`" or "~"
   let titleBlanked = false;
   return String(markdown)
     .replace(/\r\n/g, "\n")
     .split("\n")
     .map((line) => {
-      if (/^```/.test(line.trim())) {
-        fenced = !fenced;
+      const marker = /^(`{3,}|~{3,})/.exec(line.trim())?.[1][0];
+      if (marker && (!fence || fence === marker)) {
+        fence = fence ? null : marker;
         return line;
       }
-      if (fenced) return line;
+      if (fence) return line;
       if (!titleBlanked && /^#\s/.test(line)) {
         titleBlanked = true;
         return "";
       }
-      return line.replace(DOC_LINK, (_, doc, hash = "") =>
-        Object.hasOwn(ids, doc) ? `](help:${ids[doc]}${hash})` : `](${GITHUB_DOCS}${doc}${hash})`,
-      );
+      // Inline code spans (odd segments after splitting on backticks) are shown, not linked.
+      return line
+        .split(/(`[^`]*`)/)
+        .map((part, index) =>
+          index % 2
+            ? part
+            : part.replace(DOC_LINK, (_, doc, hash = "") =>
+                Object.hasOwn(ids, doc) ? `](help:${ids[doc]}${hash})` : `](${GITHUB_DOCS}${doc}${hash})`,
+              ),
+        )
+        .join("");
     })
     .join("\n");
 }

@@ -108,7 +108,7 @@ describe("RefModGuideLink sections (SW-7494)", () => {
 });
 
 describe("Prompt Guides topic (SW-7494)", () => {
-  const index = buildPromptGuideIndex(REPO);
+  const index = buildPromptGuideIndex(REPO, join(REPO, "apps/web"));
   const files = readdirSync(join(REPO, "apps/web/public/prompt-guides")).filter((name) => name.endsWith(".md"));
   let container;
   let root;

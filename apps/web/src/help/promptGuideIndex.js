@@ -56,9 +56,20 @@ function stripComments(body) {
 
 const MANIFESTS = ["config/manifests/builtin.models.jsonc", "config/manifests/registry/specs.json"];
 
-// `repoRoot` is the repository root. Returns `[{ path, title, models, sources }]` sorted by title.
-export function buildPromptGuideIndex(repoRoot) {
-  const dir = join(repoRoot, "apps/web/public/prompt-guides");
+// The guide folder is `<webRoot>/public/prompt-guides`, taken from the web app's own directory:
+// in the dev container apps/web is mounted at /app, so it cannot be derived from `repoRoot`.
+const guidesDir = (webRoot) => join(webRoot, "public/prompt-guides");
+
+// Files the index is built from, for the bundler's watcher (files, never the directory).
+export function promptGuideInputs(repoRoot, webRoot) {
+  const guides = readdirSync(guidesDir(webRoot)).filter((name) => name.endsWith(".md")).map((name) => join(guidesDir(webRoot), name));
+  return [...MANIFESTS.map((manifest) => join(repoRoot, manifest)).filter((file) => existsSync(file)), ...guides];
+}
+
+// `repoRoot` holds `config/manifests`; `webRoot` is apps/web. Returns
+// `[{ path, title, models, sources }]` sorted by title.
+export function buildPromptGuideIndex(repoRoot, webRoot) {
+  const dir = guidesDir(webRoot);
   const byPath = new Map();
   for (const name of readdirSync(dir).filter((file) => file.endsWith(".md")).sort()) {
     const text = readFileSync(join(dir, name), "utf8");
