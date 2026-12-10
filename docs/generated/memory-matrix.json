@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:b354e1728272b8a675d7a57c34dfe8a8e5eb4e16a11f987581eb1f3aa4103837",
+    "sceneWorksRevision": "source-tree:5e8b2303040163fd055bbfb8c9f318fdd8041a3b85122f5f978074b834e3d5b3",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "1bdd3973b0995719f988af0c15c215583d2dce1a8c78d566fde7bc4aba15d686"
+        "sha256": "54d015435676b94535229a73585a50a9ba13378480a3241becea881de8f61cde"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "a7b39f6e8f682fd646ea1766ee52bde20e015ba694193d7a14d000bb2591f034"
+        "sha256": "7bfa540c84880b28d1fa8e82f0c46229a16147b06c84fc252457490e87cf8d21"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -193,7 +193,7 @@
     "anchors": 236,
     "analyticOnlyCells": 95,
     "anchoredCells": 4170,
-    "staleAnchors": 80,
+    "staleAnchors": 79,
     "attestedAnchors": 0,
     "fullModels": 0
   },
@@ -8320,7 +8320,7 @@
       "cells": 18
     },
     {
-      "id": "sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015",
+      "id": "sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d",
       "modelId": "sensenova_u1_8b",
       "backend": "candle",
       "tier": "q4",
@@ -8332,8 +8332,8 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/sensenova-u1-8b-q4-candle-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/sensenova-u1-8b-q4-candle-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 18
     },
@@ -230236,10 +230236,10 @@
       "strategyParameters": {},
       "implementation": "structurally-na",
       "anchor": {
-        "id": "sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015",
+        "id": "sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015",
-        "current": false,
+        "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -230261,7 +230261,7 @@
         ],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015"
+            "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d"
           }
         ]
       }
@@ -230291,10 +230291,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015",
+        "id": "sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015",
-        "current": false,
+        "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -230311,7 +230311,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015"
+            "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d"
           }
         ]
       }
@@ -230341,10 +230341,10 @@
       "strategyParameters": {},
       "implementation": "structurally-na",
       "anchor": {
-        "id": "sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015",
+        "id": "sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015",
-        "current": false,
+        "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -230366,7 +230366,7 @@
         ],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015"
+            "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d"
           }
         ]
       }
@@ -230396,10 +230396,10 @@
       "strategyParameters": {},
       "implementation": "structurally-na",
       "anchor": {
-        "id": "sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015",
+        "id": "sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015",
-        "current": false,
+        "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -230421,7 +230421,7 @@
         ],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015"
+            "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d"
           }
         ]
       }
@@ -230451,10 +230451,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015",
+        "id": "sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015",
-        "current": false,
+        "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -230471,7 +230471,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015"
+            "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d"
           }
         ]
       }
@@ -230501,10 +230501,10 @@
       "strategyParameters": {},
       "implementation": "structurally-na",
       "anchor": {
-        "id": "sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015",
+        "id": "sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015",
-        "current": false,
+        "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -230526,7 +230526,7 @@
         ],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015"
+            "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d"
           }
         ]
       }
@@ -230556,10 +230556,10 @@
       "strategyParameters": {},
       "implementation": "structurally-na",
       "anchor": {
-        "id": "sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015",
+        "id": "sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015",
-        "current": false,
+        "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -230581,7 +230581,7 @@
         ],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015"
+            "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d"
           }
         ]
       }
@@ -230611,10 +230611,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015",
+        "id": "sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015",
-        "current": false,
+        "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -230631,7 +230631,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015"
+            "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d"
           }
         ]
       }
@@ -230661,10 +230661,10 @@
       "strategyParameters": {},
       "implementation": "structurally-na",
       "anchor": {
-        "id": "sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015",
+        "id": "sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015",
-        "current": false,
+        "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -230686,7 +230686,7 @@
         ],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015"
+            "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d"
           }
         ]
       }
@@ -230716,10 +230716,10 @@
       "strategyParameters": {},
       "implementation": "structurally-na",
       "anchor": {
-        "id": "sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015",
+        "id": "sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015",
-        "current": false,
+        "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -230741,7 +230741,7 @@
         ],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015"
+            "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d"
           }
         ]
       }
@@ -230771,10 +230771,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015",
+        "id": "sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015",
-        "current": false,
+        "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -230791,7 +230791,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015"
+            "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d"
           }
         ]
       }
@@ -230821,10 +230821,10 @@
       "strategyParameters": {},
       "implementation": "structurally-na",
       "anchor": {
-        "id": "sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015",
+        "id": "sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015",
-        "current": false,
+        "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -230846,7 +230846,7 @@
         ],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015"
+            "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d"
           }
         ]
       }
@@ -230876,10 +230876,10 @@
       "strategyParameters": {},
       "implementation": "structurally-na",
       "anchor": {
-        "id": "sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015",
+        "id": "sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015",
-        "current": false,
+        "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -230901,7 +230901,7 @@
         ],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015"
+            "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d"
           }
         ]
       }
@@ -230931,10 +230931,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015",
+        "id": "sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015",
-        "current": false,
+        "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -230951,7 +230951,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015"
+            "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d"
           }
         ]
       }
@@ -230981,10 +230981,10 @@
       "strategyParameters": {},
       "implementation": "structurally-na",
       "anchor": {
-        "id": "sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015",
+        "id": "sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015",
-        "current": false,
+        "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -231006,7 +231006,7 @@
         ],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015"
+            "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d"
           }
         ]
       }
@@ -231036,10 +231036,10 @@
       "strategyParameters": {},
       "implementation": "structurally-na",
       "anchor": {
-        "id": "sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015",
+        "id": "sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015",
-        "current": false,
+        "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -231061,7 +231061,7 @@
         ],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015"
+            "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d"
           }
         ]
       }
@@ -231091,10 +231091,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015",
+        "id": "sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015",
-        "current": false,
+        "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -231111,7 +231111,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015"
+            "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d"
           }
         ]
       }
@@ -231141,10 +231141,10 @@
       "strategyParameters": {},
       "implementation": "structurally-na",
       "anchor": {
-        "id": "sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015",
+        "id": "sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015",
-        "current": false,
+        "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -231166,7 +231166,7 @@
         ],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015"
+            "source": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d"
           }
         ]
       }
@@ -264914,13 +264914,13 @@
       "tier": "q4",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": "sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015",
-      "residentPeakBytes": 15296626688,
-      "optimizedAnchorId": "sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015",
-      "optimizedPeakBytes": 15296626688,
-      "minimumBytes": 15296626688,
+      "residentAnchorId": "sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d",
+      "residentPeakBytes": 14584643584,
+      "optimizedAnchorId": "sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d",
+      "optimizedPeakBytes": 14584643584,
+      "minimumBytes": 14584643584,
       "minimumBasis": "measured",
-      "minimumSource": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-fcb2ae68b18103250015",
+      "minimumSource": "config/memory-anchors.json#sensenova_u1_8b:candle:q4:base:base:sensenova-u1-quality-q4-candle-request-memory-ladder-v1:imc-24f3c94858834b31848d",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
