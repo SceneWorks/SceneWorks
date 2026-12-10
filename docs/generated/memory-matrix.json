@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:1c378445b06992ca3dc80e82563ef321ee26126cab131753ea6b85b52ec61bba",
+    "sceneWorksRevision": "source-tree:307d36f3d216500f84e54ea91679974d7d5ca09db79c10a812a7a5e0e34cba33",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "0bdb4136a6ece16de4768603533b320e24da0183136222f8f4947ed794484860"
+        "sha256": "f6ca1222fe298749088e7f80e300a8a75016e5ad3b6357564d512bec852e6f7f"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "8d2e8200a13cf546a7e0171e45969fc23a9e850b7d4ea6cc5d51bb203d8a9b21"
+        "sha256": "f009c94dd3f971a8af82c922231c5c39e87d8ae83ed229cb493e45f44c7a140c"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -260488,11 +260488,11 @@
       "decoder": null,
       "residentAnchorId": "realvisxl:mlx:q4:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-e7fab0de1b6f2e09ab08",
       "residentPeakBytes": 12978298576,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": null,
-      "minimumBasis": "none",
-      "minimumSource": null,
+      "optimizedAnchorId": "regime:realvisxl:mlx:q4:base:base:optimized:sdxl-mlx-unet-shared-ladder-v5:imc-932a7811a4b686b0f8ec",
+      "optimizedPeakBytes": 4092452240,
+      "minimumBytes": 4092452240,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:realvisxl:mlx:q4:base:base:optimized:sdxl-mlx-unet-shared-ladder-v5:imc-932a7811a4b686b0f8ec",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
