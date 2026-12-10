@@ -16,7 +16,7 @@ import { InfoTip } from "../../components/InfoTip.jsx";
 // holds a second copy of the size. The megapixel range is the selected model's own (`envelope`).
 // `info` (notes about how this model treats the size) opens from an (i) beside the first label.
 export function AspectResolutionPicker({ resolution, onChange, envelope, info, children }) {
-  const tip = info ? <InfoTip label="About the image size">{info}</InfoTip> : null;
+  const tip = info ? <InfoTip help="image-model-settings#resolution" label="About the image size">{info}</InfoTip> : null;
   const size = parseResolution(resolution);
   // What the user ASKED for (ratio + megapixels), remembered against the size it produced. The box
   // shows the request (4.00) while the readout shows the on-grid result (1776 × 2352, 3.98 MP), and

@@ -64,6 +64,9 @@ import { H3_IMAGE_EXPAND_COPY, h3ImageProposedResolution, useH3Expander } from "
 import { H3ExpanderModelPicker } from "../components/H3ExpanderModelPicker.jsx";
 import { useSimpleUi } from "./SimpleUiContext.js";
 import { useStudioState } from "./useStudioState.js";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView } from "../help/useHelpSubView.js";
+import { simpleImageHelp } from "./simpleImageStudio.help.js";
 import { useSimpleLoras } from "./useSimpleLoras.js";
 import { ModelAttribution } from "../components/ModelAttribution.jsx";
 import { SimpleLoraField, promptWithKeyword } from "./SimpleLoraField.jsx";
@@ -427,6 +430,14 @@ export function SimpleImageStudio() {
   });
   const h3ExpandModel = h3Expander.model;
   const h3ExpandAvailable = h3Expander.available;
+  // Help sub-view (SW-7499): the open prompt helper, then the Text or Edit tab.
+  useHelpSubView(simpleImageHelp, {
+    tool: refineOpen ? "refine"
+      : qwenRewriteAvailable && qwenRewriteOpen ? "qwenRewrite"
+        : h3ExpandAvailable && h3ExpandOpen ? "h3Expand"
+          : null,
+    mode,
+  });
   // Accept a rewriter's or expander's offered size. sc-24114: never silently ignored — a preset the
   // chips offer is selected, anything else lands as the free size in the (opened) Advanced fold,
   // like the classic studio.
@@ -1173,7 +1184,10 @@ export function SimpleImageStudio() {
       {dimensionAdvice || portableRefusal ? <p className="su-error" role="alert">{dimensionAdvice ?? portableRefusal.detail}</p> : null}
       {portableFeedbackStatus(portableFeedback) ? <p role="status">{portableFeedbackStatus(portableFeedback)}</p> : null}
       {needsSource ? (
-        <p className="su-empty">Pick the image you want to edit to start a run.</p>
+        <p className="su-empty">
+          Pick the image you want to edit to start a run.{" "}
+          <HelpLink anchor="simple-edit-tab" topic="image-studio" />
+        </p>
       ) : null}
       {mossEdit && !mossComponents.ready ? <p role="status">The exact MOSS edit adapter is {mossComponents.state}. Open Advanced to install or repair it before editing.</p> : null}
       {/* The managed edit LoRA isn't downloaded yet. The worker would reject the run outright

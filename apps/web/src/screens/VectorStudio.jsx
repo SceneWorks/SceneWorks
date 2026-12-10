@@ -7,6 +7,9 @@ import { MediaSourcePickerField } from "../components/AssetPicker.jsx";
 import { WorkPanel } from "../components/WorkPanel.jsx";
 import { ModeTabs } from "../components/generationStudio.jsx";
 import { ModelAvailabilityGate } from "../components/ModelAvailabilityGate.jsx";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView } from "../help/useHelpSubView.js";
+import { vectorStudioHelp } from "./vectorStudio.help.js";
 import { WorkerProgressCard } from "../components/WorkerProgressCard.jsx";
 import {
   AssetMedia,
@@ -467,7 +470,13 @@ export function VectorStudio() {
       ? "StarVector is installed, but this machine is waiting for the terminal inference pin. Conversion will become available automatically when it is claimable."
       : conversionAvailability.reason === "pending_terminal_candidate"
         ? "StarVector-8B is installed, but dispatch stays disabled until its permanent-pin terminal candidate is accepted."
-        : "Install a supported StarVector image-to-SVG checkpoint from Model Manager to convert project raster images.";
+        : "Install a supported StarVector image-to-SVG checkpoint from Models to convert project raster images.";
+  // Help sub-view (SW-7499): the workflow the page shows. Create from Prompt renders only with
+  // both of its models; otherwise the page shows Convert Image whatever `mode` holds.
+  const shownMode = mode === "create_from_prompt" && rasterWorkflowModel && vectorWorkflowModel
+    ? "create_from_prompt"
+    : "convert_image";
+  useHelpSubView(vectorStudioHelp, { mode: shownMode });
   const chooseRasterModel = (event) => {
     setRasterModelId(event.target.value);
     setReplay(
@@ -628,7 +637,12 @@ export function VectorStudio() {
         <ModelAvailabilityGate
           ready={conversionAvailability.available}
           title="StarVector is unavailable"
-          description={unavailableCopy}
+          description={
+            <>
+              {unavailableCopy}{" "}
+              <HelpLink anchor="starvector-is-unavailable" topic="vector-studio" />
+            </>
+          }
           offers={offers}
           onDownload={createModelDownloadJob}
           onOpenModels={() => setActiveView("Models")}
