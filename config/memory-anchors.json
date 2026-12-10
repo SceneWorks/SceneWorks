@@ -26813,6 +26813,78 @@
       }
     },
     {
+      "id": "regime:realvisxl:mlx:q8:base:base:optimized:sdxl-mlx-unet-shared-ladder-v5:imc-d7b03d5d518ede161f96",
+      "modelQuantId": "realvisxl:mlx:q8",
+      "modelId": "realvisxl",
+      "modelFamily": "sdxl",
+      "route": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/realvisxl-q8-mlx-optimized-evidence.json",
+        "sha256": "3b6cb13ff00361592e9ff716816f085539266ca4f05921ef49a53148b99a6c2b",
+        "recordId": "imc-d7b03d5d518ede161f96",
+        "calibrationFingerprint": "sdxl-mlx-unet-shared-ladder-v5",
+        "loaderClosureDigest": "549e053146a6622f1bb27af5bd14687e9b0009db9ccd3a77b1e617f0f5f1f1ec"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 5772549520,
+        "denoise": 5772680592,
+        "decode": 4395496484
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 9840417878,
+        "denoise": 5772680592,
+        "decode": 4395496484
+      },
+      "overallAllocatorEnvelopeBytes": 9840548950,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 1200155645,
+        "transformer": 4017912378,
+        "decoder": 167772160
+      },
+      "modeComponentBytes": {
+        "character_image": 167772160,
+        "edit_image": 167772160,
+        "image_detail": 167772160,
+        "image_inpaint": 167772160
+      },
+      "architectureFacts": {
+        "headDim": 64,
+        "latentChannels": 4,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:realvisxl_lightning:candle:bf16:base:base:resident:sdxl-candle-realvisxl-lightning-staged-decode-attention-v3:imc-e75f322d909437c29bef",
       "modelQuantId": "realvisxl_lightning:candle:bf16",
       "modelId": "realvisxl_lightning",
