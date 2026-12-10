@@ -22841,6 +22841,78 @@
       }
     },
     {
+      "id": "regime:ideogram_4_turbo:candle:q8:base:base:optimized:ideogram4-candle-request-scoped-staged-residency-v1-turbo-q8:imc-84b54e3354bed9175d97",
+      "modelQuantId": "ideogram_4_turbo:candle:q8",
+      "modelId": "ideogram_4_turbo",
+      "modelFamily": "ideogram",
+      "route": "ideogram_4_turbo",
+      "provider": "ideogram_4_turbo",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/ideogram-4-turbo-q8-candle-optimized-evidence.json",
+        "sha256": "73679e462e2ad4448fbc1b08fed9a7d2735e4fc79d158419accaaa6b1ab0e461",
+        "recordId": "imc-84b54e3354bed9175d97",
+        "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-turbo-q8",
+        "loaderClosureDigest": "29e637ec8b73960b5ca22d268b738251ead9e5cb3b4e8e201fab4bb17bf005c6"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 8343519232,
+        "denoise": 6701449216,
+        "decode": 10056892416
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 8343519232,
+        "denoise": 6701449216,
+        "decode": 10056892416
+      },
+      "overallAllocatorEnvelopeBytes": 10056892416,
+      "componentBytes": {
+        "conditioning": 10217809974,
+        "transformer": 18975932808,
+        "decoder": 335544320
+      },
+      "modeComponentBytes": {
+        "edit_image": 167772160,
+        "image_inpaint": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 18,
+        "headDim": 256,
+        "transformerBlocks": 34,
+        "patchSize": 2,
+        "latentChannels": 32,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:ideogram_4_turbo:candle:q8:base:base:resident:ideogram4-candle-request-scoped-staged-residency-v1-turbo-q8:imc-01212160870135a21158",
       "modelQuantId": "ideogram_4_turbo:candle:q8",
       "modelId": "ideogram_4_turbo",
