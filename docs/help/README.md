@@ -145,11 +145,11 @@ All under `apps/web/src/help/` unless noted.
 | `helpSlug.js` | The anchor rule: `helpSlug`, `headingAnchor`, and `helpAnchorId` (the DOM id `help-<anchor>`). |
 | `helpContext.js` | Context grammar (`helpContextKey`, `parseAppliesTo`), links (`parseHelpLink`, `parseAppLink`, `helpHref`), and `resolveHelpTarget({ contexts, topics }, { mode, page, subView })`. `subView` may be one id or a list, most specific first. |
 | `useHelpNavigation.js` | App-level Help state `{ topic, anchor, context, origin, request }` (`useHelpNavigation(start)`, `start` = the address at load) and its actions `openHome()`, `openFor(context, origin)`, `showTopic(topic, anchor)`, `settle(topic, anchor)`; `useHelpHistory(showTopic, { open, onOpen, onLeave })` handles back/forward. In the initial bundle; holds no content. |
-| `helpAddress.js` | `readHelpAddress(hash)` and `clearHelpAddress()`. In the initial bundle. |
+| `helpAddress.js` | `readHelpAddress(hash)`, and `clearHelpAddress()` for a back/forward into Help that the page leave guard refused. In the initial bundle. |
 | `helpSearch.js` | `searchHelp(topics, query)` -> ranked section results with a snippet; the index is built on first search. |
 | `HelpSearch.jsx` | The search box (combobox + listbox). |
 | `helpPages.js` | `HELP_GATE_PAGES`: the first-run page ids `SetupWizard` and `FirstWorkspace`. |
-| `HelpScreen.jsx` | The lazy Help page. Imports `virtual:help-topics` (`topics`, `contexts`) and renders topics with `components/Markdown.jsx`. Props: `help`, `mode`, `onBack`, and `onOpenPage(pageId)` for `app:` links. Writes the address while mounted and clears it on unmount. |
+| `HelpScreen.jsx` | The lazy Help page. Imports `virtual:help-topics` (`topics`, `contexts`) and renders topics with `components/Markdown.jsx`. Props: `help`, `mode`, `onBack`, and `onOpenPage(pageId)` for `app:` links. Writes the address while mounted; on unmount (leaving Help for a page) pushes an entry without it, so each topic keeps its own history entry. |
 | `apps/web/vite-plugin-editor-guides.js` | Builds `virtual:help-topics` and fails the build on any topic error. |
 
 ## Writing the content

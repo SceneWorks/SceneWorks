@@ -14,10 +14,10 @@ export function readHelpAddress(hash) {
   }
 }
 
-// Replace the current entry's help address with none, keeping the page's path and query: for
+// Drop a help address from the current entry, keeping the page's path and query: for
 // back/forward onto a help address that the page leave guard then refused (useHelpHistory).
 // Leaving Help by navigation pushes a new entry instead (HelpScreen), keeping the topic's own.
 export function clearHelpAddress() {
   const { location, history } = window;
-  history.replaceState(history.state, "", location.pathname + location.search);
+  if (readHelpAddress(location.hash)) history.replaceState(history.state, "", location.pathname + location.search);
 }

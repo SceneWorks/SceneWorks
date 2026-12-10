@@ -21,10 +21,13 @@ it("round-trips the addresses links and the Help screen write, including non-ASC
   }
 });
 
-it("drops the address from the current entry, keeping the path and query and adding no entry", () => {
+it("drops only a help address from the current entry, keeping the path and query and adding no entry", () => {
   window.history.replaceState(null, "", "/app?x=1#help/queue");
   const entries = window.history.length;
   clearHelpAddress();
   expect(window.location.href).toBe(`${window.location.origin}/app?x=1`);
   expect(window.history.length).toBe(entries);
+  window.history.replaceState(null, "", "/app#other");
+  clearHelpAddress();
+  expect(window.location.hash).toBe("#other");
 });
