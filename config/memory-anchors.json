@@ -28553,6 +28553,74 @@
       }
     },
     {
+      "id": "regime:z_image:candle:q4:base:base:optimized:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-306b00d89e2a75631946",
+      "modelQuantId": "z_image:candle:q4",
+      "modelId": "z_image",
+      "modelFamily": "z-image",
+      "route": "z_image",
+      "provider": "z_image",
+      "backend": "candle",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/z-image-q4-candle-optimized-evidence.json",
+        "sha256": "8814f5d2e28739710f4547ff804280a56d0d2abd9c9d9bc5f73338bca8430fd9",
+        "recordId": "imc-306b00d89e2a75631946",
+        "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
+        "loaderClosureDigest": "1874397a757f06c72829004aca686e9391ae3f381d46086c499348be5ff21ae2"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 3075473408,
+        "denoise": 2907701248,
+        "decode": 1164967936
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 3075473408,
+        "denoise": 2907701248,
+        "decode": 1164967936
+      },
+      "overallAllocatorEnvelopeBytes": 3075473408,
+      "componentBytes": {
+        "conditioning": 2241455454,
+        "transformer": 3505866223,
+        "decoder": 160000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 30,
+        "headDim": 128,
+        "transformerBlocks": 30,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:z_image_edit:candle:bf16:base:base:optimized:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-efed9c406488b59bacf9",
       "modelQuantId": "z_image_edit:candle:bf16",
       "modelId": "z_image_edit",

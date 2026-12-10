@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:94bd8e93a4eb99dc6484f241ca4451451ca26f47be9e78fbecb50ca5c6dfcf27",
+    "sceneWorksRevision": "source-tree:3b2ec63db94cbbdddc0c3e476bf5a037eb1b983b9e978d5ad130489c940a77c2",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "4f3f9da29fc55d2f3fbe46e11f472ac85d50bb1e9878f4ef8d77b97cd29e879f"
+        "sha256": "e93955be4b884f22501345a2e3ca4fabd5ae98a841a11977b92093c7e4216b00"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "62e65bcd36afb704499fa15582355cc1db84098d3c4a004d37f4f7eeed82e1c7"
+        "sha256": "214f3f669321741fa47e73a4e29c9343b5cb85cdfb83072faa31d5cd7f76ae3b"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -265654,11 +265654,11 @@
       "decoder": null,
       "residentAnchorId": null,
       "residentPeakBytes": null,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
+      "optimizedAnchorId": "regime:z_image:candle:q4:base:base:optimized:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-306b00d89e2a75631946",
+      "optimizedPeakBytes": 3075473408,
       "minimumBytes": 3075473408,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#z_image:candle:q4:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-6f8ca2ea97db4d9480df",
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:z_image:candle:q4:base:base:optimized:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-306b00d89e2a75631946",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
