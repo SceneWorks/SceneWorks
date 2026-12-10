@@ -106,6 +106,9 @@ import { collectCaptionSidecars, isJsonCaptionSidecar } from "../training/captio
 import { useLatestHandlers } from "../training/useLatestHandlers.js";
 import { useDatasetDraft } from "../training/useDatasetDraft.js";
 import { DatasetEditorPanel } from "./training/DatasetEditorPanel.jsx";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView } from "../help/useHelpSubView.js";
+import { trainingStudioHelp } from "./training/trainingStudio.help.js";
 
 // Re-exported for callers/tests that import the pure config builders from the
 // screen; the implementations now live in ../training/trainingConfig.js (sc-4199).
@@ -2625,6 +2628,8 @@ export function TrainingStudio({ mode = "training" } = {}) {
     onUploadMask: sessionHandlers.uploadSubjectMask,
     onRemoveMask: sessionHandlers.removeSubjectMask,
   }), [activeProject, subjectMasks, sessionHandlers]);
+  // The help icon follows the action row, which only shows on the Train page with a workspace open.
+  useHelpSubView(trainingStudioHelp, { action: !datasetLibraryMode && authenticated && activeProject ? trainingAction : null });
 
   return (
     <section className="page-frame training-studio">
@@ -2637,6 +2642,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
             <div>
               <strong>Pairing required</strong>
               <span>Unlock SceneWorks to load project datasets.</span>
+              <HelpLink topic="training-studio" anchor="before-you-start" />
             </div>
           </div>
         ) : !activeProject ? (
@@ -2645,6 +2651,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
             <div>
               <strong>No workspace open</strong>
               <span>Create or select a workspace before building a training dataset.</span>
+              <HelpLink topic="workspaces" />
             </div>
           </div>
         ) : (
@@ -2674,7 +2681,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
               ready={trainingReady || (!datasetLibraryMode && trainingAction === "continue")}
               initializing={modelCatalogStatus === "idle" || modelCatalogStatus === "loading"}
               title="Training needs a trainable base model"
-              description="LoRA training needs a downloaded base model (e.g. Z-Image-Turbo or SDXL). Download one to get started."
+              description={<>LoRA training needs a downloaded base model (e.g. Z-Image-Turbo or SDXL). Download one to get started. <HelpLink topic="training-studio" anchor="before-you-start" /></>}
               offers={trainingOffers}
               downloadJobs={trainingDownloadJobs}
               onDownload={installTrainingBase}

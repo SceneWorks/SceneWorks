@@ -7,6 +7,9 @@ keywords: [dataset catalog, catalog, parquet, local images, local videos, curati
 related: [data-sets, training-studio, models, workspaces]
 appliesTo:
   - advanced:DatasetCatalogs
+  - advanced:DatasetCatalogs/inspector=shot#video-shots
+  - advanced:DatasetCatalogs/inspector=record#inspect-record
+  - advanced:DatasetCatalogs/panel=curation#catalog-curation
 order: 120
 ---
 
@@ -15,6 +18,16 @@ Catalogs live outside your workspaces, so you can build one without choosing a w
 first. Use this page to scan or analyze a collection, filter it down to the records you
 want, and then copy those records into a workspace as a training dataset. For small
 datasets you caption and edit by hand, use [Data Sets](help:data-sets) instead.
+
+The usual workflow:
+
+1. Under **New catalog**, name the catalog, choose an empty **Catalog folder** and point
+   **Source folder** at your collection, then **Create catalog**.
+2. Wait for **Processing** to finish scanning (and, for Parquet catalogs, choose **Run
+   analysis**).
+3. Choose **Browse catalog**, filter the records, and keep or reject them.
+4. Copy the records you want into a workspace as a training dataset, then caption and train it
+   in [Data Sets](help:data-sets) and [Training Studio](help:training-studio).
 
 ## Create or attach a catalog
 
@@ -48,6 +61,9 @@ state is **Idle**, **Running**, **Paused**, **Complete**, **Needs attention**, o
 **Unavailable** when the catalog folder is no longer where it was attached. Choose a
 catalog to open it on the right.
 
+While the list is empty it shows **No catalogs attached**: create or attach one above. Until
+you choose a catalog, the right side shows **Select a catalog**.
+
 ## Processing
 
 The **Processing** section shows progress for the selected catalog: counts of
@@ -68,8 +84,9 @@ folder (see **Catalog lifecycle** below).
 
 **Curate records** is collapsed until you choose **Browse catalog**. It then becomes
 **Catalog curation**, with a count of matches and a **Close** button. Records appear as a
-grid of thumbnails with **Load next page** at the end. Choose a thumbnail to open **Inspect
-record** beside the grid.
+grid of thumbnails with **Load next page** at the end; **No records match this view.** means
+the filters exclude everything. Choose a thumbnail to open [Inspect record](#inspect-record)
+beside the grid. Counts above the grid show how the matching records split by each field.
 
 ### Filters for Parquet catalogs
 
@@ -83,33 +100,56 @@ record** beside the grid.
   perceptual matches** are check boxes.
 
 Choose **Apply filters** to run the search. **Photo + one qualified full body** resets the
-filters to the standard training-photo setup. To keep a set of filters, type a name under
-**Save current view**, choose **Save view**, and reopen it later from **Saved views**.
-
-In **Inspect record**, **Include** forces a record into your results. To remove a record,
-type a **Rejection reason** and choose **Exclude**. **Clear override** returns the record to
-the automatic decision.
+filters to the standard training-photo setup.
 
 ### Filters for local catalogs
 
 Local image and video catalogs filter by **Review decision** (**All decisions**, **Kept**,
 **Rejected**, **Undecided**) and **Availability** (**All files**, **Available**,
-**Missing**, **Unreadable**). Local video catalogs add **Shot quality**.
+**Missing**, **Unreadable**). A change applies at once. Local video catalogs add **Shot
+quality** (see [Video shots](#video-shots)).
 
-Review decisions are saved in the catalog, not in your source files. In the inspector, the
-buttons **Keep**, **Reject** and **Clear decision** set the decision for one record. Tick
-**Select** on thumbnails (up to 100) and use **Keep selected**, **Reject selected** and
-**Clear decision selected** to decide many at once; **Undo last bulk decision** reverts
-the most recent bulk change. With a thumbnail focused, the keys K, R and U keep, reject and
-clear.
+Review decisions are saved in the catalog, not in your source files. Tick **Select** on
+thumbnails (up to 100) and use **Keep selected**, **Reject selected** and **Clear decision
+selected** to decide many at once; **Undo last bulk decision** reverts the most recent bulk
+change. With a thumbnail focused, the keys K, R and U keep, reject and clear.
+
+### Saved views
+
+Every kind of catalog can save its filters. Type a name under **Save current view** and
+choose **Save view**. Reopen it later from the **Saved views** list, which shows how many you
+have saved.
+
+### Inspect record
+
+**Inspect record** shows the selected record and its caption; **Close** hides it.
+
+- In a Parquet catalog it also shows the analysis data. **Include** forces the record into
+  your results. To remove it, type a **Rejection reason** and choose **Exclude**. **Clear
+  override** returns the record to the automatic decision.
+- In a local catalog, **Keep**, **Reject** and **Clear decision** set the review decision for
+  this one record.
 
 ### Video shots
 
-In a local video catalog each record is a shot, shown with its start and end time. For a
-shot you can edit its bounds in the inspector with **Apply trim**, **Split at playhead**
-and **Add as new shot**, and caption it. **Check shot quality** measures the shots, and
-the findings appear in the inspector; **Show similar takes** filters to shots from the same
-group of retakes.
+In a local video catalog each record is a shot, shown with its start and end time. The
+inspector adds a shot editor, the shot's quality findings and its caption:
+
+- The player plays only the shot; tick **Browse the full source** to move through the whole
+  video.
+- **Start frame** and **End frame (exclusive)** set the bounds; **Use playhead for start** and
+  **Use playhead for end** take the current playhead position. **Apply trim** changes this
+  shot's bounds, **Split at playhead** cuts it in two, and **Add as new shot** keeps this shot
+  and adds the bounds as another one. Source videos are never changed.
+- **Check shot quality** measures every shot for problems such as black or frozen frames,
+  letterboxing, low motion, compression blocking, overlaid text and silence. **Cancel check**
+  stops it. The **Shot quality** filter shows only shots with one finding, or shots in a state
+  such as **Not checked**. The inspector lists the shot's findings and **Measurements**. **Show
+  similar takes** filters to shots from the same group of retakes, and **Clear similar takes
+  filter** removes that filter.
+- **Clip caption** holds the shot's caption; **Save caption** keeps your edit. **Generate
+  motion description** writes one with a vision model (**Retry motion description** after a
+  failure), and **Use generated caption** copies the result into the caption.
 
 ## Create a training dataset
 
@@ -123,12 +163,21 @@ depends on the catalog.
   deduplication**), and choose whether to append generated captions and tags. Then choose
   **Create training dataset**.
 - **Local image catalogs** use **Build a dataset from kept images**. Choose **Preview kept
-  images**, pick a workspace and a dataset name, then **Create training dataset**.
-- **Local video catalogs** use **Build a video training dataset**, ending with **Create
-  video training dataset**.
+  images** to list the kept images and any that will be left out (**Source missing**,
+  **Source changed since review**, **Duplicate image** and so on); **Refresh preview** checks
+  again. Pick a **Workspace** and a **Dataset name**, then **Create training dataset**.
+- **Local video catalogs** use **Build a video training dataset**. Choose a **Target**
+  (**LTX‑2.5 video LoRA (source audio required)** or **MP4 and captions (audio optional)**),
+  the clip **Width**, **Height**, **Frames** and **FPS**, an optional **Clips per source** limit,
+  and whether to **Trim longer clips at the end**. **Preview kept clips** lists the clips and
+  any omissions; tick **Build without the listed omissions** or **Include clips without
+  captions** when asked. Pick the **Video dataset workspace** and **Video dataset name**, then
+  **Create video training dataset**. **Cancel preview** and **Cancel encoding** stop a running
+  step. When it is done, **Download MP4 and TXT** exports the clips and captions.
 
-If a copy is interrupted, the same section offers a retry button, for example **Retry
-dataset copy**.
+If a copy is interrupted, the same section offers a retry button, **Retry dataset copy** or
+**Retry video dataset build**. Retrying recovers the earlier result instead of copying twice.
+**Choose another workspace** (images) or **Start a new preview** (video) starts over instead.
 
 ## Source configuration
 
@@ -147,7 +196,8 @@ This section appears for Parquet catalogs only.
   confidence**, **Prominent frame fraction**, **Frame edge margin** and **Minimum pose
   coverage** set how strict the filters are.
 - **Save analyzer settings** stores them for the next run. It does not start processing.
-- **Analysis GPU** takes `auto` to let the scheduler choose, or a worker GPU id. **Run
+- **Analysis GPU** takes `auto` to let the scheduler choose, `mlx`, or a worker GPU id such
+  as `gpu-0`. **Run
   analysis** starts the job. It fetches images, applies the structured filters, and sends
   only the survivors to the other analyzers you enabled.
 - **Recorded analyzer versions** lists the version each analyzer last recorded.

@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DatasetEditorPanel } from "./DatasetEditorPanel.jsx";
 import { datasetCoverAsset } from "../../training/datasetPaths.js";
 import { chooseMenuItem, click, openMenu, setFileInput, setInput, setSelect } from "../../testUtils/dom.js";
+import { helpIconTarget, testHelpActions } from "../../testUtils/helpTarget.js";
+import { HelpActionsContext } from "../../help/helpActions.js";
 
 // The prompt-batch dialog talks to the app context and API; here it only needs to prove it opened
 // for the open dataset.
@@ -1260,5 +1262,57 @@ describe("DatasetEditorPanel image card and Training extras tab (SW-7468)", () =
     expect([...container.querySelectorAll(".dataset-extras-table thead th")].map((node) => node.textContent))
       .toEqual(["Clip", "LTX prepared bundle"]);
     expect(container.querySelector('input[aria-label="Upload LTX prepared bundle for a.png"]').disabled).toBe(false);
+  });
+});
+
+// SW-7502: the top-bar help icon follows the Data Sets sub-view: the results tab, the open
+// dialog and, in the Add images dialog, its tab.
+describe("DatasetEditorPanel help sub-views", () => {
+  let container;
+  let root;
+  let helpActions;
+
+  beforeEach(() => {
+    global.IS_REACT_ACT_ENVIRONMENT = true;
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    helpActions = testHelpActions();
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  });
+
+  const target = () => helpIconTarget(helpActions, "advanced", "LibraryDataSets");
+  const render = (props) => act(async () => root.render(
+    <HelpActionsContext.Provider value={helpActions}><DatasetEditorPanel {...props} /></HelpActionsContext.Provider>,
+  ));
+
+  it("opens the section for the results tab and the open dialog", async () => {
+    const { props } = makeSessions();
+    await render(props);
+    expect(target()).toEqual({ topic: "data-sets", anchor: "images--captions" });
+
+    await click([...container.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent === "Training extras"));
+    expect(target()).toEqual({ topic: "data-sets", anchor: "training-extras" });
+
+    await chooseMenuItem(container, "Add images", "Import Parquet shards…");
+    expect(target()).toEqual({ topic: "data-sets", anchor: "import-parquet-dataset" });
+  });
+
+  it("opens the Add images dialog's tab and the Captioner", async () => {
+    const { props } = makeSessions();
+    props.captionSession.addDialogOpen = true;
+    await render(props);
+    expect(target()).toEqual({ topic: "data-sets", anchor: "file" });
+    await click([...document.body.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent === "Asset Library"));
+    expect(target()).toEqual({ topic: "data-sets", anchor: "asset-library" });
+
+    props.captionSession.addDialogOpen = false;
+    props.captionSession.captionDialog = { type: "all" };
+    await render(props);
+    expect(target()).toEqual({ topic: "data-sets", anchor: "captioner" });
   });
 });

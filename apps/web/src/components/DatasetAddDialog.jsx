@@ -1,5 +1,5 @@
 import { titleForAsset } from "../assetTitle.js";
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { isLibraryAsset } from "../constants.js";
 import { assetMatchesCharacter } from "../characterMembership.js";
 import { AssetThumbnail, assetCanRenderAsImage } from "./assetMedia.jsx";
@@ -69,10 +69,13 @@ export function DatasetAddDialog({
   multiple = true,
   // The tab it opens on: the Data Sets "Add images" menu opens the library or the file drop directly.
   initialTab = "file",
+  // Told the open tab, on open and on every switch (the Data Sets page reports it to the help icon).
+  onTabChange,
 }) {
   const [preparing, setPreparing] = useState(false);
   const [datasetError, setDatasetError] = useState("");
   const [tab, setTab] = useState(initialTab);
+  useEffect(() => { onTabChange?.(tab); }, [tab, onTabChange]);
   const [selectedIds, setSelectedIds] = useState([]);
   const [characterId, setCharacterId] = useState(characters[0]?.id ?? "");
   const [dragActive, setDragActive] = useState(false);

@@ -13,6 +13,9 @@ import { CatalogImageShortlist } from "./CatalogImageShortlist.jsx";
 import { CatalogVideoDataset } from "./CatalogVideoDataset.jsx";
 import { CatalogVideoCaption } from "./CatalogVideoCaption.jsx";
 import { RequiredModelsNotice } from "../components/RequiredModelsNotice.jsx";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView } from "../help/useHelpSubView.js";
+import { datasetCatalogsHelp } from "./datasetCatalogs.help.js";
 import { PERSON_DETECT_MODEL_ID, POSE_DETECT_MODEL_ID } from "../constants.js";
 import { missingRequiredModels } from "../modelEligibility.js";
 import { useAppStatic } from "../context/AppContext.js";
@@ -369,6 +372,11 @@ function CatalogCuration({ catalogId, token, sourceKind, inventoryVersion }) {
       review?.decision === "exclude" ? (review.rejectionReason ?? "") : "",
     );
   }, [selectedRecordId, reviews]);
+  // The help icon follows the inspector (a video shot or another record), then the open curation panel.
+  useHelpSubView(datasetCatalogsHelp, {
+    inspector: open && selectedRecord ? (localVideo && selectedRecord.metadata?.videoShot ? "shot" : "record") : null,
+    panel: open ? "curation" : null,
+  });
   useEffect(() => {
     abortRef.current?.abort();
     openAbortRef.current?.abort();
@@ -964,7 +972,7 @@ function CatalogCuration({ catalogId, token, sourceKind, inventoryVersion }) {
           );
         })}
       </div>
-      {!items.length && !busy ? <p className="muted">No records match this view.</p> : null}
+      {!items.length && !busy ? <p className="muted">No records match this view. <HelpLink topic="dataset-catalogs" anchor="catalog-curation" /></p> : null}
       {cursor ? <button className="secondary-action catalog-load-more" disabled={busy} onClick={() => run(query, cursor, true)} type="button">Load next page</button> : null}
       {selectedRecord ? (
         <aside className="catalog-record-inspector">
@@ -1446,6 +1454,7 @@ export function DatasetCatalogsScreen() {
               <Icon.Folder size={28} />
               <h3>No catalogs attached</h3>
               <p>Create one above. No workspace or training dataset is required.</p>
+              <HelpLink topic="dataset-catalogs" anchor="create-or-attach-a-catalog" />
             </div>
           ) : null}
           {catalogs.map((catalog) => (
@@ -1463,6 +1472,7 @@ export function DatasetCatalogsScreen() {
             <div className="empty-state">
               <h3>Select a catalog</h3>
               <p>Choose a catalog to inspect its source, analyzers, progress, and storage.</p>
+              <HelpLink topic="dataset-catalogs" anchor="catalogs-list" />
             </div>
           ) : (
             <>
