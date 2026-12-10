@@ -6,7 +6,7 @@ import React, { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { mountRoot, settle, unmountRoot } from "../testUtils/dom.js";
 
-const loads = vi.hoisted(() => ({ alpha: [], beta: [] }));
+const loads = vi.hoisted(() => ({ alpha: [], beta: [], gamma: [] }));
 vi.mock("virtual:help-topics", () => {
   const topic = (id, title, order) => ({
     id, title, kind: "page", summary: `About ${title}.`, keywords: [id], related: [], appliesTo: [],
@@ -15,9 +15,9 @@ vi.mock("virtual:help-topics", () => {
   // Each call hands the test a deferred load to settle.
   const deferred = (id) => () => new Promise((resolve, reject) => loads[id].push({ resolve, reject }));
   return {
-    topics: [topic("alpha", "Alpha", 1), topic("beta", "Beta", 2)],
+    topics: [topic("alpha", "Alpha", 1), topic("beta", "Beta", 2), topic("gamma", "Gamma", 3)],
     contexts: {},
-    bodies: { alpha: deferred("alpha"), beta: deferred("beta") },
+    bodies: { alpha: deferred("alpha"), beta: deferred("beta"), gamma: deferred("gamma") },
     searchShards: [],
   };
 });
@@ -77,4 +77,14 @@ it("says when a body could not be loaded and loads it again on Try again", async
   await settle();
   expect(container.querySelector(".markdown-body").textContent).toContain("More about beta.");
   expect(document.activeElement.id).toBe("help-details");
+});
+
+it("leaves focus where the user moved it while the body was loading", async () => {
+  await render(help("gamma", "details"));
+  const search = container.querySelector('.help-search [role="combobox"]');
+  await act(async () => search.focus());
+  await act(async () => loads.gamma[0].resolve({ body: body("gamma") }));
+  await settle();
+  expect(container.querySelector(".markdown-body").textContent).toContain("More about gamma.");
+  expect(document.activeElement).toBe(search);
 });

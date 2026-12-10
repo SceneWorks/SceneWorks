@@ -16,8 +16,10 @@ export function HelpSearch({ load, onChoose }) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
-  const [engine, setEngine] = useState({ search: null, error: null });
-  const loading = useRef(false);
+  const [engine, setEngine] = useState({ load, search: null, error: null });
+  // The `load` whose result is awaited, or null. A result is kept only while it is still the
+  // mounted box's `load`, so a new `load` (a hot reload) never shows the old search.
+  const loading = useRef(null);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -25,20 +27,28 @@ export function HelpSearch({ load, onChoose }) {
       mounted.current = false;
     };
   }, []);
+  const latest = useRef(load);
+  latest.current = load;
+  // An engine from another `load` counts as none: the next focus or keystroke loads again.
+  const current = engine.load === load ? engine : { load, search: null, error: null };
   const start = () => {
-    if (engine.search || loading.current) return;
-    loading.current = true;
-    setEngine({ search: null, error: null });
+    if (current.search || loading.current === load) return;
+    loading.current = load;
+    setEngine({ load, search: null, error: null });
+    const keep = (next) => {
+      if (mounted.current && latest.current === load) setEngine({ load, ...next });
+    };
     load().then(
-      (search) => mounted.current && setEngine({ search, error: null }),
-      (error) => mounted.current && setEngine({ search: null, error }),
+      (search) => keep({ search, error: null }),
+      (error) => keep({ search: null, error }),
     ).finally(() => {
-      loading.current = false;
+      if (loading.current === load) loading.current = null;
     });
   };
-  const results = useMemo(() => (engine.search ? engine.search(query) : []), [engine, query]);
+  const search = current.search;
+  const results = useMemo(() => (search ? search(query) : []), [search, query]);
   const typed = query.trim() !== "";
-  const ready = engine.search !== null;
+  const ready = current.search !== null;
   const expanded = open && typed && results.length > 0;
   const optionId = (index) => `${id}-option-${index}`;
 
@@ -139,7 +149,7 @@ export function HelpSearch({ load, onChoose }) {
           ))
           : null}
       </ul>
-      {open && typed && engine.error ? (
+      {open && typed && current.error ? (
         <p className="help-search-empty" role="alert">
           Search could not be loaded.{" "}
           <button className="link-button" onClick={start} onMouseDown={(event) => event.preventDefault()} type="button">
@@ -147,7 +157,7 @@ export function HelpSearch({ load, onChoose }) {
           </button>
         </p>
       ) : null}
-      {open && typed && !ready && !engine.error ? <p className="help-search-empty">Loading search…</p> : null}
+      {open && typed && !ready && !current.error ? <p className="help-search-empty">Loading search…</p> : null}
       {open && typed && ready && !results.length ? <p className="help-search-empty">No help topics match “{query.trim()}”.</p> : null}
       <p aria-live="polite" className="help-sr-only">
         {open && typed && ready ? `${results.length || "No"} result${results.length === 1 ? "" : "s"}` : ""}

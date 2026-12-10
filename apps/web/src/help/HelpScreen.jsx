@@ -141,17 +141,27 @@ export function HelpScreen({ help, mode = "advanced", onBack, onOpenPage }) {
     return () => observer?.disconnect();
   }, []);
 
+  // Where focus was when the navigation happened. A body that loads later moves focus only if
+  // the user has not moved it since (to the search box, say).
+  const focusAtNavigation = useRef(null);
+  useEffect(() => {
+    focusAtNavigation.current = rootRef.current?.ownerDocument.activeElement ?? null;
+  }, [help.request, target.topic, target.anchor]);
+
   // Every navigation moves focus (and the view) to what it opened: the section heading, the
   // topic title, or the Help home title. Focus never scrolls by itself (scrollHelpView does).
   useEffect(() => {
     const root = rootRef.current;
     if (!root || !settled) return;
+    const { activeElement, body } = root.ownerDocument;
+    if (activeElement !== focusAtNavigation.current && activeElement !== body) return;
     const section = target.anchor && root.ownerDocument.getElementById(helpAnchorId(target.anchor));
     const element = (section && root.contains(section) ? section : null) || root.querySelector("[data-help-focus]");
     if (!element) return;
     if (!element.hasAttribute("tabindex")) element.setAttribute("tabindex", "-1");
     scrollHelpView(root, element === section ? section : null);
     element.focus({ preventScroll: true });
+    focusAtNavigation.current = element;
   }, [help.request, target.topic, target.anchor, settled]);
 
   const link = useCallback(

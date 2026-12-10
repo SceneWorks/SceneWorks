@@ -129,6 +129,25 @@ it("says when search could not be loaded and tries again", async () => {
   expect(options()[0].querySelector(".help-search-result-title").textContent).toBe("ModelsQuant tier");
 });
 
+it("drops the loaded search when its load function changes (a hot reload), and loads only on use", async () => {
+  await type("quant");
+  expect(options()).toHaveLength(2);
+  // Re-rendering with the same load keeps the engine: no second load.
+  await act(async () => root.render(<HelpSearch load={load} onChoose={onChoose} />));
+  expect(load).toHaveBeenCalledTimes(1);
+  expect(options()).toHaveLength(2);
+
+  const reloaded = vi.fn(async () => (query) => searchHelp(TOPICS.slice(1), query));
+  await act(async () => root.render(<HelpSearch load={reloaded} onChoose={onChoose} />));
+  expect(reloaded).not.toHaveBeenCalled();
+  expect(options()).toEqual([]);
+  expect(container.querySelector(".help-search-empty").textContent).toBe("Loading search…");
+  await type("quant tier");
+  expect(reloaded).toHaveBeenCalledTimes(1);
+  expect(options().map((option) => option.querySelector(".help-search-result-title").textContent)).toEqual(["GlossaryTier"]);
+  expect(load).toHaveBeenCalledTimes(1);
+});
+
 it("keeps focus in the box when the list itself (its scrollbar) or a result is pressed", async () => {
   await type("tier");
   const press = (element) => element.dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true, cancelable: true }));
