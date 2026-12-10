@@ -313,9 +313,10 @@ Shape the look of the result without rewriting your prompt.
   says what the preset adds to the prompt and whether any LoRA it needs is missing.
 - **General** stacks general presets on top. A preview shows the order and the prompt they
   produce.
-- **Save as preset** stores the current prompt, model, size, variations, sampling settings and
-  LoRAs as a preset. Type a name in **Name this setup…**, open **Save as preset**, then choose
-  **This project** or **All projects**.
+- **Save as preset** stores the current prompt, mode, model, size, variations, sampling
+  settings, upscale and finish settings, and LoRAs with their weights as a preset. It leaves the
+  seed out, so the preset makes new images each time. Type a name in **Name this setup…**, open
+  **Save as preset**, then choose **This project** or **All projects**.
 
 ### Sampling
 
@@ -358,12 +359,17 @@ something on.
   tooltip says why when it is unavailable.
 - **PiD decoder** (Non-Commercial) decodes straight to a 2K or 4K **Output** for models that
   offer it.
-
-**Upscale**, **Hires.fix** and **PiD decoder** exclude each other: turning one on turns the
-others off.
-- **Decoder** (marked **Experimental**) and **PiD decoder** switch the image decoder for models
-  that offer an alternative.
+- **Decoder** (marked **Experimental**) switches to an alternative image decoder for models that
+  offer one.
 - **Transparent background (RGBA)** keeps an alpha channel for models that can produce one.
+  These models have no transparency mode of their own, so the prompt must ask for it. With the
+  toggle on, a button
+  under the toggle, **Add “The background is transparent. This is an RGBA image with
+  transparency.”**, adds that sentence to the prompt. It disappears once the prompt says it.
+
+**PiD decoder** is greyed out while **Upscale** or **Hires.fix** is on, and **Upscale** and
+**Hires.fix** are greyed out while **PiD decoder** is on. Turning on **Hires.fix** turns
+**Upscale** off; **Upscale** cannot stay on while **Hires.fix** is on.
 
 ## Model settings
 
@@ -449,14 +455,21 @@ picture for models that use one; a model that cannot use a reference says so on 
 ### Simple Edit tab
 
 **Edit** changes a picture. Pick it with the **Source image** tile (required); until you do, the
-screen reads **Pick the image you want to edit to start a run.** Built-in edit recipes appear
-under the prompt. If the model needs an edit LoRA that is not installed, a notice offers
-**Download it**.
+screen reads **Pick the image you want to edit to start a run.** A **Quick edits:** row under
+the prompt offers ready-made instructions. If the model needs an edit LoRA that is not
+installed, a notice offers **Download it**.
+
+MOSS edit models replace the **Source image** tile with **Ordered MOSS references**: pick each
+picture with **Select image** (**Image 1** is the one to edit), **Add reference image** for more,
+and **Remove image** or **Repeat image** on each; the list under them sets the order. The MOSS
+edit controls follow.
 
 ### Simple prompt helpers
 
-Enter your text in **Prompt**. **Prompt guide** sits beside the label. Tiles under the prompt
-open prompt helpers: **Refine** (AI-rewrite your prompt), and, for models that have them,
+Enter your text in **Prompt**. **Prompt guide**, beside the label, opens a sheet of four
+general tips for writing a prompt (lead with the subject, be concrete, name the look, describe
+what you want) and an example to try. It is the same for every model; the model's own prompt
+guide is in the Advanced UI. Tiles under the prompt open prompt helpers: **Refine** (AI-rewrite your prompt), and, for models that have them,
 **Qwen rewriter** and **Expand prompt**. Each shows its rewrite for you to apply or ignore.
 
 ### Simple settings bar
@@ -475,7 +488,10 @@ open prompt helpers: **Refine** (AI-rewrite your prompt), and, for models that h
 
 The **Advanced** fold appears when the selected model has extra controls of its own: **Steps**,
 **Seed**, **Guidance**, **Negative prompt**, **Custom size**, and ordered **References** for
-models that take several pictures.
+models that take several pictures. MOSS edit models add
+[Training shift](help:image-model-settings#training-shift),
+[Schedule shift](help:image-model-settings#schedule-shift) and
+[Context limit](help:image-model-settings#context-limit) (the maximum sequence length).
 
 ### Simple style strip
 

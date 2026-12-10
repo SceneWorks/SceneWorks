@@ -146,7 +146,7 @@ export function RefModPicker({
       <header className="refmod-picker-head">
         <span className="settings-bar-label">
           RefMods
-          <InfoTip label="About RefMods">
+          <InfoTip help="refmods-guide#refmods-and-loras" label="About RefMods">
             A RefMod is a saved reference built from your images or clips. It can be the only reference.
           </InfoTip>
         </span>
@@ -183,7 +183,7 @@ export function RefModPicker({
                 <div className="refmod-strength">
                   <span className="field-label">
                     Strength
-                    <InfoTip label="About Strength">
+                    <InfoTip help="refmods-guide#strength" label="About Strength">
                       Blends the RefMod toward a blurred copy of itself; 1 uses it as saved. 0 adds no tokens — keep it
                       selected for an A/B comparison.
                     </InfoTip>
@@ -310,7 +310,7 @@ function TokenTotal({ preview }) {
       {Array.isArray(resolved?.blocks) ? (
         <p>
           <strong>{Number(resolved.totalTokens).toLocaleString()} reference tokens</strong>
-          <InfoTip label="About reference tokens">
+          <InfoTip help="refmods-guide#tokens-capacity-and-refusals" label="About reference tokens">
             RefMod tokens after axes, copies, scramble and zero strengths, plus keyframes, guide clip and native references. This
             is what admission charges. RefMod tokens above 429,408 (copies included) are refused.
           </InfoTip>

@@ -235,7 +235,9 @@ over, and **Cancel** leaves the tool.
 - **Instruction** describes the change. The quick-edit buttons under it fill in a ready-made
   instruction.
 - **Transparent background (RGBA)** appears for models that can keep transparency, so a cut-out
-  stays a cut-out.
+  stays a cut-out. These models have no transparency mode, so the instruction must ask for it:
+  **Add “The background is transparent. This is an RGBA image with transparency.”** adds that
+  sentence to the instruction.
 - If the model needs an edit LoRA, the panel says it is applied automatically and shows
   **Identity strength**, or offers to download it.
 - **LoRAs** lets you add LoRAs to steer the edit, each with a **Weight**.

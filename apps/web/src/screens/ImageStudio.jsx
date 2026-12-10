@@ -4032,7 +4032,11 @@ export function ImageStudio() {
                     toggleLora={toggleLora}
                     effectiveLoraWeight={effectiveLoraWeight}
                     setLoraWeight={setLoraWeight}
-                    loraEmptyMessage={loraEmptyMessage}
+                    loraEmptyMessage={(
+                      <>
+                        {loraEmptyMessage} <HelpLink anchor="loras" topic="image-studio" />
+                      </>
+                    )}
                     createLoraDownloadJob={createLoraDownloadJob}
                     activeProject={activeProject}
                     createLoraImportJob={createLoraImportJob}

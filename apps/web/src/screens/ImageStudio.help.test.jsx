@@ -78,6 +78,14 @@ it("opens the section for the open prompt tool, Batch, settings tab or mode", as
   expect(target()).toEqual({ topic: "image-studio", anchor: "edit" });
 });
 
+it("links the empty results and the empty LoRA list to their sections", async () => {
+  await render(context());
+  expect(container.querySelector('.empty-panel a.help-link[href="#help/image-studio/latest-batch"]')).not.toBeNull();
+  await click(settingsTab("LoRAs", container));
+  await click(container.querySelector(".lora-add"));
+  expect(container.querySelector('.lora-pick-empty a.help-link[href="#help/image-studio/loras"]')).not.toBeNull();
+});
+
 it("reports nothing while the model gate covers the studio, and links the gate to help", async () => {
   await render(context({ imageModels: [] }));
   expect(target()).toEqual({ topic: "image-studio", anchor: null });

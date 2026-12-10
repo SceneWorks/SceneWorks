@@ -395,7 +395,7 @@ function PagRenderer({ binding }) {
       <label>
         <span className="field-label">
           PAG scale
-          <InfoTip label="About PAG scale">
+          <InfoTip help="image-model-settings#perturbed-attention-guidance" label="About PAG scale">
             {`Recommended: ${pagCapability.recommendedScale} · default blocks [${pagCapability.defaultLayers.join(", ")}] · window [${pagCapability.defaultStart}, ${pagCapability.defaultStop})`}
           </InfoTip>
         </span>

@@ -10,7 +10,7 @@ export const createPhaseEditorRenderer = (MultiPhaseEditor, InfoTip) =>
       <div className="multiphase-section span-full">
         <span className="studio-field-label">
           {label} <span className="badge">Experimental</span>
-          {InfoTip ? <InfoTip label={`About ${label}`}>Split the Raw denoise into phases.</InfoTip> : null}
+          {InfoTip ? <InfoTip help="image-model-settings#multi-phase-denoise" label={`About ${label}`}>Split the Raw denoise into phases.</InfoTip> : null}
         </span>
         <MultiPhaseEditor {...binding} />
       </div>
