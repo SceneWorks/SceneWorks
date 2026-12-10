@@ -2,6 +2,7 @@
 //   - an Advanced sidebar page, a Simple screen or a first-run screen has no topic;
 //   - a topic id is used twice;
 //   - a help link or appliesTo anchor points at a missing topic or anchor;
+//   - an app: link names a page that is not in the Advanced sidebar (SW-7492);
 //   - a required front-matter field is missing or malformed.
 // The build runs the same buildHelpCorpus (vite-plugin-editor-guides.js); this test is what
 // names the page that lost its topic. See docs/help/README.md.
@@ -13,17 +14,19 @@ import { navSections } from "../components/shell/ShellChrome.jsx";
 import { SIMPLE_SCREENS } from "../simple/SimpleShell.jsx";
 import { HELP_GATE_PAGES, resolveHelpTarget } from "./helpContext.js";
 import { externalGuideFiles } from "./externalGuides.js";
+import { searchHelp } from "./helpSearch.js";
 import { readHelpTopicFiles } from "./helpTopicFiles.js";
 import { buildHelpCorpus, GETTING_STARTED_TOPIC, HELP_GROUPS } from "./topicFormat.js";
 
 const HELP_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../../../docs/help");
+const advancedPages = navSections.flatMap((section) => section.items.map((item) => item.id));
 const files = readHelpTopicFiles(HELP_ROOT);
 // The repository guides that are also topics (SW-7494), with their sidecar metadata.
 const external = externalGuideFiles(resolve(HELP_ROOT, ".."), HELP_ROOT).files;
-const corpus = buildHelpCorpus([...files, ...external]);
+// `app:<page>` links (SW-7492) may only name an Advanced sidebar page.
+const corpus = buildHelpCorpus([...files, ...external], { appPages: advancedPages });
 const topics = new Map(corpus.topics.map((topic) => [topic.id, topic]));
 
-const advancedPages = navSections.flatMap((section) => section.items.map((item) => item.id));
 const simpleScreens = SIMPLE_SCREENS.flatMap((group) => group.items.map((item) => item.id));
 const gatePages = Object.values(HELP_GATE_PAGES);
 
@@ -31,6 +34,15 @@ describe("help integrity (SW-7491)", () => {
   it("has a valid topic corpus: front matter, unique ids, links and anchors", () => {
     expect(files.length).toBeGreaterThan(0);
     expect(corpus.errors).toEqual([]);
+  });
+
+  it("fails on an app: link to a page that is not in the sidebar", () => {
+    const broken = files.map((file) => (file.path === "pages/help.md"
+      ? { ...file, text: `${file.text}\n[Nowhere](app:NoSuchPage) and [Settings](app:Settings)\n` }
+      : file));
+    const { errors } = buildHelpCorpus([...broken, ...external], { appPages: advancedPages });
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatch(/docs\/help\/pages\/help\.md:\d+: app link "app:NoSuchPage" points at unknown page "NoSuchPage"/);
   });
 
   it.each([
@@ -54,6 +66,18 @@ describe("help integrity (SW-7491)", () => {
     expect(topics.get(GETTING_STARTED_TOPIC)?.group).toBe("getting-started");
     for (const group of HELP_GROUPS) {
       expect(corpus.topics.some((topic) => topic.group === group.folder), group.label).toBe(true);
+    }
+  });
+
+  // SW-7492: the Help topic's own search examples must find the section that explains the
+  // control first, not the Help topic that quotes them.
+  it("ranks each search example in the Help topic at the section named after it", () => {
+    const searchSection = /## Search help\n([\s\S]*?)\n## /.exec(topics.get("help").body)[1];
+    const examples = /such as \*\*([^*]+)\*\* or \*\*([^*]+)\*\*/.exec(searchSection.replace(/\s+/g, " ")).slice(1);
+    for (const label of examples) {
+      const [first] = searchHelp(corpus.topics, label);
+      expect(first.topic, label).not.toBe("help");
+      expect(first.heading, label).toBe(label);
     }
   });
 });
