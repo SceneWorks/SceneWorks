@@ -1,6 +1,8 @@
 import React, { useState } from "react";
 import { isDesktop } from "../../runtime.js";
 import { Dlss5Setup } from "./Dlss5Setup.jsx";
+import { NO_WORKER_CONNECTED } from "../../deviceSummary.js";
+import { HelpLink } from "../../help/HelpLink.jsx";
 
 export function DeviceTab({
   GPU_LIMIT_MIN_PERCENT,
@@ -34,7 +36,15 @@ export function DeviceTab({
               </div>
               <div className="settings-kv">
                 <span>GPU</span>
-                <span>{device.gpu}</span>
+                <span>
+                  {device.gpu}
+                  {device.gpu === NO_WORKER_CONNECTED ? (
+                    <>
+                      {" "}
+                      <HelpLink anchor="this-machine" topic="settings">What to do</HelpLink>
+                    </>
+                  ) : null}
+                </span>
               </div>
               {macGpuMemory ? (
                 <div className="settings-kv">
@@ -121,7 +131,12 @@ export function DeviceTab({
             {gpu?.platform === "windows" || gpu?.platform === "linux" ? (
               <p className="settings-note">
                 Requires current NVIDIA drivers with CUDA support.{" "}
-                {!cudaGpuMemory ? "GPU memory target unavailable: NVIDIA VRAM metadata could not be read. Check the driver and retry." : "The MOSS training target is not a per-process quota for other CUDA jobs."}
+                {!cudaGpuMemory ? (
+                  <>
+                    GPU memory target unavailable: NVIDIA VRAM metadata could not be read. Check the driver and retry.{" "}
+                    <HelpLink anchor="memory-target" topic="settings">About the memory target</HelpLink>
+                  </>
+                ) : "The MOSS training target is not a per-process quota for other CUDA jobs."}
               </p>
             ) : null}
 
