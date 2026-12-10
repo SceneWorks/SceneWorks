@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:87972bc03941ad66aa201ea655b75658948ae4896d001b5cc864728bd39bdde0",
+    "sceneWorksRevision": "source-tree:856ae2a2c4d53e76510dc8a690c1f812fb2ee1a452b46075590582b28d68f1b8",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "8da09872ec5aa89bec7db0098cc7a11d2e1a751a12c905e9c8cf1e93905d6e23"
+        "sha256": "9bf8e826e56ad3fd63f5727f8f2cdc60c1e6fdf0ca11d8a207b919e34f544f89"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "a7e5a01c2e52e02eeb49a1cfa3f449f7d37b8d29686c0499b139c77e644db010"
+        "sha256": "fe8f795d0204ca4df1eb75f27234acfb536fefc9a1b63d9a44e84abf6c5ccc47"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -262468,13 +262468,13 @@
       "decoder": null,
       "residentAnchorId": "z_image_turbo:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-905e7ab76a81b1c6faae",
       "residentPeakBytes": 19511252630,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 4263244442,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#z_image_turbo:mlx:q8:base:base:z-image-mlx-independent-materialization-v4:imc-905e7ab76a81b1c6faae",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "optimizedAnchorId": "regime:z_image_turbo:mlx:q8:base:base:optimized:z-image-mlx-independent-materialization-v4:imc-6438ba354725788caba6",
+      "optimizedPeakBytes": 2642758978,
+      "minimumBytes": 2642758978,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:z_image_turbo:mlx:q8:base:base:optimized:z-image-mlx-independent-materialization-v4:imc-6438ba354725788caba6",
+      "residentDerivedOptimizedBytes": 4263244442,
+      "residentDerivedGapBytes": 1620485464
     },
     {
       "modelQuantId": "z_image:candle:bf16",
