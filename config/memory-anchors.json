@@ -10667,6 +10667,105 @@
       "evidence": null
     },
     {
+      "id": "analytic:ideogram_4_6_dev:candle:bf16",
+      "modelId": "ideogram_4_6_dev",
+      "modelFamily": "ideogram-4-6-dev",
+      "route": "ideogram_4_6_dev",
+      "backend": "candle",
+      "tier": "bf16",
+      "basis": "no_retained_evidence",
+      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
+      "evidence": null
+    },
+    {
+      "id": "analytic:ideogram_4_6_dev:candle:fp8",
+      "modelId": "ideogram_4_6_dev",
+      "modelFamily": "ideogram-4-6-dev",
+      "route": "ideogram_4_6_dev",
+      "backend": "candle",
+      "tier": "fp8",
+      "basis": "no_retained_evidence",
+      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
+      "evidence": null
+    },
+    {
+      "id": "analytic:ideogram_4_6_dev:candle:int8-convrot",
+      "modelId": "ideogram_4_6_dev",
+      "modelFamily": "ideogram-4-6-dev",
+      "route": "ideogram_4_6_dev",
+      "backend": "candle",
+      "tier": "int8-convrot",
+      "basis": "no_retained_evidence",
+      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
+      "evidence": null
+    },
+    {
+      "id": "analytic:ideogram_4_6_dev:candle:nf4",
+      "modelId": "ideogram_4_6_dev",
+      "modelFamily": "ideogram-4-6-dev",
+      "route": "ideogram_4_6_dev",
+      "backend": "candle",
+      "tier": "nf4",
+      "basis": "no_retained_evidence",
+      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
+      "evidence": null
+    },
+    {
+      "id": "analytic:ideogram_4_6_dev:candle:q4",
+      "modelId": "ideogram_4_6_dev",
+      "modelFamily": "ideogram-4-6-dev",
+      "route": "ideogram_4_6_dev",
+      "backend": "candle",
+      "tier": "q4",
+      "basis": "no_retained_evidence",
+      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
+      "evidence": null
+    },
+    {
+      "id": "analytic:ideogram_4_6_dev:candle:q8",
+      "modelId": "ideogram_4_6_dev",
+      "modelFamily": "ideogram-4-6-dev",
+      "route": "ideogram_4_6_dev",
+      "backend": "candle",
+      "tier": "q8",
+      "basis": "no_retained_evidence",
+      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
+      "evidence": null
+    },
+    {
+      "id": "analytic:ideogram_4_6_dev:mlx:bf16",
+      "modelId": "ideogram_4_6_dev",
+      "modelFamily": "ideogram-4-6-dev",
+      "route": "ideogram_4_6_dev",
+      "backend": "mlx",
+      "tier": "bf16",
+      "basis": "no_retained_evidence",
+      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
+      "evidence": null
+    },
+    {
+      "id": "analytic:ideogram_4_6_dev:mlx:q4",
+      "modelId": "ideogram_4_6_dev",
+      "modelFamily": "ideogram-4-6-dev",
+      "route": "ideogram_4_6_dev",
+      "backend": "mlx",
+      "tier": "q4",
+      "basis": "no_retained_evidence",
+      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
+      "evidence": null
+    },
+    {
+      "id": "analytic:ideogram_4_6_dev:mlx:q8",
+      "modelId": "ideogram_4_6_dev",
+      "modelFamily": "ideogram-4-6-dev",
+      "route": "ideogram_4_6_dev",
+      "backend": "mlx",
+      "tier": "q8",
+      "basis": "no_retained_evidence",
+      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
+      "evidence": null
+    },
+    {
       "id": "analytic:illustrious_xl_v1:mlx:bf16",
       "modelId": "illustrious_xl_v1",
       "modelFamily": "sdxl",
