@@ -451,7 +451,7 @@ see [Simple and Advanced UI](help:simple-and-advanced-ui) for how to switch.
   opens writing tips.
 - The settings bar holds the model picker, **Size & aspect**, a row of durations in seconds, and
   the LoRAs. A note under the durations explains a model's limits when it has some.
-- **Style & Presets** picks a style from the catalog, or **None**.
+- The **Style** strip picks a style from the catalog, or **None**.
 - **Generate video** starts the run and reads **Rendering…** while it works. Progress and a
   cancel control show beneath it, and the finished clip appears under the results.
 
