@@ -11634,7 +11634,7 @@
       }
     },
     {
-      "id": "sd3_5_large:mlx:q8:base:base:sd3-5-large-q8-mlx-shared-ladder-v1:imc-e23377d024486df250b9",
+      "id": "sd3_5_large:mlx:q8:base:base:sd3-5-large-q8-mlx-shared-ladder-v1:imc-87fd15ae56b49cc11622",
       "modelQuantId": "sd3_5_large:mlx:q8",
       "modelId": "sd3_5_large",
       "modelFamily": "sd3",
@@ -11662,11 +11662,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/sd3-5-large-q8-mlx-evidence.json",
-        "sha256": "9b70e13764aa4d74337a1400b2755145665809432e6817f0e20d0fcdc0fbfc84",
-        "recordId": "imc-e23377d024486df250b9",
+        "path": "docs/calibration/sw-f398/sd3-5-large-q8-mlx-evidence.json",
+        "sha256": "b2d305b2cb64ad44ebe0379b79dfba797677916a4fe18bd08be993073e7cb748",
+        "recordId": "imc-87fd15ae56b49cc11622",
         "calibrationFingerprint": "sd3-5-large-q8-mlx-shared-ladder-v1",
-        "loaderClosureDigest": "7d40a15bc38c80dc57b162946f721b6cee3c47093a043e4ba6eb1561f19882e0"
+        "loaderClosureDigest": "1d565bc967f1449fe6051d7181f76378dfe7b2c12642f2ca9b3d62bd6a56a8b6"
       },
       "geometry": {
         "width": 1024,
@@ -11675,16 +11675,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 662112,
-        "denoise": 17229678496,
-        "decode": 30447355488
+        "conditioning": 19623655462,
+        "denoise": 21232331354,
+        "decode": 30505739458
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 663136,
-        "denoise": 23930535464,
-        "decode": 30447355488
+        "conditioning": 19623656486,
+        "denoise": 35422037578,
+        "decode": 30505739458
       },
-      "overallAllocatorEnvelopeBytes": 37148212456,
+      "overallAllocatorEnvelopeBytes": 44695445682,
       "componentBytes": {
         "conditioning": 18026800005,
         "transformer": 13053889659,
