@@ -23,6 +23,7 @@ import {
   removeStaleTemps,
   renderTimeoutMs,
   runTiles,
+  seedCandidates,
   selectTiles,
   subjectWithPhrase,
   summarize,
@@ -570,6 +571,21 @@ describe("parseArgs", () => {
     });
     expect(opts.out.endsWith("apps/web/public/prompt-builder")).toBe(true);
     expect(opts.masters).toBeUndefined();
+  });
+
+  it("renders seed candidates beside the tiles, never over them", () => {
+    expect(parseArgs(["--candidates", "4"], {}).candidates).toBe(4);
+    const [plain, reseeded] = [
+      { key: "pose/pose-legs-crossed", path: "pose/pose-legs-crossed.webp", seed: null },
+      { key: "camera-light/camera-angle-low", path: "camera-light/camera-angle-low.webp", seed: 20240721 },
+    ];
+    expect(seedCandidates([plain], {})).toEqual([plain]);
+    expect(seedCandidates([plain, reseeded], { candidates: 2, seed: 7 }).map((tile) => [tile.key, tile.seed, tile.path])).toEqual([
+      ["pose/pose-legs-crossed@s8", 8, "candidates/pose/pose-legs-crossed.s8.webp"],
+      ["pose/pose-legs-crossed@s9", 9, "candidates/pose/pose-legs-crossed.s9.webp"],
+      ["camera-light/camera-angle-low@s20240722", 20240722, "candidates/camera-light/camera-angle-low.s20240722.webp"],
+      ["camera-light/camera-angle-low@s20240723", 20240723, "candidates/camera-light/camera-angle-low.s20240723.webp"],
+    ]);
   });
 
   it("takes a masters folder, whose files share the tile paths with .png", () => {

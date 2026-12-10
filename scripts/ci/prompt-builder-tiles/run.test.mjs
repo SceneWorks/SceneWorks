@@ -57,6 +57,8 @@ test("tile options JSON becomes tile-script flags and refuses anything else", ()
   assert.throws(() => tileArgs('{"model":"x"}'), /unknown tile option/);
   // resume_from_run is the workflow's: no tile-script flag, but a bad value is refused here too.
   assert.deepEqual(tileArgs('{"resume_from_run":48367985202,"sample":24}'), ["--sample", "24"]);
+  assert.deepEqual(tileArgs('{"ids":"a","candidates":4}'), ["--ids", "a", "--candidates", "4"]);
+  assert.throws(() => tileArgs('{"candidates":0}'), /candidates must be a positive integer/);
   assert.throws(() => tileArgs('{"resume_from_run":"48367985202"}'), /resume_from_run/);
   assert.throws(() => tileArgs('{"resume_from_run":0}'), /resume_from_run/);
 });

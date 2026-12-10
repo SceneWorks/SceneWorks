@@ -353,6 +353,27 @@ export function enumerateTiles(catalog, { rerenders = TILE_RERENDERS } = {}) {
   return tiles;
 }
 
+/**
+ * With `candidates` = N, each selected tile becomes N renders at the N seeds after its own (the
+ * re-render seed or --seed, which is the render being replaced), written under candidates/ as `<tile path>.s<seed>.webp` and
+ * never over the tile itself; a person then picks one and records its seed in
+ * prompt-builder-tile-rerenders.json (SW-7482). Without it the tiles are returned unchanged.
+ */
+export function seedCandidates(tiles, { candidates = null, seed = DEFAULTS.seed } = {}) {
+  if (!candidates) return tiles;
+  return tiles.flatMap((tile) =>
+    Array.from({ length: candidates }, (_, k) => {
+      const candidateSeed = (tile.seed ?? seed) + 1 + k;
+      return {
+        ...tile,
+        key: `${tile.key}@s${candidateSeed}`,
+        seed: candidateSeed,
+        path: `candidates/${tile.path.replace(/\.webp$/, `.s${candidateSeed}.webp`)}`,
+      };
+    }),
+  );
+}
+
 /** `k` items spread evenly over `items`, in order. */
 function spread(items, k) {
   if (k >= items.length) return items;
@@ -423,6 +444,7 @@ const DEFAULTS = Object.freeze({
   sourceSha: null,
   dryRun: false,
   force: false,
+  candidates: null,
 });
 
 const list = (raw) =>
@@ -538,6 +560,9 @@ export function parseArgs(argv, env = process.env) {
         break;
       case "--force":
         opts.force = true;
+        break;
+      case "--candidates":
+        opts.candidates = toInt(arg, next());
         break;
       case "--help":
       case "-h":
@@ -889,6 +914,7 @@ function printHelp() {
       "  --out <dir>           tile root (default apps/web/public/prompt-builder)",
       "  --report <file.json>  write the measurement report (+ .md) after every tile",
       "  --masters <dir>       also write each rendered tile's lossless PNG master (same pixels, same path)",
+      "  --candidates <n>      render each selected tile at the n seeds after its own under candidates/, to pick one",
       "  --projected-tiles-by-step <step=n,...>  project size/time to these per-step tile counts,",
       "                        weighted by each step's measured means (e.g. subject=700,pose=600)",
       "  --projected-tiles <n> also project to n tiles at the unweighted overall means",
@@ -918,7 +944,7 @@ async function main() {
       `--projected-tiles-by-step names step(s) with no tiles: ${unknownSteps.join(", ")} (tile steps: ${Object.keys(catalogStepCounts).join(", ")})`,
     );
   }
-  const tiles = selectTiles(allTiles, opts);
+  const tiles = seedCandidates(selectTiles(allTiles, opts), opts);
   // Load the codecs first, so a broken encoder stops the run before any render.
   const encoder = await loadTileEncoder();
 

@@ -45,12 +45,12 @@ export const MODEL_ID = "z_image_turbo";
 // The only host this job may run on. The dev Mac (nax-macos) is never a target.
 export const RUNNER_NAMES = Object.freeze({ secondary: "nax-macos-2" });
 
-const INT_OPTIONS = { sample: "--sample", limit: "--limit", projected_tiles: "--projected-tiles" };
+const INT_OPTIONS = { sample: "--sample", limit: "--limit", projected_tiles: "--projected-tiles", candidates: "--candidates" };
 const LIST_OPTIONS = { steps: "--steps", ids: "--ids" };
 const ID = /^[a-z0-9][a-z0-9/-]*$/;
 
 /**
- * Translate the dispatch options JSON into tile-script flags. Accepted keys: sample, limit,
+ * Translate the dispatch options JSON into tile-script flags. Accepted keys: sample, limit, candidates,
  * projected_tiles (positive integers), projected_tiles_by_step (object of step id → positive
  * integer), steps, ids (comma string or string array), force (boolean), resume_from_run (the run
  * whose tiles artifact seeds this run; handled by the workflow). `{}` selects every catalog tile.
