@@ -1455,7 +1455,7 @@ export function App() {
           setStudioRestoreEpoch((epoch) => epoch + 1);
         }
         // SW-7477: the Prompt Builder's last build per target studio.
-        import("./promptBuilderSessionStore.js").then((store) => store.seedPromptBuilderSessionsFromServer(prefs?.promptBuilderSessions), () => {});
+        import("./promptBuilderSessionStore.js").then((store) => cancelled || store.seedPromptBuilderSessionsFromServer(prefs?.promptBuilderSessions), () => {});
       })
       .catch((error) => {
         if (cancelled) return;

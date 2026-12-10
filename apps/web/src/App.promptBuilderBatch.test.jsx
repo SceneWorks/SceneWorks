@@ -240,3 +240,95 @@ describe("Batch Roulette end to end (SW-7478)", () => {
   });
   // SW-7479 gave Video and Character Studio a batch mode: App.promptBuilderBatch.studios.test.jsx.
 });
+
+// PR #3658 review: Generate saves the list before it hands it over, and the user can leave the
+// builder while that save is pending. Work they discarded must never run or move them anywhere.
+describe("a Batch Roulette discarded while its save is pending", () => {
+  let releaseSave;
+  let deleted;
+
+  beforeEach(() => {
+    deleted = [];
+    const hold = new Promise((resolve) => { releaseSave = resolve; });
+    const fallback = globalThis.fetch.getMockImplementation();
+    globalThis.fetch.mockImplementation(async (url, options = {}) => {
+      const path = new URL(url).pathname;
+      if (path.endsWith("/prompt-batches") && options.method === "POST") await hold;
+      if (path.includes("/prompt-batches/") && options.method === "DELETE") {
+        deleted.push(path);
+        return response({});
+      }
+      return fallback(url, options);
+    });
+  });
+
+  const navItem = (label) => [...container.querySelectorAll(".nav-item")].find((button) => button.textContent === label);
+  const studioList = () => container.querySelector('textarea[aria-label="Batch prompts"]');
+
+  async function openImageStudioBuilder() {
+    await act(async () => root.render(<App />));
+    await settle();
+    await navigate("Image");
+    await click(batchToggle());
+    await openBuilder(container.querySelector('button[data-tool="promptBuilder"]'));
+  }
+
+  // Generate, then leave through `leave` and answer Discard while the save is still pending; then
+  // let the save succeed.
+  async function generateThenDiscard(leave) {
+    await rollFour();
+    await click(generateButton());
+    await settle();
+    expect(builder()).not.toBeNull();
+    expect(imageJobs).toEqual([]);
+    await leave();
+    await settle();
+    await click(buttonByText(document.querySelector(".app-confirm-modal"), "Discard"));
+    await settle({ lazy: true });
+    await act(async () => releaseSave());
+    await settle({ lazy: true });
+    // Give a stray delivery every chance to queue jobs.
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+  }
+
+  it("from Image Studio, Exit and Discard: no batch runs, the studio's list is untouched and the saved batch is deleted", async () => {
+    await openImageStudioBuilder();
+    const before = studioList().value;
+    await generateThenDiscard(() => click(buttonByText(builder(), "Exit")));
+
+    expect(builder()).toBeNull();
+    expect(imageJobs).toEqual([]);
+    expect(studioList().value).toBe(before);
+    expect(container.querySelector(".batch-run-progress")).toBeNull();
+    await vi.waitFor(() => expect(deleted).toEqual(["/api/v1/prompt-batches/batch-1"]));
+  });
+
+  it("from Image Studio, leaving through the app's navigation: Image Studio does not come back and no batch runs", async () => {
+    await openImageStudioBuilder();
+    // The builder covers the shell; dispatching on the hidden nav button stands in for any
+    // navigation that reaches App's page-exit path while it is open.
+    await generateThenDiscard(() => click(navItem("Assets")));
+
+    expect(builder()).toBeNull();
+    expect(container.querySelector(".image-studio")).toBeNull();
+    expect(imageJobs).toEqual([]);
+    await vi.waitFor(() => expect(deleted).toEqual(["/api/v1/prompt-batches/batch-1"]));
+  });
+
+  it("from the main navigation, discarded on the way to another page: Image Studio does not open and no batch runs", async () => {
+    await act(async () => root.render(<App />));
+    await settle();
+    await click(navItem("Prompt Builder"));
+    await settle({ lazy: true });
+    const picker = document.querySelector(".prompt-builder-target[role='dialog']");
+    await click(buttonByText(picker, "Open Prompt Builder"));
+    await settle({ lazy: true });
+    await generateThenDiscard(() => click(navItem("Video")));
+
+    // The user went where they asked; the saved batch did not move them to Image Studio.
+    expect(container.querySelector(".image-studio")).toBeNull();
+    expect(container.querySelector(".video-studio")).not.toBeNull();
+    expect(imageJobs).toEqual([]);
+    await vi.waitFor(() => expect(deleted).toEqual(["/api/v1/prompt-batches/batch-1"]));
+  });
+});

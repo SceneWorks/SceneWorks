@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { appConfirm } from "../../appConfirm.jsx";
 import { Icon } from "../../components/Icons.jsx";
 import { useAppContextOptional, useAppStaticOptional } from "../../context/AppContext.js";
@@ -41,11 +41,19 @@ export function useBatchRoulette({ build, catalog, randomSource, formatOf }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   // The app's prompt-batch catalog (usePromptBatches), the same store Image Studio's Save uses.
-  const createPromptBatch = useAppStaticOptional()?.createPromptBatch;
+  const { createPromptBatch, deletePromptBatch } = useAppStaticOptional() ?? {};
   // The last saved batch and the result it was saved for. When a delivery is refused (the page
   // being left said no) and Generate runs again on the same list, the saved batch is reused
   // rather than saved a second time.
   const savedRef = useRef(null);
+  // Which Generate is still wanted. `cancel()` (a confirmed discard) and the builder closing move it
+  // on, so a Generate still waiting on its unsaved-list question or its save delivers nothing: it
+  // must not start a batch or open a studio for work the user threw away.
+  const attemptRef = useRef(0);
+  const cancel = useCallback(() => {
+    attemptRef.current += 1;
+  }, []);
+  useEffect(() => cancel, [cancel]);
   return {
     entries,
     status,
@@ -60,6 +68,7 @@ export function useBatchRoulette({ build, catalog, randomSource, formatOf }) {
      */
     async generate(deliver, { save = true } = {}) {
       if (saving) return;
+      const attempt = attemptRef.current;
       const result = batchResult(entries);
       if (!save) return deliver(result);
       const key = JSON.stringify(result.prompts);
@@ -78,9 +87,17 @@ export function useBatchRoulette({ build, catalog, randomSource, formatOf }) {
             variables: [],
             lastValues: {},
           });
+          // Discarded while saving: the batch never runs, so it is deleted again rather than left
+          // in the prompt-batch list as one the user never generated (best effort).
+          if (attempt !== attemptRef.current) {
+            if (saved?.id && typeof deletePromptBatch === "function") {
+              deletePromptBatch(saved.id, saved.scope ?? "global").catch(() => {});
+            }
+            return;
+          }
           savedRef.current = { key, batch: saved };
         } catch (cause) {
-          setError(`Could not save the prompt batch: ${cause?.message || "unknown error"}`);
+          if (attempt === attemptRef.current) setError(`Could not save the prompt batch: ${cause?.message || "unknown error"}`);
           return;
         } finally {
           setSaving(false);
@@ -88,6 +105,10 @@ export function useBatchRoulette({ build, catalog, randomSource, formatOf }) {
       }
       await deliver({ ...result, batch: saved });
     },
+    /** The current Generate attempt, for a caller that awaits before calling `generate`. */
+    attempt: () => attemptRef.current,
+    /** Drop any Generate still pending (a confirmed discard). Stable across renders. */
+    cancel,
     roll(count) {
       const rolled = rollBatch(build, catalog, count, randomSource(), formatOf);
       setEntries(rolled);
@@ -170,10 +191,12 @@ export function BatchRoulettePanel({ id, state, launch, onGenerate }) {
   const noteIds = [blocker ? GENERATE_NOTE_ID : null, replaces ? REPLACES_NOTE_ID : null].filter(Boolean).join(" ");
 
   // Generate replaces the studio's batch list; when that list has unsaved changes, ask first.
+  // A discard or a close while the question is open drops this Generate (`state.cancel`).
   const generate = async () => {
+    const attempt = state.attempt();
     if (hasList && hasUnsavedBatchList(launch.batchText, savedBatches, joinPromptLines)
       && !(await appConfirm(REPLACE_UNSAVED_BATCH_CONFIRM))) return;
-    onGenerate();
+    if (attempt === state.attempt()) onGenerate();
   };
 
   // Removing an entry moves focus to the entry that takes its place (or the one before it), and to
