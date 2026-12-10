@@ -2533,6 +2533,12 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         ),
     ),
     (
+        "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v3-bf16-candle-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/sensenova-u1-8b-infographic-v3-bf16-candle-evidence.json"
+        ),
+    ),
+    (
         "docs/calibration/sw-f398/sensenova-u1-8b-q4-candle-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/sensenova-u1-8b-q4-candle-evidence.json"),
     ),
