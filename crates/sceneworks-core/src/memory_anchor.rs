@@ -1275,6 +1275,10 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         include_str!("../../../docs/calibration/sw-f398/chroma1-base-bf16-mlx-evidence.json"),
     ),
     (
+        "docs/calibration/sw-f398/chroma1-base-bf16-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-base-bf16-mlx-optimized-evidence.json"),
+    ),
+    (
         "docs/calibration/sw-f398/chroma1-base-q4-candle-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/chroma1-base-q4-candle-evidence.json"),
     ),
@@ -1287,6 +1291,10 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         include_str!("../../../docs/calibration/sw-f398/chroma1-base-q4-mlx-evidence.json"),
     ),
     (
+        "docs/calibration/sw-f398/chroma1-base-q4-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-base-q4-mlx-optimized-evidence.json"),
+    ),
+    (
         "docs/calibration/sw-f398/chroma1-base-q8-candle-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/chroma1-base-q8-candle-evidence.json"),
     ),
@@ -1297,6 +1305,10 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
     (
         "docs/calibration/sw-f398/chroma1-base-q8-mlx-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/chroma1-base-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-base-q8-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-base-q8-mlx-optimized-evidence.json"),
     ),
     (
         "docs/calibration/sw-f398/chroma1-flash-bf16-candle-evidence.json",
@@ -1855,12 +1867,20 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         include_str!("../../../docs/calibration/sw-f398/iris-3b-depth-bf16-mlx-evidence.json"),
     ),
     (
+        "docs/calibration/sw-f398/iris-3b-depth-bf16-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/iris-3b-depth-bf16-mlx-optimized-evidence.json"),
+    ),
+    (
         "docs/calibration/sw-f398/iris-3b-restore-bf16-candle-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/iris-3b-restore-bf16-candle-evidence.json"),
     ),
     (
         "docs/calibration/sw-f398/iris-3b-restore-bf16-mlx-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/iris-3b-restore-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/iris-3b-restore-bf16-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/iris-3b-restore-bf16-mlx-optimized-evidence.json"),
     ),
     (
         "docs/calibration/sw-f398/kolors-bf16-candle-evidence.json",
@@ -1875,6 +1895,10 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         include_str!("../../../docs/calibration/sw-f398/kolors-bf16-mlx-evidence.json"),
     ),
     (
+        "docs/calibration/sw-f398/kolors-bf16-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/kolors-bf16-mlx-optimized-evidence.json"),
+    ),
+    (
         "docs/calibration/sw-f398/kolors-q4-candle-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/kolors-q4-candle-evidence.json"),
     ),
@@ -1887,6 +1911,10 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         include_str!("../../../docs/calibration/sw-f398/kolors-q4-mlx-evidence.json"),
     ),
     (
+        "docs/calibration/sw-f398/kolors-q4-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/kolors-q4-mlx-optimized-evidence.json"),
+    ),
+    (
         "docs/calibration/sw-f398/kolors-q8-candle-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/kolors-q8-candle-evidence.json"),
     ),
@@ -1897,6 +1925,10 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
     (
         "docs/calibration/sw-f398/kolors-q8-mlx-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/kolors-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/kolors-q8-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/kolors-q8-mlx-optimized-evidence.json"),
     ),
     (
         "docs/calibration/sw-f398/krea-2-raw-bf16-candle-evidence.json",
@@ -2367,6 +2399,14 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         include_str!("../../../docs/calibration/sw-f398/realvisxl-lightning-bf16-candle-resident-evidence.json"),
     ),
     (
+        "docs/calibration/sw-f398/realvisxl-lightning-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/realvisxl-lightning-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/realvisxl-lightning-bf16-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/realvisxl-lightning-bf16-mlx-optimized-evidence.json"),
+    ),
+    (
         "docs/calibration/sw-f398/realvisxl-lightning-q4-candle-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/realvisxl-lightning-q4-candle-evidence.json"),
     ),
@@ -2375,12 +2415,28 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         include_str!("../../../docs/calibration/sw-f398/realvisxl-lightning-q4-candle-resident-evidence.json"),
     ),
     (
+        "docs/calibration/sw-f398/realvisxl-lightning-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/realvisxl-lightning-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/realvisxl-lightning-q4-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/realvisxl-lightning-q4-mlx-optimized-evidence.json"),
+    ),
+    (
         "docs/calibration/sw-f398/realvisxl-lightning-q8-candle-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/realvisxl-lightning-q8-candle-evidence.json"),
     ),
     (
         "docs/calibration/sw-f398/realvisxl-lightning-q8-candle-resident-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/realvisxl-lightning-q8-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/realvisxl-lightning-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/realvisxl-lightning-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/realvisxl-lightning-q8-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/realvisxl-lightning-q8-mlx-optimized-evidence.json"),
     ),
     (
         "docs/calibration/sw-f398/realvisxl-q4-candle-evidence.json",
@@ -2487,12 +2543,28 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         include_str!("../../../docs/calibration/sw-f398/sd3-5-large-bf16-candle-resident-evidence.json"),
     ),
     (
+        "docs/calibration/sw-f398/sd3-5-large-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-large-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-large-bf16-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-large-bf16-mlx-optimized-evidence.json"),
+    ),
+    (
         "docs/calibration/sw-f398/sd3-5-large-q4-candle-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/sd3-5-large-q4-candle-evidence.json"),
     ),
     (
         "docs/calibration/sw-f398/sd3-5-large-q4-candle-resident-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/sd3-5-large-q4-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-large-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-large-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-large-q4-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-large-q4-mlx-optimized-evidence.json"),
     ),
     (
         "docs/calibration/sw-f398/sd3-5-large-q8-candle-evidence.json",
@@ -2503,12 +2575,28 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         include_str!("../../../docs/calibration/sw-f398/sd3-5-large-q8-candle-resident-evidence.json"),
     ),
     (
+        "docs/calibration/sw-f398/sd3-5-large-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-large-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-large-q8-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-large-q8-mlx-optimized-evidence.json"),
+    ),
+    (
         "docs/calibration/sw-f398/sd3-5-large-turbo-bf16-candle-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/sd3-5-large-turbo-bf16-candle-evidence.json"),
     ),
     (
         "docs/calibration/sw-f398/sd3-5-large-turbo-bf16-candle-resident-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/sd3-5-large-turbo-bf16-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-large-turbo-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-large-turbo-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-large-turbo-bf16-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-large-turbo-bf16-mlx-optimized-evidence.json"),
     ),
     (
         "docs/calibration/sw-f398/sd3-5-large-turbo-q4-candle-evidence.json",
@@ -2519,12 +2607,28 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         include_str!("../../../docs/calibration/sw-f398/sd3-5-large-turbo-q4-candle-resident-evidence.json"),
     ),
     (
+        "docs/calibration/sw-f398/sd3-5-large-turbo-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-large-turbo-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-large-turbo-q4-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-large-turbo-q4-mlx-optimized-evidence.json"),
+    ),
+    (
         "docs/calibration/sw-f398/sd3-5-large-turbo-q8-candle-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/sd3-5-large-turbo-q8-candle-evidence.json"),
     ),
     (
         "docs/calibration/sw-f398/sd3-5-large-turbo-q8-candle-resident-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/sd3-5-large-turbo-q8-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-large-turbo-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-large-turbo-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-large-turbo-q8-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-large-turbo-q8-mlx-optimized-evidence.json"),
     ),
     (
         "docs/calibration/sw-f398/sd3-5-medium-bf16-candle-evidence.json",
@@ -2535,6 +2639,14 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         include_str!("../../../docs/calibration/sw-f398/sd3-5-medium-bf16-candle-resident-evidence.json"),
     ),
     (
+        "docs/calibration/sw-f398/sd3-5-medium-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-medium-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-medium-bf16-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-medium-bf16-mlx-optimized-evidence.json"),
+    ),
+    (
         "docs/calibration/sw-f398/sd3-5-medium-q4-candle-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/sd3-5-medium-q4-candle-evidence.json"),
     ),
@@ -2543,12 +2655,28 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         include_str!("../../../docs/calibration/sw-f398/sd3-5-medium-q4-candle-resident-evidence.json"),
     ),
     (
+        "docs/calibration/sw-f398/sd3-5-medium-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-medium-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-medium-q4-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-medium-q4-mlx-optimized-evidence.json"),
+    ),
+    (
         "docs/calibration/sw-f398/sd3-5-medium-q8-candle-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/sd3-5-medium-q8-candle-evidence.json"),
     ),
     (
         "docs/calibration/sw-f398/sd3-5-medium-q8-candle-resident-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/sd3-5-medium-q8-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-medium-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-medium-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-medium-q8-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-medium-q8-mlx-optimized-evidence.json"),
     ),
     (
         "docs/calibration/sw-f398/sdxl-bf16-candle-evidence.json",

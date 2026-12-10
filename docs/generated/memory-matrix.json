@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:02edcc8bbae9a59169a342c26136fadb2933db9af209beea52eb40d5b733b96b",
+    "sceneWorksRevision": "source-tree:2143f8da7d165df60bf3e7545053fb14b70e25f6bb7f6da786ad0a2881ec83fd",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "58f0e7997bcab5a9875f488fe5dbb575d4d72cab81195a784b44817830e53f88"
+        "sha256": "b7bbff768b1821ef94322a07c63a814efeef73cd10f27558006395aa4fd93d45"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "899d2e017ace826129e14bd1f49a028f12391e4b6c088b452a0d6bdaefd5b9fa"
+        "sha256": "5f594e7a52d5c3e2f8f33f117083aa745a693aa82fe7072361a24d6ef6754c4e"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -154,10 +154,10 @@
       "video": 11
     },
     "cells": 10660,
-    "publishedCells": 4205,
-    "elidedCells": 6455,
+    "publishedCells": 4224,
+    "elidedCells": 6436,
     "elidedByState": {
-      "Implemented": 1106,
+      "Implemented": 1087,
       "Missing": 5349
     },
     "publicationPredicate": "A coordinate is published when it carries a claim a per-lane census cannot: a measured memory anchor covers its (model, tier, backend lane), or it is structurally exempt. A bare `Implemented` or `Missing` state is a property of the whole lane, replicated across every tier x mode x overlay, and is counted in `summary.elidedByState` and the per-(entry, backend, rung) `coverage` census instead of restated thousands of times.",
@@ -190,10 +190,10 @@
         "reason": "a utility-modality entry with its own engine memory-strategy contract (a composed, resident-only route registered by mlx-gen-iris and candle-gen-iris): outside the image/video matrix universe by modality, and anchored — planned, armed and closed over on both lanes"
       }
     ],
-    "anchors": 237,
-    "analyticOnlyCells": 94,
-    "anchoredCells": 4205,
-    "staleAnchors": 57,
+    "anchors": 240,
+    "analyticOnlyCells": 91,
+    "anchoredCells": 4224,
+    "staleAnchors": 48,
     "attestedAnchors": 0,
     "fullModels": 0
   },
@@ -7078,6 +7078,60 @@
       "cells": 8
     },
     {
+      "id": "realvisxl_lightning:mlx:bf16:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b3f08b478eeefed4e286",
+      "modelId": "realvisxl_lightning",
+      "backend": "mlx",
+      "tier": "bf16",
+      "provider": "sdxl",
+      "mode": "text_to_image",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "source": "docs/calibration/sw-f398/realvisxl-lightning-bf16-mlx-evidence.json",
+      "current": true,
+      "currencyAttestation": null,
+      "cells": 6
+    },
+    {
+      "id": "realvisxl_lightning:mlx:q4:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b0ad855c68c6db3ddf39",
+      "modelId": "realvisxl_lightning",
+      "backend": "mlx",
+      "tier": "q4",
+      "provider": "sdxl",
+      "mode": "text_to_image",
+      "geometry": {
+        "width": 768,
+        "height": 768,
+        "frames": 1,
+        "fps": null
+      },
+      "source": "docs/calibration/sw-f398/realvisxl-lightning-q4-mlx-evidence.json",
+      "current": true,
+      "currencyAttestation": null,
+      "cells": 7
+    },
+    {
+      "id": "realvisxl_lightning:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-cd548cccbcca0f4d303f",
+      "modelId": "realvisxl_lightning",
+      "backend": "mlx",
+      "tier": "q8",
+      "provider": "sdxl",
+      "mode": "text_to_image",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "source": "docs/calibration/sw-f398/realvisxl-lightning-q8-mlx-evidence.json",
+      "current": true,
+      "currencyAttestation": null,
+      "cells": 6
+    },
+    {
       "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
       "modelId": "realvisxl",
       "backend": "candle",
@@ -7402,7 +7456,7 @@
       "cells": 4
     },
     {
-      "id": "sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-9698813bd1b3ac3dff77",
+      "id": "sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-d1def6a39738319b5fd4",
       "modelId": "sd3_5_large_turbo",
       "backend": "mlx",
       "tier": "bf16",
@@ -7414,13 +7468,13 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/sd3-5-large-turbo-bf16-mlx-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/sd3-5-large-turbo-bf16-mlx-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 4
     },
     {
-      "id": "sd3_5_large_turbo:mlx:q4:base:base:sd3-5-large-turbo-q4-mlx-shared-ladder-v1:imc-12d619299de48f1095da",
+      "id": "sd3_5_large_turbo:mlx:q4:base:base:sd3-5-large-turbo-q4-mlx-shared-ladder-v1:imc-379b3d930ad86f0beee8",
       "modelId": "sd3_5_large_turbo",
       "backend": "mlx",
       "tier": "q4",
@@ -7432,13 +7486,13 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/sd3-5-large-turbo-q4-mlx-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/sd3-5-large-turbo-q4-mlx-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 4
     },
     {
-      "id": "sd3_5_large_turbo:mlx:q8:base:base:sd3-5-large-turbo-q8-mlx-shared-ladder-v1:imc-ab5d1076325e7ef8b0c3",
+      "id": "sd3_5_large_turbo:mlx:q8:base:base:sd3-5-large-turbo-q8-mlx-shared-ladder-v1:imc-0b7a8ff62378f5b0b14a",
       "modelId": "sd3_5_large_turbo",
       "backend": "mlx",
       "tier": "q8",
@@ -7450,8 +7504,8 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/sd3-5-large-turbo-q8-mlx-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/sd3-5-large-turbo-q8-mlx-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 4
     },
@@ -7510,7 +7564,7 @@
       "cells": 4
     },
     {
-      "id": "sd3_5_large:mlx:bf16:base:base:sd3-5-large-bf16-mlx-shared-ladder-v1:imc-f542a84955c32cbecc3b",
+      "id": "sd3_5_large:mlx:bf16:base:base:sd3-5-large-bf16-mlx-shared-ladder-v1:imc-2206317951f55126dc61",
       "modelId": "sd3_5_large",
       "backend": "mlx",
       "tier": "bf16",
@@ -7522,13 +7576,13 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/sd3-5-large-bf16-mlx-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/sd3-5-large-bf16-mlx-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 4
     },
     {
-      "id": "sd3_5_large:mlx:q4:base:base:sd3-5-large-q4-mlx-shared-ladder-v1:imc-1f2bb72093b9a28e7822",
+      "id": "sd3_5_large:mlx:q4:base:base:sd3-5-large-q4-mlx-shared-ladder-v1:imc-7493ab10e781e6a965e1",
       "modelId": "sd3_5_large",
       "backend": "mlx",
       "tier": "q4",
@@ -7540,13 +7594,13 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/sd3-5-large-q4-mlx-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/sd3-5-large-q4-mlx-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 4
     },
     {
-      "id": "sd3_5_large:mlx:q8:base:base:sd3-5-large-q8-mlx-shared-ladder-v1:imc-e23377d024486df250b9",
+      "id": "sd3_5_large:mlx:q8:base:base:sd3-5-large-q8-mlx-shared-ladder-v1:imc-87fd15ae56b49cc11622",
       "modelId": "sd3_5_large",
       "backend": "mlx",
       "tier": "q8",
@@ -7558,8 +7612,8 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/sd3-5-large-q8-mlx-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/sd3-5-large-q8-mlx-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 4
     },
@@ -7618,7 +7672,7 @@
       "cells": 4
     },
     {
-      "id": "sd3_5_medium:mlx:bf16:base:base:sd3-5-medium-bf16-mlx-shared-ladder-v1:imc-61454a8014ee1b8e5756",
+      "id": "sd3_5_medium:mlx:bf16:base:base:sd3-5-medium-bf16-mlx-shared-ladder-v1:imc-539465e8abd534380fcf",
       "modelId": "sd3_5_medium",
       "backend": "mlx",
       "tier": "bf16",
@@ -7630,13 +7684,13 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/sd3-5-medium-bf16-mlx-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/sd3-5-medium-bf16-mlx-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 4
     },
     {
-      "id": "sd3_5_medium:mlx:q4:base:base:sd3-5-medium-q4-mlx-shared-ladder-v1:imc-666ccf6eceaccacd818b",
+      "id": "sd3_5_medium:mlx:q4:base:base:sd3-5-medium-q4-mlx-shared-ladder-v1:imc-b7c45600dba879540b52",
       "modelId": "sd3_5_medium",
       "backend": "mlx",
       "tier": "q4",
@@ -7648,13 +7702,13 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/sd3-5-medium-q4-mlx-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/sd3-5-medium-q4-mlx-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 4
     },
     {
-      "id": "sd3_5_medium:mlx:q8:base:base:sd3-5-medium-q8-mlx-shared-ladder-v1:imc-6be8c9aa799061a0d3e3",
+      "id": "sd3_5_medium:mlx:q8:base:base:sd3-5-medium-q8-mlx-shared-ladder-v1:imc-4eec5f014e88e9bc00ec",
       "modelId": "sd3_5_medium",
       "backend": "mlx",
       "tier": "q8",
@@ -7666,8 +7720,8 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/sd3-5-medium-q8-mlx-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/sd3-5-medium-q8-mlx-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 4
     },
@@ -15218,11 +15272,11 @@
       "backend": "mlx",
       "rung": "bounded_decode",
       "coordinates": 6,
-      "published": 0,
-      "elided": 6,
+      "published": 1,
+      "elided": 5,
       "implemented": 1,
       "states": {
-        "Implemented": 1,
+        "Anchored/underived": 1,
         "Missing": 5
       },
       "implementedBy": {
@@ -15245,11 +15299,11 @@
       "backend": "mlx",
       "rung": "bounded_transformer_residency",
       "coordinates": 6,
-      "published": 0,
-      "elided": 6,
+      "published": 6,
+      "elided": 0,
       "implemented": 6,
       "states": {
-        "Implemented": 6
+        "Anchored/underived": 6
       }
     },
     {
@@ -15257,11 +15311,11 @@
       "backend": "mlx",
       "rung": "resident",
       "coordinates": 6,
-      "published": 0,
-      "elided": 6,
+      "published": 6,
+      "elided": 0,
       "implemented": 6,
       "states": {
-        "Implemented": 6
+        "Anchored/underived": 6
       }
     },
     {
@@ -15269,11 +15323,11 @@
       "backend": "mlx",
       "rung": "staged_residency",
       "coordinates": 6,
-      "published": 0,
-      "elided": 6,
+      "published": 6,
+      "elided": 0,
       "implemented": 6,
       "states": {
-        "Implemented": 6
+        "Anchored/underived": 6
       }
     },
     {
@@ -166581,6 +166635,1097 @@
       }
     },
     {
+      "id": "realvisxl_lightning:sdxl:mlx:bf16:text_to_image:lora:bounded_transformer_residency",
+      "modelId": "realvisxl_lightning",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "bf16",
+      "mode": "text_to_image",
+      "overlay": "lora",
+      "rung": "bounded_transformer_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {
+        "transformerWindowSize": 10,
+        "transformerWindowComponent": "Dit",
+        "publishedRanges": {
+          "transformerWindowSizes": [
+            1,
+            2,
+            5,
+            10
+          ],
+          "transformerWindowComponents": [
+            "Dit"
+          ]
+        }
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "realvisxl_lightning:mlx:bf16:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b3f08b478eeefed4e286",
+        "tier": "bf16",
+        "source": "config/memory-anchors.json#realvisxl_lightning:mlx:bf16:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b3f08b478eeefed4e286",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15497,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "inference:crates/media/mlx-gen/mlx-gen-sdxl/src/memory_strategy.rs"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#realvisxl_lightning:mlx:bf16:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b3f08b478eeefed4e286"
+          }
+        ]
+      }
+    },
+    {
+      "id": "realvisxl_lightning:sdxl:mlx:bf16:text_to_image:lora:resident",
+      "modelId": "realvisxl_lightning",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "bf16",
+      "mode": "text_to_image",
+      "overlay": "lora",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "realvisxl_lightning:mlx:bf16:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b3f08b478eeefed4e286",
+        "tier": "bf16",
+        "source": "config/memory-anchors.json#realvisxl_lightning:mlx:bf16:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b3f08b478eeefed4e286",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15497,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#MODEL_TABLE"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#realvisxl_lightning:mlx:bf16:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b3f08b478eeefed4e286"
+          }
+        ]
+      }
+    },
+    {
+      "id": "realvisxl_lightning:sdxl:mlx:bf16:text_to_image:lora:staged_residency",
+      "modelId": "realvisxl_lightning",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "bf16",
+      "mode": "text_to_image",
+      "overlay": "lora",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "realvisxl_lightning:mlx:bf16:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b3f08b478eeefed4e286",
+        "tier": "bf16",
+        "source": "config/memory-anchors.json#realvisxl_lightning:mlx:bf16:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b3f08b478eeefed4e286",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15497,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/mlx_fit_gate.rs#engine_engages_staged_residency"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#realvisxl_lightning:mlx:bf16:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b3f08b478eeefed4e286"
+          }
+        ]
+      }
+    },
+    {
+      "id": "realvisxl_lightning:sdxl:mlx:bf16:text_to_image:none:bounded_transformer_residency",
+      "modelId": "realvisxl_lightning",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "bf16",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "rung": "bounded_transformer_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {
+        "transformerWindowSize": 10,
+        "transformerWindowComponent": "Dit",
+        "publishedRanges": {
+          "transformerWindowSizes": [
+            1,
+            2,
+            5,
+            10
+          ],
+          "transformerWindowComponents": [
+            "Dit"
+          ]
+        }
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "realvisxl_lightning:mlx:bf16:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b3f08b478eeefed4e286",
+        "tier": "bf16",
+        "source": "config/memory-anchors.json#realvisxl_lightning:mlx:bf16:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b3f08b478eeefed4e286",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15497,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "inference:crates/media/mlx-gen/mlx-gen-sdxl/src/memory_strategy.rs"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#realvisxl_lightning:mlx:bf16:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b3f08b478eeefed4e286"
+          }
+        ]
+      }
+    },
+    {
+      "id": "realvisxl_lightning:sdxl:mlx:bf16:text_to_image:none:resident",
+      "modelId": "realvisxl_lightning",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "bf16",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "realvisxl_lightning:mlx:bf16:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b3f08b478eeefed4e286",
+        "tier": "bf16",
+        "source": "config/memory-anchors.json#realvisxl_lightning:mlx:bf16:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b3f08b478eeefed4e286",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15497,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#MODEL_TABLE"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#realvisxl_lightning:mlx:bf16:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b3f08b478eeefed4e286"
+          }
+        ]
+      }
+    },
+    {
+      "id": "realvisxl_lightning:sdxl:mlx:bf16:text_to_image:none:staged_residency",
+      "modelId": "realvisxl_lightning",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "bf16",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "realvisxl_lightning:mlx:bf16:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b3f08b478eeefed4e286",
+        "tier": "bf16",
+        "source": "config/memory-anchors.json#realvisxl_lightning:mlx:bf16:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b3f08b478eeefed4e286",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15497,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/mlx_fit_gate.rs#engine_engages_staged_residency"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#realvisxl_lightning:mlx:bf16:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b3f08b478eeefed4e286"
+          }
+        ]
+      }
+    },
+    {
+      "id": "realvisxl_lightning:sdxl:mlx:q4:text_to_image:lora:bounded_transformer_residency",
+      "modelId": "realvisxl_lightning",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q4",
+      "mode": "text_to_image",
+      "overlay": "lora",
+      "rung": "bounded_transformer_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {
+        "transformerWindowSize": 10,
+        "transformerWindowComponent": "Dit",
+        "publishedRanges": {
+          "transformerWindowSizes": [
+            1,
+            2,
+            5,
+            10
+          ],
+          "transformerWindowComponents": [
+            "Dit"
+          ]
+        }
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "realvisxl_lightning:mlx:q4:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b0ad855c68c6db3ddf39",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#realvisxl_lightning:mlx:q4:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b0ad855c68c6db3ddf39",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15497,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "inference:crates/media/mlx-gen/mlx-gen-sdxl/src/memory_strategy.rs"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#realvisxl_lightning:mlx:q4:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b0ad855c68c6db3ddf39"
+          }
+        ]
+      }
+    },
+    {
+      "id": "realvisxl_lightning:sdxl:mlx:q4:text_to_image:lora:resident",
+      "modelId": "realvisxl_lightning",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q4",
+      "mode": "text_to_image",
+      "overlay": "lora",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "realvisxl_lightning:mlx:q4:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b0ad855c68c6db3ddf39",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#realvisxl_lightning:mlx:q4:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b0ad855c68c6db3ddf39",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15497,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#MODEL_TABLE"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#realvisxl_lightning:mlx:q4:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b0ad855c68c6db3ddf39"
+          }
+        ]
+      }
+    },
+    {
+      "id": "realvisxl_lightning:sdxl:mlx:q4:text_to_image:lora:staged_residency",
+      "modelId": "realvisxl_lightning",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q4",
+      "mode": "text_to_image",
+      "overlay": "lora",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "realvisxl_lightning:mlx:q4:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b0ad855c68c6db3ddf39",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#realvisxl_lightning:mlx:q4:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b0ad855c68c6db3ddf39",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15497,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/mlx_fit_gate.rs#engine_engages_staged_residency"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#realvisxl_lightning:mlx:q4:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b0ad855c68c6db3ddf39"
+          }
+        ]
+      }
+    },
+    {
+      "id": "realvisxl_lightning:sdxl:mlx:q4:text_to_image:none:bounded_decode",
+      "modelId": "realvisxl_lightning",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q4",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "rung": "bounded_decode",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {
+        "publishedRanges": {}
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "realvisxl_lightning:mlx:q4:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b0ad855c68c6db3ddf39",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#realvisxl_lightning:mlx:q4:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b0ad855c68c6db3ddf39",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15497,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "inference:crates/media/mlx-gen/mlx-gen-sdxl/src/memory_strategy.rs"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#realvisxl_lightning:mlx:q4:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b0ad855c68c6db3ddf39"
+          }
+        ]
+      }
+    },
+    {
+      "id": "realvisxl_lightning:sdxl:mlx:q4:text_to_image:none:bounded_transformer_residency",
+      "modelId": "realvisxl_lightning",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q4",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "rung": "bounded_transformer_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {
+        "transformerWindowSize": 10,
+        "transformerWindowComponent": "Dit",
+        "publishedRanges": {
+          "transformerWindowSizes": [
+            1,
+            2,
+            5,
+            10
+          ],
+          "transformerWindowComponents": [
+            "Dit"
+          ]
+        }
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "realvisxl_lightning:mlx:q4:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b0ad855c68c6db3ddf39",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#realvisxl_lightning:mlx:q4:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b0ad855c68c6db3ddf39",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15497,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "inference:crates/media/mlx-gen/mlx-gen-sdxl/src/memory_strategy.rs"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#realvisxl_lightning:mlx:q4:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b0ad855c68c6db3ddf39"
+          }
+        ]
+      }
+    },
+    {
+      "id": "realvisxl_lightning:sdxl:mlx:q4:text_to_image:none:resident",
+      "modelId": "realvisxl_lightning",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q4",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "realvisxl_lightning:mlx:q4:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b0ad855c68c6db3ddf39",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#realvisxl_lightning:mlx:q4:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b0ad855c68c6db3ddf39",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15497,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#MODEL_TABLE"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#realvisxl_lightning:mlx:q4:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b0ad855c68c6db3ddf39"
+          }
+        ]
+      }
+    },
+    {
+      "id": "realvisxl_lightning:sdxl:mlx:q4:text_to_image:none:staged_residency",
+      "modelId": "realvisxl_lightning",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q4",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "realvisxl_lightning:mlx:q4:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b0ad855c68c6db3ddf39",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#realvisxl_lightning:mlx:q4:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b0ad855c68c6db3ddf39",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15497,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/mlx_fit_gate.rs#engine_engages_staged_residency"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#realvisxl_lightning:mlx:q4:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b0ad855c68c6db3ddf39"
+          }
+        ]
+      }
+    },
+    {
+      "id": "realvisxl_lightning:sdxl:mlx:q8:text_to_image:lora:bounded_transformer_residency",
+      "modelId": "realvisxl_lightning",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "text_to_image",
+      "overlay": "lora",
+      "rung": "bounded_transformer_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {
+        "transformerWindowSize": 10,
+        "transformerWindowComponent": "Dit",
+        "publishedRanges": {
+          "transformerWindowSizes": [
+            1,
+            2,
+            5,
+            10
+          ],
+          "transformerWindowComponents": [
+            "Dit"
+          ]
+        }
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "realvisxl_lightning:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-cd548cccbcca0f4d303f",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#realvisxl_lightning:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-cd548cccbcca0f4d303f",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15497,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "inference:crates/media/mlx-gen/mlx-gen-sdxl/src/memory_strategy.rs"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#realvisxl_lightning:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-cd548cccbcca0f4d303f"
+          }
+        ]
+      }
+    },
+    {
+      "id": "realvisxl_lightning:sdxl:mlx:q8:text_to_image:lora:resident",
+      "modelId": "realvisxl_lightning",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "text_to_image",
+      "overlay": "lora",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "realvisxl_lightning:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-cd548cccbcca0f4d303f",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#realvisxl_lightning:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-cd548cccbcca0f4d303f",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15497,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#MODEL_TABLE"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#realvisxl_lightning:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-cd548cccbcca0f4d303f"
+          }
+        ]
+      }
+    },
+    {
+      "id": "realvisxl_lightning:sdxl:mlx:q8:text_to_image:lora:staged_residency",
+      "modelId": "realvisxl_lightning",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "text_to_image",
+      "overlay": "lora",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "realvisxl_lightning:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-cd548cccbcca0f4d303f",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#realvisxl_lightning:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-cd548cccbcca0f4d303f",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15497,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/mlx_fit_gate.rs#engine_engages_staged_residency"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#realvisxl_lightning:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-cd548cccbcca0f4d303f"
+          }
+        ]
+      }
+    },
+    {
+      "id": "realvisxl_lightning:sdxl:mlx:q8:text_to_image:none:bounded_transformer_residency",
+      "modelId": "realvisxl_lightning",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "rung": "bounded_transformer_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {
+        "transformerWindowSize": 10,
+        "transformerWindowComponent": "Dit",
+        "publishedRanges": {
+          "transformerWindowSizes": [
+            1,
+            2,
+            5,
+            10
+          ],
+          "transformerWindowComponents": [
+            "Dit"
+          ]
+        }
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "realvisxl_lightning:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-cd548cccbcca0f4d303f",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#realvisxl_lightning:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-cd548cccbcca0f4d303f",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15497,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "inference:crates/media/mlx-gen/mlx-gen-sdxl/src/memory_strategy.rs"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#realvisxl_lightning:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-cd548cccbcca0f4d303f"
+          }
+        ]
+      }
+    },
+    {
+      "id": "realvisxl_lightning:sdxl:mlx:q8:text_to_image:none:resident",
+      "modelId": "realvisxl_lightning",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "realvisxl_lightning:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-cd548cccbcca0f4d303f",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#realvisxl_lightning:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-cd548cccbcca0f4d303f",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15497,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#MODEL_TABLE"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#realvisxl_lightning:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-cd548cccbcca0f4d303f"
+          }
+        ]
+      }
+    },
+    {
+      "id": "realvisxl_lightning:sdxl:mlx:q8:text_to_image:none:staged_residency",
+      "modelId": "realvisxl_lightning",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "realvisxl_lightning:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-cd548cccbcca0f4d303f",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#realvisxl_lightning:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-cd548cccbcca0f4d303f",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15497,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/mlx_fit_gate.rs#engine_engages_staged_residency"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#realvisxl_lightning:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-cd548cccbcca0f4d303f"
+          }
+        ]
+      }
+    },
+    {
       "id": "realvisxl:sdxl:candle:bf16:character_image:identity:bounded_attention",
       "modelId": "realvisxl",
       "resolvedRoute": "sdxl",
@@ -183697,10 +184842,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-9698813bd1b3ac3dff77",
+        "id": "sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-d1def6a39738319b5fd4",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-9698813bd1b3ac3dff77",
-        "current": false,
+        "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-d1def6a39738319b5fd4",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -183717,7 +184862,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-9698813bd1b3ac3dff77"
+            "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-d1def6a39738319b5fd4"
           }
         ]
       }
@@ -183753,10 +184898,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-9698813bd1b3ac3dff77",
+        "id": "sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-d1def6a39738319b5fd4",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-9698813bd1b3ac3dff77",
-        "current": false,
+        "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-d1def6a39738319b5fd4",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -183773,7 +184918,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-9698813bd1b3ac3dff77"
+            "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-d1def6a39738319b5fd4"
           }
         ]
       }
@@ -183803,10 +184948,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-9698813bd1b3ac3dff77",
+        "id": "sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-d1def6a39738319b5fd4",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-9698813bd1b3ac3dff77",
-        "current": false,
+        "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-d1def6a39738319b5fd4",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -183823,7 +184968,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-9698813bd1b3ac3dff77"
+            "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-d1def6a39738319b5fd4"
           }
         ]
       }
@@ -183859,10 +185004,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-9698813bd1b3ac3dff77",
+        "id": "sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-d1def6a39738319b5fd4",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-9698813bd1b3ac3dff77",
-        "current": false,
+        "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-d1def6a39738319b5fd4",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -183879,7 +185024,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-9698813bd1b3ac3dff77"
+            "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-d1def6a39738319b5fd4"
           }
         ]
       }
@@ -183909,10 +185054,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "sd3_5_large_turbo:mlx:q4:base:base:sd3-5-large-turbo-q4-mlx-shared-ladder-v1:imc-12d619299de48f1095da",
+        "id": "sd3_5_large_turbo:mlx:q4:base:base:sd3-5-large-turbo-q4-mlx-shared-ladder-v1:imc-379b3d930ad86f0beee8",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:q4:base:base:sd3-5-large-turbo-q4-mlx-shared-ladder-v1:imc-12d619299de48f1095da",
-        "current": false,
+        "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:q4:base:base:sd3-5-large-turbo-q4-mlx-shared-ladder-v1:imc-379b3d930ad86f0beee8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -183929,7 +185074,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:q4:base:base:sd3-5-large-turbo-q4-mlx-shared-ladder-v1:imc-12d619299de48f1095da"
+            "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:q4:base:base:sd3-5-large-turbo-q4-mlx-shared-ladder-v1:imc-379b3d930ad86f0beee8"
           }
         ]
       }
@@ -183965,10 +185110,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "sd3_5_large_turbo:mlx:q4:base:base:sd3-5-large-turbo-q4-mlx-shared-ladder-v1:imc-12d619299de48f1095da",
+        "id": "sd3_5_large_turbo:mlx:q4:base:base:sd3-5-large-turbo-q4-mlx-shared-ladder-v1:imc-379b3d930ad86f0beee8",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:q4:base:base:sd3-5-large-turbo-q4-mlx-shared-ladder-v1:imc-12d619299de48f1095da",
-        "current": false,
+        "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:q4:base:base:sd3-5-large-turbo-q4-mlx-shared-ladder-v1:imc-379b3d930ad86f0beee8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -183985,7 +185130,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:q4:base:base:sd3-5-large-turbo-q4-mlx-shared-ladder-v1:imc-12d619299de48f1095da"
+            "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:q4:base:base:sd3-5-large-turbo-q4-mlx-shared-ladder-v1:imc-379b3d930ad86f0beee8"
           }
         ]
       }
@@ -184015,10 +185160,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "sd3_5_large_turbo:mlx:q4:base:base:sd3-5-large-turbo-q4-mlx-shared-ladder-v1:imc-12d619299de48f1095da",
+        "id": "sd3_5_large_turbo:mlx:q4:base:base:sd3-5-large-turbo-q4-mlx-shared-ladder-v1:imc-379b3d930ad86f0beee8",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:q4:base:base:sd3-5-large-turbo-q4-mlx-shared-ladder-v1:imc-12d619299de48f1095da",
-        "current": false,
+        "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:q4:base:base:sd3-5-large-turbo-q4-mlx-shared-ladder-v1:imc-379b3d930ad86f0beee8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -184035,7 +185180,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:q4:base:base:sd3-5-large-turbo-q4-mlx-shared-ladder-v1:imc-12d619299de48f1095da"
+            "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:q4:base:base:sd3-5-large-turbo-q4-mlx-shared-ladder-v1:imc-379b3d930ad86f0beee8"
           }
         ]
       }
@@ -184071,10 +185216,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "sd3_5_large_turbo:mlx:q4:base:base:sd3-5-large-turbo-q4-mlx-shared-ladder-v1:imc-12d619299de48f1095da",
+        "id": "sd3_5_large_turbo:mlx:q4:base:base:sd3-5-large-turbo-q4-mlx-shared-ladder-v1:imc-379b3d930ad86f0beee8",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:q4:base:base:sd3-5-large-turbo-q4-mlx-shared-ladder-v1:imc-12d619299de48f1095da",
-        "current": false,
+        "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:q4:base:base:sd3-5-large-turbo-q4-mlx-shared-ladder-v1:imc-379b3d930ad86f0beee8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -184091,7 +185236,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:q4:base:base:sd3-5-large-turbo-q4-mlx-shared-ladder-v1:imc-12d619299de48f1095da"
+            "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:q4:base:base:sd3-5-large-turbo-q4-mlx-shared-ladder-v1:imc-379b3d930ad86f0beee8"
           }
         ]
       }
@@ -184121,10 +185266,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "sd3_5_large_turbo:mlx:q8:base:base:sd3-5-large-turbo-q8-mlx-shared-ladder-v1:imc-ab5d1076325e7ef8b0c3",
+        "id": "sd3_5_large_turbo:mlx:q8:base:base:sd3-5-large-turbo-q8-mlx-shared-ladder-v1:imc-0b7a8ff62378f5b0b14a",
         "tier": "q8",
-        "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:q8:base:base:sd3-5-large-turbo-q8-mlx-shared-ladder-v1:imc-ab5d1076325e7ef8b0c3",
-        "current": false,
+        "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:q8:base:base:sd3-5-large-turbo-q8-mlx-shared-ladder-v1:imc-0b7a8ff62378f5b0b14a",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -184141,7 +185286,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:q8:base:base:sd3-5-large-turbo-q8-mlx-shared-ladder-v1:imc-ab5d1076325e7ef8b0c3"
+            "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:q8:base:base:sd3-5-large-turbo-q8-mlx-shared-ladder-v1:imc-0b7a8ff62378f5b0b14a"
           }
         ]
       }
@@ -184177,10 +185322,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "sd3_5_large_turbo:mlx:q8:base:base:sd3-5-large-turbo-q8-mlx-shared-ladder-v1:imc-ab5d1076325e7ef8b0c3",
+        "id": "sd3_5_large_turbo:mlx:q8:base:base:sd3-5-large-turbo-q8-mlx-shared-ladder-v1:imc-0b7a8ff62378f5b0b14a",
         "tier": "q8",
-        "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:q8:base:base:sd3-5-large-turbo-q8-mlx-shared-ladder-v1:imc-ab5d1076325e7ef8b0c3",
-        "current": false,
+        "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:q8:base:base:sd3-5-large-turbo-q8-mlx-shared-ladder-v1:imc-0b7a8ff62378f5b0b14a",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -184197,7 +185342,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:q8:base:base:sd3-5-large-turbo-q8-mlx-shared-ladder-v1:imc-ab5d1076325e7ef8b0c3"
+            "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:q8:base:base:sd3-5-large-turbo-q8-mlx-shared-ladder-v1:imc-0b7a8ff62378f5b0b14a"
           }
         ]
       }
@@ -184227,10 +185372,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "sd3_5_large_turbo:mlx:q8:base:base:sd3-5-large-turbo-q8-mlx-shared-ladder-v1:imc-ab5d1076325e7ef8b0c3",
+        "id": "sd3_5_large_turbo:mlx:q8:base:base:sd3-5-large-turbo-q8-mlx-shared-ladder-v1:imc-0b7a8ff62378f5b0b14a",
         "tier": "q8",
-        "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:q8:base:base:sd3-5-large-turbo-q8-mlx-shared-ladder-v1:imc-ab5d1076325e7ef8b0c3",
-        "current": false,
+        "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:q8:base:base:sd3-5-large-turbo-q8-mlx-shared-ladder-v1:imc-0b7a8ff62378f5b0b14a",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -184247,7 +185392,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:q8:base:base:sd3-5-large-turbo-q8-mlx-shared-ladder-v1:imc-ab5d1076325e7ef8b0c3"
+            "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:q8:base:base:sd3-5-large-turbo-q8-mlx-shared-ladder-v1:imc-0b7a8ff62378f5b0b14a"
           }
         ]
       }
@@ -184283,10 +185428,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "sd3_5_large_turbo:mlx:q8:base:base:sd3-5-large-turbo-q8-mlx-shared-ladder-v1:imc-ab5d1076325e7ef8b0c3",
+        "id": "sd3_5_large_turbo:mlx:q8:base:base:sd3-5-large-turbo-q8-mlx-shared-ladder-v1:imc-0b7a8ff62378f5b0b14a",
         "tier": "q8",
-        "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:q8:base:base:sd3-5-large-turbo-q8-mlx-shared-ladder-v1:imc-ab5d1076325e7ef8b0c3",
-        "current": false,
+        "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:q8:base:base:sd3-5-large-turbo-q8-mlx-shared-ladder-v1:imc-0b7a8ff62378f5b0b14a",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -184303,7 +185448,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:q8:base:base:sd3-5-large-turbo-q8-mlx-shared-ladder-v1:imc-ab5d1076325e7ef8b0c3"
+            "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:q8:base:base:sd3-5-large-turbo-q8-mlx-shared-ladder-v1:imc-0b7a8ff62378f5b0b14a"
           }
         ]
       }
@@ -184957,10 +186102,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "sd3_5_large:mlx:bf16:base:base:sd3-5-large-bf16-mlx-shared-ladder-v1:imc-f542a84955c32cbecc3b",
+        "id": "sd3_5_large:mlx:bf16:base:base:sd3-5-large-bf16-mlx-shared-ladder-v1:imc-2206317951f55126dc61",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#sd3_5_large:mlx:bf16:base:base:sd3-5-large-bf16-mlx-shared-ladder-v1:imc-f542a84955c32cbecc3b",
-        "current": false,
+        "source": "config/memory-anchors.json#sd3_5_large:mlx:bf16:base:base:sd3-5-large-bf16-mlx-shared-ladder-v1:imc-2206317951f55126dc61",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -184977,7 +186122,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sd3_5_large:mlx:bf16:base:base:sd3-5-large-bf16-mlx-shared-ladder-v1:imc-f542a84955c32cbecc3b"
+            "source": "config/memory-anchors.json#sd3_5_large:mlx:bf16:base:base:sd3-5-large-bf16-mlx-shared-ladder-v1:imc-2206317951f55126dc61"
           }
         ]
       }
@@ -185013,10 +186158,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "sd3_5_large:mlx:bf16:base:base:sd3-5-large-bf16-mlx-shared-ladder-v1:imc-f542a84955c32cbecc3b",
+        "id": "sd3_5_large:mlx:bf16:base:base:sd3-5-large-bf16-mlx-shared-ladder-v1:imc-2206317951f55126dc61",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#sd3_5_large:mlx:bf16:base:base:sd3-5-large-bf16-mlx-shared-ladder-v1:imc-f542a84955c32cbecc3b",
-        "current": false,
+        "source": "config/memory-anchors.json#sd3_5_large:mlx:bf16:base:base:sd3-5-large-bf16-mlx-shared-ladder-v1:imc-2206317951f55126dc61",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -185033,7 +186178,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sd3_5_large:mlx:bf16:base:base:sd3-5-large-bf16-mlx-shared-ladder-v1:imc-f542a84955c32cbecc3b"
+            "source": "config/memory-anchors.json#sd3_5_large:mlx:bf16:base:base:sd3-5-large-bf16-mlx-shared-ladder-v1:imc-2206317951f55126dc61"
           }
         ]
       }
@@ -185063,10 +186208,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "sd3_5_large:mlx:bf16:base:base:sd3-5-large-bf16-mlx-shared-ladder-v1:imc-f542a84955c32cbecc3b",
+        "id": "sd3_5_large:mlx:bf16:base:base:sd3-5-large-bf16-mlx-shared-ladder-v1:imc-2206317951f55126dc61",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#sd3_5_large:mlx:bf16:base:base:sd3-5-large-bf16-mlx-shared-ladder-v1:imc-f542a84955c32cbecc3b",
-        "current": false,
+        "source": "config/memory-anchors.json#sd3_5_large:mlx:bf16:base:base:sd3-5-large-bf16-mlx-shared-ladder-v1:imc-2206317951f55126dc61",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -185083,7 +186228,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sd3_5_large:mlx:bf16:base:base:sd3-5-large-bf16-mlx-shared-ladder-v1:imc-f542a84955c32cbecc3b"
+            "source": "config/memory-anchors.json#sd3_5_large:mlx:bf16:base:base:sd3-5-large-bf16-mlx-shared-ladder-v1:imc-2206317951f55126dc61"
           }
         ]
       }
@@ -185119,10 +186264,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "sd3_5_large:mlx:bf16:base:base:sd3-5-large-bf16-mlx-shared-ladder-v1:imc-f542a84955c32cbecc3b",
+        "id": "sd3_5_large:mlx:bf16:base:base:sd3-5-large-bf16-mlx-shared-ladder-v1:imc-2206317951f55126dc61",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#sd3_5_large:mlx:bf16:base:base:sd3-5-large-bf16-mlx-shared-ladder-v1:imc-f542a84955c32cbecc3b",
-        "current": false,
+        "source": "config/memory-anchors.json#sd3_5_large:mlx:bf16:base:base:sd3-5-large-bf16-mlx-shared-ladder-v1:imc-2206317951f55126dc61",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -185139,7 +186284,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sd3_5_large:mlx:bf16:base:base:sd3-5-large-bf16-mlx-shared-ladder-v1:imc-f542a84955c32cbecc3b"
+            "source": "config/memory-anchors.json#sd3_5_large:mlx:bf16:base:base:sd3-5-large-bf16-mlx-shared-ladder-v1:imc-2206317951f55126dc61"
           }
         ]
       }
@@ -185169,10 +186314,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "sd3_5_large:mlx:q4:base:base:sd3-5-large-q4-mlx-shared-ladder-v1:imc-1f2bb72093b9a28e7822",
+        "id": "sd3_5_large:mlx:q4:base:base:sd3-5-large-q4-mlx-shared-ladder-v1:imc-7493ab10e781e6a965e1",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sd3_5_large:mlx:q4:base:base:sd3-5-large-q4-mlx-shared-ladder-v1:imc-1f2bb72093b9a28e7822",
-        "current": false,
+        "source": "config/memory-anchors.json#sd3_5_large:mlx:q4:base:base:sd3-5-large-q4-mlx-shared-ladder-v1:imc-7493ab10e781e6a965e1",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -185189,7 +186334,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sd3_5_large:mlx:q4:base:base:sd3-5-large-q4-mlx-shared-ladder-v1:imc-1f2bb72093b9a28e7822"
+            "source": "config/memory-anchors.json#sd3_5_large:mlx:q4:base:base:sd3-5-large-q4-mlx-shared-ladder-v1:imc-7493ab10e781e6a965e1"
           }
         ]
       }
@@ -185225,10 +186370,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "sd3_5_large:mlx:q4:base:base:sd3-5-large-q4-mlx-shared-ladder-v1:imc-1f2bb72093b9a28e7822",
+        "id": "sd3_5_large:mlx:q4:base:base:sd3-5-large-q4-mlx-shared-ladder-v1:imc-7493ab10e781e6a965e1",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sd3_5_large:mlx:q4:base:base:sd3-5-large-q4-mlx-shared-ladder-v1:imc-1f2bb72093b9a28e7822",
-        "current": false,
+        "source": "config/memory-anchors.json#sd3_5_large:mlx:q4:base:base:sd3-5-large-q4-mlx-shared-ladder-v1:imc-7493ab10e781e6a965e1",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -185245,7 +186390,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sd3_5_large:mlx:q4:base:base:sd3-5-large-q4-mlx-shared-ladder-v1:imc-1f2bb72093b9a28e7822"
+            "source": "config/memory-anchors.json#sd3_5_large:mlx:q4:base:base:sd3-5-large-q4-mlx-shared-ladder-v1:imc-7493ab10e781e6a965e1"
           }
         ]
       }
@@ -185275,10 +186420,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "sd3_5_large:mlx:q4:base:base:sd3-5-large-q4-mlx-shared-ladder-v1:imc-1f2bb72093b9a28e7822",
+        "id": "sd3_5_large:mlx:q4:base:base:sd3-5-large-q4-mlx-shared-ladder-v1:imc-7493ab10e781e6a965e1",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sd3_5_large:mlx:q4:base:base:sd3-5-large-q4-mlx-shared-ladder-v1:imc-1f2bb72093b9a28e7822",
-        "current": false,
+        "source": "config/memory-anchors.json#sd3_5_large:mlx:q4:base:base:sd3-5-large-q4-mlx-shared-ladder-v1:imc-7493ab10e781e6a965e1",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -185295,7 +186440,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sd3_5_large:mlx:q4:base:base:sd3-5-large-q4-mlx-shared-ladder-v1:imc-1f2bb72093b9a28e7822"
+            "source": "config/memory-anchors.json#sd3_5_large:mlx:q4:base:base:sd3-5-large-q4-mlx-shared-ladder-v1:imc-7493ab10e781e6a965e1"
           }
         ]
       }
@@ -185331,10 +186476,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "sd3_5_large:mlx:q4:base:base:sd3-5-large-q4-mlx-shared-ladder-v1:imc-1f2bb72093b9a28e7822",
+        "id": "sd3_5_large:mlx:q4:base:base:sd3-5-large-q4-mlx-shared-ladder-v1:imc-7493ab10e781e6a965e1",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sd3_5_large:mlx:q4:base:base:sd3-5-large-q4-mlx-shared-ladder-v1:imc-1f2bb72093b9a28e7822",
-        "current": false,
+        "source": "config/memory-anchors.json#sd3_5_large:mlx:q4:base:base:sd3-5-large-q4-mlx-shared-ladder-v1:imc-7493ab10e781e6a965e1",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -185351,7 +186496,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sd3_5_large:mlx:q4:base:base:sd3-5-large-q4-mlx-shared-ladder-v1:imc-1f2bb72093b9a28e7822"
+            "source": "config/memory-anchors.json#sd3_5_large:mlx:q4:base:base:sd3-5-large-q4-mlx-shared-ladder-v1:imc-7493ab10e781e6a965e1"
           }
         ]
       }
@@ -185381,10 +186526,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "sd3_5_large:mlx:q8:base:base:sd3-5-large-q8-mlx-shared-ladder-v1:imc-e23377d024486df250b9",
+        "id": "sd3_5_large:mlx:q8:base:base:sd3-5-large-q8-mlx-shared-ladder-v1:imc-87fd15ae56b49cc11622",
         "tier": "q8",
-        "source": "config/memory-anchors.json#sd3_5_large:mlx:q8:base:base:sd3-5-large-q8-mlx-shared-ladder-v1:imc-e23377d024486df250b9",
-        "current": false,
+        "source": "config/memory-anchors.json#sd3_5_large:mlx:q8:base:base:sd3-5-large-q8-mlx-shared-ladder-v1:imc-87fd15ae56b49cc11622",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -185401,7 +186546,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sd3_5_large:mlx:q8:base:base:sd3-5-large-q8-mlx-shared-ladder-v1:imc-e23377d024486df250b9"
+            "source": "config/memory-anchors.json#sd3_5_large:mlx:q8:base:base:sd3-5-large-q8-mlx-shared-ladder-v1:imc-87fd15ae56b49cc11622"
           }
         ]
       }
@@ -185437,10 +186582,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "sd3_5_large:mlx:q8:base:base:sd3-5-large-q8-mlx-shared-ladder-v1:imc-e23377d024486df250b9",
+        "id": "sd3_5_large:mlx:q8:base:base:sd3-5-large-q8-mlx-shared-ladder-v1:imc-87fd15ae56b49cc11622",
         "tier": "q8",
-        "source": "config/memory-anchors.json#sd3_5_large:mlx:q8:base:base:sd3-5-large-q8-mlx-shared-ladder-v1:imc-e23377d024486df250b9",
-        "current": false,
+        "source": "config/memory-anchors.json#sd3_5_large:mlx:q8:base:base:sd3-5-large-q8-mlx-shared-ladder-v1:imc-87fd15ae56b49cc11622",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -185457,7 +186602,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sd3_5_large:mlx:q8:base:base:sd3-5-large-q8-mlx-shared-ladder-v1:imc-e23377d024486df250b9"
+            "source": "config/memory-anchors.json#sd3_5_large:mlx:q8:base:base:sd3-5-large-q8-mlx-shared-ladder-v1:imc-87fd15ae56b49cc11622"
           }
         ]
       }
@@ -185487,10 +186632,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "sd3_5_large:mlx:q8:base:base:sd3-5-large-q8-mlx-shared-ladder-v1:imc-e23377d024486df250b9",
+        "id": "sd3_5_large:mlx:q8:base:base:sd3-5-large-q8-mlx-shared-ladder-v1:imc-87fd15ae56b49cc11622",
         "tier": "q8",
-        "source": "config/memory-anchors.json#sd3_5_large:mlx:q8:base:base:sd3-5-large-q8-mlx-shared-ladder-v1:imc-e23377d024486df250b9",
-        "current": false,
+        "source": "config/memory-anchors.json#sd3_5_large:mlx:q8:base:base:sd3-5-large-q8-mlx-shared-ladder-v1:imc-87fd15ae56b49cc11622",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -185507,7 +186652,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sd3_5_large:mlx:q8:base:base:sd3-5-large-q8-mlx-shared-ladder-v1:imc-e23377d024486df250b9"
+            "source": "config/memory-anchors.json#sd3_5_large:mlx:q8:base:base:sd3-5-large-q8-mlx-shared-ladder-v1:imc-87fd15ae56b49cc11622"
           }
         ]
       }
@@ -185543,10 +186688,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "sd3_5_large:mlx:q8:base:base:sd3-5-large-q8-mlx-shared-ladder-v1:imc-e23377d024486df250b9",
+        "id": "sd3_5_large:mlx:q8:base:base:sd3-5-large-q8-mlx-shared-ladder-v1:imc-87fd15ae56b49cc11622",
         "tier": "q8",
-        "source": "config/memory-anchors.json#sd3_5_large:mlx:q8:base:base:sd3-5-large-q8-mlx-shared-ladder-v1:imc-e23377d024486df250b9",
-        "current": false,
+        "source": "config/memory-anchors.json#sd3_5_large:mlx:q8:base:base:sd3-5-large-q8-mlx-shared-ladder-v1:imc-87fd15ae56b49cc11622",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -185563,7 +186708,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sd3_5_large:mlx:q8:base:base:sd3-5-large-q8-mlx-shared-ladder-v1:imc-e23377d024486df250b9"
+            "source": "config/memory-anchors.json#sd3_5_large:mlx:q8:base:base:sd3-5-large-q8-mlx-shared-ladder-v1:imc-87fd15ae56b49cc11622"
           }
         ]
       }
@@ -186230,10 +187375,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "sd3_5_medium:mlx:bf16:base:base:sd3-5-medium-bf16-mlx-shared-ladder-v1:imc-61454a8014ee1b8e5756",
+        "id": "sd3_5_medium:mlx:bf16:base:base:sd3-5-medium-bf16-mlx-shared-ladder-v1:imc-539465e8abd534380fcf",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#sd3_5_medium:mlx:bf16:base:base:sd3-5-medium-bf16-mlx-shared-ladder-v1:imc-61454a8014ee1b8e5756",
-        "current": false,
+        "source": "config/memory-anchors.json#sd3_5_medium:mlx:bf16:base:base:sd3-5-medium-bf16-mlx-shared-ladder-v1:imc-539465e8abd534380fcf",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -186250,7 +187395,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sd3_5_medium:mlx:bf16:base:base:sd3-5-medium-bf16-mlx-shared-ladder-v1:imc-61454a8014ee1b8e5756"
+            "source": "config/memory-anchors.json#sd3_5_medium:mlx:bf16:base:base:sd3-5-medium-bf16-mlx-shared-ladder-v1:imc-539465e8abd534380fcf"
           }
         ]
       }
@@ -186287,10 +187432,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "sd3_5_medium:mlx:bf16:base:base:sd3-5-medium-bf16-mlx-shared-ladder-v1:imc-61454a8014ee1b8e5756",
+        "id": "sd3_5_medium:mlx:bf16:base:base:sd3-5-medium-bf16-mlx-shared-ladder-v1:imc-539465e8abd534380fcf",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#sd3_5_medium:mlx:bf16:base:base:sd3-5-medium-bf16-mlx-shared-ladder-v1:imc-61454a8014ee1b8e5756",
-        "current": false,
+        "source": "config/memory-anchors.json#sd3_5_medium:mlx:bf16:base:base:sd3-5-medium-bf16-mlx-shared-ladder-v1:imc-539465e8abd534380fcf",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -186307,7 +187452,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sd3_5_medium:mlx:bf16:base:base:sd3-5-medium-bf16-mlx-shared-ladder-v1:imc-61454a8014ee1b8e5756"
+            "source": "config/memory-anchors.json#sd3_5_medium:mlx:bf16:base:base:sd3-5-medium-bf16-mlx-shared-ladder-v1:imc-539465e8abd534380fcf"
           }
         ]
       }
@@ -186338,10 +187483,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "sd3_5_medium:mlx:bf16:base:base:sd3-5-medium-bf16-mlx-shared-ladder-v1:imc-61454a8014ee1b8e5756",
+        "id": "sd3_5_medium:mlx:bf16:base:base:sd3-5-medium-bf16-mlx-shared-ladder-v1:imc-539465e8abd534380fcf",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#sd3_5_medium:mlx:bf16:base:base:sd3-5-medium-bf16-mlx-shared-ladder-v1:imc-61454a8014ee1b8e5756",
-        "current": false,
+        "source": "config/memory-anchors.json#sd3_5_medium:mlx:bf16:base:base:sd3-5-medium-bf16-mlx-shared-ladder-v1:imc-539465e8abd534380fcf",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -186358,7 +187503,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sd3_5_medium:mlx:bf16:base:base:sd3-5-medium-bf16-mlx-shared-ladder-v1:imc-61454a8014ee1b8e5756"
+            "source": "config/memory-anchors.json#sd3_5_medium:mlx:bf16:base:base:sd3-5-medium-bf16-mlx-shared-ladder-v1:imc-539465e8abd534380fcf"
           }
         ]
       }
@@ -186395,10 +187540,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "sd3_5_medium:mlx:bf16:base:base:sd3-5-medium-bf16-mlx-shared-ladder-v1:imc-61454a8014ee1b8e5756",
+        "id": "sd3_5_medium:mlx:bf16:base:base:sd3-5-medium-bf16-mlx-shared-ladder-v1:imc-539465e8abd534380fcf",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#sd3_5_medium:mlx:bf16:base:base:sd3-5-medium-bf16-mlx-shared-ladder-v1:imc-61454a8014ee1b8e5756",
-        "current": false,
+        "source": "config/memory-anchors.json#sd3_5_medium:mlx:bf16:base:base:sd3-5-medium-bf16-mlx-shared-ladder-v1:imc-539465e8abd534380fcf",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -186415,7 +187560,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sd3_5_medium:mlx:bf16:base:base:sd3-5-medium-bf16-mlx-shared-ladder-v1:imc-61454a8014ee1b8e5756"
+            "source": "config/memory-anchors.json#sd3_5_medium:mlx:bf16:base:base:sd3-5-medium-bf16-mlx-shared-ladder-v1:imc-539465e8abd534380fcf"
           }
         ]
       }
@@ -186446,10 +187591,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "sd3_5_medium:mlx:q4:base:base:sd3-5-medium-q4-mlx-shared-ladder-v1:imc-666ccf6eceaccacd818b",
+        "id": "sd3_5_medium:mlx:q4:base:base:sd3-5-medium-q4-mlx-shared-ladder-v1:imc-b7c45600dba879540b52",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sd3_5_medium:mlx:q4:base:base:sd3-5-medium-q4-mlx-shared-ladder-v1:imc-666ccf6eceaccacd818b",
-        "current": false,
+        "source": "config/memory-anchors.json#sd3_5_medium:mlx:q4:base:base:sd3-5-medium-q4-mlx-shared-ladder-v1:imc-b7c45600dba879540b52",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -186466,7 +187611,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sd3_5_medium:mlx:q4:base:base:sd3-5-medium-q4-mlx-shared-ladder-v1:imc-666ccf6eceaccacd818b"
+            "source": "config/memory-anchors.json#sd3_5_medium:mlx:q4:base:base:sd3-5-medium-q4-mlx-shared-ladder-v1:imc-b7c45600dba879540b52"
           }
         ]
       }
@@ -186503,10 +187648,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "sd3_5_medium:mlx:q4:base:base:sd3-5-medium-q4-mlx-shared-ladder-v1:imc-666ccf6eceaccacd818b",
+        "id": "sd3_5_medium:mlx:q4:base:base:sd3-5-medium-q4-mlx-shared-ladder-v1:imc-b7c45600dba879540b52",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sd3_5_medium:mlx:q4:base:base:sd3-5-medium-q4-mlx-shared-ladder-v1:imc-666ccf6eceaccacd818b",
-        "current": false,
+        "source": "config/memory-anchors.json#sd3_5_medium:mlx:q4:base:base:sd3-5-medium-q4-mlx-shared-ladder-v1:imc-b7c45600dba879540b52",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -186523,7 +187668,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sd3_5_medium:mlx:q4:base:base:sd3-5-medium-q4-mlx-shared-ladder-v1:imc-666ccf6eceaccacd818b"
+            "source": "config/memory-anchors.json#sd3_5_medium:mlx:q4:base:base:sd3-5-medium-q4-mlx-shared-ladder-v1:imc-b7c45600dba879540b52"
           }
         ]
       }
@@ -186554,10 +187699,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "sd3_5_medium:mlx:q4:base:base:sd3-5-medium-q4-mlx-shared-ladder-v1:imc-666ccf6eceaccacd818b",
+        "id": "sd3_5_medium:mlx:q4:base:base:sd3-5-medium-q4-mlx-shared-ladder-v1:imc-b7c45600dba879540b52",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sd3_5_medium:mlx:q4:base:base:sd3-5-medium-q4-mlx-shared-ladder-v1:imc-666ccf6eceaccacd818b",
-        "current": false,
+        "source": "config/memory-anchors.json#sd3_5_medium:mlx:q4:base:base:sd3-5-medium-q4-mlx-shared-ladder-v1:imc-b7c45600dba879540b52",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -186574,7 +187719,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sd3_5_medium:mlx:q4:base:base:sd3-5-medium-q4-mlx-shared-ladder-v1:imc-666ccf6eceaccacd818b"
+            "source": "config/memory-anchors.json#sd3_5_medium:mlx:q4:base:base:sd3-5-medium-q4-mlx-shared-ladder-v1:imc-b7c45600dba879540b52"
           }
         ]
       }
@@ -186611,10 +187756,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "sd3_5_medium:mlx:q4:base:base:sd3-5-medium-q4-mlx-shared-ladder-v1:imc-666ccf6eceaccacd818b",
+        "id": "sd3_5_medium:mlx:q4:base:base:sd3-5-medium-q4-mlx-shared-ladder-v1:imc-b7c45600dba879540b52",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sd3_5_medium:mlx:q4:base:base:sd3-5-medium-q4-mlx-shared-ladder-v1:imc-666ccf6eceaccacd818b",
-        "current": false,
+        "source": "config/memory-anchors.json#sd3_5_medium:mlx:q4:base:base:sd3-5-medium-q4-mlx-shared-ladder-v1:imc-b7c45600dba879540b52",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -186631,7 +187776,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sd3_5_medium:mlx:q4:base:base:sd3-5-medium-q4-mlx-shared-ladder-v1:imc-666ccf6eceaccacd818b"
+            "source": "config/memory-anchors.json#sd3_5_medium:mlx:q4:base:base:sd3-5-medium-q4-mlx-shared-ladder-v1:imc-b7c45600dba879540b52"
           }
         ]
       }
@@ -186662,10 +187807,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "sd3_5_medium:mlx:q8:base:base:sd3-5-medium-q8-mlx-shared-ladder-v1:imc-6be8c9aa799061a0d3e3",
+        "id": "sd3_5_medium:mlx:q8:base:base:sd3-5-medium-q8-mlx-shared-ladder-v1:imc-4eec5f014e88e9bc00ec",
         "tier": "q8",
-        "source": "config/memory-anchors.json#sd3_5_medium:mlx:q8:base:base:sd3-5-medium-q8-mlx-shared-ladder-v1:imc-6be8c9aa799061a0d3e3",
-        "current": false,
+        "source": "config/memory-anchors.json#sd3_5_medium:mlx:q8:base:base:sd3-5-medium-q8-mlx-shared-ladder-v1:imc-4eec5f014e88e9bc00ec",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -186682,7 +187827,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sd3_5_medium:mlx:q8:base:base:sd3-5-medium-q8-mlx-shared-ladder-v1:imc-6be8c9aa799061a0d3e3"
+            "source": "config/memory-anchors.json#sd3_5_medium:mlx:q8:base:base:sd3-5-medium-q8-mlx-shared-ladder-v1:imc-4eec5f014e88e9bc00ec"
           }
         ]
       }
@@ -186719,10 +187864,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "sd3_5_medium:mlx:q8:base:base:sd3-5-medium-q8-mlx-shared-ladder-v1:imc-6be8c9aa799061a0d3e3",
+        "id": "sd3_5_medium:mlx:q8:base:base:sd3-5-medium-q8-mlx-shared-ladder-v1:imc-4eec5f014e88e9bc00ec",
         "tier": "q8",
-        "source": "config/memory-anchors.json#sd3_5_medium:mlx:q8:base:base:sd3-5-medium-q8-mlx-shared-ladder-v1:imc-6be8c9aa799061a0d3e3",
-        "current": false,
+        "source": "config/memory-anchors.json#sd3_5_medium:mlx:q8:base:base:sd3-5-medium-q8-mlx-shared-ladder-v1:imc-4eec5f014e88e9bc00ec",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -186739,7 +187884,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sd3_5_medium:mlx:q8:base:base:sd3-5-medium-q8-mlx-shared-ladder-v1:imc-6be8c9aa799061a0d3e3"
+            "source": "config/memory-anchors.json#sd3_5_medium:mlx:q8:base:base:sd3-5-medium-q8-mlx-shared-ladder-v1:imc-4eec5f014e88e9bc00ec"
           }
         ]
       }
@@ -186770,10 +187915,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "sd3_5_medium:mlx:q8:base:base:sd3-5-medium-q8-mlx-shared-ladder-v1:imc-6be8c9aa799061a0d3e3",
+        "id": "sd3_5_medium:mlx:q8:base:base:sd3-5-medium-q8-mlx-shared-ladder-v1:imc-4eec5f014e88e9bc00ec",
         "tier": "q8",
-        "source": "config/memory-anchors.json#sd3_5_medium:mlx:q8:base:base:sd3-5-medium-q8-mlx-shared-ladder-v1:imc-6be8c9aa799061a0d3e3",
-        "current": false,
+        "source": "config/memory-anchors.json#sd3_5_medium:mlx:q8:base:base:sd3-5-medium-q8-mlx-shared-ladder-v1:imc-4eec5f014e88e9bc00ec",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -186790,7 +187935,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sd3_5_medium:mlx:q8:base:base:sd3-5-medium-q8-mlx-shared-ladder-v1:imc-6be8c9aa799061a0d3e3"
+            "source": "config/memory-anchors.json#sd3_5_medium:mlx:q8:base:base:sd3-5-medium-q8-mlx-shared-ladder-v1:imc-4eec5f014e88e9bc00ec"
           }
         ]
       }
@@ -186827,10 +187972,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "sd3_5_medium:mlx:q8:base:base:sd3-5-medium-q8-mlx-shared-ladder-v1:imc-6be8c9aa799061a0d3e3",
+        "id": "sd3_5_medium:mlx:q8:base:base:sd3-5-medium-q8-mlx-shared-ladder-v1:imc-4eec5f014e88e9bc00ec",
         "tier": "q8",
-        "source": "config/memory-anchors.json#sd3_5_medium:mlx:q8:base:base:sd3-5-medium-q8-mlx-shared-ladder-v1:imc-6be8c9aa799061a0d3e3",
-        "current": false,
+        "source": "config/memory-anchors.json#sd3_5_medium:mlx:q8:base:base:sd3-5-medium-q8-mlx-shared-ladder-v1:imc-4eec5f014e88e9bc00ec",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -186847,7 +187992,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sd3_5_medium:mlx:q8:base:base:sd3-5-medium-q8-mlx-shared-ladder-v1:imc-6be8c9aa799061a0d3e3"
+            "source": "config/memory-anchors.json#sd3_5_medium:mlx:q8:base:base:sd3-5-medium-q8-mlx-shared-ladder-v1:imc-4eec5f014e88e9bc00ec"
           }
         ]
       }
@@ -260253,7 +261398,26 @@
       "realvisxl_lightning:sdxl:candle:q8:text_to_image:none:bounded_attention",
       "realvisxl_lightning:sdxl:candle:q8:text_to_image:none:bounded_decode",
       "realvisxl_lightning:sdxl:candle:q8:text_to_image:none:resident",
-      "realvisxl_lightning:sdxl:candle:q8:text_to_image:none:staged_residency"
+      "realvisxl_lightning:sdxl:candle:q8:text_to_image:none:staged_residency",
+      "realvisxl_lightning:sdxl:mlx:bf16:text_to_image:lora:bounded_transformer_residency",
+      "realvisxl_lightning:sdxl:mlx:bf16:text_to_image:lora:resident",
+      "realvisxl_lightning:sdxl:mlx:bf16:text_to_image:lora:staged_residency",
+      "realvisxl_lightning:sdxl:mlx:bf16:text_to_image:none:bounded_transformer_residency",
+      "realvisxl_lightning:sdxl:mlx:bf16:text_to_image:none:resident",
+      "realvisxl_lightning:sdxl:mlx:bf16:text_to_image:none:staged_residency",
+      "realvisxl_lightning:sdxl:mlx:q4:text_to_image:lora:bounded_transformer_residency",
+      "realvisxl_lightning:sdxl:mlx:q4:text_to_image:lora:resident",
+      "realvisxl_lightning:sdxl:mlx:q4:text_to_image:lora:staged_residency",
+      "realvisxl_lightning:sdxl:mlx:q4:text_to_image:none:bounded_decode",
+      "realvisxl_lightning:sdxl:mlx:q4:text_to_image:none:bounded_transformer_residency",
+      "realvisxl_lightning:sdxl:mlx:q4:text_to_image:none:resident",
+      "realvisxl_lightning:sdxl:mlx:q4:text_to_image:none:staged_residency",
+      "realvisxl_lightning:sdxl:mlx:q8:text_to_image:lora:bounded_transformer_residency",
+      "realvisxl_lightning:sdxl:mlx:q8:text_to_image:lora:resident",
+      "realvisxl_lightning:sdxl:mlx:q8:text_to_image:lora:staged_residency",
+      "realvisxl_lightning:sdxl:mlx:q8:text_to_image:none:bounded_transformer_residency",
+      "realvisxl_lightning:sdxl:mlx:q8:text_to_image:none:resident",
+      "realvisxl_lightning:sdxl:mlx:q8:text_to_image:none:staged_residency"
     ],
     "sana_1600m": [
       "sana_1600m:sana_1600m:candle:bf16:image_to_image:none:bounded_attention",
@@ -262177,11 +263341,11 @@
       "decoder": null,
       "residentAnchorId": "chroma1_base:mlx:bf16:base:base:chroma1-base-bf16-mlx-shared-ladder-v1:imc-fda1a957e5a49d563254",
       "residentPeakBytes": 42857959470,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": null,
-      "minimumBasis": "none",
-      "minimumSource": null,
+      "optimizedAnchorId": "regime:chroma1_base:mlx:bf16:base:base:optimized:chroma1-base-bf16-mlx-shared-ladder-v1:imc-e1466a5e0d9f8ad8a64c",
+      "optimizedPeakBytes": 6625490402,
+      "minimumBytes": 6625490402,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:chroma1_base:mlx:bf16:base:base:optimized:chroma1-base-bf16-mlx-shared-ladder-v1:imc-e1466a5e0d9f8ad8a64c",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
@@ -262195,11 +263359,11 @@
       "decoder": null,
       "residentAnchorId": "chroma1_base:mlx:q4:base:base:chroma1-base-q4-mlx-shared-ladder-2026-08-05-v1:imc-8bd852dcb1d60b99ff6e",
       "residentPeakBytes": 23936435502,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": null,
-      "minimumBasis": "none",
-      "minimumSource": null,
+      "optimizedAnchorId": "regime:chroma1_base:mlx:q4:base:base:optimized:chroma1-base-q4-mlx-shared-ladder-2026-08-05-v1:imc-adf6544210297bee261d",
+      "optimizedPeakBytes": 6625490402,
+      "minimumBytes": 6625490402,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:chroma1_base:mlx:q4:base:base:optimized:chroma1-base-q4-mlx-shared-ladder-2026-08-05-v1:imc-adf6544210297bee261d",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
@@ -262213,11 +263377,11 @@
       "decoder": null,
       "residentAnchorId": "chroma1_base:mlx:q8:base:base:chroma1-base-q8-mlx-shared-ladder-v1:imc-9f5aa43bd0c46c2bb233",
       "residentPeakBytes": 30621370670,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": null,
-      "minimumBasis": "none",
-      "minimumSource": null,
+      "optimizedAnchorId": "regime:chroma1_base:mlx:q8:base:base:optimized:chroma1-base-q8-mlx-shared-ladder-v1:imc-86b67b0c2544ad3332a6",
+      "optimizedPeakBytes": 6625490402,
+      "minimumBytes": 6625490402,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:chroma1_base:mlx:q8:base:base:optimized:chroma1-base-q8-mlx-shared-ladder-v1:imc-86b67b0c2544ad3332a6",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
@@ -263977,13 +265141,13 @@
       "decoder": null,
       "residentAnchorId": "kolors:mlx:bf16:base:base:kolors-bf16-mlx-shared-ladder-v1:imc-aa8240a1823fbc5da741",
       "residentPeakBytes": 36063154004,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 11430967123,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#kolors:mlx:bf16:base:base:kolors-bf16-mlx-shared-ladder-v1:imc-aa8240a1823fbc5da741",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "optimizedAnchorId": "regime:kolors:mlx:bf16:base:base:optimized:kolors-bf16-mlx-shared-ladder-v1:imc-6b4c3d90f306b977f3a2",
+      "optimizedPeakBytes": 9632653372,
+      "minimumBytes": 9632653372,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:kolors:mlx:bf16:base:base:optimized:kolors-bf16-mlx-shared-ladder-v1:imc-6b4c3d90f306b977f3a2",
+      "residentDerivedOptimizedBytes": 11430967123,
+      "residentDerivedGapBytes": 1798313751
     },
     {
       "modelQuantId": "kolors:mlx:q4",
@@ -263995,13 +265159,13 @@
       "decoder": null,
       "residentAnchorId": "kolors:mlx:q4:base:base:kolors-mlx-chatglm3-sdxl-unet-ladder-v1:imc-7c6ceca7c16a18dc1f7d",
       "residentPeakBytes": 24643434324,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 6705016666,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#kolors:mlx:q4:base:base:kolors-mlx-chatglm3-sdxl-unet-ladder-v1:imc-7c6ceca7c16a18dc1f7d",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "optimizedAnchorId": "regime:kolors:mlx:q4:base:base:optimized:kolors-mlx-chatglm3-sdxl-unet-ladder-v1:imc-a33470b45736de5d4e7c",
+      "optimizedPeakBytes": 9546270252,
+      "minimumBytes": 9546270252,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:kolors:mlx:q4:base:base:optimized:kolors-mlx-chatglm3-sdxl-unet-ladder-v1:imc-a33470b45736de5d4e7c",
+      "residentDerivedOptimizedBytes": 6705016666,
+      "residentDerivedGapBytes": -2841253586
     },
     {
       "modelQuantId": "kolors:mlx:q8",
@@ -264013,13 +265177,13 @@
       "decoder": null,
       "residentAnchorId": "kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
       "residentPeakBytes": 28620483412,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 8899079411,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#kolors:mlx:q8:base:base:kolors-q8-mlx-shared-ladder-v1:imc-562d450188126f716a0c",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "optimizedAnchorId": "regime:kolors:mlx:q8:base:base:optimized:kolors-q8-mlx-shared-ladder-v1:imc-46fb14d2c185cf7de194",
+      "optimizedPeakBytes": 9576465964,
+      "minimumBytes": 9576465964,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:kolors:mlx:q8:base:base:optimized:kolors-q8-mlx-shared-ladder-v1:imc-46fb14d2c185cf7de194",
+      "residentDerivedOptimizedBytes": 8899079411,
+      "residentDerivedGapBytes": -677386553
     },
     {
       "modelQuantId": "krea_2_raw:candle:bf16",
@@ -265505,13 +266669,13 @@
       "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": null,
-      "residentPeakBytes": null,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": null,
-      "minimumBasis": "none",
-      "minimumSource": null,
+      "residentAnchorId": "realvisxl_lightning:mlx:bf16:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b3f08b478eeefed4e286",
+      "residentPeakBytes": 21348743368,
+      "optimizedAnchorId": "regime:realvisxl_lightning:mlx:bf16:base:base:optimized:sdxl-mlx-unet-shared-ladder-v5:imc-401ccf5b12f6177cf7a7",
+      "optimizedPeakBytes": 4395365412,
+      "minimumBytes": 4395365412,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:realvisxl_lightning:mlx:bf16:base:base:optimized:sdxl-mlx-unet-shared-ladder-v5:imc-401ccf5b12f6177cf7a7",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
@@ -265523,13 +266687,13 @@
       "tier": "q4",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": null,
-      "residentPeakBytes": null,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": null,
-      "minimumBasis": "none",
-      "minimumSource": null,
+      "residentAnchorId": "realvisxl_lightning:mlx:q4:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b0ad855c68c6db3ddf39",
+      "residentPeakBytes": 12978298576,
+      "optimizedAnchorId": "regime:realvisxl_lightning:mlx:q4:base:base:optimized:sdxl-mlx-unet-shared-ladder-v5:imc-07b3f7fb079bf6d751dc",
+      "optimizedPeakBytes": 4092452240,
+      "minimumBytes": 4092452240,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:realvisxl_lightning:mlx:q4:base:base:optimized:sdxl-mlx-unet-shared-ladder-v5:imc-07b3f7fb079bf6d751dc",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
@@ -265541,13 +266705,13 @@
       "tier": "q8",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": null,
-      "residentPeakBytes": null,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": null,
-      "minimumBasis": "none",
-      "minimumSource": null,
+      "residentAnchorId": "realvisxl_lightning:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-cd548cccbcca0f4d303f",
+      "residentPeakBytes": 21510561488,
+      "optimizedAnchorId": "regime:realvisxl_lightning:mlx:q8:base:base:optimized:sdxl-mlx-unet-shared-ladder-v5:imc-bab3d950661595912e64",
+      "optimizedPeakBytes": 5772680592,
+      "minimumBytes": 5772680592,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:realvisxl_lightning:mlx:q8:base:base:optimized:sdxl-mlx-unet-shared-ladder-v5:imc-bab3d950661595912e64",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
@@ -265973,15 +267137,15 @@
       "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": "sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-9698813bd1b3ac3dff77",
-      "residentPeakBytes": 44543581664,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 30927442676,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-9698813bd1b3ac3dff77",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "residentAnchorId": "sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-d1def6a39738319b5fd4",
+      "residentPeakBytes": 44607062594,
+      "optimizedAnchorId": "regime:sd3_5_large_turbo:mlx:bf16:base:base:optimized:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-2ace943115feabc7cc1a",
+      "optimizedPeakBytes": 35117275126,
+      "minimumBytes": 35117275126,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:sd3_5_large_turbo:mlx:bf16:base:base:optimized:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-2ace943115feabc7cc1a",
+      "residentDerivedOptimizedBytes": 29260169982,
+      "residentDerivedGapBytes": -5857105144
     },
     {
       "modelQuantId": "sd3_5_large_turbo:mlx:q4",
@@ -265991,15 +267155,15 @@
       "tier": "q4",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": "sd3_5_large_turbo:mlx:q4:base:base:sd3-5-large-turbo-q4-mlx-shared-ladder-v1:imc-12d619299de48f1095da",
-      "residentPeakBytes": 23678548064,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 23678548064,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#sd3_5_large_turbo:mlx:q4:base:base:sd3-5-large-turbo-q4-mlx-shared-ladder-v1:imc-12d619299de48f1095da",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "residentAnchorId": "sd3_5_large_turbo:mlx:q4:base:base:sd3-5-large-turbo-q4-mlx-shared-ladder-v1:imc-379b3d930ad86f0beee8",
+      "residentPeakBytes": 23742177474,
+      "optimizedAnchorId": "regime:sd3_5_large_turbo:mlx:q4:base:base:optimized:sd3-5-large-turbo-q4-mlx-shared-ladder-v1:imc-1a37616b4d0b2175ed2e",
+      "optimizedPeakBytes": 15719563678,
+      "minimumBytes": 15719563678,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:sd3_5_large_turbo:mlx:q4:base:base:optimized:sd3-5-large-turbo-q4-mlx-shared-ladder-v1:imc-1a37616b4d0b2175ed2e",
+      "residentDerivedOptimizedBytes": 15685983109,
+      "residentDerivedGapBytes": -33580569
     },
     {
       "modelQuantId": "sd3_5_large_turbo:mlx:q8",
@@ -266009,15 +267173,15 @@
       "tier": "q8",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": "sd3_5_large_turbo:mlx:q8:base:base:sd3-5-large-turbo-q8-mlx-shared-ladder-v1:imc-ab5d1076325e7ef8b0c3",
-      "residentPeakBytes": 30442112096,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 30442112096,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#sd3_5_large_turbo:mlx:q8:base:base:sd3-5-large-turbo-q8-mlx-shared-ladder-v1:imc-ab5d1076325e7ef8b0c3",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "residentAnchorId": "sd3_5_large_turbo:mlx:q8:base:base:sd3-5-large-turbo-q8-mlx-shared-ladder-v1:imc-0b7a8ff62378f5b0b14a",
+      "residentPeakBytes": 30505739458,
+      "optimizedAnchorId": "regime:sd3_5_large_turbo:mlx:q8:base:base:optimized:sd3-5-large-turbo-q8-mlx-shared-ladder-v1:imc-040b6a75a2dc9111c7b9",
+      "optimizedPeakBytes": 21015951990,
+      "minimumBytes": 21015951990,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:sd3_5_large_turbo:mlx:q8:base:base:optimized:sd3-5-large-turbo-q8-mlx-shared-ladder-v1:imc-040b6a75a2dc9111c7b9",
+      "residentDerivedOptimizedBytes": 19623324926,
+      "residentDerivedGapBytes": -1392627064
     },
     {
       "modelQuantId": "sd3_5_large:candle:bf16",
@@ -266081,15 +267245,15 @@
       "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": "sd3_5_large:mlx:bf16:base:base:sd3-5-large-bf16-mlx-shared-ladder-v1:imc-f542a84955c32cbecc3b",
-      "residentPeakBytes": 44547860448,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 38111151440,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#sd3_5_large:mlx:bf16:base:base:sd3-5-large-bf16-mlx-shared-ladder-v1:imc-f542a84955c32cbecc3b",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "residentAnchorId": "sd3_5_large:mlx:bf16:base:base:sd3-5-large-bf16-mlx-shared-ladder-v1:imc-2206317951f55126dc61",
+      "residentPeakBytes": 44607062594,
+      "optimizedAnchorId": "regime:sd3_5_large:mlx:bf16:base:base:optimized:sd3-5-large-bf16-mlx-shared-ladder-v1:imc-b66626a851c681829187",
+      "optimizedPeakBytes": 35117275126,
+      "minimumBytes": 35117275126,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:sd3_5_large:mlx:bf16:base:base:optimized:sd3-5-large-bf16-mlx-shared-ladder-v1:imc-b66626a851c681829187",
+      "residentDerivedOptimizedBytes": 35590111666,
+      "residentDerivedGapBytes": 472836540
     },
     {
       "modelQuantId": "sd3_5_large:mlx:q4",
@@ -266099,15 +267263,15 @@
       "tier": "q4",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": "sd3_5_large:mlx:q4:base:base:sd3-5-large-q4-mlx-shared-ladder-v1:imc-1f2bb72093b9a28e7822",
-      "residentPeakBytes": 23683803232,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 23683803232,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#sd3_5_large:mlx:q4:base:base:sd3-5-large-q4-mlx-shared-ladder-v1:imc-1f2bb72093b9a28e7822",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "residentAnchorId": "sd3_5_large:mlx:q4:base:base:sd3-5-large-q4-mlx-shared-ladder-v1:imc-7493ab10e781e6a965e1",
+      "residentPeakBytes": 23742177474,
+      "optimizedAnchorId": "regime:sd3_5_large:mlx:q4:base:base:optimized:sd3-5-large-q4-mlx-shared-ladder-v1:imc-8ba0efad7893f737495c",
+      "optimizedPeakBytes": 15719894214,
+      "minimumBytes": 15719894214,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:sd3_5_large:mlx:q4:base:base:optimized:sd3-5-large-q4-mlx-shared-ladder-v1:imc-8ba0efad7893f737495c",
+      "residentDerivedOptimizedBytes": 15685983109,
+      "residentDerivedGapBytes": -33911105
     },
     {
       "modelQuantId": "sd3_5_large:mlx:q8",
@@ -266117,15 +267281,15 @@
       "tier": "q8",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": "sd3_5_large:mlx:q8:base:base:sd3-5-large-q8-mlx-shared-ladder-v1:imc-e23377d024486df250b9",
-      "residentPeakBytes": 30447355488,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 30447355488,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#sd3_5_large:mlx:q8:base:base:sd3-5-large-q8-mlx-shared-ladder-v1:imc-e23377d024486df250b9",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "residentAnchorId": "sd3_5_large:mlx:q8:base:base:sd3-5-large-q8-mlx-shared-ladder-v1:imc-87fd15ae56b49cc11622",
+      "residentPeakBytes": 30505739458,
+      "optimizedAnchorId": "regime:sd3_5_large:mlx:q8:base:base:optimized:sd3-5-large-q8-mlx-shared-ladder-v1:imc-bf553f57d87dda43d806",
+      "optimizedPeakBytes": 21015951990,
+      "minimumBytes": 21015951990,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:sd3_5_large:mlx:q8:base:base:optimized:sd3-5-large-q8-mlx-shared-ladder-v1:imc-bf553f57d87dda43d806",
+      "residentDerivedOptimizedBytes": 19623655462,
+      "residentDerivedGapBytes": -1392296528
     },
     {
       "modelQuantId": "sd3_5_medium:candle:bf16",
@@ -266189,15 +267353,15 @@
       "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": "sd3_5_medium:mlx:bf16:base:base:sd3-5-medium-bf16-mlx-shared-ladder-v1:imc-61454a8014ee1b8e5756",
-      "residentPeakBytes": 33193988832,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 20360418800,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#sd3_5_medium:mlx:bf16:base:base:sd3-5-medium-bf16-mlx-shared-ladder-v1:imc-61454a8014ee1b8e5756",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "residentAnchorId": "sd3_5_medium:mlx:bf16:base:base:sd3-5-medium-bf16-mlx-shared-ladder-v1:imc-539465e8abd534380fcf",
+      "residentPeakBytes": 33253122882,
+      "optimizedAnchorId": "regime:sd3_5_medium:mlx:bf16:base:base:optimized:sd3-5-medium-bf16-mlx-shared-ladder-v1:imc-0e9436a385a9448d0472",
+      "optimizedPeakBytes": 23763335414,
+      "minimumBytes": 23763335414,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:sd3_5_medium:mlx:bf16:base:base:optimized:sd3-5-medium-bf16-mlx-shared-ladder-v1:imc-0e9436a385a9448d0472",
+      "residentDerivedOptimizedBytes": 19088002662,
+      "residentDerivedGapBytes": -4675332752
     },
     {
       "modelQuantId": "sd3_5_medium:mlx:q4",
@@ -266207,15 +267371,15 @@
       "tier": "q4",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": "sd3_5_medium:mlx:q4:base:base:sd3-5-medium-q4-mlx-shared-ladder-v1:imc-666ccf6eceaccacd818b",
-      "residentPeakBytes": 20674144096,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 20674144096,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#sd3_5_medium:mlx:q4:base:base:sd3-5-medium-q4-mlx-shared-ladder-v1:imc-666ccf6eceaccacd818b",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "residentAnchorId": "sd3_5_medium:mlx:q4:base:base:sd3-5-medium-q4-mlx-shared-ladder-v1:imc-b7c45600dba879540b52",
+      "residentPeakBytes": 20732462530,
+      "optimizedAnchorId": "regime:sd3_5_medium:mlx:q4:base:base:optimized:sd3-5-medium-q4-mlx-shared-ladder-v1:imc-f596c248f2ef79dca63a",
+      "optimizedPeakBytes": 12710179274,
+      "minimumBytes": 12710179274,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:sd3_5_medium:mlx:q4:base:base:optimized:sd3-5-medium-q4-mlx-shared-ladder-v1:imc-f596c248f2ef79dca63a",
+      "residentDerivedOptimizedBytes": 16832233062,
+      "residentDerivedGapBytes": 4122053788
     },
     {
       "modelQuantId": "sd3_5_medium:mlx:q8",
@@ -266225,15 +267389,15 @@
       "tier": "q8",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": "sd3_5_medium:mlx:q8:base:base:sd3-5-medium-q8-mlx-shared-ladder-v1:imc-6be8c9aa799061a0d3e3",
-      "residentPeakBytes": 24534365536,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 24534365536,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#sd3_5_medium:mlx:q8:base:base:sd3-5-medium-q8-mlx-shared-ladder-v1:imc-6be8c9aa799061a0d3e3",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "residentAnchorId": "sd3_5_medium:mlx:q8:base:base:sd3-5-medium-q8-mlx-shared-ladder-v1:imc-4eec5f014e88e9bc00ec",
+      "residentPeakBytes": 24592583106,
+      "optimizedAnchorId": "regime:sd3_5_medium:mlx:q8:base:base:optimized:sd3-5-medium-q8-mlx-shared-ladder-v1:imc-3e36bc547283654f920c",
+      "optimizedPeakBytes": 15102795638,
+      "minimumBytes": 15102795638,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:sd3_5_medium:mlx:q8:base:base:optimized:sd3-5-medium-q8-mlx-shared-ladder-v1:imc-3e36bc547283654f920c",
+      "residentDerivedOptimizedBytes": 17616871014,
+      "residentDerivedGapBytes": 2514075376
     },
     {
       "modelQuantId": "sdxl:candle:bf16",
