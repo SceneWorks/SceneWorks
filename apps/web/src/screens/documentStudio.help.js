@@ -4,5 +4,5 @@
 export const documentStudioHelp = {
   mode: "advanced",
   page: "Document",
-  facets: { advanced: ["open"] },
+  facets: { advancedSection: ["open"] },
 };

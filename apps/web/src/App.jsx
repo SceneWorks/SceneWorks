@@ -308,7 +308,7 @@ export function App() {
   // Help's open topic, section and return-to page (SW-7491), shared by both shells.
   const help = useHelpNavigation(helpAddressAtLoad);
   // The page each UI showed before Help, where the browser's Back out of Help returns (SW-7492).
-  const pageBeforeHelpRef = useRef({ advanced: "Library", simple: "image" });
+  const pageBeforeHelpRef = useRef({ advancedView: "Library", simpleScreen: "image" });
   const [jobs, setStoredJobs] = useState([]);
   const jobsRef = useRef([]);
   const pageJobPolicyRef = useRef({ route: "Library", simple: false, projectId: null });
@@ -1340,8 +1340,8 @@ export function App() {
   }, [activeView]);
 
   useEffect(() => {
-    if (activeView !== "Help") pageBeforeHelpRef.current.advanced = activeView;
-    if (simpleActiveScreen !== "help") pageBeforeHelpRef.current.simple = simpleActiveScreen;
+    if (activeView !== "Help") pageBeforeHelpRef.current.advancedView = activeView;
+    if (simpleActiveScreen !== "help") pageBeforeHelpRef.current.simpleScreen = simpleActiveScreen;
   }, [activeView, simpleActiveScreen]);
 
   useEffect(() => {
@@ -2000,8 +2000,8 @@ export function App() {
     open: showSimpleShell ? simpleActiveScreen === "help" : onHelp,
     onOpen: enterHelp,
     onLeave: () => (showSimpleShell
-      ? setSimpleActiveScreen(pageBeforeHelpRef.current.simple)
-      : navTo(pageBeforeHelpRef.current.advanced)),
+      ? setSimpleActiveScreen(pageBeforeHelpRef.current.simpleScreen)
+      : navTo(pageBeforeHelpRef.current.advancedView)),
   });
 
   // sc-1651 Phase B: shared primitives screens read via useAppContext() instead of

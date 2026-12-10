@@ -7,7 +7,7 @@ keywords: [document, interleave, storyboard, guide, poster, comic, infographic, 
 related: [image-studio, models, assets, queue]
 appliesTo:
   - advanced:Document
-  - advanced:Document/advanced=open#advanced
+  - advanced:Document/advancedSection=open#advanced
 order: 50
 ---
 

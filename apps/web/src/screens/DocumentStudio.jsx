@@ -204,7 +204,7 @@ export function DocumentStudio() {
   const [systemMessage, setSystemMessage] = useState(saved.systemMessage ?? DEFAULT_INTERLEAVE_SYSTEM_MESSAGE);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   // The help icon opens the Advanced section while it is open (SW-7501).
-  useHelpSubView(documentStudioHelp, { advanced: modelReady && advancedOpen ? "open" : null });
+  useHelpSubView(documentStudioHelp, { advancedSection: modelReady && advancedOpen ? "open" : null });
   const [pickerFrameId, setPickerFrameId] = useState(null);
   const [dragIndex, setDragIndex] = useState(null);
   const [dragOverIndex, setDragOverIndex] = useState(null);
