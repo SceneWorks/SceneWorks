@@ -67,17 +67,35 @@ const USER_SCROLL_EVENTS = ["wheel", "touchstart", "pointerdown", "keydown"];
 // until its first width measurement arrives (simple/breakpoint.js), and then reflows to the phone
 // band. A one-time scroll measured in the first layout leaves the section thousands of pixels
 // above the view in the second. Returns the release.
+//
+// Any scroll the hold did not make releases it too (a dragged scrollbar thumb, Find in page
+// opening a <details>, a screen reader or a popover scrolling the page), except one that ends at
+// the bottom: a reflow that shortens the page clamps there before the ResizeObserver reports it.
 function holdHelpView(root, section) {
   scrollHelpView(root, section);
   if (typeof ResizeObserver !== "function") return () => {};
   const { scroller } = helpScroller(root);
-  const observer = new ResizeObserver(() => scrollHelpView(root, section));
+  if (!scroller) return () => {};
+  // The document's own scroller reports its scroll events on the document.
+  const scrollEvents = scroller === root.ownerDocument.scrollingElement ? root.ownerDocument : scroller;
+  let held = scroller.scrollTop;
+  const observer = new ResizeObserver(() => {
+    scrollHelpView(root, section);
+    held = scroller.scrollTop;
+  });
+  const onScroll = () => {
+    const { scrollTop, scrollHeight, clientHeight } = scroller;
+    if (Math.abs(scrollTop - held) <= 1 || scrollTop >= scrollHeight - clientHeight - 1) return;
+    release();
+  };
   const release = () => {
     observer.disconnect();
-    for (const type of USER_SCROLL_EVENTS) scroller?.removeEventListener(type, release, true);
+    for (const type of USER_SCROLL_EVENTS) scroller.removeEventListener(type, release, true);
+    scrollEvents.removeEventListener("scroll", onScroll);
   };
   observer.observe(root);
-  for (const type of USER_SCROLL_EVENTS) scroller?.addEventListener(type, release, { capture: true, passive: true });
+  for (const type of USER_SCROLL_EVENTS) scroller.addEventListener(type, release, { capture: true, passive: true });
+  scrollEvents.addEventListener("scroll", onScroll, { passive: true });
   return release;
 }
 

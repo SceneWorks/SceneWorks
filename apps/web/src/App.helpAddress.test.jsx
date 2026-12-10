@@ -177,7 +177,14 @@ it("scrolls to the section in the settled Simple layout after a swap from Advanc
     get() { return scrollTops.get(this) ?? 0; },
     set(value) { scrollTops.set(this, value); },
   });
+  // `.su-body` is 748px tall over 7000px of content: it scrolls to 6252 at most.
+  const extents = ["scrollHeight", "clientHeight"].map((name) => [name, Object.getOwnPropertyDescriptor(Element.prototype, name)]);
+  for (const [name, value] of [["scrollHeight", 7000], ["clientHeight", 748]]) {
+    Object.defineProperty(Element.prototype, name, { configurable: true, get() { return this.matches(".su-body") ? value : 0; } });
+  }
   const scroller = () => container.querySelector(".su-body") ?? container.querySelector(".workspace");
+  // The observers holding the Help view (the shell's own observer watches its root instead).
+  const holds = () => [...observers].filter((observer) => [...observer.targets].some((target) => target.classList.contains("help-screen")));
   const box = (top, height) => ({ top, height, bottom: top + height, left: 0, right: width(), width: width(), x: 0, y: top, toJSON() {} });
   const sectionAt = () => (container.querySelector(".su-root")?.dataset.bp === "phone" ? 1400 : 4600);
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function rect() {
@@ -213,14 +220,53 @@ it("scrolls to the section in the settled Simple layout after a swap from Advanc
     expect(container.querySelector(".su-root").dataset.bp).toBe("phone");
     expect(scroller().scrollTop).toBe(1400 - 12);
 
-    // Once the user scrolls, a later layout change leaves their position alone.
-    scroller().dispatchEvent(new window.WheelEvent("wheel", { bubbles: true }));
-    scroller().scrollTop = 900;
-    window.innerWidth = 380;
-    await layout();
-    expect(scroller().scrollTop).toBe(900);
+    // Once the user scrolls, by any means, a later layout change leaves their position alone.
+    // Each round opens the section again, which replaces the hold: the last one is disconnected.
+    const userScrolls = {
+      wheel: () => scroller().dispatchEvent(new window.WheelEvent("wheel", { bubbles: true })),
+      keydown: () => document.activeElement.dispatchEvent(new window.KeyboardEvent("keydown", { bubbles: true, key: "PageDown" })),
+      pointerdown: () => scroller().dispatchEvent(new window.Event("pointerdown", { bubbles: true })),
+      // A dragged scrollbar thumb, say: no input event reaches the scroller, only its scrolling.
+      scroll: () => {
+        scroller().scrollTop = 900;
+        scroller().dispatchEvent(new window.Event("scroll"));
+      },
+    };
+    let previous = null;
+    for (const [kind, scrollByUser] of Object.entries(userScrolls)) {
+      await act(async () => {
+        window.history.pushState(null, "", "/#help/queue/clear-completed");
+        window.dispatchEvent(new window.PopStateEvent("popstate"));
+      });
+      await settle();
+      expect(holds(), kind).toHaveLength(1);
+      expect(holds()[0], kind).not.toBe(previous);
+      [previous] = holds();
+      expect(scroller().scrollTop, kind).toBe(1400 - 12);
+
+      if (kind === "scroll") {
+        // The hold's own scroll, and a reflow clamping it at the bottom, do not release it.
+        scroller().dispatchEvent(new window.Event("scroll"));
+        scroller().scrollTop = 7000 - 748;
+        scroller().dispatchEvent(new window.Event("scroll"));
+        expect(holds()).toHaveLength(1);
+        await layout();
+        expect(scroller().scrollTop).toBe(1400 - 12);
+      }
+
+      scrollByUser();
+      scroller().scrollTop = 900;
+      expect(holds(), kind).toHaveLength(0);
+      window.innerWidth = window.innerWidth === 375 ? 380 : 375;
+      await layout();
+      expect(scroller().scrollTop, kind).toBe(900);
+    }
   } finally {
     Object.defineProperty(Element.prototype, "scrollTop", scrollTop);
+    for (const [name, descriptor] of extents) {
+      if (descriptor) Object.defineProperty(Element.prototype, name, descriptor);
+      else delete Element.prototype[name];
+    }
     style.remove();
   }
 });
