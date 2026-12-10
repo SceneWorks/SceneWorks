@@ -61,8 +61,8 @@ export function SettingsTab({
               <div>
                 <div className="settings-row-title">Include the recipe in generated images</div>
                 <div className="settings-row-sub">
-                  New PNGs carry a small block of JSON, so dropping one back into SceneWorks
-                  reloads the recipe that made it.
+                  New PNG images and MP4 videos carry a small block of JSON, so dropping one back
+                  into SceneWorks reloads the recipe that made it.
                 </div>
               </div>
               <button

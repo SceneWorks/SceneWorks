@@ -55,7 +55,7 @@ Your clips are saved in the workspace's [Assets](help:assets). To make a clip lo
    recent images. The tile says "Required for Image → Video". Some models also offer a **Last
    frame** tile, so you can set where the clip ends.
 6. Pick a model in **Model**, a size in **Resolution** and a length in **Duration**. Duration
-   starts at 5 seconds.
+   starts at 5 seconds, or at the model's own default when 5 seconds is not one of its lengths.
 7. Choose **Generate video**. The button reads **Rendering…** and a card under it shows the
    progress, with **Cancel**.
 8. The clip appears under **Result** when it is done. Open it to play it, **Download** it or

@@ -49,7 +49,7 @@ export const navSections = [
 
 // Exported alongside navSections so a view's title/blurb registration is unit-testable.
 export const viewTitles = {
-  Library: { title: "Assets", blurb: "Browse stills and clips across all your projects." },
+  Library: { title: "Assets", blurb: "Browse this workspace's stills and clips." },
   LibraryDataSets: { title: "Data Sets", blurb: "Create and caption training datasets." },
   DatasetCatalogs: {
     title: "Dataset Catalogs",
@@ -239,7 +239,7 @@ export function ProjectSwitcher({ activeProject, projects, onSelect, onCreate, d
   );
 }
 
-export function FirstRunProjectGate({ onCreate, disabled }) {
+export function FirstRunProjectGate({ onCreate, disabled, onHelp }) {
   const [name, setName] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -268,7 +268,21 @@ export function FirstRunProjectGate({ onCreate, disabled }) {
           SceneWorks keeps your images, videos, characters, and timelines inside a
           workspace. Create one to start generating.
         </p>
-        <a href="#help/workspaces">About workspaces</a>
+        {/* A plain click opens Help through the shell (`onHelp`, the shell's help action), so Back
+            returns here; a new-tab or new-window click follows the address. Not HelpLink: this
+            screen is in the initial bundle, so the check is kept short (a click event only fires
+            for the primary button). */}
+        <a
+          href="#help/workspaces"
+          onClick={(event) => {
+            if (onHelp && !(event.metaKey || event.ctrlKey || event.shiftKey)) {
+              event.preventDefault();
+              onHelp({ topic: "workspaces" });
+            }
+          }}
+        >
+          About workspaces
+        </a>
         <form className="first-run-form" onSubmit={submit}>
           <input
             aria-label="Workspace name"

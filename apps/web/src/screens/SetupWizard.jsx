@@ -1,6 +1,6 @@
 import { useConsentRequestOwner } from "../hooks/useConsentRequestOwner.js";
 import { downloadSizeText } from "../formatting.js";
-import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { WorkerProgressCard } from "../components/WorkerProgressCard.jsx";
 import { LicenseGateNotice, gatedRepoUrl } from "../components/LicenseGateNotice.jsx";
 import { useLicenseAcknowledgments } from "../hooks/useLicenseAcknowledgments.js";
@@ -13,7 +13,7 @@ import {
 } from "../licenseAcknowledgment.js";
 import { audioModelUsable } from "../modelEligibility.js";
 import { isDesktop, tauriInvoke } from "../runtime.js";
-import { HelpActionsContext } from "../help/helpActions.js";
+import { HelpLink } from "../help/HelpLink.jsx";
 import { useHelpSubView } from "../help/useHelpSubView.js";
 import { setupWizardHelp } from "./setupWizard.help.js";
 
@@ -76,28 +76,6 @@ function defaultSelection(models, caps) {
           !autoDownloadDisabled(model),
       )
       .map((model) => model.id),
-  );
-}
-
-// A link from the wizard to a help topic section (SW-7498). It behaves like HelpLink: a plain
-// click opens Help through the shell (HelpActionsContext), which records the wizard for
-// "Back to Setup wizard", and a modified click follows the `#help/...` address. HelpLink ships in
-// the studio-shared chunk (about 25 KB Brotli), which a first run does not otherwise load, so the
-// wizard carries this small copy. SetupWizard.help.test.jsx checks its targets against docs/help.
-function WizardHelpLink({ topic, anchor = null, children }) {
-  const actions = useContext(HelpActionsContext);
-  return (
-    <a
-      className="help-link"
-      href={`#help/${topic}${anchor ? `/${anchor}` : ""}`}
-      onClick={(event) => {
-        if (!actions || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-        event.preventDefault();
-        actions.open({ topic, anchor });
-      }}
-    >
-      {children}
-    </a>
   );
 }
 
@@ -305,9 +283,9 @@ export function SetupWizard({
               more later from Models. Downloads run in the background, so you can keep going.
             </p>
             <p className="setup-wizard-help">
-              <WizardHelpLink topic="models-and-downloads">How models and downloads work</WizardHelpLink>
+              <HelpLink topic="models-and-downloads">How models and downloads work</HelpLink>
               {" · "}
-              <WizardHelpLink topic="license-acknowledgment">Why some models need a license accepted</WizardHelpLink>
+              <HelpLink topic="license-acknowledgment">Why some models need a license accepted</HelpLink>
             </p>
 
             <div className="setup-wizard-models">
@@ -406,9 +384,9 @@ export function SetupWizard({
               Name your first one to jump into the studio.
             </p>
             <p className="setup-wizard-help">
-              <WizardHelpLink topic="workspaces">What a project holds</WizardHelpLink>
+              <HelpLink topic="workspaces">What a project holds</HelpLink>
               {" · "}
-              <WizardHelpLink topic="getting-started">Your first image, video and audio</WizardHelpLink>
+              <HelpLink topic="getting-started">Your first image, video and audio</HelpLink>
             </p>
             <form className="setup-wizard-form" onSubmit={finish}>
               <input

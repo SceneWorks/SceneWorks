@@ -49,10 +49,10 @@ Deleting is a two-step process, so that one click never loses work.
 ### What purge does with the file
 
 Purge and **Empty Trash** move the files to your computer's own Trash or Recycle Bin, so you can
-still recover them there until you empty it. The confirmation for **Empty Trash** says "This
-cannot be undone", which is true inside SceneWorks: a purged asset does not come back to the
-workspace on its own. If the operating system refuses the move, SceneWorks asks whether to
-**Delete permanently** instead; that cannot be recovered.
+still recover them there until you empty it. The confirmation for **Empty Trash** says so, and
+its button is **Move to Trash**. A purged asset does not come back to the workspace on its own.
+If the operating system refuses the move, SceneWorks asks whether to **Delete permanently**
+instead; that cannot be recovered.
 
 SceneWorks never empties the Trashcan by itself.
 

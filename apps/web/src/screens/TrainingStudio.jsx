@@ -397,7 +397,7 @@ function TrainedLoraOfferCard({ attaching, error, offer, onAccept, onDecline }) 
         </h3>
         <span>
           The adapter is already in your LoRA library. Attaching it links it to {offer.characterName}, so
-          Character Studio and the generation studios pick it up without a trip through the Attach dropdown.
+          Character Studio's test images use it. In Image Studio and Video Studio, add it in the LoRA picker.
         </span>
         {error ? <span className="trained-lora-offer-error">{error}</span> : null}
       </div>

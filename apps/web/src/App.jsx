@@ -2185,7 +2185,7 @@ export function App() {
           </div>
         ) : setupGateLoading ? null : needsFirstProject ? (
           <div className="first-run-host" hidden={onHelp}>
-            <FirstRunProjectGate disabled={!authenticated} onCreate={createProject} />
+            <FirstRunProjectGate disabled={!authenticated} onCreate={createProject} onHelp={helpActions.open} />
           </div>
         ) : (
           <>

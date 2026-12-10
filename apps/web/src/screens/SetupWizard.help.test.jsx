@@ -1,8 +1,7 @@
 // SW-7498 — help from the first-run screens: the setup wizard reports its step to the help icon
 // and links to topics, and the "Create your first workspace" gate links to the workspaces topic.
-// The integrity test checks literal HelpLink targets; these links are not HelpLinks (see
-// SetupWizard.jsx WizardHelpLink and ShellChrome.jsx FirstRunProjectGate), so this test checks
-// every rendered `#help/...` address against docs/help instead.
+// The gate's link is a plain anchor rather than a HelpLink, so the integrity test does not see it;
+// this test checks every rendered `#help/...` address, on both screens, against docs/help.
 
 import React, { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -93,21 +92,23 @@ describe("setup wizard help (SW-7498)", () => {
     expectResolvableLinks(project);
     expect(project.map((link) => link.getAttribute("href"))).toEqual(["#help/workspaces", "#help/getting-started"]);
   });
+});
 
-  it("leaves a modified click to the browser", async () => {
-    await render(wizard());
+describe("first workspace help (SW-7498)", () => {
+  it("links the gate to the workspaces topic, opening it through the shell", async () => {
+    await render(<FirstRunProjectGate onCreate={vi.fn()} onHelp={open} />);
+    const links = helpLinks();
+    expectResolvableLinks(links);
+    expect(links.map((link) => link.getAttribute("href"))).toEqual(["#help/workspaces"]);
+    await click(links[0]);
+    expect(open).toHaveBeenCalledWith({ topic: "workspaces" });
+  });
+
+  it("leaves a modified click on the gate link to the browser", async () => {
+    await render(<FirstRunProjectGate onCreate={vi.fn()} onHelp={open} />);
     const modified = new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: true });
     await act(async () => helpLinks()[0].dispatchEvent(modified));
     expect(open).not.toHaveBeenCalled();
     expect(modified.defaultPrevented).toBe(false);
-  });
-});
-
-describe("first workspace help (SW-7498)", () => {
-  it("links the gate to the workspaces topic by its #help address", async () => {
-    await render(<FirstRunProjectGate onCreate={vi.fn()} />);
-    const links = helpLinks();
-    expectResolvableLinks(links);
-    expect(links.map((link) => link.getAttribute("href"))).toEqual(["#help/workspaces"]);
   });
 });

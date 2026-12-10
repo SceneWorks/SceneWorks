@@ -29,7 +29,8 @@ one installed image model; see [Getting started](help:getting-started) if you ha
    likes to be prompted.
 6. Set the size and the count if you want to. **Aspect** and **Megapixels** set the size; a
    model with a fixed size shows **Size** and "Fixed by this model" instead. **Variations** sets
-   how many images to make at once; it starts at 4. **Seed** on the **Sampling** tab is empty
+   how many images to make at once; its starting value comes from the model (for example 4 for
+   Z-Image Turbo and SDXL, 1 for Krea 2 Turbo). **Seed** on the **Sampling** tab is empty
    ("Random"), so every run is different.
 7. Choose **Generate**, or press ⌘ ↵ (Ctrl ↵ on Windows and Linux) while you are typing in the
    prompt box. The button reads **Preparing model…** while SceneWorks loads the model.
@@ -56,7 +57,8 @@ mode the source image.
    button beside it gives tips, and the **Refine** tile can rewrite a short idea into a fuller
    prompt. See [Prompt guides and refinement](help:prompt-refinement).
 5. Pick a model in **Model**, a size in **Resolution** (it opens **Size & aspect**) and a count
-   in **Variations**. Variations starts at 1.
+   in **Variations**. Variations starts at 1 when the model allows it, and offers only the
+   counts the model supports.
 6. Choose **Generate 1 image** (the label follows the count). The button reads **Generating…**
    and a card under it shows the progress, with **Cancel**.
 7. The finished images appear under **Results**. Choose one to open the preview, where you can

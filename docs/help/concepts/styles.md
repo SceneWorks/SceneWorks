@@ -49,8 +49,8 @@ says "Too long" and asks you to shorten the prompt or pick a shorter style.
   preview shows the **Style-composed prompt sent**.
 - In Image Studio, choosing a style replaces the **Try:** suggestions with an example prompt for
   that style.
-- The Simple Image and Video screens: the **Style & Presets** strip offers **None** and the eight
-  groups' overall styles. Despite its name, it holds no presets.
+- The Simple Image and Video screens: the **Style** strip offers **None** and the eight
+  groups' overall styles.
 
 Some models hide the style picker: models that take tag lists instead of sentences, video models
 that take no prompt, and models with a structured prompt, where the style goes into the

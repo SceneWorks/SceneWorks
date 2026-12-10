@@ -54,7 +54,7 @@ describe("emptyTrash desktop-safe confirm (sc-12068)", () => {
     const purgeAsset = vi.fn(async () => {});
     await emptyTrash([trashed("only")], { purgeAsset });
 
-    expect(appConfirmMock.mock.calls[0][0].message).toContain("1 discarded item?");
+    expect(appConfirmMock.mock.calls[0][0].message).toContain("1 discarded item to");
   });
 
   it("never prompts when there is nothing trashed", async () => {

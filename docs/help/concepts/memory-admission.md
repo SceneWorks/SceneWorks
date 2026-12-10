@@ -45,17 +45,35 @@ A refused job shows **Failed** on its card, with the message from the check.
 - For each way of running, SceneWorks uses a measured figure when it has a measurement for that
   model, tier and size, and an estimate with a safety margin otherwise.
 
-**On an NVIDIA graphics card:** the worker compares the model's listed memory need at the chosen
-tier, plus headroom, with the card's memory. If it does not fit, the message suggests a smaller
-installed tier (Q8 or Q4), a lower resolution or a larger card.
+**On an NVIDIA graphics card:**
+
+- Loading. The worker first tries to keep the whole model on the card. If that does not fit and
+  the model can load one part at a time, it does that instead. It refuses only when neither fits.
+- Some models are priced per request instead, from measurements at several sizes, and the worker
+  picks the first way of running that fits, as on a Mac.
+- The refusal message suggests a smaller installed tier (Q8 or Q4), or says that none is
+  installed. It suggests a lower resolution only when the check priced the request by its size.
+  Otherwise it says that lowering the resolution will not help, because the model's memory need
+  at that tier does not change with the output size.
 
 **Tier step-down:** if SceneWorks chose the tier for you (the field shows **Suggested**), the
 worker may switch to a smaller installed tier that fits instead of refusing. A tier you picked
 yourself is never changed; that job is refused instead.
 
-**What is not checked:** when SceneWorks has no measurement or memory figure for a model, it lets
-the job run. Video jobs are checked only for some models, and LoRA training, prompt refinement and
-captioning jobs are not checked. Such a job can still run out of memory and fail.
+**Other kinds of job:** not every job is checked the same way.
+
+- Iris training is checked when you start it and again by the worker. Native MOSS training is
+  checked against the memory target (see below).
+- Describing images with a tiered vision model, for example to build a prompt batch from a data
+  set, is checked before it loads.
+- Language-model jobs, such as **Refine my prompt**, can be refused by the language model itself
+  when a request does not fit.
+- Video jobs are priced from memory measurements where SceneWorks has them for that model and
+  clip size. How a video request outside those measurements is handled depends on the model.
+
+When SceneWorks has no memory figure for a job, it usually lets the job run, so a job can still
+run out of memory and fail. A few cases refuse instead, for example a reference workload that a
+model cannot price.
 
 ## The memory target
 

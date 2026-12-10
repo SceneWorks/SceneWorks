@@ -154,14 +154,16 @@ it("opens the workspaces topic from the first-workspace screen's link (SW-7498)"
   await renderApp();
   const link = container.querySelector('.first-run-gate a[href^="#help"]');
   expect(link.getAttribute("href")).toBe("#help/workspaces");
-  // A plain fragment link: the browser navigates to the address and fires popstate in a later
-  // task, which opens Help (useHelpHistory).
   await click(link);
-  await act(() => new Promise((resolve) => { setTimeout(resolve, 20); }));
   await settle();
-  expect(window.location.hash).toBe("#help/workspaces");
   expect(container.querySelector(".help-topic-title").textContent).toBe("Workspaces");
   expect(container.querySelector(".first-run-host").hidden).toBe(true);
+  expect(container.querySelector(".help-back").textContent).toContain("Back to Create your first workspace");
+
+  await click(container.querySelector(".help-back"));
+  expect(container.querySelector(".help-screen")).toBeNull();
+  expect(container.querySelector(".first-run-host").hidden).toBe(false);
+  expect(container.querySelector(".first-run-gate")).not.toBeNull();
 });
 
 it("never persists Help as the page to reopen, and ignores a stored Help", async () => {
