@@ -198,7 +198,8 @@ on:
           Fetch the pinned snapshots of anchors that would otherwise plan as weights_missing
           (--download-missing). They land in the FIRST hub root above through the Hugging Face CLI
           at the manifest's pinned revision, one at a time; a gated repo needs $HF_TOKEN on the
-          runner. Tier 2 A/B accepts this only for explicit Wan A14B or SCAIL-2 routes, staging into
+          runner. Ideogram 4.6 Q4/Q8 are derived and verified on CPU in private job storage.
+          Tier 2 A/B accepts this only for explicit Wan A14B or SCAIL-2 routes, staging into
           the first moss_options_json.hubs entry (or the default hub) before the comparison.
           MLX PAG/NAG executions stage missing public snapshots by default. Set the suite option
           stage_missing=false for cache-only execution. Preflight reads the local caches.
@@ -231,7 +232,7 @@ on:
           - "nax (nax-macos, the dev Mac)"
         default: "rw-krea (nax-macos-2, the second Mac)"
       push_every:
-        description: "Push the campaign branch once this many new anchor commits have landed. 1 pushes after every anchor."
+        description: "Push after this many anchor commits (default 1), or enter artifact-only to upload receipts without branch or PR publication."
         required: false
         type: string
         default: "1"
@@ -289,6 +290,7 @@ env:
   SKIP_CURRENT: ${{ inputs.skip_current }}
   HF_CACHE_INPUT: ${{ inputs.hf_cache_roots }}
   DOWNLOAD_MISSING: ${{ inputs.download_missing }}
+  ARTIFACT_ONLY: ${{ inputs.push_every == 'artifact-only' && (inputs.profile == '' || inputs.profile == 'catalog') }}
   # The per-lane wall-clock budget, straight through to `--probe-budget-minutes` (sc-22738 review).
   # It is a dispatch input rather than a constant so a cell that needs longer than its lane's
   # default can be re-measured without a source edit and a PR.
@@ -662,7 +664,7 @@ jobs:
           # runner vs 8 seconds shallow -- for no benefit.
           fetch-depth: 1
 
-      - name: Cut the campaign branch
+      - name: Prepare the catalog campaign
         id: branch
         run: bash scripts/ci/memory-catalog/branch.sh
 
@@ -784,7 +786,7 @@ jobs:
       - name: Push whatever landed
         # ALWAYS. A cancelled or timed-out walk has already committed every anchor it finished; this
         # is the step that makes sure those commits leave the box.
-        if: ${{ always() }}
+        if: ${{ always() && inputs.push_every != 'artifact-only' }}
         run: bash scripts/ci/memory-catalog/push.sh
 
       - name: Upload the campaign work dir
@@ -797,7 +799,7 @@ jobs:
           retention-days: 30
 
       - name: Open the results PR
-        if: ${{ always() }}
+        if: ${{ always() && inputs.push_every != 'artifact-only' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/ci/memory-catalog/pr.sh
@@ -931,7 +933,7 @@ jobs:
           Add-Content -Path $env:GITHUB_PATH -Value $binDir
           Write-Host "bash for this job: $bash"
 
-      - name: Cut the campaign branch
+      - name: Prepare the catalog campaign
         if: ${{ !startsWith(inputs.profile, 'sdxl-cuda-') }}
         id: branch
         run: bash scripts/ci/memory-catalog/branch.sh
@@ -1100,7 +1102,7 @@ jobs:
           }
 
       - name: Push whatever landed
-        if: ${{ always() && !startsWith(inputs.profile, 'sdxl-cuda-') }}
+        if: ${{ always() && inputs.push_every != 'artifact-only' && !startsWith(inputs.profile, 'sdxl-cuda-') }}
         run: bash scripts/ci/memory-catalog/push.sh
 
       - name: Upload the campaign work dir
@@ -1114,7 +1116,7 @@ jobs:
           retention-days: 30
 
       - name: Open the results PR
-        if: ${{ always() && !startsWith(inputs.profile, 'sdxl-cuda-') }}
+        if: ${{ always() && inputs.push_every != 'artifact-only' && !startsWith(inputs.profile, 'sdxl-cuda-') }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/ci/memory-catalog/pr.sh

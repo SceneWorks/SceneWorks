@@ -535,6 +535,7 @@ fn main() {
     let request = protocol::request_from_stdin().unwrap_or_else(|error| protocol::fail(error));
     let response = match protocol::action(&request).unwrap_or_else(|error| protocol::fail(error)) {
         "probe" => probe(),
+        "provision_ideogram46_affine" => protocol::provision_ideogram46_affine(&request),
         "run" => run(&request),
         "run_batch" => run_batch(&request),
         "assess_batch" => assess_batch(&request),

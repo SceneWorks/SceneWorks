@@ -80,7 +80,7 @@ import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
-import { readFile, writeFile, mkdir, cp, rm, realpath, stat, readdir, open } from "node:fs/promises";
+import { readFile, writeFile, mkdir, mkdtemp, cp, rm, realpath, stat, readdir, open } from "node:fs/promises";
 
 import { stripJsoncComments } from "./lib/jsonc.mjs";
 import { stripTestOnlyItems } from "./rung4-contract-prerequisites.mjs";
@@ -3065,7 +3065,7 @@ function ideogram46Source(modelEntries, row) {
   };
 }
 
-async function classifyIdeogram46Anchor(row, models, hubs) {
+async function classifyIdeogram46Anchor(row, models, hubs, affineRoots) {
   const { original, selected } = ideogram46Source(models, row);
   if (!original || !selected || row.provider !== row.modelId) {
     return { ...row, status: "harness_unsupported", reason: "no exact primary Ideogram 4.6 tier for this backend" };
@@ -3096,14 +3096,30 @@ async function classifyIdeogram46Anchor(row, models, hubs) {
     row.env[`SCENEWORKS_ADAPTER_COMPONENT_${component}`] = native.root;
     sources.push(native);
   } else if (row.tier === "q4" || row.tier === "q8") {
-    // The application and native loader verify the affine package receipt and exact source
-    // base. This probe accepts only the reviewed candidate from that installed package.
+    const derivation = selected.localDerivation;
+    if (selected.repo !== original.repo || selected.revision !== original.revision
+        || derivation?.fromVariant !== "bf16"
+        || derivation?.conversion !== `ideogram-4-6-affine-cpu-g64-v1-${row.tier}`
+        || derivation?.weightsFile !== "ideogram-affine-pack.json"
+        || !Number.isSafeInteger(derivation?.weightsBytes) || derivation.weightsBytes < 1
+        || !/^[0-9a-f]{64}$/.test(derivation?.weightsSha256 ?? "")) {
+      return { ...row, status: "harness_unsupported", reason: "no pinned Ideogram affine derivation manifest" };
+    }
+    row.affineProvision = { source: base.root, tier: row.tier };
     const setting = `SCENEWORKS_IDEOGRAM46_${row.backend.toUpperCase()}_${row.tier.toUpperCase()}_ROOT`;
-    const configured = process.env[setting];
+    const configured = affineRoots?.get(row.tier) ?? process.env[setting];
     const root = configured ? await firstExistingDirectory([configured]) : null;
     row.roots.push({ label: "native affine package", path: root ?? `(${setting} unset)` });
-    if (!root || !selected.localDerivation) {
-      return { ...row, status: "weights_missing", reason: `provision the verified native affine package at ${setting}` };
+    if (!root) {
+      return { ...row, status: "weights_missing", reason: `derive the package with --download-missing or set ${setting}` };
+    }
+    const manifest = path.join(root, derivation.weightsFile);
+    const validManifest = await stat(manifest).then(async info => info.isFile()
+      && info.size === derivation.weightsBytes
+      && createHash("sha256").update(await readFile(manifest)).digest("hex") === derivation.weightsSha256
+    ).catch(() => false);
+    if (!validManifest) {
+      return { ...row, status: "weights_missing", reason: "Ideogram affine manifest is missing or differs from its catalog pin" };
     }
     for (const name of ["text_encoder", "transformer"]) {
       const componentRoot = path.join(root, row.tier, name);
@@ -3112,6 +3128,7 @@ async function classifyIdeogram46Anchor(row, models, hubs) {
       }
       row.env[`SCENEWORKS_ADAPTER_COMPONENT_${name.toUpperCase()}`] = componentRoot;
     }
+    row.env.SCENEWORKS_ADAPTER_COMPONENT_IDEOGRAM_4_6_AFFINE_PACK = root;
     sources.push({ label: "native-affine", root });
   }
   row.env.SCENEWORKS_ADAPTER_REPOSITORY = selected.repo;
@@ -3183,7 +3200,7 @@ export async function hashAnchorInventory(row) {
   return { root: row.tierRoot, files, bytes, sha256: hash.digest("hex") };
 }
 
-export async function classifyAnchor(key, planned, { models, backend, hubs, current, captured, bounds = new Map(), declaredLanes, declaredProviders, sdxlRoutes = null, wanMlxSealed = null, families = PROVIDER_FAMILIES }) {
+export async function classifyAnchor(key, planned, { models, backend, hubs, current, captured, bounds = new Map(), declaredLanes, declaredProviders, sdxlRoutes = null, wanMlxSealed = null, families = PROVIDER_FAMILIES, affineRoots }) {
   const parts = anchorParts(key);
   const row = {
     key, ...parts, provider: planned.provider, status: "runnable", reason: null, env: {}, roots: [],
@@ -3277,7 +3294,7 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
   }
   if (current.get(key) === true) row.current = true;
 
-  if (family.ideogram46) return classifyIdeogram46Anchor(row, models, hubs);
+  if (family.ideogram46) return classifyIdeogram46Anchor(row, models, hubs, affineRoots);
   if (family.flux3) return classifyFlux3Anchor(row, parts, models, hubs);
 
   if (family.ltx25) {
@@ -6055,7 +6072,7 @@ export async function planRun(args, root = ROOT) {
   for (const model of args.models ?? []) {
     if (!keys.some((key) => anchorParts(key).modelId === model)) fail(`--model ${model} matches no plan anchor`);
   }
-  const context = { models, backend: args.backend, hubs, current, captured, bounds, declaredLanes, declaredProviders, sdxlRoutes, wanMlxSealed };
+  const context = { models, backend: args.backend, hubs, current, captured, bounds, declaredLanes, declaredProviders, sdxlRoutes, wanMlxSealed, affineRoots: args.affineRoots };
   // Everything the classifier states about one row AFTER `classifyAnchor` returns it, so a
   // re-classification following a fetch reaches exactly the same status a first pass would have.
   const settle = (row) => {
@@ -6091,7 +6108,7 @@ export async function planRun(args, root = ROOT) {
   // `weights_missing` rows need, then asks the classifier again. Nothing else is touched: a
   // `runnable` row is never re-fetched, and a row refused for any other reason (no adapter arm, an
   // undeclared lane, an exceeded bound) is not a weights problem and gets no download.
-  if (args.downloadMissing) {
+  if (args.downloadMissing && rows.some(row => row.status === "weights_missing" && !row.affineProvision)) {
     // The FIRST --hf-cache root is the destination, because that is the root the operator named
     // for this box; with no --hf-cache at all it is whatever `hubRoots()` puts first, which is the
     // HF env convention and the same place the CLI would write on its own.
@@ -6107,6 +6124,7 @@ export async function planRun(args, root = ROOT) {
     }
     for (const [index, row] of rows.entries()) {
       if (row.status !== "weights_missing") continue;
+      if (row.affineProvision) continue; // The exact BF16 source is already on this host.
       if (!args.dryRun && !cli) {
         row.reason = `${row.reason} (download unavailable: ${DOWNLOAD_UNAVAILABLE_REASON})`;
         continue;
@@ -6152,9 +6170,44 @@ function table(rows, columns) {
   return [line(columns), line(widths.map((width) => "-".repeat(width))), ...rows.map((row) => line(columns.map((column) => row[column])))].join("\n");
 }
 
+/** Derive each required tier once, outside the artifact upload directory. */
+export async function provisionIdeogram46Campaign(rows, args, invoke = run) {
+  if (!args.downloadMissing || args.dryRun || args.list) return null;
+  const pending = new Map(rows
+    .filter(row => row.status === "weights_missing" && row.affineProvision)
+    .map(row => [row.affineProvision.tier, row.affineProvision.source]));
+  if (!pending.size) return null;
+  const [command, ...argv] = providerCommand(args.adapter);
+  const scratch = await mkdtemp(path.join(path.dirname(await realpath(args.workDir)), "ideogram-affine-"));
+  const roots = new Map();
+  const failures = new Map();
+  for (const [tier, source] of pending) {
+    const destination = path.join(scratch, tier);
+    process.stdout.write(`provision: deriving Ideogram 4.6 ${tier} on CPU in private campaign storage\n`);
+    try {
+      const { stdout } = await invoke(command, argv, {
+        input: JSON.stringify({ action: "provision_ideogram46_affine", tier, source, destination }),
+      });
+      const receipt = JSON.parse(stdout);
+      if (receipt.tier !== tier || receipt.verified !== true) {
+        throw new Error("adapter returned no verified affine pack receipt");
+      }
+      roots.set(tier, destination);
+    } catch (error) {
+      failures.set(tier, failureReason(error));
+    }
+  }
+  return { scratch, roots, failures };
+}
+
+function missingIdeogramAffine(row) {
+  return row.status === "weights_missing" && row.modelId === "ideogram_4_6_dev"
+    && (row.tier === "q4" || row.tier === "q8");
+}
+
 export async function main(argv = process.argv.slice(2)) {
   const args = parseArgs(argv);
-  const { rows, campaign, campaignDir, campaignPrefix, hubs } = await planRun(args);
+  let { rows, campaign, campaignDir, campaignPrefix, hubs } = await planRun(args);
 
   if (args.list) {
     process.stdout.write(`${table(rows, ["key", "status", "reason"])}\n`);
@@ -6184,12 +6237,16 @@ export async function main(argv = process.argv.slice(2)) {
 
   process.stdout.write(`campaign ${campaign} → ${campaignDir}\nhub roots: ${hubs.join(", ")}\n`);
   process.stdout.write(`${table(rows, ["key", "status", "reason"])}\n\n`);
-  const runnable = rows.filter((row) => row.status === "runnable");
   if (args.dryRun) {
     // SW-F363: the composition EVERY listed row is captured at — runnable or not — so a regime row
     // reads as a different render of its cell rather than a duplicate key, on any host.
     for (const row of rows) process.stdout.write(`${row.key}: ${dryRunCompositionLine(row)}\n`);
     process.stdout.write("\n");
+    const runnable = rows.filter(row => row.status === "runnable");
+    const affine = new Set(rows.filter(missingIdeogramAffine).map(row => row.tier));
+    if (args.downloadMissing) {
+      for (const tier of affine) process.stdout.write(`would derive Ideogram 4.6 ${tier} on CPU after preflight and source resolution\n`);
+    }
     for (const row of runnable) {
       process.stdout.write(`${row.key}\n  sourceCapture=${row.sourceCapture} physical=${row.physical} ltx25=${Boolean(row.ltx25SnapshotRoot)} budget=${probeBudgetMinutes(row, args.probeBudgetMinutes)}m\n`);
       for (const root of row.roots) process.stdout.write(`  ${root.label}: ${root.path}\n`);
@@ -6200,8 +6257,29 @@ export async function main(argv = process.argv.slice(2)) {
     return;
   }
   if (preflight.length > 0) fail(`preflight:\n- ${preflight.join("\n- ")}`);
+  const provisioned = await provisionIdeogram46Campaign(rows, args);
+  try {
+    if (provisioned) {
+      ({ rows } = await planRun({ ...args, downloadMissing: false, affineRoots: provisioned.roots }));
+    }
+    await executeCampaign(rows, args, { inferencePin, campaign, campaignDir, campaignPrefix, provisioned });
+  } finally {
+    if (provisioned) await rm(provisioned.scratch, { recursive: true, force: true });
+  }
+}
+
+async function executeCampaign(rows, args, { inferencePin, campaign, campaignDir, campaignPrefix, provisioned }) {
+  const provisioningFailures = rows.flatMap(row => {
+    if (!args.downloadMissing || !missingIdeogramAffine(row)) return [];
+    const failure = provisioned?.failures.get(row.tier);
+    const reason = failure ?? row.reason;
+    process.stderr.write(`provision: ${row.key} unavailable: ${reason}\n`);
+    return [{ key: row.key, status: "weights_missing", seconds: 0, reason }];
+  });
+  const runnable = rows.filter(row => row.status === "runnable");
   if (runnable.length === 0) {
     process.stdout.write("nothing runnable on this host for this backend\n");
+    if (provisioningFailures.length) process.exitCode = 2;
     return;
   }
 
@@ -6215,7 +6293,7 @@ export async function main(argv = process.argv.slice(2)) {
   process.on("SIGINT", onInterrupt);
   process.on("SIGTERM", onInterrupt);
 
-  const results = [];
+  const results = [...provisioningFailures];
   // sc-22738: the consecutive-contamination discriminator, over ATTEMPTS rather than over the run.
   const contamination = { streak: 0, signature: null, processes: null };
   const summaryPath = path.join(args.workDir, `summary-${stamp()}.json`);

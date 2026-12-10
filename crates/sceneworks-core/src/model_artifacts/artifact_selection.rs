@@ -216,6 +216,72 @@ pub fn ideogram46_snapshot_dir(data_dir: &Path, row: &Value) -> Result<PathBuf, 
 
 /// The pinned affine manifest names every runtime, agreement and notice file. Recheck its
 /// content when any member changes and reuse a successful verification while their stamps match.
+/// The production catalog pin for one locally converted Ideogram 4.6 tier.
+pub fn ideogram46_catalog_pack(
+    tier: crate::image_request::ideogram46_artifacts::AffineTier,
+) -> Option<LocalDerivation> {
+    use crate::image_request::{ideogram46, ideogram46_artifacts as artifacts};
+    crate::registry::builtin_model_spec(ideogram46::ID)?
+        .product
+        .fields
+        .get("downloads")?
+        .as_array()?
+        .iter()
+        .filter(|row| {
+            row["variant"] == tier.label()
+                && row["repo"] == artifacts::BF16_SOURCE_REPO
+                && row["revision"] == artifacts::BF16_SOURCE_REVISION
+                && row["coRequisite"] != true
+        })
+        .filter_map(local_derivation)
+        .find(|derivation| {
+            derivation.from_variant == "bf16"
+                && derivation.conversion == tier.conversion_id()
+                && derivation.weights_file == artifacts::PACK_MANIFEST
+        })
+}
+
+/// Convert the gated BF16 source on CPU, then publish both verified components together.
+/// The caller owns the destination parent and its cleanup.
+pub fn prepare_ideogram46_affine_pack(
+    source: &Path,
+    destination: &Path,
+    tier: crate::image_request::ideogram46_artifacts::AffineTier,
+) -> Result<(), String> {
+    use crate::image_request::ideogram46_artifacts::pack_dev_snapshot;
+    let derivation = ideogram46_catalog_pack(tier).ok_or_else(|| {
+        format!(
+            "Ideogram 4.6 {} requires a qualified conversion manifest",
+            tier.label()
+        )
+    })?;
+    let parent = destination
+        .parent()
+        .ok_or("Ideogram affine package has no destination parent")?;
+    let staging = tempfile::Builder::new()
+        .prefix(".ideogram-pack-")
+        .tempdir_in(parent)
+        .map_err(|error| error.to_string())?;
+    let pack = staging.path().join("pack");
+    pack_dev_snapshot(source, &pack, tier).map_err(|error| error.to_string())?;
+    match derived_snapshot_state(&pack, &derivation) {
+        DerivedSnapshotState::Verified => (),
+        DerivedSnapshotState::Absent => {
+            return Err("Ideogram affine converter produced no package".to_owned())
+        }
+        DerivedSnapshotState::Invalid(reason) => {
+            return Err(format!(
+                "Ideogram 4.6 {} pack does not match the catalog: {reason}",
+                tier.label()
+            ));
+        }
+    }
+    if std::fs::symlink_metadata(destination).is_ok() {
+        return Err("Ideogram affine package destination already exists".to_owned());
+    }
+    std::fs::rename(&pack, destination).map_err(|error| error.to_string())
+}
+
 fn verified_ideogram46_pack(
     dir: &Path,
     derivation: &LocalDerivation,

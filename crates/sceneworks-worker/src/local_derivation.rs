@@ -21,7 +21,8 @@ use super::*;
 
 use gen_core::core_llm::{PrepareReport, PrepareSpec, Quantize};
 use sceneworks_core::model_artifacts::artifact_selection::{
-    derived_snapshot_state, local_derivation, local_derivation_snapshot_dir, DerivedSnapshotState,
+    derived_snapshot_state, ideogram46_catalog_pack, local_derivation,
+    local_derivation_snapshot_dir, prepare_ideogram46_affine_pack, DerivedSnapshotState,
     LocalDerivation,
 };
 
@@ -262,17 +263,7 @@ pub(crate) fn ideogram46_catalog_derivation(
 ) -> WorkerResult<LocalDerivation> {
     use sceneworks_core::image_request::{ideogram46, ideogram46_artifacts as artifacts};
     let supplied = local_derivation(&Value::Object(job.payload.clone()));
-    let declared = sceneworks_core::registry::builtin_model_spec(ideogram46::ID)
-        .and_then(|spec| spec.product.fields.get("downloads"))
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter(|row| row["variant"] == tier.label())
-        .filter_map(local_derivation)
-        .find(|derivation| {
-            derivation.conversion == tier.conversion_id()
-                && derivation.weights_file == artifacts::PACK_MANIFEST
-        });
+    let declared = ideogram46_catalog_pack(tier);
     if repo != artifacts::BF16_SOURCE_REPO
         || revision != artifacts::BF16_SOURCE_REVISION
         || job.payload.get("modelId").and_then(Value::as_str) != Some(ideogram46::ID)
@@ -302,24 +293,10 @@ pub(crate) fn prepare_ideogram46(
     tier: sceneworks_core::image_request::ideogram46_artifacts::AffineTier,
     derivation: &LocalDerivation,
 ) -> Result<(), String> {
-    use sceneworks_core::image_request::ideogram46_artifacts::pack_dev_snapshot;
-    let parent = spec
-        .out_dir
-        .parent()
-        .ok_or("Ideogram affine package has no destination parent")?;
-    let staging = tempfile::Builder::new()
-        .prefix(".ideogram-pack-")
-        .tempdir_in(parent)
-        .map_err(|error| error.to_string())?;
-    let pack = staging.path().join("pack");
-    pack_dev_snapshot(&spec.source, &pack, tier).map_err(|error| error.to_string())?;
-    if derived_snapshot_state(&pack, derivation) != DerivedSnapshotState::Verified {
-        return Err(format!(
-            "Ideogram 4.6 {} pack differs from the pinned conversion manifest",
-            tier.label()
-        ));
+    if ideogram46_catalog_pack(tier).as_ref() != Some(derivation) {
+        return Err("Ideogram affine derivation differs from the pinned catalog".to_owned());
     }
-    std::fs::rename(&pack, &spec.out_dir).map_err(|error| error.to_string())
+    prepare_ideogram46_affine_pack(&spec.source, &spec.out_dir, tier)
 }
 
 /// One FLUX 3 Image Klein native conversion (sc-26241), named by its catalog

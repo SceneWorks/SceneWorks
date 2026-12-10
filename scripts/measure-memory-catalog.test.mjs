@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, open, readdir, writeFile, readFile, stat, rm } from "node:fs/promises";
 import { execFile, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -44,6 +45,7 @@ import {
   RUSTFMT_EDITION,
   capturedInCampaign,
   classifyAnchor,
+  provisionIdeogram46Campaign,
   requiredComponentsFor,
   artifactRootSuffix,
   incompleteTierWeights,
@@ -219,6 +221,62 @@ test("Ideogram 4.6 named CUDA tiers bind both exact snapshots and exclude the de
   assert.notEqual((await hashAnchorInventory(row)).sha256, before.sha256);
   assert.deepEqual(anchorDownloadTargets(row, models).targets.map(target => target.include),
     [companion.files, publisher.files]);
+});
+
+test("Ideogram 4.6 affine preparation derives once per tier and binds the verified pack", async t => {
+  const storage = await mkdtemp(path.join(tmpdir(), "ideogram46-campaign-"));
+  t.after(() => rm(storage, { recursive: true, force: true }));
+  const hub = path.join(storage, "hub");
+  const workDir = path.join(storage, "evidence");
+  const modelId = "ideogram_4_6_dev";
+  const base = { variant: "bf16", repo: "test/ideogram46", revision: "1".repeat(40), files: ["model.json"] };
+  const expected = "synthetic verified pack manifest";
+  const affine = {
+    ...base, variant: "q4",
+    localDerivation: {
+      fromVariant: "bf16", conversion: "ideogram-4-6-affine-cpu-g64-v1-q4",
+      weightsFile: "ideogram-affine-pack.json", weightsBytes: Buffer.byteLength(expected),
+      weightsSha256: createHash("sha256").update(expected).digest("hex"),
+    },
+  };
+  const stock = snapshotPath(hub, base.repo, base.revision);
+  await mkdir(stock, { recursive: true });
+  await mkdir(workDir);
+  await writeFile(path.join(stock, "model.json"), "synthetic BF16 data");
+  const key = `${modelId}:q4:mlx`;
+  const context = {
+    models: [{ id: modelId, downloads: [base, affine] }], backend: "mlx", hubs: [hub],
+    current: new Map(), captured: new Map(), declaredLanes: new Set([`${modelId}:mlx`]),
+    declaredProviders: new Set([`mlx:${modelId}`]),
+  };
+  const planned = { provider: modelId, overlay: "none" };
+  const row = await classifyAnchor(key, planned, context);
+  assert.equal(row.status, "weights_missing");
+  assert.deepEqual(row.affineProvision, { tier: "q4", source: stock });
+  const args = { downloadMissing: true, workDir, adapter: "/ignored/mock-adapter" };
+  let calls = 0;
+  const invoke = async (_binary, _argv, { input }) => {
+    calls += 1;
+    const request = JSON.parse(input);
+    assert.equal(request.action, "provision_ideogram46_affine");
+    assert.equal(request.source, stock);
+    assert.ok(!request.destination.startsWith(workDir + path.sep));
+    await mkdir(path.join(request.destination, "q4", "text_encoder"), { recursive: true });
+    await mkdir(path.join(request.destination, "q4", "transformer"), { recursive: true });
+    await writeFile(path.join(request.destination, affine.localDerivation.weightsFile), expected);
+    return { stdout: JSON.stringify({ tier: request.tier, verified: true }) };
+  };
+  assert.equal(await provisionIdeogram46Campaign([row], { ...args, dryRun: true }, invoke), null);
+  assert.equal(await provisionIdeogram46Campaign([row], { ...args, downloadMissing: false }, invoke), null);
+  assert.equal(calls, 0);
+  const { roots, failures } = await provisionIdeogram46Campaign([row, { ...row, key: `${key}:optimized` }], args, invoke);
+  assert.equal(calls, 1);
+  assert.equal(failures.size, 0);
+  const installed = await classifyAnchor(key, planned, { ...context, affineRoots: roots });
+  assert.equal(installed.status, "runnable", installed.reason);
+  assert.equal(installed.env.SCENEWORKS_ADAPTER_COMPONENT_IDEOGRAM_4_6_AFFINE_PACK, roots.get("q4"));
+  await writeFile(path.join(roots.get("q4"), affine.localDerivation.weightsFile), expected.replace("verified", "modified"));
+  assert.match((await classifyAnchor(key, planned, { ...context, affineRoots: roots })).reason, /differs from its catalog pin/);
 });
 import {
   ANCHOR_LANE_DEFAULT_STRATEGY_PATH,
