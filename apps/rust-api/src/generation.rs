@@ -313,7 +313,6 @@ pub(crate) async fn create_image_job(
     let project_id = Some(payload.project_id.clone());
     let project_name = payload.project_name.clone();
     let mut job_payload = to_json_object(&payload)?;
-    job_payload.remove("authoredPrompt");
     sceneworks_core::moss_image_advanced::normalize_carrier(&mut job_payload)
         .map_err(ApiError::bad_request)?;
     job_payload.remove("requestedGpu");
@@ -376,22 +375,6 @@ pub(crate) async fn create_image_job(
                 ApiError::internal("image model canonicalization returned no catalog entry")
             })?
     };
-    if sceneworks_core::image_request::requires_ideogram_46_screening(
-        &model_id,
-        model_manifest_entry.as_object(),
-    ) {
-        // Preserve the typed caller prompt before preset/style composition. The worker screens it
-        // and the final request prompt, including for retry and replay.
-        let authored = payload
-            .authored_prompt
-            .as_ref()
-            .filter(|prompt| !prompt.trim().is_empty())
-            .unwrap_or(&payload.prompt);
-        job_payload.insert(
-            "ideogram46AuthoredPrompt".to_owned(),
-            Value::String(authored.clone()),
-        );
-    }
     // Overlay the authored text-encoder selection onto the canonical entry and re-stamp it, so the
     // worker sees the resolved encoder rather than the catalog default. The decoder gate then runs
     // against the same server-owned entry.

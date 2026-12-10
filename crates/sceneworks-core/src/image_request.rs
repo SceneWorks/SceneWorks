@@ -545,17 +545,6 @@ impl ImageAdvanced {
     }
 }
 
-/// Screening follows the selected Ideogram 4.6 model, including derivatives bound to its
-/// server-owned policy model or family.
-pub fn requires_ideogram_46_screening(model: &str, manifest: Option<&JsonObject>) -> bool {
-    const MODEL: &str = "ideogram_4_6_dev";
-    model == MODEL
-        || manifest.is_some_and(|entry| {
-            entry.get("policyModel").and_then(Value::as_str) == Some(MODEL)
-                || entry.get("family").and_then(Value::as_str) == Some("ideogram-4-6-dev")
-        })
-}
-
 /// A typed image-generation request, parsed from a job payload.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImageRequest {

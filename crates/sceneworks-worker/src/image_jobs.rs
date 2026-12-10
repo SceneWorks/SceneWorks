@@ -57,7 +57,6 @@ pub(crate) mod prompt_upsampling;
 // check compiles on every lane, so the worker trust-boundary refusal holds even without a native
 // backend; package resolution compiles with the native lanes.
 pub(crate) mod flux3_precision;
-mod ideogram_screening;
 #[cfg(all(test, native_lane))]
 use prompt_upsampling::prompt_enhancement_fact;
 #[cfg(native_lane)]
@@ -674,13 +673,6 @@ pub(crate) fn ref_mod_preflight(request: &ImageRequest) -> WorkerResult<()> {
     }
 }
 
-fn screening_route_unavailable() -> WorkerError {
-    WorkerError::InvalidPayload(
-        "Ideogram 4.6 needs an installed native model and a compatible worker for screening."
-            .to_owned(),
-    )
-}
-
 async fn run_image_generate_job_unexplained(
     api: &ApiClient,
     settings: &Settings,
@@ -790,31 +782,6 @@ async fn run_image_generate_job_unexplained(
     let project =
         ProjectStore::new(settings.data_dir.clone(), "worker").get_project(&request.project_id)?;
     let project_path = PathBuf::from(project.path);
-    let requires_screening = ideogram_screening::required(&request);
-    #[cfg(not(native_lane))]
-    if requires_screening {
-        return Err(WorkerError::InvalidPayload(
-            "Ideogram 4.6 requires a supported native worker with content screening.".to_owned(),
-        ));
-    }
-    #[cfg(native_lane)]
-    let screened_inputs = if requires_screening {
-        Some(
-            crate::progress::with_job_heartbeat(api, settings, &job.id, async {
-                let screening = Arc::new(ideogram_screening::Screening::new(settings).await?);
-                let references = screening
-                    .screen_inputs(api, settings, job, &request, &project_path)
-                    .await?;
-                Ok(ideogram_screening::ScreenedInputs {
-                    moderation: screening,
-                    references,
-                })
-            })
-            .await?,
-        )
-    } else {
-        None
-    };
     tokio::fs::create_dir_all(project_path.join("assets").join("images")).await?;
     // Describe, caption and refine LLMs share this worker's GPU with image generation. Stage their
     // resident model out before ANY image route probes memory or loads (including imported models).
@@ -899,28 +866,7 @@ async fn run_image_generate_job_unexplained(
     #[cfg(not(native_lane))]
     let plan = ImagePlan::with_count(&request, request.count * upscale_mult, workflow_source);
 
-    #[cfg(target_os = "macos")]
-    if requires_screening
-        && !route
-            .as_ref()
-            .is_some_and(|route| route.kind() == routing::ImageRoute::Mlx)
-    {
-        return Err(screening_route_unavailable());
-    }
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    if requires_screening
-        && !route
-            .as_ref()
-            .is_some_and(|route| route.kind() == routing::CandleImageRoute::CandleTxt2Img)
-    {
-        return Err(screening_route_unavailable());
-    }
-
     let mut plan = plan;
-    #[cfg(native_lane)]
-    {
-        plan.ideogram_screened_inputs = screened_inputs;
-    }
     if plan.workflow_source.is_some() {
         plan.model_hash =
             trusted_imported_model_hash(api, settings, job, plan.adapter, &request).await;
@@ -1196,9 +1142,6 @@ async fn run_image_generate_job_unexplained(
                 }
             }
 
-            if requires_screening && !handled {
-                return Err(screening_route_unavailable());
-            }
             dispatch_legacy_fallback(&request.model, handled, || async {
                 if request.hires_fix.enabled {
                     return Err(WorkerError::InvalidPayload(
@@ -1243,25 +1186,6 @@ async fn run_image_generate_job_unexplained(
             #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
             crate::attention_path::record_attention_execution_on_assets(&mut asset_writes);
 
-            #[cfg(native_lane)]
-            let screened_outputs = match &plan.ideogram_screened_inputs {
-                Some(inputs) => {
-                    let screened = inputs.moderation
-                        .screen_staged_outputs(api, &job.id, &attempt_stager, &asset_writes)
-                        .await?;
-                    for (fact, (_, digest)) in asset_writes.iter_mut().zip(&screened) {
-                        let fact = fact.as_object_mut().ok_or_else(|| WorkerError::InvalidPayload(
-                            "Ideogram 4.6 screened output has no staged asset fact.".to_owned(),
-                        ))?;
-                        fact.insert(sceneworks_core::attempt_staging::SCREENED_MEDIA_SHA256_KEY.into(), json!(digest));
-                    }
-                    Some(screened)
-                }
-                None => None,
-            };
-            #[cfg(not(native_lane))]
-            let screened_outputs = None;
-
             // Explicitly, and BEFORE the terminal post. A pump tick that lands after the job completes is
             // a no-op on the job row (the heartbeat's job update is scoped to the owning worker), but it
             // would still write `busy` + this job id back onto the WORKER row — racing the loop's own Idle
@@ -1284,8 +1208,7 @@ async fn run_image_generate_job_unexplained(
                     backend,
                     upscale_mult,
                     attempt_stager.clone(),
-                )
-                .with_screened_outputs(screened_outputs);
+                );
             crate::generation_lane::image_adapter::commit_image_generation_outcome(
                 lane_plan,
                 asset_writes,
@@ -2250,9 +2173,6 @@ pub(crate) struct ImagePlan {
     /// `Arc` because every per-image asset writer clones the plan into a `spawn_blocking` encode
     /// task and a payload carries the resolved model manifest.
     pub(crate) workflow_source: Option<Arc<JsonObject>>,
-    /// These are the exact decoded references approved for this attempt's native request.
-    #[cfg(native_lane)]
-    ideogram_screened_inputs: Option<ideogram_screening::ScreenedInputs>,
     /// Worker-proven SHA-256 of the exact imported checkpoint selected by the resolved route.
     /// Never populated from the request payload.
     pub(crate) model_hash: Option<String>,
@@ -2879,25 +2799,6 @@ pub(crate) fn iris_upscale_overlay(
 }
 
 impl ImagePlan {
-    pub(crate) fn requires_content_screening(&self) -> bool {
-        ideogram_screening::required(&self.request)
-    }
-
-    #[cfg(native_lane)]
-    fn screened_ideogram_references(&self) -> WorkerResult<Option<Vec<gen_core::Image>>> {
-        if !self.requires_content_screening() {
-            return Ok(None);
-        }
-        self.ideogram_screened_inputs
-            .as_ref()
-            .map(|inputs| Some(inputs.references.to_vec()))
-            .ok_or_else(|| {
-                WorkerError::InvalidPayload(
-                    "Ideogram 4.6 inputs must pass content screening before rendering.".to_owned(),
-                )
-            })
-    }
-
     /// Test-only convenience: a plan whose image count is the request count, embedding nothing.
     /// Production always goes through [`ImagePlan::with_count`] (the FLUX.2 angle/pose sets need an
     /// effective count that differs from `request.count`).
@@ -2946,8 +2847,6 @@ impl ImagePlan {
             image_count,
             workflow_source,
             model_hash: None,
-            #[cfg(native_lane)]
-            ideogram_screened_inputs: None,
             loras: Vec::new(),
         }
     }

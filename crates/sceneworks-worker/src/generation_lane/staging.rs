@@ -282,25 +282,6 @@ impl AttemptOutputStager {
         Ok(record)
     }
 
-    /// Resolve a media file owned by this attempt before screening or publication.
-    pub(crate) fn staged_media_path(&self, fact: &Value) -> WorkerResult<PathBuf> {
-        let relative = fact
-            .get(STAGED_MEDIA_PATH_KEY)
-            .and_then(Value::as_str)
-            .ok_or_else(|| {
-                WorkerError::InvalidPayload(format!(
-                    "staged asset write missing {STAGED_MEDIA_PATH_KEY}"
-                ))
-            })?;
-        validate_staged_relative_path(relative, &self.job_id, Some(&self.attempt_id))
-            .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?;
-        Ok(confine_under(
-            &self.project_path,
-            relative,
-            Confinement::SymlinkSafe,
-        )?)
-    }
-
     /// Hash and verify EVERY staged output declared in `asset_writes` in exact output order
     /// before terminal commit. Fails closed if any asset is missing, escapes this attempt's
     /// staging tree, duplicates an `assetId`, or misses a declared companion file.
@@ -323,11 +304,21 @@ impl AttemptOutputStager {
                     "duplicate assetId '{asset_id}' in staged manifest"
                 )));
             }
-            let path = self.staged_media_path(fact)?;
+            let relative = fact
+                .get(STAGED_MEDIA_PATH_KEY)
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    WorkerError::InvalidPayload(format!(
+                        "staged asset '{asset_id}' missing {STAGED_MEDIA_PATH_KEY}"
+                    ))
+                })?;
+            validate_staged_relative_path(relative, &self.job_id, Some(&self.attempt_id))
+                .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?;
+            let path = confine_under(&self.project_path, relative, Confinement::SymlinkSafe)?;
             if !path.is_file() {
                 return Err(WorkerError::Io(std::io::Error::new(
                     std::io::ErrorKind::NotFound,
-                    format!("staged file missing for '{asset_id}'"),
+                    format!("staged file missing for '{asset_id}': {relative}"),
                 )));
             }
             if let Some(companions_val) = fact.get(STAGED_COMPANIONS_KEY) {

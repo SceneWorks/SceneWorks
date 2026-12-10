@@ -20,9 +20,6 @@ pub struct ImageJobRequest<A = Value, M = Value> {
     pub mode: String,
     #[serde(default)]
     pub prompt: String,
-    /// The original typed text when the client has already composed an Ideogram 4.6 prompt.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub authored_prompt: Option<String>,
     /// A NATIVE prompt batch (sc-25681): prompts the model renders together in one pass, only for a
     /// model declaring `image.maxPromptBatchImages` (Iris-3B). `prompt` must equal `prompts[0]`.
     /// Typed so serde forwards it; empty (and omitted from the job payload) for an ordinary request.

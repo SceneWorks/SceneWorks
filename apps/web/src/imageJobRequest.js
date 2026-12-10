@@ -243,7 +243,6 @@ export function buildImageJobRequest(state) {
   return {
     mode,
     prompt: effectivePrompt,
-    ...(dev && typeof submitIntent === "string" ? { authoredPrompt: submitIntent } : {}),
     ...(mossPrompts ? { prompts: mossPrompts } : {}),
     negativePrompt: composeNegativePrompt(negativePrompt, state.appearanceNegativeEnabled === false ? "" : appearanceNegative),
     ...(appearanceApplied ? { appearance: state.appearance } : {}),

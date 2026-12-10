@@ -1,4 +1,4 @@
-//! Lazy desktop credential resolution for workers
+//! Lazy, on-demand download-credential resolution for the macOS desktop build
 //! (sc-5891).
 //!
 //! On macOS the desktop app is the only process that can read the OS keychain, and
@@ -12,57 +12,55 @@
 //! happens then, not at launch. Concurrent pulls share one exchange; the desktop
 //! owns the secret cache and invalidates it on credential save/rotation/removal.
 //!
-//! Desktop service credentials use the same bridge on Unix and Windows. Windows supplies a
-//! loopback TCP endpoint. Standalone workers continue to use the environment and server store.
+//! Off the desktop (server/Docker, the Windows candle worker) none of the
+//! `SCENEWORKS_CRED_IPC_*` env vars are set, so the resolver is inert and the worker
+//! keeps using the eager env/file-store credentials exactly as before. The socket
+//! pull itself is `cfg(unix)`; on other targets it compiles to a no-op (the desktop
+//! that injects the env vars only exists on macOS anyway).
 
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
 use tokio::sync::{Mutex, OnceCell};
 
-use crate::{credential_for_host, CredentialScheme, Settings, WorkerCredential};
+use crate::{credential_for_host, Settings, WorkerCredential};
+// Only the `cfg(unix)` response parser (and its tests) name the scheme enum; gating
+// the import keeps the Windows build free of an unused-import warning.
+#[cfg(unix)]
+use crate::CredentialScheme;
 
-/// Path of the Unix desktop credential socket.
+/// Path of the desktop credential socket (macOS desktop only).
 const ENV_SOCKET: &str = "SCENEWORKS_CRED_IPC_SOCKET";
-const ENV_TCP: &str = "SCENEWORKS_CRED_IPC_TCP";
 /// Per-launch shared token the worker presents to the socket (defense-in-depth on
 /// top of the socket file's `0600` same-user restriction).
 const ENV_TOKEN: &str = "SCENEWORKS_CRED_IPC_TOKEN";
 /// Comma-separated, non-secret list of hosts that have a credential recorded in the
-/// desktop keychain. The worker only asks for download credentials from this list, so
+/// desktop keychain. The worker only ever asks the socket for hosts in this list, so
 /// an install with nothing recorded never causes a keychain touch — the
 /// no-credential invariant holds end to end.
 const ENV_HOSTS: &str = "SCENEWORKS_CREDENTIAL_HOSTS";
 
-enum IpcEndpoint {
-    #[cfg(unix)]
-    Unix(std::path::PathBuf),
-    Tcp(std::net::SocketAddr),
-    Unavailable,
-}
-
 struct IpcConfig {
-    endpoint: IpcEndpoint,
+    // Read only by the `cfg(unix)` socket pull; off unix the desktop never injects
+    // these, so the fields are constructed-but-unread there.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    socket: std::path::PathBuf,
+    #[cfg_attr(not(unix), allow(dead_code))]
     token: String,
     recorded_hosts: Vec<String>,
 }
 
 impl IpcConfig {
     fn from_env() -> Option<Self> {
-        let socket = std::env::var_os(ENV_SOCKET).filter(|value| !value.is_empty());
-        let tcp = std::env::var(ENV_TCP).ok();
-        let token = std::env::var(ENV_TOKEN).ok();
-        if socket.is_none() && tcp.is_none() && token.is_none() {
-            return None;
-        }
-        let endpoint = tcp
-            .as_deref()
-            .and_then(|value| value.trim().parse::<std::net::SocketAddr>().ok())
-            .filter(|address| address.ip().is_loopback())
-            .map_or(IpcEndpoint::Unavailable, IpcEndpoint::Tcp);
-        #[cfg(unix)]
-        let endpoint = socket.map_or(endpoint, |path| IpcEndpoint::Unix(path.into()));
-        let token = token.unwrap_or_default().trim().to_owned();
+        let socket = std::env::var(ENV_SOCKET)
+            .ok()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+            .map(std::path::PathBuf::from)?;
+        let token = std::env::var(ENV_TOKEN)
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
         let recorded_hosts = std::env::var(ENV_HOSTS)
             .unwrap_or_default()
             .split(',')
@@ -70,7 +68,7 @@ impl IpcConfig {
             .filter(|host| !host.is_empty())
             .collect();
         Some(Self {
-            endpoint,
+            socket,
             token,
             recorded_hosts,
         })
@@ -84,7 +82,8 @@ impl IpcConfig {
 type CredentialCell = Arc<OnceCell<Option<WorkerCredential>>>;
 
 struct Resolver {
-    /// None for standalone workers. An installed bridge is authoritative for live services.
+    /// `None` off the macOS desktop (no `SCENEWORKS_CRED_IPC_SOCKET`), making every
+    /// lazy pull a no-op so the static env/file-store path is used unchanged.
     config: Option<IpcConfig>,
     /// One exchange per concurrent host cohort. Successful values are not retained
     /// here: the desktop cache owns invalidation when a credential changes.
@@ -124,22 +123,6 @@ pub(crate) async fn resolve_credential_for_host(
     fetch_via_ipc(&host).await
 }
 
-/// Resolve an explicitly requested service credential. Desktop metadata in the running
-/// broker is authoritative, so a save, rotation or removal takes effect on the next job.
-#[cfg(native_lane)]
-pub(crate) async fn resolve_service_credential(
-    settings: &Settings,
-    host: &str,
-) -> Option<WorkerCredential> {
-    let resolver = resolver();
-    if resolver.config.is_some() {
-        return resolver.fetch_from_bridge(host).await;
-    }
-    crate::credentials::load_worker_credentials(&settings.credentials_dir, &settings.config_dir)
-        .into_iter()
-        .find(|credential| credential.host == host)
-}
-
 /// The Hugging Face token for authenticating gated HF downloads: the operator/env
 /// `HF_TOKEN` first (server/Docker, Windows), else the recorded `huggingface.co`
 /// credential pulled lazily from the desktop socket.
@@ -158,14 +141,10 @@ async fn fetch_via_ipc(host: &str) -> Option<WorkerCredential> {
 
 impl Resolver {
     async fn fetch(&self, host: &str) -> Option<WorkerCredential> {
-        if !self.config.as_ref()?.has_host(host) {
+        let config = self.config.as_ref()?;
+        if !config.has_host(host) {
             return None;
         }
-        self.fetch_from_bridge(host).await
-    }
-
-    async fn fetch_from_bridge(&self, host: &str) -> Option<WorkerCredential> {
-        let config = self.config.as_ref()?;
         let cell = self
             .in_flight
             .lock()
@@ -193,7 +172,9 @@ impl Resolver {
 
 /// Parse the socket's response line into a credential. The server replies with a
 /// `{ "token": "...", "scheme": "bearer" | "query" }` JSON object, or `ERR`/empty
-/// when the host has no secret.
+/// when the host has no secret. Only the `cfg(unix)` pull (and its tests) parse
+/// responses.
+#[cfg(unix)]
 fn parse_response(host: &str, body: &str) -> Option<WorkerCredential> {
     let body = body.trim();
     if body.is_empty() || body == "ERR" {
@@ -227,93 +208,43 @@ fn parse_response(host: &str, body: &str) -> Option<WorkerCredential> {
     })
 }
 
+#[cfg(unix)]
 async fn request_credential(config: &IpcConfig, host: &str) -> Option<WorkerCredential> {
     request_credential_with_timeout(config, host, std::time::Duration::from_secs(30)).await
 }
 
+#[cfg(unix)]
 async fn request_credential_with_timeout(
     config: &IpcConfig,
     host: &str,
     timeout: std::time::Duration,
 ) -> Option<WorkerCredential> {
-    if config.token.is_empty() {
-        return None;
-    }
-    let request = format!("{} {}\n", config.token, host);
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::UnixStream;
     tokio::time::timeout(timeout, async {
-        match &config.endpoint {
-            #[cfg(unix)]
-            IpcEndpoint::Unix(socket) => {
-                let stream = tokio::net::UnixStream::connect(socket).await.ok()?;
-                exchange_credential(stream, host, &request).await
-            }
-            IpcEndpoint::Tcp(address) => {
-                let stream = tokio::net::TcpStream::connect(address).await.ok()?;
-                exchange_credential(stream, host, &request).await
-            }
-            IpcEndpoint::Unavailable => None,
+        let mut stream = UnixStream::connect(&config.socket).await.ok()?;
+        let request = format!("{} {}\n", config.token, host);
+        stream.write_all(request.as_bytes()).await.ok()?;
+        stream.shutdown().await.ok()?;
+        let mut response = String::new();
+        stream
+            .take(64 * 1024 + 1)
+            .read_to_string(&mut response)
+            .await
+            .ok()?;
+        if response.len() > 64 * 1024 {
+            return None;
         }
+        parse_response(host, &response)
     })
     .await
     .ok()
     .flatten()
 }
 
-async fn exchange_credential(
-    mut stream: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
-    host: &str,
-    request: &str,
-) -> Option<WorkerCredential> {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    const MAX_RESPONSE_BYTES: u64 = 64 * 1024;
-    stream.write_all(request.as_bytes()).await.ok()?;
-    stream.shutdown().await.ok()?;
-    let mut response = String::new();
-    stream
-        .take(MAX_RESPONSE_BYTES + 1)
-        .read_to_string(&mut response)
-        .await
-        .ok()?;
-    if response.len() as u64 > MAX_RESPONSE_BYTES {
-        return None;
-    }
-    parse_response(host, &response)
-}
-
-#[cfg(test)]
-#[tokio::test]
-async fn live_service_credentials_use_loopback_tcp_without_a_startup_host_list() {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let server = tokio::spawn(async move {
-        for payload in [r#"{"token":"mock-current"}"#, "ERR"] {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let mut request = String::new();
-            stream.read_to_string(&mut request).await.unwrap();
-            assert_eq!(
-                request.trim(),
-                "mock-capability hive-visual-moderation.invalid"
-            );
-            stream.write_all(payload.as_bytes()).await.unwrap();
-        }
-    });
-    let resolver = Resolver {
-        config: Some(IpcConfig {
-            endpoint: IpcEndpoint::Tcp(address),
-            token: "mock-capability".to_owned(),
-            recorded_hosts: Vec::new(),
-        }),
-        in_flight: Mutex::new(HashMap::new()),
-    };
-    let host = "hive-visual-moderation.invalid";
-    assert!(resolver.fetch(host).await.is_none());
-    assert_eq!(
-        resolver.fetch_from_bridge(host).await.unwrap().token,
-        "mock-current"
-    );
-    assert!(resolver.fetch_from_bridge(host).await.is_none());
-    server.await.unwrap();
+#[cfg(not(unix))]
+async fn request_credential(_config: &IpcConfig, _host: &str) -> Option<WorkerCredential> {
+    None
 }
 
 #[cfg(all(test, unix))]
@@ -368,7 +299,7 @@ mod tests {
         });
 
         let config = IpcConfig {
-            endpoint: IpcEndpoint::Unix(socket),
+            socket,
             token: "tok".to_owned(),
             recorded_hosts: vec!["huggingface.co".to_owned()],
         };
@@ -396,7 +327,7 @@ mod tests {
                 }
             });
             let config = IpcConfig {
-                endpoint: IpcEndpoint::Unix(socket),
+                socket,
                 token: "tok".to_owned(),
                 recorded_hosts: vec!["h".to_owned()],
             };
@@ -432,7 +363,7 @@ mod tests {
         });
         let resolver = Arc::new(Resolver {
             config: Some(IpcConfig {
-                endpoint: IpcEndpoint::Unix(socket),
+                socket,
                 token: "tok".to_owned(),
                 recorded_hosts: vec!["h".to_owned()],
             }),
@@ -466,7 +397,7 @@ mod tests {
         });
         let resolver = Resolver {
             config: Some(IpcConfig {
-                endpoint: IpcEndpoint::Unix(socket),
+                socket,
                 token: "tok".to_owned(),
                 recorded_hosts: vec!["h".to_owned()],
             }),
@@ -491,7 +422,7 @@ mod tests {
         });
         let resolver = Resolver {
             config: Some(IpcConfig {
-                endpoint: IpcEndpoint::Unix(socket),
+                socket,
                 token: "tok".to_owned(),
                 recorded_hosts: vec!["h".to_owned()],
             }),

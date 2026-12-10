@@ -33,17 +33,15 @@ describe("Ideogram 4.6 edit requests", () => {
       expect(body.prompt).toBe(prompt);
     });
   }
-  it("retains the authored prompt before presets and style compose the generation prompt", () => {
+  it("composes plain prompts and passes structured captions verbatim", () => {
     const composed = buildImageJobRequest({ ...studio, submitIntent: prompt, promptToSend: "In a garden: " + prompt,
       styleText: "Watercolor" });
-    expect(composed.authoredPrompt).toBe(prompt);
     expect(composed.prompt).toContain("In a garden: " + prompt);
     expect(composed.prompt).toContain("Watercolor");
     const caption = '{"compositional_deconstruction":{"background":"garden","elements":[]}}';
     const structured = buildImageJobRequest({ ...studio, submitIntent: caption, promptToSend: caption,
       recipePresetId: "scene", styleText: "Watercolor", ideogram46: { promptMode: "structured" } });
-    expect(structured).toMatchObject({ authoredPrompt: caption, prompt: caption, presetPromptResolvedClientSide: true });
-    expect(buildEditJobBody(editor)).not.toHaveProperty("authoredPrompt");
+    expect(structured).toMatchObject({ prompt: caption, presetPromptResolvedClientSide: true });
   });
   it("replays the original omitted size independently of the delivered image dimensions", () => {
     expect(ideogram46FromRecipe({ prompt, normalizedSettings: { width: 303, height: 265 },

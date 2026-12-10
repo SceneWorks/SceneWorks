@@ -3264,7 +3264,7 @@ mod hires_report_tests {
                         .emit(gen_core::PromptEnhancementReport::enhanced(
                             &req.prompt,
                             format!("{} [enhanced on pass 1]", req.prompt),
-                        ))?;
+                        ));
                 }
                 let total = req.steps.unwrap_or(4);
                 for current in 1..=total {

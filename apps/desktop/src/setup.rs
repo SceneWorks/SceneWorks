@@ -2477,14 +2477,6 @@ fn supervise_candle_worker(app: AppHandle) {
             if let Some(ffmpeg) = resolve_bundled_ffmpeg(ctx.app)? {
                 command = command.env("SCENEWORKS_FFMPEG", ffmpeg);
             }
-            // Moderation uses live desktop credentials on both native worker backends.
-            {
-                let managed = ctx.app.state::<Managed>();
-                let guard = managed.cred_ipc.lock().expect("cred_ipc lock");
-                if let Some(ipc) = guard.as_ref() {
-                    command = ipc.inject_env(command);
-                }
-            }
             if let Some(token) = crate::settings::read_hf_token()? {
                 command = command.env("HF_TOKEN", token);
             }

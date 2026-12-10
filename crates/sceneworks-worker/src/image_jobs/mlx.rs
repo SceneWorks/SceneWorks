@@ -352,10 +352,9 @@ pub(super) async fn generate_stream_using(
         .as_ref()
         .map_or(0, |references| references.conditioning.len());
     let mut resolved_request = plan.request.clone();
-    let mut dev_inputs = super::conditioning::ideogram46_inputs(
-        &resolved_request,
-        plan.screened_ideogram_references()?,
-    )?;
+    let mut dev_inputs =
+        super::conditioning::ideogram46_inputs(settings, job, &resolved_request, project_path)
+            .await?;
     if let Some(inputs) = &dev_inputs {
         (resolved_request.width, resolved_request.height) = inputs.geometry.canvas;
     }
@@ -1369,10 +1368,6 @@ pub(super) async fn generate_stream_using(
     } else {
         Box::new(|_| Ok(Vec::new()))
     };
-    let ideogram_screening = plan
-        .ideogram_screened_inputs
-        .as_ref()
-        .map(|inputs| inputs.moderation.clone());
     let (cancel, rx, blocking) = start_cached_gen_stream_with_request_state_using_prepared(
         job.id.clone(),
         engine_id,
@@ -1629,11 +1624,6 @@ pub(super) async fn generate_stream_using(
                     let pag_report = std::cell::RefCell::new(None);
                     let nag_report = std::cell::RefCell::new(None);
                     let low_res_start_report = std::cell::RefCell::new(None);
-                    let recording = prompt_enhancement.for_prompt(&prompt);
-                    let enhancement_sink = ideogram_screening.as_ref().map_or_else(
-                        || recording.clone(),
-                        |screening| screening.guard_enhancement(&cancel, recording.clone()),
-                    );
                     let render = |seed: i64, on_progress: &mut dyn FnMut(Progress)| {
                         let surface = LaneRgbaSurface {
                             multi_reference_alpha: &edit_ref_alpha,
@@ -1688,7 +1678,7 @@ pub(super) async fn generate_stream_using(
                                 None,
                                 Some(&memory_evaluation.context),
                                 &enhance,
-                                enhancement_sink.clone(),
+                                prompt_enhancement.for_prompt(&prompt),
                                 &surface,
                                 on_progress,
                             )
@@ -1715,7 +1705,7 @@ pub(super) async fn generate_stream_using(
                                 Some(memory_evaluation.memory),
                                 Some(&memory_evaluation.context),
                                 &enhance,
-                                enhancement_sink.clone(),
+                                prompt_enhancement.for_prompt(&prompt),
                                 preview.clone(),
                                 &surface,
                                 &cancel,

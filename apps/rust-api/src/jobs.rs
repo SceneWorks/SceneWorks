@@ -4482,16 +4482,6 @@ pub(crate) async fn persist_reported_assets(
         }
     }
     crate::yue2_jobs::stamp_export_usage_policies(&job.job_type, &job.payload, &mut asset_writes);
-    let needs_screening = matches!(job.job_type, JobType::ImageGenerate | JobType::ImageEdit)
-        && sceneworks_core::image_request::requires_ideogram_46_screening(
-            job.payload
-                .get("model")
-                .and_then(Value::as_str)
-                .unwrap_or_default(),
-            job.payload
-                .get("modelManifestEntry")
-                .and_then(Value::as_object),
-        );
     let Some(project_id) = job.project_id.clone() else {
         return Ok(());
     };
@@ -4525,22 +4515,6 @@ pub(crate) async fn persist_reported_assets(
                 ProjectStoreError::Io(io_err)
             }
         })?;
-        if needs_screening {
-            for fact in &asset_writes {
-                sceneworks_core::attempt_staging::verify_screened_media(
-                    &project_path,
-                    &job_id_owned,
-                    expected_attempt_id.as_deref(),
-                    fact,
-                )
-                .map_err(|error| ProjectStoreError::BadRequest(error.to_string()))?;
-            }
-            for fact in &mut asset_writes {
-                if let Some(fact) = fact.as_object_mut() {
-                    fact.remove(sceneworks_core::attempt_staging::SCREENED_MEDIA_SHA256_KEY);
-                }
-            }
-        }
         let mut promoted_attempts = std::collections::BTreeSet::new();
         for fact in &mut asset_writes {
             if let Some(attempt_id) =
