@@ -13,7 +13,7 @@ export const PURGE_BATCH_SIZE = 100;
 // Resolves true when the asset is gone, false when it is kept (refused or failed).
 export async function purgeAsset({ token, setAssets, setError, setSelectedAssetId }, asset) {
   try {
-    let result = await assetsApi.purge(asset.projectId, asset.id, token, { method: "DELETE" });
+    const result = await assetsApi.purge(asset.projectId, asset.id, token, { method: "DELETE" });
     // The purge first tries the OS trash (recoverable). If that fails nothing was
     // removed; confirm before falling back to a permanent delete. Routed through the
     // desktop-safe appConfirm (sc-12068) — window.confirm no-ops in the Tauri WebView.
@@ -29,7 +29,7 @@ export async function purgeAsset({ token, setAssets, setError, setSelectedAssetI
         setError("");
         return false;
       }
-      result = await assetsApi.purgePermanently(asset.projectId, asset.id, token, { method: "DELETE" });
+      await assetsApi.purgePermanently(asset.projectId, asset.id, token, { method: "DELETE" });
     }
   } catch (err) {
     // A previous purge (or another client) may have already removed this asset.
