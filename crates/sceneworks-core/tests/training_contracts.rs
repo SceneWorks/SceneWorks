@@ -1456,6 +1456,49 @@ fn training_plan_preserves_model_specific_item_options() {
     );
 }
 
+/// SW-7508: Data Sets marks Iris holdout on the data set itself (`split` is `"holdout"`, or
+/// `"train"` once unmarked), whatever target later trains it. The Iris generation plan carries both
+/// marks to its trainer; every other plan drops the split, because no other trainer reads it and
+/// FLUX.3 Klein refuses any per-item option.
+#[test]
+fn only_an_iris_generation_plan_carries_the_item_holdout_split() {
+    let mut dataset = dataset_fixture();
+    dataset.items[0]
+        .extra
+        .insert("split".to_owned(), json!("holdout"));
+    dataset.items[1]
+        .extra
+        .insert("split".to_owned(), json!("train"));
+    dataset.items[1].extra.insert(
+        "irisDegradedImage".to_owned(),
+        json!("sidecars/002.degraded.png"),
+    );
+    let splits = |plan: &TrainingPlan| -> Vec<Option<Value>> {
+        plan.dataset
+            .items
+            .iter()
+            .map(|item| item.extra.get("split").cloned())
+            .collect()
+    };
+
+    let iris = plan_for("iris_3b_generation", &dataset).expect("the Iris plan builds");
+    assert_eq!(
+        splits(&iris),
+        vec![Some(json!("holdout")), Some(json!("train"))]
+    );
+
+    for target in ["z_image_turbo_lora", "flux3_klein_lora"] {
+        let plan = plan_for(target, &dataset).expect("the plan builds");
+        assert_eq!(splits(&plan), vec![None, None], "{target}");
+    }
+    // Only the split is dropped: the item's other options still reach the trainer.
+    let z_image = plan_for("z_image_turbo_lora", &dataset).expect("the plan builds");
+    assert_eq!(
+        z_image.dataset.items[1].extra.get("irisDegradedImage"),
+        Some(&json!("sidecars/002.degraded.png"))
+    );
+}
+
 #[test]
 fn ltx_2_5_plan_preserves_prepared_multimodal_bundle_input() {
     let mut dataset = dataset_fixture();
