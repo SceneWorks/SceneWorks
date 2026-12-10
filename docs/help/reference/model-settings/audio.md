@@ -205,7 +205,7 @@ For a YuE ICL model, where the part of the reference recording to learn from end
 
 ### Song Lab job kind
 
-Which kind of job a **Song Lab** action starts. You set it by the button you choose, not with a field: **Generate song** makes a song, **Plan the score** stops after the score plan, **Render from the saved plan** uses a restored plan, a **Cover** run makes a new version of a recording, rendering a score version regenerates a whole recording from it, **Decode again** decodes an earlier run's saved output with another decoder, and **Transcribe the recording** turns a recording into a score you can review.
+Which kind of job a **Song Lab** action starts; it is set by your choices, not by a field of its own. On the **Compose** tab, **Plan source** and the **Plan only (stop after the score)** checkbox decide it, and the single action button relabels to match: with the box clear it reads **Generate song** and makes a song, with the box ticked it reads **Plan the score** and stops after the score plan, and with **Plan source** set to **Restore a saved plan** it reads **Render from the saved plan** and renders from that plan. The **Cover** tab starts a cover of a recording, rendering a score version on **Scores** regenerates a whole recording from it, **Decode again** decodes an earlier run's saved output with another decoder, and **Transcribe the recording** turns a recording into a score you can review.
 
 - **Default:** required (no default)
 - **Choices:** `create`, `plan`, `fromPlan`, `cover`, `renderVersion`, `decode`, `transcribe`

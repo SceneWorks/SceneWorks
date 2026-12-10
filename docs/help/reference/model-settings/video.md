@@ -61,7 +61,7 @@ Chooses the text encoder model that rewrites your prompt when **Enhance prompt b
 
 ### Quantization
 
-Picks a quantized weight variant for models whose catalog entry lists such variants. It appears only off Mac, and only when the studio shows no **Quant tier** picker for the model. **Auto (per-platform default)** is the default and **Full precision (unquantized)** asks for the full weights. The current video engines choose their weights from the installed tier and do not read this setting, so SceneWorks only saves the choice with the clip.
+Picks a quantized weight variant for models whose catalog entry lists such variants. It appears only off Mac, and only when the studio shows no **Quant tier** picker for the model. Only **Auto (per-platform default)**, the default, currently runs: any other choice, including **Full precision (unquantized)**, asks for a weight variant no video worker on Windows or Linux loads, so SceneWorks refuses the job or it waits in the queue without starting. Leave it on Auto.
 
 - **Default:** `auto`
 - **Models:** none of the catalog's video models on this version: the Wan 2.2 models that list torch quantization variants use the quality tier picker instead. It appears on Windows or Linux for a video model that lists torch quantization variants but ships no Windows or Linux tier downloads, such as an imported checkpoint.
@@ -238,7 +238,7 @@ How closely the new footage holds to your source clip. In **Extend** and in **Br
 
 - **Default:** `1`
 - **Range:** 0 to 1, in steps of 0.05
-- **Models:** 8 of 13, all except Bernini, SCAIL-2, Stable Video Diffusion, Wan2.2 14B (T2V), Wan2.2 VACE-Fun (A14B).
+- **Models:** 6 of 13: Krea Realtime 14B, LTX-2.3, LTX-2.3 10Eros, LTX-2.5, Wan2.2, Wan2.2 14B (I2V).
 - **Setting key:** `advanced.videoConditioningStrength`
 
 ### Right clip strength
@@ -307,7 +307,7 @@ Shown in **Upscale video**, which uses SeedVR2. At 0 (the default) the upscale s
 
 Adds photographic recipes to your prompt without writing them yourself: pick a **Camera**, **Film**, one or more **Looks**, and **Lighting** in the **Style & look** tab. SceneWorks adds the matching wording (and negative wording where the model uses it), and the preview shows the **Prompt sent**. Nothing is selected by default, and models that take no prompt, such as Stable Video Diffusion, do not show it.
 
-- **Models:** all 13 Video Studio models.
+- **Models:** 12 of 13, all except Stable Video Diffusion.
 - **Setting key:** `advanced.appearance`
 
 ### Person track id
