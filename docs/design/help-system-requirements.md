@@ -123,7 +123,9 @@ page) the user is on.
 
 1. From every Advanced and Simple page, the top-bar help icon opens a
    non-empty topic for that page; from each appendix sub-view it opens that
-   sub-view's section.
+   sub-view's section. Appendix entries marked as always-visible sections are
+   part of the page rather than a state of it, so they have a section that
+   search and links reach, and the icon opens the page topic.
 2. The sidebar Help item sits directly below Settings in both UIs and opens
    Help home.
 3. Searching a control label taken from any page (for example "Quant tier",
@@ -170,7 +172,7 @@ page) the user is on.
 | Key Point Library | Library / Capture / Collections |
 | Presets | list; editor sections |
 | Models | Image, Video, Audio, Vector, Utility, LoRA, RefMod tabs; linked libraries; checkpoint import |
-| Queue | project filter; prioritize; worker cards |
-| Stats | group-by options; run detail |
+| Queue | project filter; prioritize; worker cards (an always-visible section: reached by search and links, not reported as a sub-view) |
+| Stats | group-by options (an always-visible section: reached by search and links, not reported as a sub-view); run detail |
 | Settings | Appearance, Settings, Device, Server tabs |
 | Simple UI | Image (Text/Edit), Video (Text/Image), Audio (Music/Speech/SFX), Assets, Models tabs, Queue, Settings, sheets (Size & aspect, LoRA, Prompt guide, Refine) |

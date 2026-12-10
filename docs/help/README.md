@@ -277,7 +277,7 @@ All under `apps/web/src/help/` unless noted.
 | `HelpSearch.jsx` | The search box (combobox + listbox). |
 | `helpActions.js` | `HelpActionsContext` and `useHelpActions(open)`, the shell side. Each shell provides `{ open(target), reports }`: `open()` is the help icon, `open({ topic, anchor })` a HelpLink, and `reports` holds the mounted `useHelpSubView` entries. In the initial bundle: keep it tiny. |
 | `useHelpSubView.js` | `useHelpSubView(declaration, facets)`, the page side of sub-view reporting, and `reportedSubViews(context)`, which the Help screen uses to resolve them. |
-| `HelpLink.jsx` | The `HelpLink` component. It ships in the `studio-shared` chunk with `components/InfoTip.jsx`. Most pages load that chunk already; on Licenses (both UIs) and the setup wizard a `HelpLink` adds it (about 29 KB gzip). |
+| `HelpLink.jsx` | The `HelpLink` component. It ships in its own `help-link` chunk (about 0.3 KB Brotli; `manualChunks` in `apps/web/vite.config.js`), so any page, Licenses and the setup wizard included, can use it without loading `studio-shared`. `components/InfoTip.jsx` imports it from there. |
 | `helpSourceChecks.js` | Node-only checks of help targets, `*.help.js` declarations and `useHelpSubView` calls, used by the integrity test. |
 | `helpPages.js` | `HELP_GATE_PAGES`: the first-run page ids `SetupWizard` and `FirstWorkspace`. |
 | `HelpScreen.jsx` | The lazy Help page. Imports `virtual:help-topics` (`topics`, `contexts`) and renders topics with `components/Markdown.jsx`. Props: `help`, `mode`, `onBack`, and `onOpenPage(pageId)` for `app:` links. Writes the address while mounted; on unmount (leaving Help for a page) pushes an entry without it, so each topic keeps its own history entry. |

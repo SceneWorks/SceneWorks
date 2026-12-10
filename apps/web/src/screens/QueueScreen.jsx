@@ -8,6 +8,9 @@ import { GPU_REQUIRED_JOB_TYPES, NON_GPU_JOB_TYPES, pendingStatuses } from "../j
 import { useAppContext } from "../context/AppContext.js";
 import { resolveJobResultAssets } from "../jobResultAssets.js";
 import { WorkPanel } from "../components/WorkPanel.jsx";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView } from "../help/useHelpSubView.js";
+import { queueHelp } from "./queue.help.js";
 
 function formatJobType(type) {
   return String(type ?? "job").replaceAll("_", " ");
@@ -321,6 +324,11 @@ export function QueueScreen() {
       return next;
     });
   };
+  // The help icon opens Move to top while jobs are ticked, else Project while it filters (SW-7504).
+  useHelpSubView(queueHelp, {
+    prioritize: selectedJobIds.size > 0 ? "selected" : null,
+    project: projectFilter && projectFilter !== "all" ? "filtered" : null,
+  });
   const moveSelectedToTop = async () => {
     if (!prioritizeJobs || selectedJobIds.size === 0 || prioritizing) return;
     const jobIds = orderedJobs
@@ -389,6 +397,7 @@ export function QueueScreen() {
           <div className="worker-card">
             <strong>No GPU workers registered</strong>
             <span>Start a GPU worker to claim generation jobs.</span>
+            <HelpLink anchor="gpu-workers" topic="queue">About GPU workers</HelpLink>
           </div>
         ) : (
           gpuWorkers.map((worker) => <WorkerCard key={worker.id} worker={worker} />)
@@ -409,7 +418,10 @@ export function QueueScreen() {
 
       <div className="job-list">
         {orderedJobs.length === 0 ? (
-          <div className="empty-panel">No jobs in this view</div>
+          <div className="empty-panel">
+            No jobs in this view{" "}
+            <HelpLink anchor="project" topic="queue">Why the list can be empty</HelpLink>
+          </div>
         ) : (
           orderedJobs.map((job) => {
             const message = jobWaitingMessage(job, workers, jobs);

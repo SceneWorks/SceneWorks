@@ -1,6 +1,9 @@
 import { VedaOutcome } from "../components/VedaOutcome.jsx";
 import React, { useEffect, useMemo, useState } from "react";
 import { WorkPanel } from "../components/WorkPanel.jsx";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView } from "../help/useHelpSubView.js";
+import { statsHelp } from "./stats.help.js";
 import {
   Bar,
   BarChart,
@@ -127,6 +130,8 @@ function FilterSelect({ label, value, onChange, options, render = (v) => v, allL
 }
 
 function RunDetail({ row, onClose }) {
+  // Mounted only while a run's detail shows, so the help icon opens "Run detail" (SW-7504).
+  useHelpSubView(statsHelp, { detail: "run" });
   const m = row.metrics ?? {};
   const count = Math.max(1, Number(m.imageCount) || 1);
   const perImage = (ms) => formatMs(ms != null && Number.isFinite(Number(ms)) ? Number(ms) / count : null);
@@ -239,7 +244,10 @@ function StatsCharts({ rows }) {
             </BarChart>
           </ResponsiveContainer>
         ) : (
-          <p className="stats-empty">No generation runs to chart yet.</p>
+          <p className="stats-empty">
+            No generation runs to chart yet.{" "}
+            <HelpLink anchor="charts" topic="generation-stats">What the charts include</HelpLink>
+          </p>
         )}
       </div>
 
@@ -277,7 +285,10 @@ function StatsCharts({ rows }) {
             </ScatterChart>
           </ResponsiveContainer>
         ) : (
-          <p className="stats-empty">No generation runs to chart yet.</p>
+          <p className="stats-empty">
+            No generation runs to chart yet.{" "}
+            <HelpLink anchor="charts" topic="generation-stats">What the charts include</HelpLink>
+          </p>
         )}
       </div>
     </div>
@@ -434,7 +445,8 @@ export function StatsScreen() {
             {!sorted.length && !loading ? (
               <tr>
                 <td colSpan={COLUMNS.length} className="stats-empty">
-                  No runs yet. Generate something and it&apos;ll show up here.
+                  No runs yet. Generate something and it&apos;ll show up here.{" "}
+                  <HelpLink anchor="run-table" topic="generation-stats">About the run table</HelpLink>
                 </td>
               </tr>
             ) : null}
