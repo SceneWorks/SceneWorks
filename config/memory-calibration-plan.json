@@ -6232,9 +6232,11 @@
         "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
+          "bounded_attention",
           "bounded_transformer_residency"
         ],
         "parameters": {
+          "attentionChunkSize": 67108864,
           "transformerWindowSize": 1,
           "transformerWindowComponent": "dit"
         }
@@ -6258,9 +6260,11 @@
         "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
+          "bounded_attention",
           "bounded_transformer_residency"
         ],
         "parameters": {
+          "attentionChunkSize": 67108864,
           "transformerWindowSize": 1,
           "transformerWindowComponent": "dit"
         }

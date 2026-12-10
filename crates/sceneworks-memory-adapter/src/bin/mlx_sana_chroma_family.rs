@@ -534,9 +534,9 @@ pub(super) fn run_sana_chroma(request: &Value) -> Result<Value, String> {
             "maximumError": maximum_error,
             "meanError": mean_error,
             "rootMeanSquareError": rms_error,
-            "maximumErrorThreshold": FLUX2_MAX_THRESHOLD,
-            "meanErrorThreshold": FLUX2_MEAN_THRESHOLD,
-            "rootMeanSquareErrorThreshold": FLUX2_RMS_THRESHOLD,
+            "maximumErrorThreshold": flux2_selection_thresholds(&selection).0,
+            "meanErrorThreshold": flux2_selection_thresholds(&selection).1,
+            "rootMeanSquareErrorThreshold": flux2_selection_thresholds(&selection).2,
         },
         "negativeMutation": null,
         "loadability": {

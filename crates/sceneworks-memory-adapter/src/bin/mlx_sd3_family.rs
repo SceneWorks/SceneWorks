@@ -195,7 +195,13 @@ pub(super) fn sd3_context(
 /// The SD3.5 arm's runtime-complete quality block. Split out of [`run_sd3`] so the shape a record
 /// is filed with can be asserted without real weights and a GPU — the defect this closes (sc-22738)
 /// was a MISSING field in exactly this literal, which only a physical render could reach.
-pub(super) fn sd3_quality(maximum_error: f64, mean_error: f64, rms_error: f64) -> Value {
+fn sd3_quality_with_thresholds(
+    max_threshold: f64,
+    mean_threshold: f64,
+    maximum_error: f64,
+    mean_error: f64,
+    rms_error: f64,
+) -> Value {
     json!({
         "contract": "identical artifact, prompt, negative prompt, guidance, seed, geometry, steps and tier; selected SD3.5 rung versus unselected request",
         "identicalInputs": true,
@@ -203,10 +209,42 @@ pub(super) fn sd3_quality(maximum_error: f64, mean_error: f64, rms_error: f64) -
         "maximumError": maximum_error,
         "meanError": mean_error,
         "rootMeanSquareError": rms_error,
-        "maximumErrorThreshold": MAX_THRESHOLD,
-        "meanErrorThreshold": MEAN_THRESHOLD,
+        "maximumErrorThreshold": max_threshold,
+        "meanErrorThreshold": mean_threshold,
         "rootMeanSquareErrorThreshold": SD3_RMS_THRESHOLD,
     })
+}
+
+pub(super) fn sd3_quality_for_selection(
+    selection: &MemorySelection,
+    maximum_error: f64,
+    mean_error: f64,
+    rms_error: f64,
+) -> Value {
+    let (max_threshold, mean_threshold) = if selection.strategy != MemoryStrategy::Resident
+        && selection.parameters.decode_tile_edge.is_some()
+    {
+        (QWEN_MAX_THRESHOLD, Z_IMAGE_MEAN_THRESHOLD)
+    } else {
+        (MAX_THRESHOLD, MEAN_THRESHOLD)
+    };
+    sd3_quality_with_thresholds(
+        max_threshold,
+        mean_threshold,
+        maximum_error,
+        mean_error,
+        rms_error,
+    )
+}
+
+pub(super) fn sd3_quality(maximum_error: f64, mean_error: f64, rms_error: f64) -> Value {
+    sd3_quality_with_thresholds(
+        MAX_THRESHOLD,
+        MEAN_THRESHOLD,
+        maximum_error,
+        mean_error,
+        rms_error,
+    )
 }
 
 pub(super) fn run_sd3(request: &Value) -> Result<Value, String> {
@@ -215,12 +253,6 @@ pub(super) fn run_sd3(request: &Value) -> Result<Value, String> {
     sd3_arm(request)?;
     let planned_shape = planned_load_shape(request)?;
     let selection = planned_selection(request)?;
-    if selection.strategy != MemoryStrategy::Resident {
-        return Err(format!(
-            "MLX SD3.5 anchor capture measures the resident composition the worker loads, got {:?}",
-            selection.strategy
-        ));
-    }
     let (width, height) = protocol::target_geometry(request)?;
     let artifact = sd3_load_spec(request, planned_shape)?;
     // Attribute the record to the arm the ARTIFACT was resolved for, not to the one the request
@@ -447,7 +479,7 @@ pub(super) fn run_sd3(request: &Value) -> Result<Value, String> {
             "decode": decode.json(),
             "overall": overall.json(),
         },
-        "quality": sd3_quality(maximum_error, mean_error, rms_error),
+        "quality": sd3_quality_for_selection(&selection, maximum_error, mean_error, rms_error),
         "negativeMutation": null,
         "loadability": {
             "result": "passed",

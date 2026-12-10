@@ -20,12 +20,7 @@ pub(super) fn flux2_max_threshold(selection: &MemorySelection) -> f64 {
     }
 }
 
-pub(super) fn flux2_selection_quality_passes(
-    selection: &MemorySelection,
-    maximum: f64,
-    mean: f64,
-    rms: f64,
-) -> bool {
+pub(super) fn flux2_selection_thresholds(selection: &MemorySelection) -> (f64, f64, f64) {
     let (mean_limit, rms_limit) = if selection.strategy != MemoryStrategy::Resident
         && selection.parameters.decode_tile_edge.is_some()
     {
@@ -33,7 +28,17 @@ pub(super) fn flux2_selection_quality_passes(
     } else {
         (FLUX2_MEAN_THRESHOLD, FLUX2_RMS_THRESHOLD)
     };
-    maximum <= flux2_max_threshold(selection) && mean <= mean_limit && rms <= rms_limit
+    (flux2_max_threshold(selection), mean_limit, rms_limit)
+}
+
+pub(super) fn flux2_selection_quality_passes(
+    selection: &MemorySelection,
+    maximum: f64,
+    mean: f64,
+    rms: f64,
+) -> bool {
+    let (max_limit, mean_limit, rms_limit) = flux2_selection_thresholds(selection);
+    maximum <= max_limit && mean <= mean_limit && rms <= rms_limit
 }
 
 /// The FLUX.2 arm's lifecycle blockers: the standing scope blocker, plus a warm-repeat retention
