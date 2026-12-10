@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:8afb257dc52023995531735ece534c2eb7b8ac9b46b0348e1076beba383beba2",
+    "sceneWorksRevision": "source-tree:38262c7741d9dece5fa67c8cc886663cd649e7b0728b6c2ebf47e77f2baad80b",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "f8b9e75355f6e86b15dd80a8a0d09aed2a31c2aea7d0b073523ec21e08a13283"
+        "sha256": "6653bbe027128541d03fef4141c0a2763eac8dddac4583552370f0b5f124f334"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "cde9e387b6053e5383de9bbc187083e0a6113479763f99474ba9a25db16a5958"
+        "sha256": "e5657b5e5d08ee4220ef56f394824681edcf2b6469d48433d59e97d16c6cd377"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -154,10 +154,10 @@
       "video": 11
     },
     "cells": 10660,
-    "publishedCells": 4170,
-    "elidedCells": 6490,
+    "publishedCells": 4205,
+    "elidedCells": 6455,
     "elidedByState": {
-      "Implemented": 1141,
+      "Implemented": 1106,
       "Missing": 5349
     },
     "publicationPredicate": "A coordinate is published when it carries a claim a per-lane census cannot: a measured memory anchor covers its (model, tier, backend lane), or it is structurally exempt. A bare `Implemented` or `Missing` state is a property of the whole lane, replicated across every tier x mode x overlay, and is counted in `summary.elidedByState` and the per-(entry, backend, rung) `coverage` census instead of restated thousands of times.",
@@ -190,9 +190,9 @@
         "reason": "a utility-modality entry with its own engine memory-strategy contract (a composed, resident-only route registered by mlx-gen-iris and candle-gen-iris): outside the image/video matrix universe by modality, and anchored — planned, armed and closed over on both lanes"
       }
     ],
-    "anchors": 236,
-    "analyticOnlyCells": 95,
-    "anchoredCells": 4170,
+    "anchors": 237,
+    "analyticOnlyCells": 94,
+    "anchoredCells": 4205,
     "staleAnchors": 64,
     "attestedAnchors": 0,
     "fullModels": 0
@@ -7760,6 +7760,24 @@
       "current": true,
       "currencyAttestation": null,
       "cells": 36
+    },
+    {
+      "id": "sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+      "modelId": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "provider": "sdxl",
+      "mode": "text_to_image",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "source": "docs/calibration/sw-f398/sdxl-q8-mlx-evidence.json",
+      "current": true,
+      "currencyAttestation": null,
+      "cells": 35
     },
     {
       "id": "sensenova_u1_8b_fast:candle:bf16:base:base:sensenova-u1-fast-bf16-candle-request-memory-ladder-v1:imc-c6b8e56ad37ddbbff2eb",
@@ -16291,12 +16309,11 @@
       "backend": "mlx",
       "rung": "bounded_transformer_residency",
       "coordinates": 45,
-      "published": 8,
-      "elided": 37,
+      "published": 13,
+      "elided": 32,
       "implemented": 13,
       "states": {
-        "Anchored/underived": 8,
-        "Implemented": 5,
+        "Anchored/underived": 13,
         "Missing": 32
       },
       "implementedBy": {
@@ -16324,12 +16341,11 @@
       "backend": "mlx",
       "rung": "resident",
       "coordinates": 45,
-      "published": 30,
-      "elided": 15,
+      "published": 45,
+      "elided": 0,
       "implemented": 45,
       "states": {
-        "Anchored/underived": 30,
-        "Implemented": 15
+        "Anchored/underived": 45
       }
     },
     {
@@ -16337,12 +16353,11 @@
       "backend": "mlx",
       "rung": "staged_residency",
       "coordinates": 45,
-      "published": 30,
-      "elided": 15,
+      "published": 45,
+      "elided": 0,
       "implemented": 45,
       "states": {
-        "Anchored/underived": 30,
-        "Implemented": 15
+        "Anchored/underived": 45
       }
     },
     {
@@ -200452,6 +200467,1951 @@
       }
     },
     {
+      "id": "sdxl:sdxl:mlx:q8:character_image:identity:bounded_transformer_residency",
+      "modelId": "sdxl",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "character_image",
+      "overlay": "identity",
+      "rung": "bounded_transformer_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {
+        "transformerWindowSize": 10,
+        "transformerWindowComponent": "Dit",
+        "publishedRanges": {
+          "transformerWindowSizes": [
+            1,
+            2,
+            5,
+            10
+          ],
+          "transformerWindowComponents": [
+            "Dit"
+          ]
+        }
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15495,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "inference:crates/media/mlx-gen/mlx-gen-sdxl/src/memory_strategy.rs"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sdxl:sdxl:mlx:q8:character_image:identity:resident",
+      "modelId": "sdxl",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "character_image",
+      "overlay": "identity",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15495,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#MODEL_TABLE"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sdxl:sdxl:mlx:q8:character_image:identity:staged_residency",
+      "modelId": "sdxl",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "character_image",
+      "overlay": "identity",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15495,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/mlx_fit_gate.rs#engine_engages_staged_residency"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sdxl:sdxl:mlx:q8:character_image:lora:resident",
+      "modelId": "sdxl",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "character_image",
+      "overlay": "lora",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15495,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#MODEL_TABLE"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sdxl:sdxl:mlx:q8:character_image:lora:staged_residency",
+      "modelId": "sdxl",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "character_image",
+      "overlay": "lora",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15495,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/mlx_fit_gate.rs#engine_engages_staged_residency"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sdxl:sdxl:mlx:q8:character_image:none:resident",
+      "modelId": "sdxl",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "character_image",
+      "overlay": "none",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15495,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#MODEL_TABLE"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sdxl:sdxl:mlx:q8:character_image:none:staged_residency",
+      "modelId": "sdxl",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "character_image",
+      "overlay": "none",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15495,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/mlx_fit_gate.rs#engine_engages_staged_residency"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sdxl:sdxl:mlx:q8:edit_image:identity:resident",
+      "modelId": "sdxl",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "edit_image",
+      "overlay": "identity",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15495,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#MODEL_TABLE"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sdxl:sdxl:mlx:q8:edit_image:identity:staged_residency",
+      "modelId": "sdxl",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "edit_image",
+      "overlay": "identity",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15495,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/mlx_fit_gate.rs#engine_engages_staged_residency"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sdxl:sdxl:mlx:q8:edit_image:lora:bounded_transformer_residency",
+      "modelId": "sdxl",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "edit_image",
+      "overlay": "lora",
+      "rung": "bounded_transformer_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {
+        "transformerWindowSize": 10,
+        "transformerWindowComponent": "Dit",
+        "publishedRanges": {
+          "transformerWindowSizes": [
+            1,
+            2,
+            5,
+            10
+          ],
+          "transformerWindowComponents": [
+            "Dit"
+          ]
+        }
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15495,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "inference:crates/media/mlx-gen/mlx-gen-sdxl/src/memory_strategy.rs"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sdxl:sdxl:mlx:q8:edit_image:lora:resident",
+      "modelId": "sdxl",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "edit_image",
+      "overlay": "lora",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15495,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#MODEL_TABLE"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sdxl:sdxl:mlx:q8:edit_image:lora:staged_residency",
+      "modelId": "sdxl",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "edit_image",
+      "overlay": "lora",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15495,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/mlx_fit_gate.rs#engine_engages_staged_residency"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sdxl:sdxl:mlx:q8:edit_image:none:bounded_transformer_residency",
+      "modelId": "sdxl",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "edit_image",
+      "overlay": "none",
+      "rung": "bounded_transformer_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {
+        "transformerWindowSize": 10,
+        "transformerWindowComponent": "Dit",
+        "publishedRanges": {
+          "transformerWindowSizes": [
+            1,
+            2,
+            5,
+            10
+          ],
+          "transformerWindowComponents": [
+            "Dit"
+          ]
+        }
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15495,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "inference:crates/media/mlx-gen/mlx-gen-sdxl/src/memory_strategy.rs"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sdxl:sdxl:mlx:q8:edit_image:none:resident",
+      "modelId": "sdxl",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "edit_image",
+      "overlay": "none",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15495,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#MODEL_TABLE"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sdxl:sdxl:mlx:q8:edit_image:none:staged_residency",
+      "modelId": "sdxl",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "edit_image",
+      "overlay": "none",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15495,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/mlx_fit_gate.rs#engine_engages_staged_residency"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sdxl:sdxl:mlx:q8:image_detail:identity:resident",
+      "modelId": "sdxl",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "image_detail",
+      "overlay": "identity",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15495,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#MODEL_TABLE"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sdxl:sdxl:mlx:q8:image_detail:identity:staged_residency",
+      "modelId": "sdxl",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "image_detail",
+      "overlay": "identity",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15495,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/mlx_fit_gate.rs#engine_engages_staged_residency"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sdxl:sdxl:mlx:q8:image_detail:lora:resident",
+      "modelId": "sdxl",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "image_detail",
+      "overlay": "lora",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15495,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#MODEL_TABLE"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sdxl:sdxl:mlx:q8:image_detail:lora:staged_residency",
+      "modelId": "sdxl",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "image_detail",
+      "overlay": "lora",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15495,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/mlx_fit_gate.rs#engine_engages_staged_residency"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sdxl:sdxl:mlx:q8:image_detail:none:resident",
+      "modelId": "sdxl",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "image_detail",
+      "overlay": "none",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15495,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#MODEL_TABLE"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sdxl:sdxl:mlx:q8:image_detail:none:staged_residency",
+      "modelId": "sdxl",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "image_detail",
+      "overlay": "none",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15495,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/mlx_fit_gate.rs#engine_engages_staged_residency"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sdxl:sdxl:mlx:q8:image_inpaint:identity:resident",
+      "modelId": "sdxl",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "image_inpaint",
+      "overlay": "identity",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15495,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#MODEL_TABLE"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sdxl:sdxl:mlx:q8:image_inpaint:identity:staged_residency",
+      "modelId": "sdxl",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "image_inpaint",
+      "overlay": "identity",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15495,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/mlx_fit_gate.rs#engine_engages_staged_residency"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sdxl:sdxl:mlx:q8:image_inpaint:lora:resident",
+      "modelId": "sdxl",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "image_inpaint",
+      "overlay": "lora",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15495,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#MODEL_TABLE"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sdxl:sdxl:mlx:q8:image_inpaint:lora:staged_residency",
+      "modelId": "sdxl",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "image_inpaint",
+      "overlay": "lora",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15495,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/mlx_fit_gate.rs#engine_engages_staged_residency"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sdxl:sdxl:mlx:q8:image_inpaint:none:resident",
+      "modelId": "sdxl",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "image_inpaint",
+      "overlay": "none",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15495,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#MODEL_TABLE"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sdxl:sdxl:mlx:q8:image_inpaint:none:staged_residency",
+      "modelId": "sdxl",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "image_inpaint",
+      "overlay": "none",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15495,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/mlx_fit_gate.rs#engine_engages_staged_residency"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sdxl:sdxl:mlx:q8:text_to_image:identity:resident",
+      "modelId": "sdxl",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "text_to_image",
+      "overlay": "identity",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15495,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#MODEL_TABLE"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sdxl:sdxl:mlx:q8:text_to_image:identity:staged_residency",
+      "modelId": "sdxl",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "text_to_image",
+      "overlay": "identity",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15495,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/mlx_fit_gate.rs#engine_engages_staged_residency"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sdxl:sdxl:mlx:q8:text_to_image:lora:bounded_transformer_residency",
+      "modelId": "sdxl",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "text_to_image",
+      "overlay": "lora",
+      "rung": "bounded_transformer_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {
+        "transformerWindowSize": 10,
+        "transformerWindowComponent": "Dit",
+        "publishedRanges": {
+          "transformerWindowSizes": [
+            1,
+            2,
+            5,
+            10
+          ],
+          "transformerWindowComponents": [
+            "Dit"
+          ]
+        }
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15495,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "inference:crates/media/mlx-gen/mlx-gen-sdxl/src/memory_strategy.rs"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sdxl:sdxl:mlx:q8:text_to_image:lora:resident",
+      "modelId": "sdxl",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "text_to_image",
+      "overlay": "lora",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15495,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#MODEL_TABLE"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sdxl:sdxl:mlx:q8:text_to_image:lora:staged_residency",
+      "modelId": "sdxl",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "text_to_image",
+      "overlay": "lora",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15495,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/mlx_fit_gate.rs#engine_engages_staged_residency"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sdxl:sdxl:mlx:q8:text_to_image:none:bounded_transformer_residency",
+      "modelId": "sdxl",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "rung": "bounded_transformer_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {
+        "transformerWindowSize": 10,
+        "transformerWindowComponent": "Dit",
+        "publishedRanges": {
+          "transformerWindowSizes": [
+            1,
+            2,
+            5,
+            10
+          ],
+          "transformerWindowComponents": [
+            "Dit"
+          ]
+        }
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15495,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "inference:crates/media/mlx-gen/mlx-gen-sdxl/src/memory_strategy.rs"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sdxl:sdxl:mlx:q8:text_to_image:none:resident",
+      "modelId": "sdxl",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15495,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#MODEL_TABLE"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sdxl:sdxl:mlx:q8:text_to_image:none:staged_residency",
+      "modelId": "sdxl",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15495,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/mlx_fit_gate.rs#engine_engages_staged_residency"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897"
+          }
+        ]
+      }
+    },
+    {
       "id": "sensenova_u1_8b_fast:sensenova_u1_8b_fast:candle:bf16:character_image:identity:bounded_decode",
       "modelId": "sensenova_u1_8b_fast",
       "resolvedRoute": "sensenova_u1_8b_fast",
@@ -258665,7 +260625,42 @@
       "sdxl:sdxl:mlx:q4:text_to_image:none:bounded_decode",
       "sdxl:sdxl:mlx:q4:text_to_image:none:bounded_transformer_residency",
       "sdxl:sdxl:mlx:q4:text_to_image:none:resident",
-      "sdxl:sdxl:mlx:q4:text_to_image:none:staged_residency"
+      "sdxl:sdxl:mlx:q4:text_to_image:none:staged_residency",
+      "sdxl:sdxl:mlx:q8:character_image:identity:bounded_transformer_residency",
+      "sdxl:sdxl:mlx:q8:character_image:identity:resident",
+      "sdxl:sdxl:mlx:q8:character_image:identity:staged_residency",
+      "sdxl:sdxl:mlx:q8:character_image:lora:resident",
+      "sdxl:sdxl:mlx:q8:character_image:lora:staged_residency",
+      "sdxl:sdxl:mlx:q8:character_image:none:resident",
+      "sdxl:sdxl:mlx:q8:character_image:none:staged_residency",
+      "sdxl:sdxl:mlx:q8:edit_image:identity:resident",
+      "sdxl:sdxl:mlx:q8:edit_image:identity:staged_residency",
+      "sdxl:sdxl:mlx:q8:edit_image:lora:bounded_transformer_residency",
+      "sdxl:sdxl:mlx:q8:edit_image:lora:resident",
+      "sdxl:sdxl:mlx:q8:edit_image:lora:staged_residency",
+      "sdxl:sdxl:mlx:q8:edit_image:none:bounded_transformer_residency",
+      "sdxl:sdxl:mlx:q8:edit_image:none:resident",
+      "sdxl:sdxl:mlx:q8:edit_image:none:staged_residency",
+      "sdxl:sdxl:mlx:q8:image_detail:identity:resident",
+      "sdxl:sdxl:mlx:q8:image_detail:identity:staged_residency",
+      "sdxl:sdxl:mlx:q8:image_detail:lora:resident",
+      "sdxl:sdxl:mlx:q8:image_detail:lora:staged_residency",
+      "sdxl:sdxl:mlx:q8:image_detail:none:resident",
+      "sdxl:sdxl:mlx:q8:image_detail:none:staged_residency",
+      "sdxl:sdxl:mlx:q8:image_inpaint:identity:resident",
+      "sdxl:sdxl:mlx:q8:image_inpaint:identity:staged_residency",
+      "sdxl:sdxl:mlx:q8:image_inpaint:lora:resident",
+      "sdxl:sdxl:mlx:q8:image_inpaint:lora:staged_residency",
+      "sdxl:sdxl:mlx:q8:image_inpaint:none:resident",
+      "sdxl:sdxl:mlx:q8:image_inpaint:none:staged_residency",
+      "sdxl:sdxl:mlx:q8:text_to_image:identity:resident",
+      "sdxl:sdxl:mlx:q8:text_to_image:identity:staged_residency",
+      "sdxl:sdxl:mlx:q8:text_to_image:lora:bounded_transformer_residency",
+      "sdxl:sdxl:mlx:q8:text_to_image:lora:resident",
+      "sdxl:sdxl:mlx:q8:text_to_image:lora:staged_residency",
+      "sdxl:sdxl:mlx:q8:text_to_image:none:bounded_transformer_residency",
+      "sdxl:sdxl:mlx:q8:text_to_image:none:resident",
+      "sdxl:sdxl:mlx:q8:text_to_image:none:staged_residency"
     ],
     "sensenova_u1_8b": [
       "sensenova_u1_8b:sensenova_u1_8b:candle:bf16:character_image:identity:bounded_decode",
@@ -260290,11 +262285,11 @@
       "decoder": null,
       "residentAnchorId": "chroma1_flash:mlx:bf16:base:base:chroma1-flash-bf16-mlx-shared-ladder-v1:imc-575bf34926df2f98eeff",
       "residentPeakBytes": 42849568814,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": null,
-      "minimumBasis": "none",
-      "minimumSource": null,
+      "optimizedAnchorId": "regime:chroma1_flash:mlx:bf16:base:base:optimized:chroma1-flash-bf16-mlx-shared-ladder-v1:imc-9e857d93201c6b0353b8",
+      "optimizedPeakBytes": 27492857750,
+      "minimumBytes": 27492857750,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:chroma1_flash:mlx:bf16:base:base:optimized:chroma1-flash-bf16-mlx-shared-ladder-v1:imc-9e857d93201c6b0353b8",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
@@ -260308,11 +262303,11 @@
       "decoder": null,
       "residentAnchorId": "chroma1_flash:mlx:q4:base:base:chroma1-flash-q4-mlx-shared-ladder-v1:imc-28083269faa6b9eacd44",
       "residentPeakBytes": 23928077614,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": null,
-      "minimumBasis": "none",
-      "minimumSource": null,
+      "optimizedAnchorId": "regime:chroma1_flash:mlx:q4:base:base:optimized:chroma1-flash-q4-mlx-shared-ladder-v1:imc-f72badd8db612127e577",
+      "optimizedPeakBytes": 15120709526,
+      "minimumBytes": 15120709526,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:chroma1_flash:mlx:q4:base:base:optimized:chroma1-flash-q4-mlx-shared-ladder-v1:imc-f72badd8db612127e577",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
@@ -260326,11 +262321,11 @@
       "decoder": null,
       "residentAnchorId": "chroma1_flash:mlx:q8:base:base:chroma1-flash-q8-mlx-shared-ladder-v1:imc-6f7cd0d2b7f97a5c3cd9",
       "residentPeakBytes": 30612980014,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": null,
-      "minimumBasis": "none",
-      "minimumSource": null,
+      "optimizedAnchorId": "regime:chroma1_flash:mlx:q8:base:base:optimized:chroma1-flash-q8-mlx-shared-ladder-v1:imc-64a723880e74ae68b8a0",
+      "optimizedPeakBytes": 19424065430,
+      "minimumBytes": 19424065430,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:chroma1_flash:mlx:q8:base:base:optimized:chroma1-flash-q8-mlx-shared-ladder-v1:imc-64a723880e74ae68b8a0",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
@@ -260398,11 +262393,11 @@
       "decoder": null,
       "residentAnchorId": "chroma1_hd:mlx:bf16:base:base:chroma1-hd-bf16-mlx-shared-ladder-v1:imc-6715a008d4133e0f0f1d",
       "residentPeakBytes": 42857959470,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": null,
-      "minimumBasis": "none",
-      "minimumSource": null,
+      "optimizedAnchorId": "regime:chroma1_hd:mlx:bf16:base:base:optimized:chroma1-hd-bf16-mlx-shared-ladder-v1:imc-625f8acdcfa7e008b42b",
+      "optimizedPeakBytes": 27492857750,
+      "minimumBytes": 27492857750,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:chroma1_hd:mlx:bf16:base:base:optimized:chroma1-hd-bf16-mlx-shared-ladder-v1:imc-625f8acdcfa7e008b42b",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
@@ -260416,11 +262411,11 @@
       "decoder": null,
       "residentAnchorId": "chroma1_hd:mlx:q4:base:base:chroma1-hd-q4-mlx-shared-ladder-v1:imc-8d798f52d9cdb7ea6d47",
       "residentPeakBytes": 23936435502,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": null,
-      "minimumBasis": "none",
-      "minimumSource": null,
+      "optimizedAnchorId": "regime:chroma1_hd:mlx:q4:base:base:optimized:chroma1-hd-q4-mlx-shared-ladder-v1:imc-11cadaa343254cf46575",
+      "optimizedPeakBytes": 15120709526,
+      "minimumBytes": 15120709526,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:chroma1_hd:mlx:q4:base:base:optimized:chroma1-hd-q4-mlx-shared-ladder-v1:imc-11cadaa343254cf46575",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
@@ -260434,11 +262429,11 @@
       "decoder": null,
       "residentAnchorId": "chroma1_hd:mlx:q8:base:base:chroma1-hd-q8-mlx-shared-ladder-v1:imc-86a77d7395e04f50f3db",
       "residentPeakBytes": 30621370670,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": null,
-      "minimumBasis": "none",
-      "minimumSource": null,
+      "optimizedAnchorId": "regime:chroma1_hd:mlx:q8:base:base:optimized:chroma1-hd-q8-mlx-shared-ladder-v1:imc-31e96aff955847368c83",
+      "optimizedPeakBytes": 19424065430,
+      "minimumBytes": 19424065430,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:chroma1_hd:mlx:q8:base:base:optimized:chroma1-hd-q8-mlx-shared-ladder-v1:imc-31e96aff955847368c83",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
@@ -260992,13 +262987,13 @@
       "decoder": null,
       "residentAnchorId": "flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
       "residentPeakBytes": 27374549158,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 17935711306,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#flux2_klein_9b:mlx:q4:base:base:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-be97c661b6db355199dc",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "optimizedAnchorId": "regime:flux2_klein_9b:mlx:q4:base:base:optimized:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-e32c76392f8ff4858ee8",
+      "optimizedPeakBytes": 21142571126,
+      "minimumBytes": 21142571126,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:flux2_klein_9b:mlx:q4:base:base:optimized:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-e32c76392f8ff4858ee8",
+      "residentDerivedOptimizedBytes": 17935711306,
+      "residentDerivedGapBytes": -3206859820
     },
     {
       "modelQuantId": "flux2_klein_9b:mlx:q8",
@@ -261010,13 +263005,13 @@
       "decoder": null,
       "residentAnchorId": "flux2_klein_9b:mlx:q8:base:base:flux2-klein-9b-q8-mlx-shared-ladder-rehost-t2i-v1:imc-aa6226d2763133078fcc",
       "residentPeakBytes": 31913834662,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 22474996810,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#flux2_klein_9b:mlx:q8:base:base:flux2-klein-9b-q8-mlx-shared-ladder-rehost-t2i-v1:imc-aa6226d2763133078fcc",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "optimizedAnchorId": "regime:flux2_klein_9b:mlx:q8:base:base:optimized:flux2-klein-9b-q8-mlx-shared-ladder-rehost-t2i-v1:imc-3369b5eaed03c2a09eb0",
+      "optimizedPeakBytes": 25681856630,
+      "minimumBytes": 25681856630,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:flux2_klein_9b:mlx:q8:base:base:optimized:flux2-klein-9b-q8-mlx-shared-ladder-rehost-t2i-v1:imc-3369b5eaed03c2a09eb0",
+      "residentDerivedOptimizedBytes": 22474996810,
+      "residentDerivedGapBytes": -3206859820
     },
     {
       "modelQuantId": "flux3_klein_base:candle:bf16",
@@ -264338,13 +266333,13 @@
       "tier": "q8",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": null,
-      "residentPeakBytes": null,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": null,
-      "minimumBasis": "none",
-      "minimumSource": null,
+      "residentAnchorId": "sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+      "residentPeakBytes": 20639463624,
+      "optimizedAnchorId": "regime:sdxl:mlx:q8:base:base:optimized:sdxl-mlx-unet-shared-ladder-v5:imc-42abfa8ae9341c251f9c",
+      "optimizedPeakBytes": 4698806668,
+      "minimumBytes": 4698806668,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:sdxl:mlx:q8:base:base:optimized:sdxl-mlx-unet-shared-ladder-v5:imc-42abfa8ae9341c251f9c",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
