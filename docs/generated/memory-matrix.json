@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:bfe1990c746194f29eed19cc52f24cc29c8188286cd83e43dfcaa48960e83b36",
+    "sceneWorksRevision": "source-tree:9ce3708a73a80e59ec5078b161b261f46b6964b0de24234db7787031932cee24",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "24c79ac1fcf9ff5d387e4aeefd4e6b24900e05903541224eee7de05d5cb4a21c"
+        "sha256": "f84ea16d2237dd9bc31e8f73cae4cc79368828b900ac435200de93f1ec17f05d"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "26a1743b2200061c7f69c74763107c29d4470d94394a1812fd012a3c6e4f7dfc"
+        "sha256": "964574db77b0b597fdb940b7def199c925a36749ef6bd6d16b3e39b2a76c111d"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -193,7 +193,7 @@
     "anchors": 236,
     "analyticOnlyCells": 95,
     "anchoredCells": 4170,
-    "staleAnchors": 82,
+    "staleAnchors": 81,
     "attestedAnchors": 0,
     "fullModels": 0
   },
@@ -6628,7 +6628,7 @@
       "cells": 18
     },
     {
-      "id": "qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226",
+      "id": "qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8",
       "modelId": "qwen_image_2_1_turbo",
       "backend": "candle",
       "tier": "q8",
@@ -6640,8 +6640,8 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-25909/qwen-image-2-1-turbo-q8-candle-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/qwen-image-2-1-turbo-q8-candle-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 18
     },
@@ -143016,10 +143016,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226",
+        "id": "qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8",
         "tier": "q8",
-        "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -143036,7 +143036,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226"
+            "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8"
           }
         ]
       }
@@ -143068,10 +143068,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226",
+        "id": "qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8",
         "tier": "q8",
-        "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -143088,7 +143088,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226"
+            "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8"
           }
         ]
       }
@@ -143120,10 +143120,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226",
+        "id": "qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8",
         "tier": "q8",
-        "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -143140,7 +143140,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226"
+            "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8"
           }
         ]
       }
@@ -143185,10 +143185,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226",
+        "id": "qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8",
         "tier": "q8",
-        "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -143205,7 +143205,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226"
+            "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8"
           }
         ]
       }
@@ -143237,10 +143237,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226",
+        "id": "qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8",
         "tier": "q8",
-        "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -143257,7 +143257,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226"
+            "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8"
           }
         ]
       }
@@ -143289,10 +143289,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226",
+        "id": "qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8",
         "tier": "q8",
-        "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -143309,7 +143309,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226"
+            "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8"
           }
         ]
       }
@@ -143354,10 +143354,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226",
+        "id": "qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8",
         "tier": "q8",
-        "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -143374,7 +143374,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226"
+            "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8"
           }
         ]
       }
@@ -143406,10 +143406,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226",
+        "id": "qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8",
         "tier": "q8",
-        "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -143426,7 +143426,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226"
+            "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8"
           }
         ]
       }
@@ -143458,10 +143458,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226",
+        "id": "qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8",
         "tier": "q8",
-        "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -143478,7 +143478,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226"
+            "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8"
           }
         ]
       }
@@ -143523,10 +143523,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226",
+        "id": "qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8",
         "tier": "q8",
-        "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -143543,7 +143543,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226"
+            "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8"
           }
         ]
       }
@@ -143575,10 +143575,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226",
+        "id": "qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8",
         "tier": "q8",
-        "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -143595,7 +143595,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226"
+            "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8"
           }
         ]
       }
@@ -143627,10 +143627,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226",
+        "id": "qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8",
         "tier": "q8",
-        "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -143647,7 +143647,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226"
+            "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8"
           }
         ]
       }
@@ -143692,10 +143692,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226",
+        "id": "qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8",
         "tier": "q8",
-        "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -143712,7 +143712,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226"
+            "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8"
           }
         ]
       }
@@ -143744,10 +143744,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226",
+        "id": "qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8",
         "tier": "q8",
-        "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -143764,7 +143764,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226"
+            "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8"
           }
         ]
       }
@@ -143796,10 +143796,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226",
+        "id": "qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8",
         "tier": "q8",
-        "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -143816,7 +143816,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226"
+            "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8"
           }
         ]
       }
@@ -143861,10 +143861,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226",
+        "id": "qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8",
         "tier": "q8",
-        "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -143881,7 +143881,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226"
+            "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8"
           }
         ]
       }
@@ -143913,10 +143913,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226",
+        "id": "qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8",
         "tier": "q8",
-        "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -143933,7 +143933,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226"
+            "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8"
           }
         ]
       }
@@ -143965,10 +143965,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226",
+        "id": "qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8",
         "tier": "q8",
-        "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226",
-        "current": false,
+        "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -143985,7 +143985,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226"
+            "source": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8"
           }
         ]
       }
@@ -262956,9 +262956,9 @@
       "residentPeakBytes": null,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
-      "minimumBytes": 17991467008,
+      "minimumBytes": 12772704256,
       "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-fedbaa630ec38cbef226",
+      "minimumSource": "config/memory-anchors.json#qwen_image_2_1_turbo:candle:q8:base:base:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-93c68c3d846977492af8",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },

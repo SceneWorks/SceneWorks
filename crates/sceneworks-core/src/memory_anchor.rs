@@ -2153,6 +2153,12 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         ),
     ),
     (
+        "docs/calibration/sw-f398/qwen-image-2-1-turbo-q8-candle-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/qwen-image-2-1-turbo-q8-candle-evidence.json"
+        ),
+    ),
+    (
         "docs/calibration/sw-f398/qwen-image-bf16-candle-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/qwen-image-bf16-candle-evidence.json"),
     ),
