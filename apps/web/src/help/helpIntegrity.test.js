@@ -7,8 +7,10 @@
 //   - (SW-7493) a literal HelpLink or InfoTip `help` target in app source points at a missing
 //     topic or anchor;
 //   - (SW-7493) a `*.help.js` sub-view declaration is malformed or names an unknown page, an
-//     `appliesTo` sub-view names a value no declaration lists, or a declared sub-view's mapping
-//     points at a missing anchor. A declared sub-view with no mapping is fine: it falls back.
+//     `appliesTo` sub-view names a value no declaration lists, or a declared sub-view has no
+//     claim or its claim points at a missing anchor (the runtime still falls back, E3);
+//   - (SW-7493) a computed or forwarded HelpLink / InfoTip use is not in the reviewed list, or a
+//     `useHelpSubView` call and the `*.help.js` declarations do not match one to one.
 // The build runs the same buildHelpCorpus (vite-plugin-editor-guides.js); this test is what
 // names the page that lost its topic. See docs/help/README.md.
 
@@ -20,7 +22,16 @@ import { SIMPLE_SCREENS } from "../simple/SimpleShell.jsx";
 import { HELP_GATE_PAGES, resolveHelpTarget } from "./helpContext.js";
 import { externalGuideFiles } from "./externalGuides.js";
 import { readHelpTopicFiles } from "./helpTopicFiles.js";
-import { declarationsFromModules, findHelpTargets, helpTargetErrors, readAppSourceFiles, subViewErrors } from "./helpSourceChecks.js";
+import {
+  declarationsFromModules,
+  findHelpTargets,
+  findSubViewCalls,
+  helpTargetErrors,
+  readAppSourceFiles,
+  reviewedHelpTargetUses,
+  subViewCallErrors,
+  subViewErrors,
+} from "./helpSourceChecks.js";
 import { buildHelpCorpus, GETTING_STARTED_TOPIC, HELP_GROUPS } from "./topicFormat.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -76,31 +87,51 @@ describe("help integrity (SW-7491)", () => {
   });
 });
 
+// Help targets the scan cannot check, and places that hand HelpLink or InfoTip on under another
+// name, one line per file and component (helpSourceChecks.js reviewedHelpTargetUses). Each entry
+// is a reviewed decision: whoever adds one makes sure its targets resolve (with a test of their
+// own). The test fails when this list and the source disagree, in either direction.
+const REVIEWED_HELP_TARGET_USES = [
+  // InfoTip forwards its own `help` prop to HelpLink.
+  "src/components/InfoTip.jsx HelpLink computed",
+  // The generated option renderers take InfoTip as a parameter; none passes `help` today.
+  "src/optionPanels/structuredRenderers.jsx InfoTip forwarded",
+  "src/screens/imageStudio/imageOptionRenderers.jsx InfoTip forwarded",
+];
+
 describe("help links and sub-views (SW-7493)", () => {
-  const targets = readAppSourceFiles(resolve(HERE, "..")).flatMap(({ path, text }) => findHelpTargets(text, path));
+  const source = readAppSourceFiles(resolve(HERE, ".."));
+  const targets = source.flatMap(({ path, text }) => findHelpTargets(text, path));
+  const calls = source.flatMap(({ path, text }) => findSubViewCalls(text, path));
   const declarations = declarationsFromModules(import.meta.glob("../**/*.help.js", { eager: true }));
 
   it("points every literal HelpLink and InfoTip help target at an existing topic and anchor", () => {
-    // The scan reaches app source: InfoTip forwards its own (computed) target to HelpLink.
-    expect(targets.some((target) => target.path === "src/components/InfoTip.jsx" && target.computed)).toBe(true);
     expect(helpTargetErrors(targets, topics)).toEqual([]);
   });
 
-  it("has valid sub-view declarations, and every appliesTo sub-view is declared", () => {
+  it("lists every computed or forwarded help target use for review", () => {
+    expect(reviewedHelpTargetUses(targets)).toEqual([...REVIEWED_HELP_TARGET_USES].sort());
+  });
+
+  it("has valid sub-view declarations, each claimed by a topic, and every appliesTo sub-view is declared", () => {
     expect(declarations.map((entry) => entry.source)).toContain("src/screens/settings/settings.help.js#settingsHelp");
     const pages = { advanced: [...advancedPages, ...gatePages], simple: simpleScreens };
     expect(subViewErrors({ declarations, corpus, pages })).toEqual([]);
   });
 
+  it("passes every declaration to useHelpSubView, and only declarations", () => {
+    expect(calls.length).toBeGreaterThan(0);
+    expect(subViewCallErrors(calls, declarations)).toEqual([]);
+  });
+
   it.each(declarations.flatMap(({ value }) => Object.entries(value.facets).flatMap(([facet, values]) =>
     values.map((item) => [value.mode, value.page, `${facet}=${item}`]))))(
-    "resolves %s:%s/%s to a topic section or falls back to the page topic",
+    "opens the claimed section for %s:%s/%s",
     (mode, page, subView) => {
       const target = resolveHelpTarget({ contexts: corpus.contexts, topics }, { mode, page, subView: [subView] });
       const claim = corpus.contexts[`${mode}:${page}/${subView}`];
-      const fallback = resolveHelpTarget({ contexts: corpus.contexts, topics }, { mode, page });
-      expect(target).toEqual(claim ? { topic: claim.topic, anchor: claim.anchor } : fallback);
-      expect(target.topic).not.toBeNull();
+      expect(claim, `${mode}:${page}/${subView} has no appliesTo claim`).toBeTruthy();
+      expect(target).toEqual({ topic: claim.topic, anchor: claim.anchor });
     },
   );
 });

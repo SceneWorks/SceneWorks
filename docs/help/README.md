@@ -121,23 +121,34 @@ import { settingsHelp } from "./settings/settings.help.js";
 useHelpSubView(settingsHelp, { tab: activeTab });
 ```
 
-- Pass the imported declaration, not a copy. A facet whose value is `null` or `undefined` is
-  not reported. A value the declaration does not list is dropped, with a console warning in
-  development.
+- Pass the declaration by its imported name, imported from the `*.help.js` file (an `as`
+  rename is fine). The integrity test fails on any other first argument, such as an inline
+  object or a copy, and on a declaration that no `useHelpSubView` call passes. A facet whose
+  value is `null` or `undefined` is not reported. A value the declaration does not list is
+  dropped, with a console warning in development.
 - Several components of one page may each call the hook with the same declaration; their
-  facets merge.
-- The hook writes a ref in the shell and never re-renders anything. It withdraws its report
-  when the component unmounts, and the shell ignores a report for another page or UI mode.
+  facets merge. If two of them report **different values for the same facet**, the most
+  recent report wins: the one from the component that mounted or changed its facets last.
+  Development builds log a console warning naming both values. Give each facet one owner.
+- The hook adds its report to a set held by the shell and never re-renders anything. It
+  withdraws its report when the component unmounts. Help ignores a report for another page or
+  UI mode.
 - Call it at the top level of the component, like any hook, even when no tab is active.
 
-**3. Map values to sections** in the topic's `appliesTo` (optional). An unmapped value falls
-back to the page topic, so add a claim only where a section explains that sub-view:
+**3. Map every value to a section** in a topic's `appliesTo`. The integrity test fails on a
+declared value that no topic claims, so declare only values that have a section to open:
 
 ```yaml
 appliesTo:
   - advanced:Settings
+  - advanced:Settings/tab=appearance#appearance
+  - advanced:Settings/tab=settings#settings
   - advanced:Settings/tab=device#device
+  - advanced:Settings/tab=server#server
 ```
+
+At runtime a value with no claim (for example, one added before its section is written) still
+falls back to the page topic, so Help never opens empty.
 
 The Simple shell works the same way with `mode: "simple"` and a Simple screen id.
 
@@ -146,6 +157,15 @@ The Simple shell works the same way with `mode: "simple"` and a Simple screen id
 `HelpLink` opens a topic, or a section of it, from any page in either UI. It goes through
 the same path as the help icon: the Advanced page leave guard (unsaved-work prompts still
 appear) or the Simple screen switch, and it records the current page for "Back to <page>".
+
+It also works inside the App-level overlays: the model library prompt and its restart notice,
+the workflow sharing choice and (Advanced only) the fullscreen preview. Opening Help from
+anywhere (help icon, `HelpLink`, InfoTip "Learn more") closes those overlays first, after the
+leave guard agrees. Closing them abandons the blocked model-library action and cancels the
+held generation, the same as their own Cancel and Settings buttons do. In the Simple UI these
+overlays render through `SimpleShell`'s `overlays` prop so that they sit inside its help
+provider; an App-level overlay added later belongs there too, and in `closeOverlaysForHelp`
+in `App.jsx`.
 
 ```jsx
 import { HelpLink } from "../help/HelpLink.jsx";
@@ -159,7 +179,8 @@ Props: `topic` (required), `anchor` (optional), `children` or `label` (link text
 address, so a modified click opens it in a new tab or window.
 
 `InfoTip` takes an optional `help="<topic>#<anchor>"` (or `help="<topic>"`). The bubble then
-ends with a **Learn more** link to that section. The bubble stays open while the pointer is on
+ends with a **Learn more** link to that section, described by the tip's text
+(`aria-describedby`) so screen readers can tell several "Learn more" links apart. The bubble stays open while the pointer is on
 it or the link has focus, so the link works on hover, from the keyboard (Tab from the (i)) and
 when the tip is pinned. A tip without `help` is unchanged.
 
@@ -167,9 +188,13 @@ when the tip is pinned. A tip without `help` is unchanged.
 <InfoTip help="settings#device">Caps how much unified memory SceneWorks uses.</InfoTip>
 ```
 
-Write `topic`, `anchor` and `help` as **string literals**. The integrity test reads them from
-source and checks each one; it cannot read a computed value, so whoever computes a target
-must test that it resolves.
+Write `topic`, `anchor` and `help` as **string literals**. The integrity test parses each
+`<HelpLink>` and `<InfoTip>` tag (also under an `import { X as Y }` name) and checks its
+target. It cannot check a computed value (`topic={name}`), a spread (`{...props}`) or a
+component handed on under another name (`makeRenderer(InfoTip)`, a `Tip` parameter). It
+lists every such use by file, and the test fails unless that list equals
+`REVIEWED_HELP_TARGET_USES` in `helpIntegrity.test.js`. Adding an entry is a reviewed
+decision: whoever adds it tests that the targets it passes resolve.
 
 ## Sections and anchors
 

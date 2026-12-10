@@ -67,7 +67,8 @@ export function InfoTip({ children, label = "More info", tone, className, help }
       {helpTopic ? (
         <span className="info-tip-bubble">
           {text}
-          <HelpLink anchor={helpAnchor || null} className="info-tip-more" topic={helpTopic} />
+          {/* Described by the tip text, so each "Learn more" says what it is about. */}
+          <HelpLink anchor={helpAnchor || null} aria-describedby={tipId} className="info-tip-more" topic={helpTopic} />
         </span>
       ) : text}
     </span>
