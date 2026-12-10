@@ -105,6 +105,14 @@ describe("Prompt Builder Roulette (SW-7476)", () => {
     await renderBuilder(3);
     await typeInto(stepTextBox("pose"), "balancing on one leg");
     expect(byLabel("Pin Pose step").getAttribute("aria-pressed")).toBe("true");
+    // Each Roll/Pinned/Off button on the edited step is described by its "kept as typed" note.
+    await showStep("Pose");
+    const poseStates = [...builder().querySelectorAll('.prompt-builder-category-state[role="group"] button')];
+    expect(poseStates.length).toBeGreaterThan(0);
+    for (const button of poseStates) {
+      const note = document.getElementById(button.getAttribute("aria-describedby"));
+      expect(note?.textContent).toBe("Edited step: kept as typed");
+    }
     for (let roll = 0; roll < 3; roll += 1) {
       await click(buttonByText("Roulette"));
       expect(stepTextBox("pose").value).toBe("balancing on one leg");

@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useId } from "react";
 import { Icon } from "../../components/Icons.jsx";
 import { CATEGORY_OFF, CATEGORY_PINNED, CATEGORY_ROLL, CATEGORY_STATES } from "./buildState.js";
 
@@ -54,10 +54,14 @@ export function PinToggle({ pinned, label, onToggle, title, className = "" }) {
  * exactly one pressed. Each button's name includes the category title, so it reads on its own too.
  */
 export function CategoryStateControl({ categoryTitle, state, edited, onChange }) {
+  // On an edited step the buttons keep their stored state, but rolls keep the typed text; each
+  // button is described by the note so a screen reader hears that too (E25).
+  const noteId = useId();
   return (
     <div aria-label={`Roulette for ${categoryTitle}`} className="prompt-builder-category-state" role="group">
       {CATEGORY_STATES.map((item) => (
         <button
+          aria-describedby={edited ? noteId : undefined}
           aria-label={`${categoryTitle}: ${CATEGORY_STATE_LABELS[item]}`}
           aria-pressed={item === state}
           className={item === state ? "active" : undefined}
@@ -68,7 +72,7 @@ export function CategoryStateControl({ categoryTitle, state, edited, onChange })
           {CATEGORY_STATE_LABELS[item]}
         </button>
       ))}
-      {edited ? <span className="prompt-builder-category-state-note">Edited step: kept as typed</span> : null}
+      {edited ? <span className="prompt-builder-category-state-note" id={noteId}>Edited step: kept as typed</span> : null}
     </div>
   );
 }
