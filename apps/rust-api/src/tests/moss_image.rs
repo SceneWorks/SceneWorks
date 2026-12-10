@@ -2042,7 +2042,11 @@ async fn terminal_image_side_effect_failure_preserves_published_assets_until_ide
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(pending["status"], "completed");
+    // SW-7481: while the terminal tail is pending, a poller sees the job still saving, the same
+    // as the deferred SSE completion event; the accepted result is already stored.
+    assert_eq!(pending["status"], "running");
+    assert_eq!(pending["stage"], "saving");
+    assert_eq!(pending["completedAt"], Value::Null);
     assert_eq!(
         pending["result"]["assetWrites"].as_array().unwrap().len(),
         2
@@ -2080,6 +2084,15 @@ async fn terminal_image_side_effect_failure_preserves_published_assets_until_ide
         retry["result"]["assetIds"],
         json!(["published-output", "published-output-2"])
     );
+    let (status, recovered) = request(
+        app.clone(),
+        "GET",
+        &format!("/api/v1/jobs/{}", job.id),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(recovered["status"], "completed", "{recovered}");
     let (status, repeated) = request(app.clone(), "POST", &endpoint, progress("completed")).await;
     assert_eq!(status, StatusCode::OK, "{repeated}");
     assert_eq!(repeated["result"]["assets"], retry["result"]["assets"]);
