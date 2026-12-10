@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { AssetThumbnail, assetCanRenderAsAudio, assetCanRenderAsImage } from "../assetMedia.jsx";
 import { Icon } from "../Icons.jsx";
 import { isAiAsset } from "./editorUtils.js";
+import { HelpLink } from "../../help/HelpLink.jsx";
 
 const MEDIA_PAGE_SIZE = 60;
 
@@ -43,7 +44,9 @@ export function MediaBin({ assets = [], onAddToTrack, onPreview }) {
       </div>
       <div className="ve-bin-grid">
         {shown.length === 0 ? (
-          <div className="ve-bin-empty">No media</div>
+          <div className="ve-bin-empty">
+            No media <HelpLink anchor="media-bin" topic="video-editor" />
+          </div>
         ) : (
           visible.map((asset) => (
             <button

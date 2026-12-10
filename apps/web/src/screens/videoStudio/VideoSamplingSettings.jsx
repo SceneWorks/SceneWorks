@@ -129,7 +129,7 @@ export function VideoSamplingSettings({
                   value: lightning,
                   onChange: setLightning,
                   labelSuffix: (
-                    <InfoTip label="About Lightning">
+                    <InfoTip help="video-model-settings#lightning-fast-4-step" label="About Lightning">
                       {lightning
                         ? "On: ~10× faster, 4 steps, CFG off, small quality trade-off. Steps and guidance are governed by the recipe."
                         : "Off: full multi-step quality with CFG (slower). Use the Steps and Guidance controls above."}
@@ -158,7 +158,7 @@ export function VideoSamplingSettings({
           <label>
             <span className="field-label">
               Turbo (step-distilled)
-              <InfoTip label="About Turbo">
+              <InfoTip help="video-studio#for-this-model" label="About Turbo">
                 {!turboVariants.length
                   ? "No turbo adapter installed for this model. Install one from the LoRA library to render in 4–8 steps instead of the full schedule."
                   : activeTurboVariant
@@ -242,7 +242,7 @@ export function VideoSamplingSettings({
         labelNode: (
           <span className="field-label">
             Transformer
-            <InfoTip label="About Transformer">
+            <InfoTip help="video-model-settings#transformer" label="About Transformer">
               {ltx25Dev
                 ? "Dev uses the guided 30-step transformer and the bundled stage-two distilled refinement."
                 : "Distilled is the default packed transformer and does not apply the refinement adapter twice."}
@@ -266,7 +266,7 @@ export function VideoSamplingSettings({
         labelNode: (
           <span className="field-label">
             VAE decoder
-            <InfoTip label="About VAE decoder">
+            <InfoTip help="video-model-settings#vae-decoder" label="About VAE decoder">
               Conv is the fast default. DiffVAE performs a separate diffusion decode for finer faces,
               textures, and on-screen detail.
             </InfoTip>
@@ -298,7 +298,7 @@ export function VideoSamplingSettings({
                   value: autoDuration,
                   onChange: setAutoDuration,
                   labelSuffix: (
-                    <InfoTip label="About duration from the prompt">
+                    <InfoTip help="video-model-settings#choose-duration-from-the-prompt" label="About duration from the prompt">
                       Uses LTX-2.5&apos;s optional duration head. Choose a manual duration under Model &amp;
                       output to turn this off and send that explicit duration instead.
                     </InfoTip>

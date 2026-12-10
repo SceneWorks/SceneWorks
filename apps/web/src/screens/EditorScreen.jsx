@@ -27,6 +27,9 @@ import { useEditorGeneration } from "../components/editor/useEditorGeneration.js
 import { ZOOM_MIN, ZOOM_MAX, ZOOM_STEP, MAIN_TRACK_ID } from "../components/editor/editorUtils.js";
 import { timelineAudioPlan } from "../timelineAudio.js";
 import { TimelineAudio } from "../components/editor/TimelineAudio.jsx";
+import { videoEditorHelp } from "../components/editor/videoEditor.help.js";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView } from "../help/useHelpSubView.js";
 
 export function EditorScreen() {
   const app = useAppStatic();
@@ -71,6 +74,8 @@ export function EditorScreen() {
   // Film plans and renders shots; Timeline is the manual cut. A project with no timeline
   // opens on Film so the script path is the first thing an operator sees.
   const [mode, setMode] = useState(activeTimeline ? "timeline" : "film");
+  // The help icon opens the Film or Timeline section; FilmWorkspace reports the Film step (SW-7500).
+  useHelpSubView(videoEditorHelp, { mode });
   const [film, setFilm] = useState({ draft: null, run: null });
   const [filmViewRequest, setFilmViewRequest] = useState(null);
   const modeChosen = useRef(false);
@@ -830,7 +835,10 @@ export function EditorScreen() {
   if (!activeProject) {
     return (
       <section className="ve-editor ve-editor-empty">
-        <div className="empty-panel">Open a project before assembling a timeline.</div>
+        <div className="empty-panel">
+          Open a project before assembling a timeline.{" "}
+          <HelpLink topic="workspaces">About workspaces</HelpLink>
+        </div>
         <EditorGuides />
       </section>
     );
@@ -859,7 +867,10 @@ export function EditorScreen() {
         {mode === "timeline" ? <>
           <div className="ve-toolbar">{modeSwitch}</div>
           <div className="empty-panel">
-            <p>Create a timeline to start editing, or switch to Film to start from a script.</p>
+            <p>
+              Create a timeline to start editing, or switch to Film to start from a script.{" "}
+              <HelpLink anchor="timeline-mode" topic="video-editor" />
+            </p>
             <button className="ve-generate" onClick={handleNewTimeline} type="button">
               New timeline
             </button>

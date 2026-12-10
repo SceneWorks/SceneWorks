@@ -4,6 +4,8 @@ import { Icon } from "../../components/Icons.jsx";
 import { RefinePromptControl } from "../../components/RefinePromptControl.jsx";
 import { onPromptKeyDown } from "../../components/generationStudio.jsx";
 import { SUBMIT_SHORTCUT_ARIA, SUBMIT_SHORTCUT_LABEL } from "../../components/submitShortcut.js";
+import { useHelpSubView } from "../../help/useHelpSubView.js";
+import { videoStudioHelp } from "./videoStudio.help.js";
 
 const motionLabel = (value) => value.charAt(0).toUpperCase() + value.slice(1);
 
@@ -29,6 +31,8 @@ export function VideoPromptComposer({
   status = null,
 }) {
   const [refineOpen, setRefineOpen] = useState(false);
+  // While the Refine card is open, the help icon opens its section (SW-7500).
+  useHelpSubView(videoStudioHelp, { panel: refineOpen && !promptless ? "refine" : null });
   return (
     <>
       <div className="studio-prompt-box">

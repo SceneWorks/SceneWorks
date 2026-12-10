@@ -140,7 +140,7 @@ export function VideoModelOutputSettings({
         labelNode: (
           <span className="field-label">
             Duration
-            {durationHint ? <InfoTip label="About Duration">{durationHint}</InfoTip> : null}
+            {durationHint ? <InfoTip help="video-studio#model--output" label="About Duration">{durationHint}</InfoTip> : null}
           </span>
         ),
         /* A MENU, never a range: `limits.durations` is the model's exact renderable set,
@@ -239,12 +239,12 @@ export function VideoModelOutputSettings({
           <span className="field-label">
             Text encoder model
             {textEncoderMissing ? (
-              <InfoTip label="About Text encoder model" tone="warn">
+              <InfoTip help="video-model-settings#text-encoder-model" label="About Text encoder model" tone="warn">
                 The recorded encoder is not staged on this worker. Choose the shipped default or stage the
                 alternate before rendering.
               </InfoTip>
             ) : (
-              <InfoTip label="About Text encoder model">
+              <InfoTip help="video-model-settings#text-encoder-model" label="About Text encoder model">
                 {textEncoderOptions.length > 1
                   ? "Only complete encoders already staged for this worker are listed."
                   : "The shipped encoder is the default. Complete operator-staged alternates appear here after Models is refreshed."}
@@ -301,7 +301,7 @@ export function VideoModelOutputSettings({
                   value: enhancePrompt,
                   onChange: setEnhancePrompt,
                   labelSuffix: (
-                    <InfoTip label="About Enhance prompt">
+                    <InfoTip help="video-model-settings#enhance-prompt" label="About Enhance prompt">
                       {supportsStockPromptEnhancement
                         ? "Rewrites the prompt with LTX-2.5's separately downloaded stock Gemma-4 enhancer."
                         : "Rewrites the prompt with the selected text encoder before the model encodes it."}
