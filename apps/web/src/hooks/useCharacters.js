@@ -221,17 +221,26 @@ export function useCharacters({ token, activeProject, activeProjectRef, setError
     [withCharacterApi, token, setCharacters],
   );
 
+  // SW-7479: a Batch Roulette run posts one test job per prompt with `{ openQueue: false }`: the
+  // studio stays on screen, the created job is returned for the run to track, and a refusal is
+  // thrown for the run to record against that prompt.
   const createCharacterTestJob = useCallback(
-    async (characterId, payload) =>
-      withCharacterApi(async (projectId) => {
-        await charactersApi.testJobs(projectId, characterId, token, {
-          method: "POST",
-          body: JSON.stringify({ ...payload, requestedGpu }),
-        });
+    async (characterId, payload, { openQueue = true } = {}) => {
+      const post = (projectId) => charactersApi.testJobs(projectId, characterId, token, {
+        method: "POST",
+        body: JSON.stringify({ ...payload, requestedGpu }),
+      });
+      if (!openQueue) {
+        if (!activeProject) throw new Error("Create or open a project first.");
+        return post(activeProject.id);
+      }
+      return withCharacterApi(async (projectId) => {
+        await post(projectId);
         setActiveView("Queue");
         return { id: characterId, status: "queued" };
-      }),
-    [withCharacterApi, token, requestedGpu, setActiveView],
+      });
+    },
+    [withCharacterApi, activeProject, token, requestedGpu, setActiveView],
   );
 
   const context = useAppDomainValue({

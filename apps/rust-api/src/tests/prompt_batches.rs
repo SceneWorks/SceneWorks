@@ -40,6 +40,45 @@ async fn prompt_batch_tags_validate_and_clear() {
 }
 
 #[tokio::test]
+async fn prompt_batch_negative_prompts_validate_and_round_trip() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = create_app(test_settings(&temp)).unwrap();
+    for negative_prompts in [json!(["beard"]), json!({"a man": 3}), json!("beard")] {
+        let (status, _) = request(
+            app.clone(),
+            "POST",
+            "/api/v1/prompt-batches",
+            json!({"name":"Rolled", "prompts":["a man"], "negativePrompts":negative_prompts}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let negative_prompts = json!({"a clean-shaven man": "beard, stubble"});
+    let (status, created) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/prompt-batches",
+        json!({
+            "name":"Rolled",
+            "prompts":["a clean-shaven man", "a bearded man"],
+            "negativePrompts":negative_prompts,
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(created["negativePrompts"], negative_prompts);
+    let (status, listed) = request(app, "GET", "/api/v1/prompt-batches", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let saved = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|batch| batch["name"] == "Rolled")
+        .unwrap();
+    assert_eq!(saved["negativePrompts"], negative_prompts);
+}
+
+#[tokio::test]
 async fn prompt_batch_crud_routes_persist_global_and_project_batches() {
     let temp_dir = tempfile::tempdir().expect("temp dir creates");
     let app = create_app(test_settings(&temp_dir)).expect("app creates");

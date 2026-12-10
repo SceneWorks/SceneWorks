@@ -77,4 +77,78 @@ describe("Modal keyboard focus", () => {
     });
     expect(document.activeElement).toBe(dialog);
   });
+
+  it("still hears Escape and Tab after the focused control removed itself and focus fell to body", async () => {
+    const onClose = vi.fn();
+    function SelfClearing() {
+      const [cleared, setCleared] = React.useState(false);
+      return (
+        <Modal label="Builder" onClose={onClose} className="builder-modal">
+          <button>First</button>
+          {cleared ? null : <button onClick={() => setCleared(true)}>Remove entry</button>}
+        </Modal>
+      );
+    }
+    await act(async () => root.render(<SelfClearing />));
+    const dialog = document.body.querySelector(".builder-modal");
+    const [first, clearAll] = dialog.querySelectorAll("button");
+    clearAll.focus();
+    await act(async () => clearAll.click());
+    // The focused button removed itself, so focus fell back to <body>.
+    expect(clearAll.isConnected).toBe(false);
+    expect(document.activeElement).toBe(document.body);
+
+    await act(async () => {
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+    });
+    expect(document.activeElement).toBe(first);
+
+    first.blur();
+    await act(async () => {
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives a key pressed with focus on body only to the topmost open dialog", async () => {
+    const closeOuter = vi.fn();
+    const closeInner = vi.fn();
+    const render = (inner) =>
+      root.render(
+        <Modal label="Outer" onClose={closeOuter} className="outer-modal">
+          <button>Outer</button>
+          {inner ? (
+            <Modal label="Inner" onClose={closeInner} className="inner-modal">
+              <button>Inner</button>
+            </Modal>
+          ) : null}
+        </Modal>,
+      );
+    // A confirmation opens over the dialog after it, as the builder's discard question does.
+    await act(async () => render(false));
+    await act(async () => render(true));
+    document.activeElement.blur();
+    expect(document.activeElement).toBe(document.body);
+    await act(async () => {
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(closeInner).toHaveBeenCalledTimes(1);
+    expect(closeOuter).not.toHaveBeenCalled();
+  });
+
+  it("leaves keys alone when focus is on a page control outside every dialog", async () => {
+    const onClose = vi.fn();
+    await act(async () => {
+      root.render(
+        <Modal label="Dialog" onClose={onClose} className="plain-modal">
+          <button>Inside</button>
+        </Modal>,
+      );
+    });
+    opener.focus();
+    await act(async () => {
+      opener.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(onClose).not.toHaveBeenCalled();
+  });
 });

@@ -28,6 +28,11 @@ import {
 import { resolveJobResultAssets } from "../jobResultAssets.js";
 import { datasetCoverAsset } from "../training/datasetPaths.js";
 import { ValidationSummary } from "../validation/Validation.jsx";
+import { PromptBuilderButton } from "./promptBuilder/PromptBuilderButton.jsx";
+import { applyBuiltPrompt, mergeNegativePhrases } from "./promptBuilder/returnPrompt.js";
+import { promptBuilderSupportsModel, usePromptBuilderReturn } from "./promptBuilder/usePromptBuilderLaunch.js";
+import { isPromptBatchResult, portableBatchRefusal, promptBatchLaunch, usePromptBatchRun } from "../hooks/usePromptBatchRun.js";
+import { PromptBatchStatus } from "../components/PromptBatchStatus.jsx";
 import { issue } from "../validation/issues.js";
 import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
 import { GeneratedOptionControl } from "../optionPanels/GeneratedOptionControl.jsx";
@@ -68,6 +73,37 @@ const POSE_LIBRARY_NEGATIVE_PROMPT =
 // warns off the SAME base the job actually renders — at the default 4K PiD tier this super-resolves
 // 4× to 4096², a multi-minute decode.
 const CHARACTER_PANEL_BASE_DIMENSION = 1024;
+
+// SW-7473: the Prompt Builder button under a Character Studio prompt box. The builder returns into
+// `setPrompt` (Replace or Append); models the builder cannot write for get no button. SW-7474: a
+// panel with a negative prompt box (Angles, Poses) passes `setNegativePrompt`, and the result's
+// negative phrases are added to what the box holds (its seeded default or the user's text) in Replace
+// and Append alike; the Test panel has none, so they are not used there.
+// SW-7479: every panel here also runs a Batch Roulette list (`promptBatch`, usePromptBatchRun) with
+// its own settings. Character Studio has no prompt-batch list, so Generate saves none; settings the
+// panel option check refuses turn Generate off with that reason (`batchReason`).
+function CharacterPromptBuilderAction({ launchPromptBuilder, model, setPrompt, setNegativePrompt = null, promptBatch, batchReason = "" }) {
+  // The panel's newest batch run and negative box answer the return (usePromptBuilderReturn).
+  const onReturn = usePromptBuilderReturn((result) => {
+    if (isPromptBatchResult(result)) return promptBatch?.queue(result);
+    const { prompt: built, negative, format, mode } = result;
+    setPrompt((current) => applyBuiltPrompt(current, built, mode, format));
+    if (negative && setNegativePrompt) setNegativePrompt((current) => mergeNegativePhrases(current, negative));
+  });
+  if (typeof launchPromptBuilder !== "function" || !promptBuilderSupportsModel(model)) return null;
+  const open = () => launchPromptBuilder({
+    studio: "character",
+    studioLabel: "Character Studio",
+    model,
+    ...(promptBatch ? promptBatchLaunch(batchReason) : {}),
+    onReturn,
+  });
+  return (
+    <div className="detail-actions">
+      <PromptBuilderButton className="secondary-action" onClick={open} />
+    </div>
+  );
+}
 
 // Resolve a character generation job's produced images from the full asset
 // catalog. Using the catalog (not just latestAssets, which is the single most
@@ -407,6 +443,9 @@ export function CharacterTest({
   testFeedback,
   updateAssetStatus,
   createModelDownloadJob,
+  launchPromptBuilder = null,
+  // SW-7479: the Test tab's Batch Roulette run (CharacterStudio).
+  promptBatch,
 }) {
   const [showOutputs, setShowOutputs] = React.useState(false);
   const [viewMode, setViewMode] = React.useState("active");
@@ -497,6 +536,7 @@ export function CharacterTest({
           ctx={testOptionContext}
           spec={CHARACTER_OPTION_REGISTRY.require("characterTest.prompt")}
         />
+        <CharacterPromptBuilderAction batchReason={portableBatchRefusal(testFeedback)} launchPromptBuilder={launchPromptBuilder} model={selectedTestModel} promptBatch={promptBatch} setPrompt={setTestPrompt} />
         <GeneratedOptionPanel
           className="control-grid"
           context={testOptionContext}
@@ -512,6 +552,7 @@ export function CharacterTest({
         <button className="primary-action" disabled={!testPrompt.trim() || portableFeedbackBlocks(testFeedback)} type="submit">
           Test Character
         </button>
+        {promptBatch ? <PromptBatchStatus batch={promptBatch} noun="images" /> : null}
       </form>
       <div className="review-panel-head">
         <button className="advanced-toggle" onClick={() => setShowOutputs((value) => !value)} type="button">
@@ -594,6 +635,10 @@ export function CharacterGenerationPanel({
   onRetry,
   createModelDownloadJob,
   createLoraDownloadJob,
+  launchPromptBuilder = null,
+  // SW-7479: the app's background Character Studio batch and the open project, for Batch Roulette.
+  batchController = null,
+  activeProject = null,
 }) {
   // sc-2003: multi-backbone picker. `models` is the full list of capable backbones
   // (manifest order); `model` is the resolved default (kept for back-compat with the
@@ -644,6 +689,29 @@ export function CharacterGenerationPanel({
   } : null;
   const imageFeedback = usePortableFeedback("image", imageRequest, activeModel, Boolean(imageRequest && referenceAssetId));
   const imageRefusal = imageFeedback?.state === "invalid" ? imageFeedback.refusal : null;
+  // SW-7479 (E18): Batch Roulette from this panel queues one angle-set or pose job per prompt with
+  // the panel's backbone, reference, LoRAs and advanced settings. Each job's negative prompt is the
+  // panel's box plus that entry's own phrases, where the backbone takes one. The render cap counts
+  // every view or pose the jobs make.
+  const promptBatch = usePromptBatchRun({
+    controller: batchController,
+    activeProject,
+    settledKey: activeModel?.id,
+    portable: imageFeedback,
+    origin: mode.batchOrigin,
+    prepare: ({ prompts }) => {
+      if (!imageRequest) return { error: "choose a character and a backbone first." };
+      if (!referenceAssetId) return { error: `choose the ${mode.referenceNoun} first.` };
+      if (!controller.isReady || !controller.canSubmit) return { error: controller.notReady ?? "finish this panel's settings first." };
+      const requests = prompts.map((entry) => ({
+        ...imageRequest,
+        prompt: entry.prompt.trim(),
+        negativePrompt: advanced.supportsNegativePrompt ? mergeNegativePhrases(advanced.negativePrompt, entry.negativePrompt) : "",
+      }));
+      const renders = requests.reduce((total, request) => total + controller.expectedThumbnailCount({ payload: request }), 0);
+      return { requests, renders, createJob: createImageJob, fallbackError: "Could not enqueue image job.", kind: "image" };
+    },
+  });
 
   // Keep the picked reference valid without clobbering the user's choice. A refetch
   // (e.g. the panel's own upload flow via addCharacterReference) hands a fresh
@@ -788,6 +856,7 @@ export function CharacterGenerationPanel({
         </button>
       </div>
       {portableFeedbackStatus(imageFeedback) ? <p role="status">{portableFeedbackStatus(imageFeedback)}</p> : null}
+      {batchController ? <PromptBatchStatus batch={promptBatch} noun="images" /> : null}
       <ValidationSummary issues={imageRefusal ? [issue.error(imageRefusal.field, imageRefusal.detail)] : []} label="Character image errors" />
       <GeneratedOptionControl
         binding={{
@@ -796,6 +865,14 @@ export function CharacterGenerationPanel({
           inputProps: { rows: 2 },
         }}
         spec={CHARACTER_OPTION_REGISTRY.require("characterTest.prompt")}
+      />
+      <CharacterPromptBuilderAction
+        launchPromptBuilder={launchPromptBuilder}
+        model={activeModel}
+        batchReason={portableBatchRefusal(imageFeedback)}
+        promptBatch={batchController ? promptBatch : undefined}
+        setNegativePrompt={advanced.supportsNegativePrompt ? advanced.setNegativePrompt : null}
+        setPrompt={setPrompt}
       />
       <CharacterAdvancedOptions
         state={advanced}
@@ -897,6 +974,8 @@ function useAngleController({ activeModel, loraSelection, createLoraDownloadJob 
 // InstantID-style model (one that declares ui.viewAngles) is available.
 const ANGLE_MODE = {
   eyebrow: "Angle set",
+  // SW-7479: names this panel on a Batch Roulette run the Character Studio panels share.
+  batchOrigin: "Angles",
   title: (activeModel) => `${activeModel.name} turnaround`,
   // The set runs a softer landmark lock by default than single-image (sc-8354). Seed the
   // Identity-structure slider from the backbone's `identityStructure.angleSetDefault` so the
@@ -1455,6 +1534,7 @@ function usePoseController({ activeModel, loraSelection, createLoraDownloadJob }
       ...(overlayBaseModel && overlayId ? { controlWeights: { overlayId } } : {}),
     },
     isReady: selectedPoseIds.length > 0,
+    notReady: "pick at least one pose first.",
     canSubmit: poses.length > 0,
     submitLabel: `Generate ${selectedPoseIds.length || ""} pose${selectedPoseIds.length === 1 ? "" : "s"}`.replace("  ", " "),
     expectedThumbnailCount: (job) =>
@@ -1465,6 +1545,7 @@ function usePoseController({ activeModel, loraSelection, createLoraDownloadJob }
 // Only rendered for a model that supports the pose library (ui.poseLibrary).
 const POSE_MODE = {
   eyebrow: "Pose library",
+  batchOrigin: "Poses",
   title: (activeModel, character) => `Generate ${character.name} in a pose`,
   defaultNegativePrompt: POSE_LIBRARY_NEGATIVE_PROMPT,
   referenceRole: "pose-set-reference",

@@ -1,10 +1,9 @@
-import { useImageBatchController } from "../../hooks/useImageBatchController.js";
-export { useImageBatchController };
+import { useBatchController } from "../../hooks/useBatchController.js";
 const loadRuntime = () => import("./imageBatchRuntime.js");
 // UI admission stays with the page; a running submission retains none of its
 // setters, validation drafts, media, or component state.
 export function useImageBatchRun(options) {
-  const local = useImageBatchController({
+  const local = useBatchController({
     activeProject: options.activeProject, jobs: options.jobs, jobAction: options.jobAction,
     cancelJobs: options.cancelJobs,
     batchRun: options.backgroundImageBatch ? undefined : options.batchRun,
@@ -30,9 +29,9 @@ function batchRequestPlan({
   BATCH_ACTIVE_JOB_LIMIT, batchPrompts, batchVariables, resolutionOptions, sizeEnvelope,
   structuredPromptModel, batchJobCount, selectedModel, token,
   buildBatchJobRequest, onMagicExpand, batchExpansion, createImageJob,
-  datasetBatch,
+  datasetBatch, batchNegativePrompts,
 }) {
   return { BATCH_ACTIVE_JOB_LIMIT, batchPrompts, batchVariables, resolutionOptions, sizeEnvelope,
     structuredPromptModel, batchJobCount, selectedModel, token,
-    buildBatchJobRequest, onMagicExpand, batchExpansion, createImageJob, datasetBatch, loadRuntime };
+    buildBatchJobRequest, onMagicExpand, batchExpansion, createImageJob, datasetBatch, batchNegativePrompts, loadRuntime };
 }

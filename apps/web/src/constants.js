@@ -9,6 +9,23 @@ export { terminalStatuses, actionStatuses } from "./jobTypes.js";
 // silently shows less history than the server just sent.
 export const MAX_LISTED_JOBS = 1000;
 
+// Prompt batch limits, shared by every studio that runs one (Image, Video and Character Studio;
+// SW-7479 moved them here from Image Studio).
+// Above this many resolved renders a batch run needs explicit confirmation, so a stray
+// value or an over-eager cross-product can't silently queue a huge job (sc-9957).
+// This is a CONFIRMATION threshold only: it never caps how many renders a run may
+// resolve — an over-cap run just gets one "N images?" gate before it starts.
+export const BATCH_RENDER_CAP = 100;
+// How many of a confirmed run's jobs may be in flight at once — the submit window
+// `waitForBatchSlot` holds the fan-out behind. Distinct from BATCH_RENDER_CAP: when the
+// two were one constant, confirming a 250-image run queued 100 jobs and then held the
+// remaining 150 until the first 100 finished, because the window could only refill as
+// jobs settled. The window only bounds the client's in-flight id set (the worker stays
+// serial either way), so it is the queue depth the app can hold and show — a run at or
+// under it queues in full the moment it is confirmed, and a larger run feeds in windows
+// of that size.
+export const BATCH_ACTIVE_JOB_LIMIT = MAX_LISTED_JOBS;
+
 // The served model catalog is the source of runtime model facts.
 
 // Asset Library hygiene (sc-2024 / sc-8339): the Main Asset Library shows ONLY media

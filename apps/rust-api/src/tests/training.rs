@@ -4936,7 +4936,11 @@ async fn startup_drain_recovers_accepted_terminal_side_effect_failure_without_su
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(accepted["status"], "completed");
+    // SW-7481: until the pending terminal tail runs, `GET /jobs/:id` reports the job still
+    // saving rather than completed without its outputs.
+    assert_eq!(accepted["status"], "running");
+    assert_eq!(accepted["stage"], "saving");
+    assert_eq!(accepted["completedAt"], Value::Null);
     assert_eq!(
         accepted["result"]["loraRegistered"],
         Value::Null,

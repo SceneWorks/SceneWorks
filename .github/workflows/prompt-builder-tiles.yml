@@ -1,0 +1,395 @@
+# SW-7481 (feature SW-F401, E23/E24): render Prompt Builder preview tiles with z_image_turbo
+# through the real API and an MLX worker on a GPU Mac, and measure them.
+#
+# Asset generation, NOT CI: there is deliberately no push, pull_request, schedule or merge_group
+# trigger, so it can never become a required check (FEATURE_DEVELOPMENT.md "Gate teardown").
+# A workflow_dispatch file is dispatchable only once it is on the default branch, so before that
+# the registered dispatcher memory-catalog-campaign.yml calls this file at the dispatched commit
+# (profile prompt-builder-tiles, tile options in moss_options_json).
+#
+# Host, by the `backend` input:
+#   mlx (default): runner_target secondary (the default) = nax-macos-2 (rw-mage + cv-validation
+#     labels). runner_target primary = the dev Mac nax-macos (rw-mage + signing, a label only it
+#     carries), only when a dispatch names it, on Michael's explicit loan: its worker cap defaults to
+#     64 GiB (it shares memory with his apps) and its model library is /Volumes/Models/huggingface.
+#     run.mjs checks the runner name for both.
+#   cuda: the Windows real-weights CUDA listeners (cuda-windows / cuda-windows-2; run.mjs checks the
+#     name), physical GPU1, the Candle worker, under scripts/ci/windows_cuda_execution.py's GPU lease
+#     with its default admission (no idle-GPU requirement). The interactive DevWorks listener is in
+#     a runner group this repository cannot use, and run.mjs refuses any other name.
+#
+# options_json keys (all optional; {} renders every catalog tile):
+#   sample (n tiles shared equally between steps), steps ("subject,pose"), ids (option ids or tile
+#   keys), limit, projected_tiles_by_step ({"subject":700,...}: projection weighted by each step's
+#   measured means), projected_tiles (one total at the unweighted overall means), force (re-render),
+#   resume_from_run (a run id of this workflow: its kept tiles seed this run, which renders the rest).
+#
+# Tiles are encoded by the WebAssembly WebP codecs in apps/web's devDependencies (npm ci below), so
+# the host needs no image tool.
+#
+# Output artifact prompt-builder-tiles-<run>-<attempt>: tiles/<step>/[<variant>/]<id>.webp and
+# tiles/appearance/<id>.webp, report.json + report.md (per-tile KB and seconds, per-step means,
+# projection against the 50 MB bundle threshold, model, seed, source SHA, host), host.json and
+# worker-guard.txt (the worker's peak phys_footprint), progress.log (timestamped progress: lease,
+# catalog read, download, each tile's job status every 60 s) and logs/ (API and worker logs).
+# report.md is also the job summary.
+#
+# CI_IMPACT: none on ordinary CI. One manual job per dispatch on one host. MLX: release API build
+# (incremental in ~/sceneworks-prompt-builder-tiles-target), a ~5.9 GB q4 model download only if
+# the model library lacks it, then the selected renders under the host Metal lease and an 80 GiB
+# worker footprint cap (the worker peaked at 49.8 GiB in run 48348776406). CUDA: a metadata check,
+# a cold backend-candle release build in RUNNER_TEMP (dependencies and FlashAttention kernels come
+# from the listener's own Cargo cache), the model from E:\huggingface\hub (or the same download job),
+# then the renders under the GPU1 lease and a 64 GiB worker working-set cap.
+name: Prompt Builder preview tiles
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact SceneWorks commit to build and render from (40 hex; must equal the dispatched ref's SHA)
+        required: true
+        type: string
+      runner_target:
+        description: "MLX host: secondary = nax-macos-2 (default); primary = the dev Mac nax-macos, only on Michael's explicit loan"
+        required: false
+        type: choice
+        options: [secondary, primary]
+        default: secondary
+      backend:
+        description: "mlx = nax-macos-2 (MLX worker); cuda = Windows real-weights CUDA listener, physical GPU1 (Candle worker)"
+        required: false
+        type: choice
+        options: [mlx, cuda]
+        default: mlx
+      options_json:
+        description: 'Tile selection, e.g. {"sample":20,"projected_tiles_by_step":{"subject":700}}; {} renders every tile'
+        required: false
+        type: string
+        default: "{}"
+  workflow_call:
+    inputs:
+      source_sha:
+        required: true
+        type: string
+      runner_target:
+        required: false
+        type: string
+        default: secondary
+      backend:
+        required: false
+        type: string
+        default: mlx
+      options_json:
+        required: false
+        type: string
+        default: "{}"
+
+permissions:
+  contents: read
+  # Download an earlier run's tiles artifact (options resume_from_run).
+  actions: read
+
+jobs:
+  tiles:
+    if: ${{ inputs.backend != 'cuda' }}
+    # primary must be named at dispatch; anything else lands on nax-macos-2.
+    runs-on: ${{ inputs.runner_target == 'primary' && fromJSON('["self-hosted","macOS","ARM64","rw-mage","signing"]') || fromJSON('["self-hosted","macOS","ARM64","rw-mage","cv-validation"]') }}
+    timeout-minutes: 600
+    # One group per run, so a queued dispatch is never replaced by a later one; the host Metal
+    # lease taken in run.mjs serializes the GPU work itself.
+    concurrency:
+      group: prompt-builder-tiles-${{ github.run_id }}-${{ github.run_attempt }}
+      cancel-in-progress: false
+    defaults:
+      run:
+        shell: bash
+    env:
+      PB_TILES_OPTIONS: ${{ inputs.options_json }}
+      PB_TILES_RUNNER_TARGET: ${{ inputs.runner_target }}
+      PB_TILES_BACKEND: ${{ inputs.backend }}
+      # The dev Mac's runner keeps no HF cache setting; its model library is the shared volume.
+      PB_TILES_HF_HOME: ${{ inputs.runner_target == 'primary' && '/Volumes/Models/huggingface' || '' }}
+      # Preserve unstripped Mach-O proc-macro dylibs on the pinned toolchain (as the app-lifecycle lanes).
+      CARGO_PROFILE_RELEASE_STRIP: "none"
+    steps:
+      - name: Require the exact source commit and a named Mac
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::source_sha must be 40 lowercase hex"; exit 1; }
+          [ "$PB_TILES_RUNNER_TARGET" = secondary ] || [ "$PB_TILES_RUNNER_TARGET" = primary ] || { echo "::error::runner_target must be secondary (nax-macos-2) or primary (nax-macos)"; exit 1; }
+          [ "$PB_TILES_BACKEND" = mlx ] || { echo "::error::backend must be mlx or cuda"; exit 1; }
+          echo "PB_TILES_OUTPUT=$RUNNER_TEMP/prompt-builder-tiles-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.source_sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Install web dependencies (the WebAssembly WebP encoder)
+        run: npm ci --prefix apps/web --no-audit --no-fund
+      - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable branch
+        with:
+          toolchain: "1.98.0"
+      - name: Fetch Release libmlx or use its source build
+        run: |
+          set +e
+          scripts/fetch-prebuilt-mlx.sh --build-type Release --github-env
+          rc=$?
+          set -e
+          if [ "$rc" = 1 ]; then
+            echo "PMETAL_MLX_PREBUILT_DIR=" >> "$GITHUB_ENV"
+            echo "PMETAL_METALLIB_PATH=" >> "$GITHUB_ENV"
+          elif [ "$rc" != 0 ]; then
+            exit "$rc"
+          fi
+      # Resume (options resume_from_run): seed this run's output with the tiles and lossless masters
+      # an earlier run of this workflow kept, so a run that stopped partway continues instead of
+      # starting over. Its report.json is kept as previous-report.json: the tile script skips an
+      # existing tile only when that report made it with the same prompt and seed, and renders the
+      # rest again (run.mjs passes --previous-report).
+      - name: Find the run to resume from
+        id: resume
+        run: |
+          run_id=$(node -e 'const o = JSON.parse(process.env.PB_TILES_OPTIONS?.trim() || "{}"); process.stdout.write(String(o?.resume_from_run ?? ""))')
+          [[ -z "$run_id" || "$run_id" =~ ^[1-9][0-9]*$ ]] || { echo "::error::resume_from_run must be a run id"; exit 1; }
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+      - name: Download the earlier run's tiles
+        if: steps.resume.outputs.run_id != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: prompt-builder-tiles-*
+          run-id: ${{ steps.resume.outputs.run_id }}
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          path: ${{ env.PB_TILES_OUTPUT }}/resume
+      - name: Seed this run's tiles from them
+        if: steps.resume.outputs.run_id != ''
+        env:
+          RESUME_RUN: ${{ steps.resume.outputs.run_id }}
+        run: |
+          [ -d "$PB_TILES_OUTPUT/resume/tiles" ] || { echo "::error::run $RESUME_RUN kept no tiles"; exit 1; }
+          [ -f "$PB_TILES_OUTPUT/resume/report.json" ] || { echo "::error::run $RESUME_RUN kept no report.json to check its tiles' prompts and seeds against"; exit 1; }
+          mkdir -p "$PB_TILES_OUTPUT/tiles" "$PB_TILES_OUTPUT/masters"
+          cp -R "$PB_TILES_OUTPUT/resume/tiles/." "$PB_TILES_OUTPUT/tiles/"
+          if [ -d "$PB_TILES_OUTPUT/resume/masters" ]; then cp -R "$PB_TILES_OUTPUT/resume/masters/." "$PB_TILES_OUTPUT/masters/"; fi
+          cp "$PB_TILES_OUTPUT/resume/report.json" "$PB_TILES_OUTPUT/previous-report.json"
+          rm -rf "$PB_TILES_OUTPUT/resume"
+          echo "seeded $(find "$PB_TILES_OUTPUT/tiles" -name '*.webp' | wc -l | tr -d ' ') tiles and $(find "$PB_TILES_OUTPUT/masters" -name '*.png' | wc -l | tr -d ' ') masters from run $RESUME_RUN"
+      - name: Build, start the app and render the selected tiles
+        run: node scripts/ci/prompt-builder-tiles/run.mjs
+      # A cancel or job timeout never reaches run.mjs (the Metal lease supervisor runs it in its own
+      # session), and the runner's orphan cleanup at job end SIGKILLs every survivor, the MLX worker
+      # mid-render included. So stop the app here first: the worker by SIGTERM only (up to 600 s),
+      # then the API, then wait for the lease supervisor, which exits once all of it has. See
+      # scripts/ci/prompt-builder-tiles/stop.sh; a normal finish has already stopped everything.
+      - name: Stop the worker and the API gracefully
+        if: always()
+        timeout-minutes: 15
+        run: |
+          [ -f "$PB_TILES_OUTPUT/pids.json" ] || exit 0
+          bash scripts/ci/prompt-builder-tiles/stop.sh "$PB_TILES_OUTPUT"
+      - name: Publish the measurement as the job summary
+        if: always()
+        run: |
+          if [ -f "$PB_TILES_OUTPUT/report.md" ]; then cat "$PB_TILES_OUTPUT/report.md" >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -f "$PB_TILES_OUTPUT/worker-guard.txt" ]; then
+            { echo; echo "Worker guard: $(tail -n 1 "$PB_TILES_OUTPUT/worker-guard.txt")"; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Show the progress and app logs on failure or cancel
+        if: failure() || cancelled()
+        run: |
+          if [ -f "$PB_TILES_OUTPUT/progress.log" ]; then echo "--- progress.log"; cat "$PB_TILES_OUTPUT/progress.log"; fi
+          for log in api worker; do
+            f="$PB_TILES_OUTPUT/logs/$log.log"
+            if [ -f "$f" ]; then echo "--- $log.log (last 80 lines)"; tail -n 80 "$f"; fi
+          done
+      - name: Keep the tiles and the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: prompt-builder-tiles-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ env.PB_TILES_OUTPUT }}/tiles/
+            ${{ env.PB_TILES_OUTPUT }}/masters/
+            ${{ env.PB_TILES_OUTPUT }}/report.json
+            ${{ env.PB_TILES_OUTPUT }}/report.md
+            ${{ env.PB_TILES_OUTPUT }}/host.json
+            ${{ env.PB_TILES_OUTPUT }}/worker-guard.txt
+            ${{ env.PB_TILES_OUTPUT }}/progress.log
+            ${{ env.PB_TILES_OUTPUT }}/logs/
+          if-no-files-found: warn
+          retention-days: 30
+
+  # The same tiles, masters and report rendered by the Candle CUDA worker (backend cuda). Every step
+  # writes and reads UTF-8 explicitly: PowerShell 5 and Python on this box default to the ANSI code
+  # page otherwise.
+  tiles-cuda:
+    if: ${{ inputs.backend == 'cuda' }}
+    # The real-weights Windows listeners (cuda-windows, cuda-windows-2), as the other Windows CUDA
+    # real-weights lanes (pag-acceptance.yml, tier2-ab.yml). A busy listener queues the job.
+    runs-on: [self-hosted, Windows, X64, cuda, real-weights]
+    timeout-minutes: 600
+    concurrency:
+      group: prompt-builder-tiles-cuda-${{ github.run_id }}-${{ github.run_attempt }}
+      cancel-in-progress: false
+    defaults:
+      run:
+        shell: powershell
+    env:
+      PB_TILES_OPTIONS: ${{ inputs.options_json }}
+      PB_TILES_RUNNER_TARGET: ${{ inputs.runner_target }}
+      PB_TILES_BACKEND: cuda
+      # Native sm_120 (the RTX PRO 6000 box); physical GPU1 only, as the lease below requires.
+      CUDA_COMPUTE_CAP: "120"
+      CUDA_DEVICE_ORDER: PCI_BUS_ID
+      CUDA_VISIBLE_DEVICES: "1"
+      NVIDIA_VISIBLE_DEVICES: "1"
+      # The box's model library (same root as the Candle catalog lane and tier2-ab's cuda hub).
+      HF_HUB_CACHE: 'E:\huggingface\hub'
+      HUGGINGFACE_HUB_CACHE: 'E:\huggingface\hub'
+      # The heavy Candle lane builds rustc-direct (sccache drops its socket here; windows-candle.yml).
+      RUSTC_WRAPPER: ""
+      CARGO_INCREMENTAL: "0"
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: utf-8
+    steps:
+      - name: Require the exact source commit
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:SOURCE_SHA -cnotmatch '^[0-9a-f]{40}$') { Write-Host '::error::source_sha must be 40 lowercase hex'; exit 1 }
+          $line = "PB_TILES_OUTPUT=$env:RUNNER_TEMP\prompt-builder-tiles-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT`n"
+          [IO.File]::AppendAllText($env:GITHUB_ENV, $line, [Text.UTF8Encoding]::new($false))
+          # A cold build target per run, under RUNNER_TEMP (cleared by the runner).
+          [IO.File]::AppendAllText($env:GITHUB_ENV, "CARGO_TARGET_DIR=$env:RUNNER_TEMP\pb-tiles-target-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT`n", [Text.UTF8Encoding]::new($false))
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.source_sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Install web dependencies (the WebAssembly WebP encoder)
+        run: |
+          npm ci --prefix apps/web --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
+      # Metadata only, before anything expensive: host (Windows x64, a real-weights listener), the
+      # parsed tile options, the output, build and model-library paths, and a one-tile dry run of the
+      # catalog and the WebP encoder. Builds nothing and runs no model.
+      - name: Check the host, the options and the paths (no build, no model)
+        run: |
+          node scripts/ci/prompt-builder-tiles/run.mjs --check
+          if ($LASTEXITCODE -ne 0) { throw 'tile run check failed' }
+      # Resume (options resume_from_run), as in the MLX job: seed the output with an earlier run's
+      # tiles and masters, and keep its report as previous-report.json.
+      - name: Find the run to resume from
+        id: resume
+        run: |
+          # Parsed in PowerShell, not by an inline node script: PowerShell 5 drops the double quotes inside a native argument.
+          # The check step above has already refused options that are not a JSON object.
+          $text = if ($env:PB_TILES_OPTIONS) { $env:PB_TILES_OPTIONS.Trim() } else { '' }
+          if (-not $text) { $text = '{}' }
+          $runId = "$((ConvertFrom-Json $text).resume_from_run)"
+          if ($runId -and $runId -notmatch '^[1-9][0-9]*$') { Write-Host '::error::resume_from_run must be a run id'; exit 1 }
+          [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "run_id=$runId`n", [Text.UTF8Encoding]::new($false))
+      - name: Download the earlier run's tiles
+        if: steps.resume.outputs.run_id != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: prompt-builder-tiles-*
+          run-id: ${{ steps.resume.outputs.run_id }}
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          path: ${{ env.PB_TILES_OUTPUT }}/resume
+      - name: Seed this run's tiles from them
+        if: steps.resume.outputs.run_id != ''
+        env:
+          RESUME_RUN: ${{ steps.resume.outputs.run_id }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $resume = Join-Path $env:PB_TILES_OUTPUT 'resume'
+          if (-not (Test-Path -LiteralPath (Join-Path $resume 'tiles'))) { Write-Host "::error::run $env:RESUME_RUN kept no tiles"; exit 1 }
+          if (-not (Test-Path -LiteralPath (Join-Path $resume 'report.json'))) { Write-Host "::error::run $env:RESUME_RUN kept no report.json to check its tiles' prompts and seeds against"; exit 1 }
+          New-Item -ItemType Directory -Force -Path (Join-Path $env:PB_TILES_OUTPUT 'tiles'), (Join-Path $env:PB_TILES_OUTPUT 'masters') | Out-Null
+          Copy-Item -Recurse -Force -Path (Join-Path $resume 'tiles\*') -Destination (Join-Path $env:PB_TILES_OUTPUT 'tiles')
+          if (Test-Path -LiteralPath (Join-Path $resume 'masters')) { Copy-Item -Recurse -Force -Path (Join-Path $resume 'masters\*') -Destination (Join-Path $env:PB_TILES_OUTPUT 'masters') }
+          Copy-Item -LiteralPath (Join-Path $resume 'report.json') -Destination (Join-Path $env:PB_TILES_OUTPUT 'previous-report.json')
+          Remove-Item -Recurse -Force -LiteralPath $resume
+          $tiles = (Get-ChildItem -Recurse -File -Filter '*.webp' (Join-Path $env:PB_TILES_OUTPUT 'tiles')).Count
+          $masters = (Get-ChildItem -Recurse -File -Filter '*.png' (Join-Path $env:PB_TILES_OUTPUT 'masters')).Count
+          Write-Host "seeded $tiles tiles and $masters masters from run $env:RESUME_RUN"
+      # Makes this box build against the real rustup toolchain bin (sc-13166), as every Candle lane.
+      - name: Prepare the Rust toolchain
+        uses: ./.github/actions/prepare-rust-runner
+      - name: Disable the sccache wrapper for the Candle build
+        run: |
+          [IO.File]::AppendAllText($env:GITHUB_ENV, "RUSTC_WRAPPER=`n", [Text.UTF8Encoding]::new($false))
+          Remove-Item Env:RUSTC_WRAPPER -ErrorAction SilentlyContinue
+      - name: Use this listener's own Cargo dependency and kernel build caches
+        run: |
+          node scripts\select-windows-cargo-cache.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'listener Cargo cache selection failed' }
+      - name: Build the release API with the Candle backend (outside the GPU lease)
+        shell: cmd
+        run: |
+          call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
+          if errorlevel 1 exit /b %errorlevel%
+          set NVCC_CCBIN=%VCToolsInstallDir%bin\Hostx64\x64
+          node scripts\ci\prompt-builder-tiles\run.mjs --build-only
+          if errorlevel 1 exit /b 1
+      # The physical-GPU1 lease every Windows real-weights lane takes, with the wrapper's default
+      # admission (enough free memory and a quiet card; no idle GPU). It owns the whole process tree
+      # in a Windows job, so a cancel or timeout ends the app with the lease.
+      - name: Render the selected tiles under the GPU1 lease
+        run: |
+          python -I scripts/ci/windows_cuda_execution.py --actor prompt-builder-tiles-cuda --budget-minutes 540 --cuda-ordinals 0 --require-physical-index 1 -- node scripts/ci/prompt-builder-tiles/run.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'tile render failed; see progress.log and logs/' }
+      - name: Publish the measurement as the job summary
+        if: always()
+        run: |
+          $utf8 = [Text.UTF8Encoding]::new($false)
+          $report = Join-Path $env:PB_TILES_OUTPUT 'report.md'
+          if (Test-Path -LiteralPath $report) { [IO.File]::AppendAllText($env:GITHUB_STEP_SUMMARY, [IO.File]::ReadAllText($report, $utf8), $utf8) }
+          $guard = Join-Path $env:PB_TILES_OUTPUT 'worker-guard.txt'
+          if (Test-Path -LiteralPath $guard) {
+            $last = @([IO.File]::ReadAllLines($guard, $utf8)) | Select-Object -Last 1
+            [IO.File]::AppendAllText($env:GITHUB_STEP_SUMMARY, "`nWorker guard: $last`n", $utf8)
+          }
+      - name: Show the progress and app logs on failure or cancel
+        if: failure() || cancelled()
+        run: |
+          $utf8 = [Text.UTF8Encoding]::new($false)
+          [Console]::OutputEncoding = $utf8
+          $progress = Join-Path $env:PB_TILES_OUTPUT 'progress.log'
+          if (Test-Path -LiteralPath $progress) { Write-Host '--- progress.log'; [IO.File]::ReadAllText($progress, $utf8) | Write-Host }
+          foreach ($name in 'api', 'worker') {
+            $log = Join-Path $env:PB_TILES_OUTPUT "logs\$name.log"
+            if (Test-Path -LiteralPath $log) { Write-Host "--- $name.log (last 80 lines)"; @([IO.File]::ReadAllLines($log, $utf8)) | Select-Object -Last 80 | Write-Host }
+          }
+      - name: Keep the tiles and the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: prompt-builder-tiles-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ env.PB_TILES_OUTPUT }}/tiles/
+            ${{ env.PB_TILES_OUTPUT }}/masters/
+            ${{ env.PB_TILES_OUTPUT }}/report.json
+            ${{ env.PB_TILES_OUTPUT }}/report.md
+            ${{ env.PB_TILES_OUTPUT }}/host.json
+            ${{ env.PB_TILES_OUTPUT }}/worker-guard.txt
+            ${{ env.PB_TILES_OUTPUT }}/progress.log
+            ${{ env.PB_TILES_OUTPUT }}/logs/
+            ${{ runner.temp }}/sceneworks-cuda-execution-${{ github.run_id }}-${{ github.run_attempt }}-prompt-builder-tiles-cuda/
+          if-no-files-found: warn
+          retention-days: 30

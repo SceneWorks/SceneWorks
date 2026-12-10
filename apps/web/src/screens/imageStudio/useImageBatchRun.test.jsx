@@ -1,7 +1,8 @@
 import React, { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { mountRoot, unmountRoot } from "../../testUtils/dom.js";
-import { useImageBatchController, useImageBatchRun } from "./useImageBatchRun.js";
+import { useBatchController } from "../../hooks/useBatchController.js";
+import { useImageBatchRun } from "./useImageBatchRun.js";
 import { createImageBatchRuntime, DATASET_SOURCE_CONCURRENCY, promptBatchSize } from "./imageBatchRuntime.js";
 import { validatePortableBatch } from "../../portableValidation.js";
 import { emptyCaption, serializeCaption } from "../../ideogramCaption.js";
@@ -46,7 +47,7 @@ it("continues a bounded batch after Image Studio unmounts and restores progress 
     const [jobs, setJobs] = React.useState([]);
     navigate = setVisible;
     updateJobs = setJobs;
-    controller = useImageBatchController({ activeProject: { id: "project" }, jobs, jobAction });
+    controller = useBatchController({ activeProject: { id: "project" }, jobs, jobAction });
     return visible ? <Page backgroundImageBatch={controller} /> : <span data-page="queue" />;
   }
   await act(async () => root.render(<Shell />));

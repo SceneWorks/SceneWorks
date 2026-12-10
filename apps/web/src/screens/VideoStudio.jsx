@@ -49,7 +49,9 @@ import { useValidation } from "../validation/useValidation.js";
 import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
 import { portableFeedbackBlocks, portableFeedbackStatus } from "../portableFeedbackState.js";
 import { ValidationSummary } from "../validation/Validation.jsx";
-import { issue, summarize } from "../validation/issues.js";
+import { isBlocking, issue, summarize } from "../validation/issues.js";
+import { isPromptBatchResult, portableBatchRefusal, promptBatchLaunch, usePromptBatchRun } from "../hooks/usePromptBatchRun.js";
+import { PromptBatchStatus } from "../components/PromptBatchStatus.jsx";
 
 import { PROMPT_REFINE_MODEL_ID } from "../constants.js";
 import {
@@ -59,6 +61,8 @@ import {
 } from "../modelEligibility.js";
 
 import { loadStudioSettings } from "../hooks/useStudioSettings.js";
+import { applyBuiltPrompt, mergeNegativePhrases } from "./promptBuilder/returnPrompt.js";
+import { promptBuilderSupportsModel, useLaunchOutsidePromptBuilder, usePromptBuilderLaunch, usePromptBuilderReturn, usePromptBuilderStudioLaunch } from "./promptBuilder/usePromptBuilderLaunch.js";
 
 import { stepsMenuFromModel } from "../samplerOptions.js";
 import { minStepsForModel, normalizeRefModSelections, referenceCaps } from "../videoModelLimits.js";
@@ -94,6 +98,7 @@ export function VideoStudio() {
   const {
     activeProject,
     assets,
+    backgroundVideoBatch,
     assetCatalogComplete,
     characters,
     createPersonDetectionJob,
@@ -118,6 +123,8 @@ export function VideoStudio() {
     jobAction,
     rememberLocalGenerationJob,
     setActiveView,
+    openPromptBuilder,
+    releasePromptBuilder,
     setPreviewAsset,
     personTracks = [],
     personReadiness = {},
@@ -149,7 +156,7 @@ export function VideoStudio() {
     () => (recentVideoAssets ?? latestVideoAssets).filter((asset) => !asset.status?.trashed),
     [recentVideoAssets, latestVideoAssets],
   );
-  const launchRequest = studioLaunch;
+  const launchRequest = useLaunchOutsidePromptBuilder(studioLaunch);
   const trackedLocalJobs = videoLocalJobs;
   const onCancelJob = (job) => jobAction(job, "cancel");
   const onLocalJobCreated = (job) => rememberLocalGenerationJob("video", job);
@@ -316,10 +323,41 @@ export function VideoStudio() {
   const scail2MultiReferenceEnabled =
     selectedModel?.family === "scail2" && selectedModel?.type === "video" && selectedModel?.ui?.scail2MultiReference === true;
 
-  // Prompt guide for the selected model; fall back to the generic video guide
-  // when a model declares none, so the button is always useful (sc-1817).
+  // SW-7473: the full-window Prompt Builder writes into this prompt box (Replace or Append); the
+  // studio stays mounted underneath, so every other setting is untouched.
+  const launchPromptBuilder = usePromptBuilderLaunch({ openPromptBuilder, releasePromptBuilder });
+  // SW-7474: negative phrases are added to the negative box (sent only where the model takes one) in
+  // Replace and Append alike; Replace replaces the positive prompt only.
+  // SW-7479: a Batch Roulette list runs as a batch (`promptBatch`, below) and leaves the boxes as
+  // they are: each job's negative prompt is the box plus that entry's own phrases.
+  const applyPromptBuilderResult = (result) => {
+    if (isPromptBatchResult(result)) return promptBatch.queue(result);
+    const { prompt: built, negative, format, mode: returnMode } = result;
+    setPrompt((current) => applyBuiltPrompt(current, built, returnMode, format));
+    if (negative) setNegativePrompt((current) => mergeNegativePhrases(current, negative));
+  };
+  // The builder opens only for models that take a prompt, so a promptless model (SVD) never offers
+  // Generate. Video Studio has no prompt-batch list, so Generate saves none (`batchList: false`);
+  // settings the option check refuses turn Generate off with its reason (promptBatchLaunch).
+  const onPromptBuilderReturn = usePromptBuilderReturn(applyPromptBuilderResult);
+  const onOpenPromptBuilder = launchPromptBuilder && promptBuilderSupportsModel(selectedModel)
+    ? () => launchPromptBuilder({
+      studio: "video",
+      studioLabel: "Video Studio",
+      model: selectedModel,
+      onReturn: onPromptBuilderReturn,
+      ...promptBatchLaunch(portableBatchRefusal(portableFeedback)),
+    })
+    : null;
+  usePromptBuilderStudioLaunch(studioLaunch, "Video", ({ model: launchModel, result }) => {
+    // Only a different model is a user model change; the same model keeps a replay's state.
+    if (launchModel && launchModel !== model) setUserModel(launchModel);
+    applyPromptBuilderResult(result);
+  });
   const appearance = useAppearance({ model: selectedModel, initial: saved.appearance, enabled: !selectedModel?.promptless && selectedModel?.captionStyle !== "tags", prompt });
   const { setSelection: setAppearance } = appearance;
+  // Prompt guide for the selected model; fall back to the generic video guide
+  // when a model declares none, so the button is always useful (sc-1817).
   const { guideOpen, openGuide, closeGuide, promptGuide } = useStudioPromptGuide(selectedModel, {
     title: "Video Prompt Guide",
     path: "/prompt-guides/generic-video.md",
@@ -1278,6 +1316,7 @@ export function VideoStudio() {
   const {
     submit,
     draft: portableDraft,
+    buildRequest,
   } = useVideoSubmission({
     submitting,
     flashAttn,
@@ -1377,6 +1416,50 @@ export function VideoStudio() {
   onLocalJobCreated
   });
 
+  // SW-7479 (E18): Batch Roulette. One video job per returned prompt with the studio's current
+  // settings; each entry's text goes through the same preset-stack fold and Style wrap as the prompt
+  // box (`composedStack`, `composedStylePrompt` above), and its own negative phrases join the
+  // negative box where the model takes one. An entry the studio would refuse (a style wrap past the
+  // backend cap, missing inputs, a blocked tier) stops the batch before anything queues.
+  const composeVideoPrompt = (text, negative) => {
+    const stack = composePreset({ base: selectedPreset, generalStack, userText: text, userNegative: negative, resolutionOptions });
+    const base = stackActive ? stack.prompt : text;
+    return {
+      prompt: text,
+      negativePrompt: negative,
+      composedStack: stack,
+      stylePromptBase: base,
+      composedStylePrompt: styleApplied
+        ? composeStyledPrompt({ styleText: activeStyleText, userPrompt: base, directives: appearance.resolved.directives })
+        : null,
+    };
+  };
+  // The request has already been built; form readiness must not hide an option refusal.
+  const portableFeedback = usePortableFeedback("video", portableDraft, selectedModel);
+  const portableRefusal = portableFeedback?.state === "invalid" ? portableFeedback.refusal : null;
+  // The option check Generate obeys gates a Batch Roulette run too.
+  const promptBatch = usePromptBatchRun({
+    controller: backgroundVideoBatch,
+    activeProject,
+    settledKey: model,
+    portable: portableFeedback,
+    prepare: ({ prompts }) => {
+      // The studio's settings first (inputs, tier, presets), then each entry's own text.
+      const settingsRefusal = videoGenerateValidation({ ...videoDraft, prompt: "-", styleActive: false }).find(isBlocking);
+      if (settingsRefusal) return { error: settingsRefusal.message };
+      const requests = [];
+      for (const [index, entry] of prompts.entries()) {
+        const negative = supportsNegativePrompt && entry.negativePrompt ? mergeNegativePhrases(negativePrompt, entry.negativePrompt) : negativePrompt;
+        const text = composeVideoPrompt(entry.prompt, negative);
+        const refusal = videoGenerateValidation({ ...videoDraft, prompt: entry.prompt, composedPrompt: text.composedStylePrompt ?? "" })
+          .find(isBlocking);
+        if (refusal) return { error: `prompt ${index + 1}: ${refusal.message}` };
+        requests.push(buildRequest(text));
+      }
+      return { requests, renders: requests.length, createJob: createVideoJob, fallbackError: "Could not enqueue video job.", kind: "video" };
+    },
+  });
+
   // SW-6059: the engine-resolved preview (blocks, token totals, curve samples, prompt hint) of
   // the EXACT request a submit would send — its keyframes, continuation guide, native references
   // and `advanced` reference sizing included — so the total matches the render. The prompt is
@@ -1395,9 +1478,6 @@ export function VideoStudio() {
     setRefModPreviewError(refModCompositionPreview.status === "error" ? refModCompositionPreview.error : "");
   }, [refModCompositionPreview.status, refModCompositionPreview.error]);
 
-  // The request has already been built; form readiness must not hide an option refusal.
-  const portableFeedback = usePortableFeedback("video", portableDraft, selectedModel);
-  const portableRefusal = portableFeedback?.state === "invalid" ? portableFeedback.refusal : null;
   const generateDisabled = submitting || !videoValidity.ready || portableFeedbackBlocks(portableFeedback);
   const renderLabel = mode === "replace_person" ? "Replace person" : "Render clip";
 
@@ -1488,6 +1568,7 @@ export function VideoStudio() {
           />
 
           <VideoPromptComposer
+            onOpenPromptBuilder={onOpenPromptBuilder}
             setPrompt={setPrompt}
             promptless={promptless}
             prompt={prompt}
@@ -1509,6 +1590,7 @@ export function VideoStudio() {
                     and inputs are silent requirements: their empty fields show it. */}
                 <ValidationSummary issues={panelValidationIssues} label="Generate errors" />
                 {portableFeedbackStatus(portableFeedback) ? <p className="video-status-line" role="status">{portableFeedbackStatus(portableFeedback)}</p> : null}
+                <PromptBatchStatus batch={promptBatch} noun="videos" />
                 <VedaOutcome
                   label="Recorded recipe attention"
                   raw={launchRequest?.recipe?.rawAdapterSettings}

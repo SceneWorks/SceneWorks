@@ -110,7 +110,11 @@ export function useVideoSubmission({
   bridgeRightVideoConditioningStrength,
   onLocalJobCreated
 }) {
-  function buildRequest() {
+  // SW-7479: a Batch Roulette entry passes its own prompt text, composed the way the studio composes
+  // its prompt box (`composeVideoPrompt` in VideoStudio); every other value is the studio's current
+  // setting. The names shadow the hook's own so both paths read one body.
+  function buildRequest(text = { prompt, negativePrompt, composedStack, composedStylePrompt, stylePromptBase }) {
+    const { prompt, negativePrompt, composedStack, composedStylePrompt, stylePromptBase } = text;
     // Fold the general-preset stack (epic 11949): send the composed prompt + negative and,
     // when a general sets aspect, the snapped resolution. The client is authoritative for the
     // composed prompt, so presetPromptResolvedClientSide tells the server to skip its fold.
@@ -356,5 +360,5 @@ export function useVideoSubmission({
       setSubmitting(false);
     }
   }
-  return { submit, draft: buildRequest() };
+  return { submit, draft: buildRequest(), buildRequest };
 }

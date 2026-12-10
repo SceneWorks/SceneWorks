@@ -58,7 +58,13 @@ export default defineConfig(() => ({
   build: { rolldownOptions: { output: { manualChunks(id) {
     if (/\/src\/(?:context\/AppContext|api\/client|components\/(?:Modal|Icons|WorkerProgressCard|audioTakeParts)|validation\/Validation|(?:App|appConfirm|assetActions|generationQuality|audioContext|characterMembership|formatting|imageJobs|modelEligibility|mossImage|portableValidationState|presetUtils|uiPreferences|workflowEmbedPreferences|workflowShare)|hooks\/(?:usePreviewArrowNavigation|usePortableFeedback))\.[jt]sx?$/.test(id)) return "app-shared";
     if (/\/src\/(?:optionPanels\/(?:GeneratedOptionControl|GeneratedOptionPanel|customRenderers|effects|predicates|registry|structuredRenderers)|components\/AdvancedSection)\.[jt]sx?$/.test(id)) return "option-panels";
-    if (/\/src\/(?:components\/(?:generationStudio|StudioFields|WorkPanel|FitModeControl|InfoTip|LoraPickerList|ModelAvailabilityGate|RefinePromptControl|RequiredModelsNotice)|hooks\/(?:useSamplerControls|useHostMemory)|(?:samplerOptions|lossyAttention|studioDefaults|recipeFields|styleComposer|fitMode))\.[jt]sx?$/.test(id)) return "studio-shared";
+    // SW-7474: imagePromptLimit (~0.5 KB brotli) is shared by Image Studio and the lazy Prompt
+    // Builder's length meter, which both already load studio-shared. Grouped here it costs neither
+    // first paint nor an extra chunk boundary on the Image Studio route.
+    if (/\/src\/(?:components\/(?:BatchConfirm|generationStudio|StudioFields|WorkPanel|FitModeControl|InfoTip|LoraPickerList|ModelAvailabilityGate|RefinePromptControl|RequiredModelsNotice)|hooks\/(?:useSamplerControls|useHostMemory)|(?:samplerOptions|lossyAttention|studioDefaults|recipeFields|styleComposer|fitMode|imagePromptLimit))\.[jt]sx?$/.test(id)) return "studio-shared";
+    // SW-7473: the studio side of the Prompt Builder (button, launch hooks, prompt return) is shared
+    // by every studio; one chunk instead of four keeps their boundaries out of each studio route.
+    if (/\/src\/(?:screens\/promptBuilder\/(?:PromptBuilderButton|usePromptBuilderLaunch|returnPrompt)|hooks\/useStudioLaunchOnce)\.[jt]sx?$/.test(id)) return "prompt-builder-launch";
   } } } },
   optimizeDeps: {
     include: ["react", "react-dom", "react-dom/client", "konva", "react-konva"],

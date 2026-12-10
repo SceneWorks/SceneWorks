@@ -4,6 +4,7 @@ import { Icon } from "../../components/Icons.jsx";
 import { RefinePromptControl } from "../../components/RefinePromptControl.jsx";
 import { onPromptKeyDown } from "../../components/generationStudio.jsx";
 import { SUBMIT_SHORTCUT_ARIA, SUBMIT_SHORTCUT_LABEL } from "../../components/submitShortcut.js";
+import { PromptBuilderButton } from "../promptBuilder/PromptBuilderButton.jsx";
 
 const motionLabel = (value) => value.charAt(0).toUpperCase() + value.slice(1);
 
@@ -27,6 +28,8 @@ export function VideoPromptComposer({
   motion,
   setMotion,
   status = null,
+  // SW-7473: opens the full-window Prompt Builder, which returns its prompt into this box.
+  onOpenPromptBuilder = null,
 }) {
   const [refineOpen, setRefineOpen] = useState(false);
   return (
@@ -47,6 +50,12 @@ export function VideoPromptComposer({
         <div className="studio-prompt-box-foot">
           {promptless ? null : (
             <>
+              {typeof onOpenPromptBuilder === "function" ? (
+                <>
+                  <PromptBuilderButton onClick={onOpenPromptBuilder} />
+                  <span aria-hidden="true" className="studio-prompt-box-divider" />
+                </>
+              ) : null}
               <button
                 aria-controls="video-refine-card"
                 aria-pressed={refineOpen}

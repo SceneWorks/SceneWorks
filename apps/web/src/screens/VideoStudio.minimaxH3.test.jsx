@@ -536,6 +536,30 @@ describe("MiniMax-H3 in the Video Studio (sc-17161)", () => {
     expect(snapshot().expectedImportedModelRef).toBeNull();
   });
 
+  // SW-7473: a Prompt Builder return only writes the prompt (and keeps the same model), so it is
+  // not a launch boundary: the replay's imported identity and the rest of the form survive it.
+  it("keeps a replayed imported identity through a prompt-only Prompt Builder launch", async () => {
+    const imported = { ...MINIMAX, id: "boundary-import-3", family: "minimax-h3", baseModel: "minimax_h3", importSourceShape: "transformer_directory", importPlan: { checkpointId: "checkpoint" }, minimaxH3Partition: "fl2va" };
+    const recipe = { mode: "text_to_video", model: imported.id, prompt: "A cyclist rides", importedModelRef: { modelId: imported.id, checkpointId: "original" }, normalizedSettings: {}, rawAdapterSettings: {} };
+    const context = baseContext({ videoModels: [imported], studioLaunch: { id: "first", view: "Video", recipe } });
+    await render(context);
+    const snapshot = () => JSON.parse(window.localStorage.getItem("sceneworks-studio-video-project_1") ?? "{}");
+    expect(snapshot().expectedImportedModelRef).toEqual(recipe.importedModelRef);
+    const promptBuilder = { model: imported.id, result: { prompt: "A cyclist rides at dusk", mode: "replace" } };
+    await act(async () => {
+      root.render(<AppContext.Provider value={{ ...context, studioLaunch: { id: "built", view: "Video", promptBuilder } }}><VideoStudio /></AppContext.Provider>);
+    });
+    await act(async () => {});
+    expect(container.querySelector('textarea[aria-label="Prompt"]').value).toBe("A cyclist rides at dusk");
+    expect(snapshot().expectedImportedModelRef).toEqual(recipe.importedModelRef);
+    await click([...container.querySelectorAll("button")].find((b) => b.textContent.includes("Render clip")));
+    expect(context.createVideoJob.mock.calls[0][0]).toMatchObject({
+      model: imported.id,
+      prompt: "A cyclist rides at dusk",
+      expectedImportedModelRef: recipe.importedModelRef,
+    });
+  });
+
   for (const override of [{ minimaxH3Partition: "ref2va" }, { family: "other" }, { baseModel: "minimax_h3_ref" }, { minimaxH3Partition: undefined }, { importSourceShape: undefined }, { importPlan: { checkpointId: " " } }]) {
     it(`does not widen last-only support for mismatched catalog declarations ${JSON.stringify(override)}`, async () => {
       // The API's verdict for a mismatched declaration is not last-only (SW-7032 serves it).

@@ -165,6 +165,8 @@ import { imageBatchValidation, imageGenerateValidation, imageDatasetBatchValidat
 import { useImageReferenceStatus } from "../hooks/useImageReferenceStatus.js";
 import { useDatasetSourceAssets } from "../hooks/useDatasetSourceAssets.js";
 import { useImageRefMods } from "./imageStudio/useImageRefMods.js";
+import { applyBuiltPrompt, mergeNegativePhrases, PROMPT_FORMAT_DIRECTIVES } from "./promptBuilder/returnPrompt.js";
+import { promptBuilderSupportsModel, useLaunchOutsidePromptBuilder, usePromptBuilderLaunch, usePromptBuilderReturn, usePromptBuilderStudioLaunch } from "./promptBuilder/usePromptBuilderLaunch.js";
 import { jobPresetId } from "../hooks/useRefModPreset.js";
 import { useH3Expander } from "../minimaxH3ImageExpand.js";
 import { usePortableBatchFeedback, usePortableFeedback } from "../hooks/usePortableFeedback.js";
@@ -185,7 +187,7 @@ import { allPossibleTiers, installedTiers, isBelowFloor, modelQualityFloor, nati
 import { useHostMemory } from "../hooks/useHostMemory.js";
 import { hostMemoryGbForBackend } from "../hostMemory.js";
 import { BATCH_EXPAND_MAX, H3_IMAGE_EXPAND_COPY } from "../minimaxH3ImageExpand.js";
-import { h3ImageExpanderAppliesTo, MAX_LISTED_JOBS, PROMPT_REFINE_MODEL_ID, qwenRewriterAppliesTo, QWEN_REWRITE_I2I_MODEL_ID, QWEN_REWRITE_T2I_MODEL_ID, VISION_CAPTION_MODEL_ID } from "../constants.js";
+import { BATCH_ACTIVE_JOB_LIMIT, BATCH_RENDER_CAP, h3ImageExpanderAppliesTo, PROMPT_REFINE_MODEL_ID, qwenRewriterAppliesTo, QWEN_REWRITE_I2I_MODEL_ID, QWEN_REWRITE_T2I_MODEL_ID, VISION_CAPTION_MODEL_ID } from "../constants.js";
 import { parseResolution, pickClosestResolution } from "../resolutionMatch.js";
 import { fitResolutionToEnvelope, resolutionEnvelope, resolutionFitsEnvelope } from "../aspectResolution.js";
 import { fitsResolutionOptions } from "../resolutionMemory.js";
@@ -244,20 +246,8 @@ const REFERENCE_TUNING_PRESET_KEYS = [
   "textStyleGain",
 ];
 
-// Above this many resolved images a batch run needs explicit confirmation, so a stray
-// value or an over-eager cross-product can't silently queue a huge job (sc-9957).
-// This is a CONFIRMATION threshold only: it never caps how many images a run may
-// resolve — an over-cap run just gets one "N images?" gate before it starts.
-const BATCH_RENDER_CAP = 100;
-// How many of a confirmed run's jobs may be in flight at once — the submit window
-// `waitForBatchSlot` holds the fan-out behind. Distinct from BATCH_RENDER_CAP: when the
-// two were one constant, confirming a 250-image run queued 100 jobs and then held the
-// remaining 150 until the first 100 finished, because the window could only refill as
-// jobs settled. The window only bounds the client's in-flight id set (the worker stays
-// serial either way), so it is the queue depth the app can hold and show — a run at or
-// under it queues in full the moment it is confirmed, and a larger run feeds in windows
-// of that size.
-const BATCH_ACTIVE_JOB_LIMIT = MAX_LISTED_JOBS;
+// The batch render cap and active-job limit are shared with Video and Character Studio
+// (constants.js, SW-7479).
 // How many resolved batch prompts the length note inspects (it is a note, not a gate).
 const BATCH_CLIP_SCAN_LIMIT = 5000;
 
@@ -336,6 +326,8 @@ export function ImageStudio() {
     jobAction,
     rememberLocalGenerationJob,
     setActiveView,
+    openPromptBuilder,
+    releasePromptBuilder,
     setPreviewAsset,
     presets = [],
     promptBatches = [],
@@ -399,7 +391,7 @@ export function ImageStudio() {
     () => (recentImageAssets ?? latestImageAssets).filter((asset) => !asset.status?.trashed),
     [recentImageAssets, latestImageAssets],
   );
-  const launchRequest = studioLaunch;
+  const launchRequest = useLaunchOutsidePromptBuilder(studioLaunch);
   const nonRecipeLaunchIdRef = useRef(null);
   const trackedLocalJobs = imageLocalJobs;
   const onCancelJob = (job) => jobAction(job, "cancel");
@@ -430,6 +422,8 @@ export function ImageStudio() {
   // plain-text / magic-prompt seed.
   const [caption, setCaption] = useState(() => saved.structuredCaption ?? emptyCaption());
   const [promptMode, setPromptMode] = useState(saved.promptMode ?? "form");
+  // SW-7474: set when a Prompt Builder return lands directive lines in the plain-text tab.
+  const [builderPlainNotice, setBuilderPlainNotice] = useState(false);
   // The magic-prompt backend (utility model id) that drafted the current caption, recorded in the
   // structured-prompt recipe (sc-5997). Null until the user runs magic-prompt.
   const [magicPromptBackend, setMagicPromptBackend] = useState(saved.magicPromptBackend ?? null);
@@ -446,7 +440,7 @@ export function ImageStudio() {
   // Text/Character batch templated prompts; Edit batches saved dataset images with one prompt.
   const {
     batchMode, setBatchMode, batchPromptsText, setBatchPromptsText,
-    batchTagsText, setBatchTagsText,
+    batchTagsText, setBatchTagsText, batchNegativePrompts,
     batchVariableValues, setBatchVariableValues, batchName, setBatchName,
     batchScope, setBatchScope, loadedBatchId, batchError, setBatchError,
     batchBusy, batchRun: localBatchRun, setBatchRun: localSetBatchRun, batchConfirmPending, setBatchConfirmPending,
@@ -1008,12 +1002,65 @@ export function ImageStudio() {
   // selection can be stale until the snap effect runs; it must never become the
   // effective model for either rendering defaults or submitting a job.
   const selectedModel = availableModels.find((item) => item.id === model);
-  // An untouched negative draft follows the current model's curated default. Authored text,
+  // SW-7472: the full-window Prompt Builder returns its prompt into this box (Replace or Append);
+  // the studio stays mounted underneath, so every other setting is untouched. Unmounting this
+  // studio closes the builder it opened.
+  const launchPromptBuilder = usePromptBuilderLaunch({ openPromptBuilder, releasePromptBuilder });
+  // An untouched negative draft (null) follows the model's curated default. Authored text,
   // including a deliberately empty or replayed prompt, survives CFG and model changes.
-  const defaultNegativePrompt = seedsNegativeInMode(mode) && selectedModel?.image?.supportsNegativePrompt !== false
-    ? selectedModel?.ui?.defaultNegativePrompt
+  const defaultNegativeFor = (target) => {
+    const text = seedsNegativeInMode(mode) && target?.image?.supportsNegativePrompt !== false ? target?.ui?.defaultNegativePrompt : null;
+    return typeof text === "string" ? text : "";
+  };
+  const negativePrompt = negativePromptDraft ?? defaultNegativeFor(selectedModel);
+  // SW-7474: negative phrases are added to the target model's effective negative prompt (sent only
+  // where the model takes one) in Replace and Append alike; Replace replaces the positive prompt
+  // only. Directive lines for a structured model land in its plain-text tab, which is the box they
+  // fill; a structured caption written in the Builder tab stays, and a notice says Generate skips it.
+  // SW-7478: a Batch Roulette return carries the prompt batch the builder saved (`batch`). Edit mode
+  // ignores it (its batch is a dataset batch with one prompt). Otherwise it becomes the batch list,
+  // each prompt keeps its own negative phrases (the batch's `negativePrompts`, SW-7483), which the
+  // runner adds to that prompt's job only, leaving the studio's negative box as it was, and it runs
+  // (the effect after useImageBatchRun) unless a batch is running or no project is open. The
+  // builder turns Generate off in those cases (BatchRoulettePanel); this is the backstop: the list
+  // stays as it was and the batch panel says why. A single prompt goes into the prompt box:
+  // Text/Character Batch hides that box, so the return ends Batch.
+  const [rolledBatchRun, setRolledBatchRun] = useState(0);
+  const applyPromptBuilderResult = ({ prompt: built, negative, format, mode: returnMode, batch }, target = selectedModel) => {
+    setSubmitError("");
+    if (batch) {
+      if (mode === "edit_image") return;
+      setBatchMode(true);
+      if (batchRun?.submitting || !activeProject) return setBatchError("Batch Roulette did not start: a batch is running or no project is open.");
+      handleLoadBatch(batch);
+      setRolledBatchRun(1);
+    } else {
+      if (mode !== "edit_image") setBatchMode(false);
+      promptEdited.current = true;
+      setPrompt((current) => applyBuiltPrompt(current, built, returnMode, format));
+      if (format === PROMPT_FORMAT_DIRECTIVES) setPromptMode("plain");
+      setBuilderPlainNotice(format === PROMPT_FORMAT_DIRECTIVES);
+    }
+    if (negative && !batch) setNegativePrompt((draft) => mergeNegativePhrases(draft ?? defaultNegativeFor(target), negative));
+  };
+  const onPromptBuilderReturn = usePromptBuilderReturn(applyPromptBuilderResult);
+  const onOpenPromptBuilder = launchPromptBuilder && promptBuilderSupportsModel(selectedModel)
+    ? () => launchPromptBuilder({
+      studio: "image",
+      studioLabel: "Image Studio",
+      model: selectedModel,
+      onReturn: onPromptBuilderReturn,
+      // Whether this mode runs a Batch Roulette, and the batch list it would replace (batchRoulette.js).
+      batch: mode !== "edit_image",
+      batchText: batchPromptsText,
+    })
     : null;
-  const negativePrompt = negativePromptDraft ?? (typeof defaultNegativePrompt === "string" ? defaultNegativePrompt : "");
+  // SW-7473: the main-navigation entry's return lands here as a studio launch carrying the model
+  // picked with this studio and the builder's result.
+  usePromptBuilderStudioLaunch(studioLaunch, "Image", ({ model: launchModel, result }) => {
+    if (launchModel) handleModelChange(launchModel);
+    applyPromptBuilderResult(result, availableModels.find((item) => item.id === launchModel) ?? selectedModel);
+  });
   const selectedModelServesMode = Boolean(selectedModel);
   const tierOptions = useMemo(
     () => nativeTierEligibility(selectedModel, visibleWorkers),
@@ -1368,15 +1415,16 @@ export function ImageStudio() {
   const structuredActive = structuredPromptModel && promptMode !== "plain";
   // A non-empty caption: at least a high-level description, a background, or one
   // element carrying content — guards Generate against the empty-but-valid skeleton.
-  const captionHasContent = useMemo(() => {
-    if (!structuredActive) return false;
+  // `captionFilled` reads the caption in any tab (SW-7474's plain-text notice needs it there).
+  const captionFilled = useMemo(() => {
     const cd = caption?.compositional_deconstruction ?? {};
     if (String(caption?.high_level_description ?? "").trim()) return true;
     if (String(cd.background ?? "").trim()) return true;
     return (Array.isArray(cd.elements) ? cd.elements : []).some(
       (el) => (el?.desc && String(el.desc).trim()) || (el?.type === "text" && el?.text && String(el.text).trim()),
     );
-  }, [structuredActive, caption]);
+  }, [caption]);
+  const captionHasContent = Boolean(structuredActive) && captionFilled;
   // Reset the reference tuning to the selected model's declared defaults whenever the
   // model changes, so InstantID starts at its tuned 0.8/0.8 and Kolors at 0.6, and the
   // view angle never carries over to a model that doesn't support it.
@@ -2687,6 +2735,7 @@ export function ImageStudio() {
     batchMode,
     batchDatasetId: datasetBatchState.datasetId,
     batchPromptsText,
+    batchNegativePrompts,
     batchTagsText,
     batchVariableValues,
     batchName,
@@ -3007,7 +3056,7 @@ export function ImageStudio() {
     composeJobPrompt, mossEdit, mossPromptBatch,
     stackResolution: generalStack.length > 0 && composedStack.resolution ? parseResolution(composedStack.resolution) : null,
     promptCharLimit, caption, magicPromptBackend,
-    batchTagsText,
+    batchTagsText, negativePromptEnabled: cfgNegativeEnabled,
   });
 
   // The Iris post-processing plan covers what the next run renders: the Studio size for a single
@@ -3287,6 +3336,7 @@ export function ImageStudio() {
   datasetBatch: datasetBatchMode ? {
     datasetId: datasetBatchState.datasetId, items: datasetBatchState.items.map(({ id, path }) => ({ id, path })), prompt,
   } : null,
+  batchNegativePrompts,
   selectedModel,
   token,
   buildBatchJobRequest,
@@ -3299,6 +3349,17 @@ export function ImageStudio() {
   }) : null,
   createImageJob
   });
+  // SW-7478: run a returned batch only on a render whose model defaults have settled. A
+  // main-navigation return that also switched the model renders once with the reset effect's
+  // values still queued; that render waits (bumping the counter) and the next one runs.
+  const rolledBatchModelSettled = advancedDefaultsModel.current === model;
+  useEffect(() => {
+    if (!rolledBatchRun) return;
+    if (!rolledBatchModelSettled) return setRolledBatchRun((count) => count + 1);
+    setRolledBatchRun(0);
+    runBatch(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rolledBatchRun]);
   const generateDisabled =
     submitting ||
     portableFeedbackBlocks(portableFeedback) ||
@@ -3403,6 +3464,11 @@ export function ImageStudio() {
         </div>
       ) : null}
 
+      {builderPlainNotice && structuredPromptModel && promptMode === "plain" && captionFilled ? (
+        <p className="prompt-hint" role="status">
+          Generate will use the Prompt Builder prompt in Plain text, not the structured caption in the Builder tab.
+        </p>
+      ) : null}
       <ValidationSummary issues={panelValidationIssues} label="Generate errors" />
       {portableFeedbackStatus(portableFeedback) ? <p role="status">{portableFeedbackStatus(portableFeedback)}</p> : null}
       {portableFeedbackStatus(portableBatchFeedback?.result) ? <p role="status">{portableFeedbackStatus(portableBatchFeedback.result)}</p> : null}
@@ -3521,6 +3587,7 @@ export function ImageStudio() {
             prompt={prompt}
             promptTextareaProps={promptTokenInsertion.textareaProps}
             setPromptFromUser={setPromptFromUser}
+            onOpenPromptBuilder={onOpenPromptBuilder}
             magicPrompt={magicPrompt}
             onMagicExpand={onMagicExpand}
             magicModelMissing={magicModelMissing}
