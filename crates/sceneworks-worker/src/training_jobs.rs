@@ -1543,14 +1543,19 @@ fn training_request_from_plan_resolved(
             background_weight: background as f32,
             subject_weight: subject as f32,
         });
+    let output_dir =
+        resolve_training_output_dir(settings, &plan.output.output_dir, "Training outputDir")?;
+    // A resume keeps the optimizer-state precision its saved state was written with (SW-7507).
+    sceneworks_core::training_engine::keep_saved_optimizer_precision(
+        &mut config,
+        &output_dir,
+        &plan.output.file_name,
+    )
+    .map_err(WorkerError::InvalidPayload)?;
     Ok(TrainingRequest {
         items,
         config,
-        output_dir: resolve_training_output_dir(
-            settings,
-            &plan.output.output_dir,
-            "Training outputDir",
-        )?,
+        output_dir,
         file_name: plan.output.file_name.clone(),
         trigger_words: plan.output.trigger_words.clone(),
         cancel: CancelFlag::new(),
@@ -2514,8 +2519,9 @@ fn normalize_train_dtype(value: &str) -> String {
 /// Map the SceneWorks `TrainingConfig` (plan `config` + its free-form `advanced`
 /// bag) onto the engine's typed [`gen_core::TrainingConfig`]. The optimizer string is
 /// passed verbatim — the engine normalizes aliases (`adamw8bit`→`adamw`,
-/// `prodigyopt`→`prodigy`). An empty `loraTargetModules` lets the family trainer use
-/// its default target set.
+/// `prodigyopt`→`prodigy`) — and `adamw8bit` also sets `optimizer_precision` to 8-bit
+/// moments (SW-7507). An empty `loraTargetModules` lets the family trainer use its
+/// default target set.
 #[cfg(all(test, native_lane))]
 fn map_training_config(
     config: &sceneworks_core::training::TrainingConfig,
