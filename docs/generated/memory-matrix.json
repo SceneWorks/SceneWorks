@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:07177987bac24b3c1ed9b16e037ed83c697590e9b9e6af085445f7bfd62f1b34",
+    "sceneWorksRevision": "source-tree:07d3c69098556d6b045df7337393fac6e9a830d52320f5e4585662a36e68fd6a",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "2f05d6f89b92a9e56f773034014d5ec183af7908fb107ada366d9f49132380a1"
+        "sha256": "69be0deaffdb2b1622eea884e1c8457c8a6fc99047e3907cc0b2341cd2db4144"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "b554b8fac0c3327f7b21079e0a509de7f9478afb77a77493813716206e763acf"
+        "sha256": "3b070311caa7001151d3b9b968f724236fd0b5ab61350c5ac32dd3d1a83cb87e"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -261406,13 +261406,13 @@
       "decoder": null,
       "residentAnchorId": "regime:ideogram_4_turbo:candle:q4:base:base:resident:ideogram4-candle-request-scoped-staged-residency-v1-turbo-q4:imc-7057e1a895159ce04e07",
       "residentPeakBytes": 26599227392,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 17101225984,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#regime:ideogram_4_turbo:candle:q4:base:base:resident:ideogram4-candle-request-scoped-staged-residency-v1-turbo-q4:imc-7057e1a895159ce04e07",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "optimizedAnchorId": "regime:ideogram_4_turbo:candle:q4:base:base:optimized:ideogram4-candle-request-scoped-staged-residency-v1-turbo-q4:imc-ecba60b7b5830cf4d406",
+      "optimizedPeakBytes": 10090446848,
+      "minimumBytes": 10090446848,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:ideogram_4_turbo:candle:q4:base:base:optimized:ideogram4-candle-request-scoped-staged-residency-v1-turbo-q4:imc-ecba60b7b5830cf4d406",
+      "residentDerivedOptimizedBytes": 17101225984,
+      "residentDerivedGapBytes": 7010779136
     },
     {
       "modelQuantId": "ideogram_4_turbo:candle:q8",
