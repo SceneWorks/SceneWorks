@@ -312,6 +312,8 @@ export function SimpleShell({
     setSheet(null);
     setPreview(null);
     setGuideOpen(false);
+    // The Prompt Builder's studio picker too, so it never stays over the next screen (Help).
+    setPromptBuilderPickerOpen(false);
   }, []);
 
   // Hand off to a full-workspace screen: point the workspace at `view` AND flip the shell,

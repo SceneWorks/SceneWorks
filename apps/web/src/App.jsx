@@ -1821,49 +1821,6 @@ export function App() {
     />
   ) : null;
 
-  // The unavailable-model-library prompt and its post-relocation restart disclosure (sc-19709).
-  // Built once and rendered in BOTH shells for the same reason the workflow offer is: the handler
-  // that opens them is registered at App level and therefore fires in both, so a Simple-UI user
-  // whose library is disconnected would otherwise have their submission swallowed by a dialog that
-  // was never mounted — a silently dead Generate button. Both portal to <body>, so neither
-  // disturbs the shell it renders in.
-  const modelLibraryOverlays = (
-    <>
-      {["blocked", "retrying", "relocating", "confirmingReplacement"].includes(
-        modelLibraryState?.status,
-      ) ? (
-        <ModelLibraryDialog
-          autoProbePaused={modelLibraryPickerOpen}
-          canRelocate={isDesktopShell}
-          onCancel={modelLibraryGate.cancel}
-          onCancelReplacement={modelLibraryGate.cancelReplacement}
-          onConfirmReplacement={confirmModelLibraryReplacement}
-          onRelocate={chooseModelLibraryLocation}
-          onUseCurrentLibrary={useCurrentModelLibrary}
-          onRetry={modelLibraryGate.retry}
-          state={modelLibraryState}
-        />
-      ) : null}
-      {modelLibraryRelocation ? (
-        <ModelLibraryRestartDialog
-          canRestart={isDesktopShell}
-          onLater={() => setModelLibraryRelocation(null)}
-          // The rejection is RE-THROWN after the notice: the dialog needs it to leave its restarting
-          // state, or a restart that never launched would leave the disclosure permanently stuck on
-          // "Restarting SceneWorks…" with both buttons disabled, for this and every later relocation.
-          onRestart={() =>
-            tauriInvoke("restart_app").catch((error) => {
-              pushNotice("general", `SceneWorks could not restart: ${String(error)}`);
-              throw error;
-            })
-          }
-          relocation={modelLibraryRelocation}
-          runningJobCount={runningJobCount}
-        />
-      ) : null}
-    </>
-  );
-
   const appUpdate = useAppUpdate(token, authenticated);
 
 
@@ -1902,6 +1859,55 @@ export function App() {
   // clause here too; it now short-circuits BOTH shells from the early return below.)
   const shellGated = showSetupWizard || setupGateLoading || needsFirstProject;
   const showSimpleShell = uiMode === SIMPLE_MODE && !shellGated;
+  // Help is the page on screen in the shell being rendered.
+  const helpShown = showSimpleShell ? simpleActiveScreen === "help" : activeView === "Help";
+
+  // The unavailable-model-library prompt and its post-relocation restart disclosure (sc-19709).
+  // Built once and rendered in BOTH shells for the same reason the workflow offer is: the handler
+  // that opens them is registered at App level and therefore fires in both, so a Simple-UI user
+  // whose library is disconnected would otherwise have their submission swallowed by a dialog that
+  // was never mounted — a silently dead Generate button. Both portal to <body>, so neither
+  // disturbs the shell it renders in.
+  // The restart note is the one App-level dialog Help does not close: its "Restart now" is the
+  // choice the user opened Help to read about, so it is hidden while Help is shown and comes
+  // back with the page ("Back to ..."). Every other App-level dialog closes in `enterHelp`.
+  const modelLibraryOverlays = (
+    <>
+      {["blocked", "retrying", "relocating", "confirmingReplacement"].includes(
+        modelLibraryState?.status,
+      ) ? (
+        <ModelLibraryDialog
+          autoProbePaused={modelLibraryPickerOpen}
+          canRelocate={isDesktopShell}
+          onCancel={modelLibraryGate.cancel}
+          onCancelReplacement={modelLibraryGate.cancelReplacement}
+          onConfirmReplacement={confirmModelLibraryReplacement}
+          onRelocate={chooseModelLibraryLocation}
+          onUseCurrentLibrary={useCurrentModelLibrary}
+          onRetry={modelLibraryGate.retry}
+          state={modelLibraryState}
+        />
+      ) : null}
+      {modelLibraryRelocation && !helpShown ? (
+        <ModelLibraryRestartDialog
+          canRestart={isDesktopShell}
+          onLater={() => setModelLibraryRelocation(null)}
+          // The rejection is RE-THROWN after the notice: the dialog needs it to leave its restarting
+          // state, or a restart that never launched would leave the disclosure permanently stuck on
+          // "Restarting SceneWorks…" with both buttons disabled, for this and every later relocation.
+          onRestart={() =>
+            tauriInvoke("restart_app").catch((error) => {
+              pushNotice("general", `SceneWorks could not restart: ${String(error)}`);
+              throw error;
+            })
+          }
+          relocation={modelLibraryRelocation}
+          runningJobCount={runningJobCount}
+        />
+      ) : null}
+    </>
+  );
+
   // SW-7472 / SW-7473: the shell that can host the builder right now — "advanced", "simple", or
   // null while neither is on screen (access gate, settings refusal). A launch renders only in the
   // shell it was opened from, and whenever that shell stops being the rendered one (gate lock,
@@ -1934,7 +1940,9 @@ export function App() {
   // Help item, back/forward onto a help address, and the Simple shell's own help actions. After
   // the page leave guard, App-level overlays close first, since Help replaces the page: the asset
   // preview, the workflow-embed question (its generation is declined, as its Settings link does),
-  // a dropped workflow's offer, and the model library prompt and its restart note ("Later").
+  // a dropped workflow's offer, the model library prompt, and the Prompt Builder's studio picker
+  // (the builder itself, with its save and load dialogs, closes with the page exit). The model
+  // library restart note stays and is hidden while Help is shown (`helpShown`).
   // A library relocation in flight cannot be abandoned halfway, so Help does not open during one
   // (the dialog says so) and this returns false. `open` sets which topic Help shows.
   const enterHelp = (open) => requestPageExit(() => {
@@ -1944,7 +1952,7 @@ export function App() {
     settlePendingWorkflowGeneration(false);
     workflowDrop.dismiss();
     modelLibraryGate.cancel();
-    setModelLibraryRelocation(null);
+    setPromptBuilderPickerOpen(false);
     open?.();
     if (showSimpleShell) setSimpleActiveScreen("help");
     else setActiveView("Help");
