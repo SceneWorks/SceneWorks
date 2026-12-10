@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "./App.jsx";
 import { usePageLeaveGuard } from "./hooks/usePageLeaveGuard.js";
 import { appConfirm } from "./appConfirm.jsx";
+import { HelpLink } from "./help/HelpLink.jsx";
 import { FakeEventSource, response, settle } from "./main.testSupport.jsx";
 import { mountRoot, unmountRoot, click } from "./testUtils/dom.js";
 
@@ -10,7 +11,7 @@ import { mountRoot, unmountRoot, click } from "./testUtils/dom.js";
 // editor owns the actual dirty-document detection; the shell must honor its guard.
 function DirtyEditor() {
   usePageLeaveGuard(() => appConfirm({ title: "Leave Image Editor?", message: "Discard unsaved edits?" }));
-  return <div data-dirty-document>Unsaved document</div>;
+  return <div data-dirty-document>Unsaved document<HelpLink topic="image-editor">Editor help</HelpLink></div>;
 }
 vi.mock("./screens/ImageEditor.jsx", () => ({ ImageEditor: DirtyEditor }));
 let root, container;
@@ -34,7 +35,8 @@ beforeEach(() => {
 afterEach(() => { unmountRoot(root, container); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 // "help" and "help-nav" (SW-7491): the top-bar help icon and the sidebar Help item.
-it.each(["status", "simple", "collapsed-simple", "help", "help-nav"])("honors a cancelled leave guard for the %s control", async (control) => {
+// "help-link" (SW-7493): a HelpLink on the page.
+it.each(["status", "simple", "collapsed-simple", "help", "help-nav", "help-link"])("honors a cancelled leave guard for the %s control", async (control) => {
   await act(async () => root.render(<App />));
   await settle();
   await click([...container.querySelectorAll(".nav-item")].find((button) => button.textContent === "Image Editor"));
@@ -46,7 +48,8 @@ it.each(["status", "simple", "collapsed-simple", "help", "help-nav"])("honors a 
     : control === "simple" ? container.querySelector(".sidebar-footer .su-switch button")
       : control === "help" ? container.querySelector('.topbar [aria-label="Help for Image Editor"]')
         : control === "help-nav" ? [...container.querySelectorAll(".nav-item")].find((button) => button.textContent === "Help")
-          : container.querySelector('[aria-label="Switch to Simple UI"]');
+          : control === "help-link" ? container.querySelector("[data-dirty-document] a.help-link")
+            : container.querySelector('[aria-label="Switch to Simple UI"]');
   await click(exit);
   expect(document.querySelector(".app-confirm-modal")).not.toBeNull();
   await click([...document.querySelectorAll(".app-confirm-modal button")].find((button) => button.textContent === "Cancel"));

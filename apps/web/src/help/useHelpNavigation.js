@@ -10,8 +10,8 @@ import { useCallback, useMemo, useState } from "react";
 //   context  a pending `{ mode, page, subView }` from the help icon. The lazy Help screen
 //            resolves it against the topic index (help/helpContext.js resolveHelpTarget) and
 //            commits the result with `settle`, so no topic metadata enters the initial bundle.
-//   origin   `{ mode, page, label }` of the page the help icon was pressed on, or null. Drives
-//            the "Back to <label>" control.
+//   origin   `{ mode, page, label }` of the page the help icon or a HelpLink was used on, or
+//            null. Drives the "Back to <label>" control.
 //   request  bumps on every navigation, so the screen re-scrolls even to the same section.
 //
 // This module is in the initial bundle: keep it free of topic content.
@@ -31,6 +31,12 @@ export function useHelpNavigation() {
     setState((current) => ({ topic: null, anchor: null, context, origin: origin ?? null, request: current.request + 1 }));
   }, []);
 
+  // A HelpLink or an InfoTip "Learn more" (SW-7493): open `topic` at `anchor`, remembering
+  // `origin` for Back. A missing topic or anchor degrades to Help home or the topic top.
+  const openTopic = useCallback((topic, anchor, origin) => {
+    setState((current) => ({ topic: topic ?? null, anchor: topic ? anchor ?? null : null, context: null, origin: origin ?? null, request: current.request + 1 }));
+  }, []);
+
   // Navigation inside Help (tree, links, related topics). Keeps the origin, so Back still
   // returns to the page the user came from. `showTopic(null)` shows Help home.
   const showTopic = useCallback((topic, anchor = null) => {
@@ -43,7 +49,7 @@ export function useHelpNavigation() {
   }, []);
 
   return useMemo(
-    () => ({ ...state, openHome, openFor, showTopic, settle }),
-    [state, openHome, openFor, showTopic, settle],
+    () => ({ ...state, openHome, openFor, openTopic, showTopic, settle }),
+    [state, openHome, openFor, openTopic, showTopic, settle],
   );
 }

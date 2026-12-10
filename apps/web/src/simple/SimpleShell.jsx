@@ -10,6 +10,7 @@ import { terminalStatuses } from "../constants.js";
 import { breakpointFor, contentMaxWidth } from "./breakpoint.js";
 import { ADVANCED_MODE, SIMPLE_MODE } from "./uiMode.js";
 import { useHelpNavigation } from "../help/useHelpNavigation.js";
+import { HelpActionsContext, useHelpShell } from "../help/helpActions.js";
 import { useContainerWidth } from "./useContainerWidth.js";
 import { SimpleUiContext } from "./SimpleUiContext.js";
 import {
@@ -341,11 +342,15 @@ export function SimpleShell({
     help.openHome();
     goTo("help");
   };
+  const helpOrigin = active.id === "help" ? help.origin : { mode: SIMPLE_MODE, page: active.id, label: active.title };
+  // HelpLink / InfoTip "Learn more" (SW-7493) and the sub-view the screen reports (useHelpSubView).
+  const helpShell = useHelpShell((topic, anchor) => {
+    help.openTopic(topic, anchor, helpOrigin);
+    goTo("help");
+  });
   const openContextHelp = () => {
-    help.openFor(
-      { mode: SIMPLE_MODE, page: active.id },
-      active.id === "help" ? help.origin : { mode: SIMPLE_MODE, page: active.id, label: active.title },
-    );
+    const subView = helpShell.subViewsFor(SIMPLE_MODE, active.id);
+    help.openFor({ mode: SIMPLE_MODE, page: active.id, ...(subView.length ? { subView } : {}) }, helpOrigin);
     goTo("help");
   };
   const returnFromHelp = () => {
@@ -391,6 +396,7 @@ export function SimpleShell({
 
   return (
     <SimpleUiContext.Provider value={ui}>
+      <HelpActionsContext.Provider value={helpShell.actions}>
       <div
         className={compactSidebar ? "su-root su-sidebar-collapsed" : "su-root"}
         data-bp={breakpoint}
@@ -609,6 +615,7 @@ export function SimpleShell({
             so a Simple-side action that awaits a confirm still works. */}
         <ConfirmHost />
       </div>
+      </HelpActionsContext.Provider>
     </SimpleUiContext.Provider>
   );
 }

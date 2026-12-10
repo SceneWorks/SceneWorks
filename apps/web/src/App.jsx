@@ -31,6 +31,7 @@ import { Icon } from "./components/Icons.jsx";
 import { InteractionLoadError, lazyInteraction, lazyScreen } from "./components/LazyScreen.jsx";
 import { AccessGate } from "./components/AccessGate.jsx";
 import { useHelpNavigation } from "./help/useHelpNavigation.js";
+import { HelpActionsContext, useHelpShell } from "./help/helpActions.js";
 import { HELP_GATE_PAGES } from "./help/helpPages.js";
 import { Logo } from "./components/Logo.jsx";
 import { StatusDot } from "./components/StatusDot.jsx";
@@ -1751,14 +1752,22 @@ export function App() {
   const helpPageLabel = helpPage === HELP_GATE_PAGES.setup ? "Setup wizard"
     : helpPage === HELP_GATE_PAGES.firstWorkspace ? "Create your first workspace"
       : titleInfo.title;
-  // Both directions pass the page leave guard, like every other navigation.
-  const openContextHelp = useCallback(() => requestPageExit(() => {
-    help.openFor(
-      { mode: ADVANCED_MODE, page: helpPage },
-      onHelp ? help.origin : { mode: ADVANCED_MODE, page: activeView, label: helpPageLabel },
-    );
+  // Both directions pass the page leave guard, like every other navigation. Help opened from
+  // Help keeps the existing way back.
+  const helpOrigin = useMemo(
+    () => (onHelp ? help.origin : { mode: ADVANCED_MODE, page: activeView, label: helpPageLabel }),
+    [activeView, help.origin, helpPageLabel, onHelp],
+  );
+  // HelpLink / InfoTip "Learn more" (SW-7493) and the sub-view the page reports (useHelpSubView).
+  const helpShell = useHelpShell((topic, anchor) => requestPageExit(() => {
+    help.openTopic(topic, anchor, helpOrigin);
     setActiveView("Help");
-  }), [activeView, help, helpPage, helpPageLabel, onHelp, requestPageExit]);
+  }));
+  const openContextHelp = useCallback(() => requestPageExit(() => {
+    const subView = helpShell.subViewsFor(ADVANCED_MODE, helpPage);
+    help.openFor({ mode: ADVANCED_MODE, page: helpPage, ...(subView.length ? { subView } : {}) }, helpOrigin);
+    setActiveView("Help");
+  }), [help, helpOrigin, helpPage, helpShell, requestPageExit]);
   const openHelpHome = useCallback(() => requestPageExit(() => {
     help.openHome();
     setActiveView("Help");
@@ -1955,6 +1964,7 @@ export function App() {
   return withWorkflowDropHost(
     <AppStaticContext.Provider value={appStaticValue}>
     <AppLiveContext.Provider value={appLiveValue}>
+    <HelpActionsContext.Provider value={helpShell.actions}>
     <main className={sidebarCollapsed ? "app sidebar-collapsed" : "app"}>
       <aside className="sidebar" aria-label="Primary">
         <button
@@ -2255,6 +2265,7 @@ export function App() {
           idle, which is every normal run. */}
       {modelLibraryOverlays}
     </main>
+    </HelpActionsContext.Provider>
     </AppLiveContext.Provider>
     </AppStaticContext.Provider>,
   );

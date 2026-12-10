@@ -69,7 +69,8 @@ the claim to your own topic.
   Simple screen id from `SIMPLE_SCREENS` in `apps/web/src/simple/SimpleShell.jsx` (`image`,
   `models`, `help`), or a first-run screen: `SetupWizard` or `FirstWorkspace`.
 - `subView` names a tab, mode, tool or dialog the page reports, written `<facet>=<value>`
-  with the page's own state values: `mode=edit_image`, `tab=loras`, `tool=crop`.
+  with the page's own state values: `mode=edit_image`, `tab=loras`, `tool=crop`. The page
+  must declare the value in its `*.help.js` file; see [Sub-views](#sub-views).
 - `#anchor` opens the topic at that heading instead of the top.
 
 Examples:
@@ -87,6 +88,88 @@ It never opens a missing topic or anchor.
 
 Simple screens do not get their own topics. A Simple screen points at the topic for the same
 capability, at a `## Simple UI` section that explains the Simple version of the page.
+
+## Sub-views
+
+A page tells the help icon which tab, mode or tool is showing, and a topic maps each one to a
+section. The Advanced Settings tabs are the worked example.
+
+**1. Declare the values** in a `*.help.js` file next to the page. Every export of the file is
+one declaration: `mode` (`advanced` or `simple`), `page` (the page id from
+[Contexts](#contexts-which-topic-the-help-icon-opens)) and `facets`, each facet listing every
+value the page can report. List facets **most specific first**: the help icon tries them in
+that order, then the page topic. Write plain data with no imports; the integrity test imports
+these files on their own.
+
+```js
+// apps/web/src/screens/settings/settings.help.js
+export const settingsHelp = {
+  mode: "advanced",
+  page: "Settings",
+  facets: { tab: ["appearance", "settings", "device", "server"] },
+};
+```
+
+A page with a mode and a tool would write `facets: { tool: [...], mode: [...] }`.
+
+**2. Report the active values** from the page with `useHelpSubView(declaration, facets)`:
+
+```jsx
+import { useHelpSubView } from "../help/useHelpSubView.js";
+import { settingsHelp } from "./settings/settings.help.js";
+
+useHelpSubView(settingsHelp, { tab: activeTab });
+```
+
+- Pass the imported declaration, not a copy. A facet whose value is `null` or `undefined` is
+  not reported. A value the declaration does not list is dropped, with a console warning in
+  development.
+- Several components of one page may each call the hook with the same declaration; their
+  facets merge.
+- The hook writes a ref in the shell and never re-renders anything. It withdraws its report
+  when the component unmounts, and the shell ignores a report for another page or UI mode.
+- Call it at the top level of the component, like any hook, even when no tab is active.
+
+**3. Map values to sections** in the topic's `appliesTo` (optional). An unmapped value falls
+back to the page topic, so add a claim only where a section explains that sub-view:
+
+```yaml
+appliesTo:
+  - advanced:Settings
+  - advanced:Settings/tab=device#device
+```
+
+The Simple shell works the same way with `mode: "simple"` and a Simple screen id.
+
+## Links from the app
+
+`HelpLink` opens a topic, or a section of it, from any page in either UI. It goes through
+the same path as the help icon: the Advanced page leave guard (unsaved-work prompts still
+appear) or the Simple screen switch, and it records the current page for "Back to <page>".
+
+```jsx
+import { HelpLink } from "../help/HelpLink.jsx";
+
+<HelpLink topic="settings" anchor="device">How the memory target works</HelpLink>
+<HelpLink topic="queue" />   {/* text defaults to "Learn more"; or pass label="..." */}
+```
+
+Props: `topic` (required), `anchor` (optional), `children` or `label` (link text, default
+"Learn more"), `className` and any other `<a>` attribute. The `href` is the `#help/<topic>/<anchor>`
+address, so a modified click opens it in a new tab or window.
+
+`InfoTip` takes an optional `help="<topic>#<anchor>"` (or `help="<topic>"`). The bubble then
+ends with a **Learn more** link to that section. The bubble stays open while the pointer is on
+it or the link has focus, so the link works on hover, from the keyboard (Tab from the (i)) and
+when the tip is pinned. A tip without `help` is unchanged.
+
+```jsx
+<InfoTip help="settings#device">Caps how much unified memory SceneWorks uses.</InfoTip>
+```
+
+Write `topic`, `anchor` and `help` as **string literals**. The integrity test reads them from
+source and checks each one; it cannot read a computed value, so whoever computes a target
+must test that it resolves.
 
 ## Sections and anchors
 
@@ -117,7 +200,13 @@ and fails when:
 - an Advanced sidebar page, a Simple screen or a first-run screen has no topic;
 - a topic id is used twice;
 - a help link or `appliesTo` anchor points at a missing topic or anchor;
-- a required front-matter field is missing or malformed.
+- a required front-matter field is missing or malformed;
+- a literal `HelpLink` target or `InfoTip` `help` target in `apps/web/src` points at a missing
+  topic or anchor;
+- a `*.help.js` declaration is malformed, names an unknown page, or repeats a mode and page
+  another file already declares;
+- an `appliesTo` sub-view names a value no `*.help.js` file declares, or a declared sub-view's
+  claim points at a missing anchor. A declared sub-view without a claim is fine: it falls back.
 
 Adding a sidebar page or a Simple screen therefore needs a topic in the same change.
 
@@ -130,7 +219,11 @@ All under `apps/web/src/help/` unless noted.
 | `topicFormat.js` | Front-matter parser and corpus validator (`buildHelpCorpus`), shared by the build and the integrity test. |
 | `helpSlug.js` | The anchor rule: `helpSlug`, `headingAnchor`, and `helpAnchorId` (the DOM id `help-<anchor>`). |
 | `helpContext.js` | Context grammar (`helpContextKey`, `parseAppliesTo`), links (`parseHelpLink`, `helpHref`), and `resolveHelpTarget({ contexts, topics }, { mode, page, subView })`. `subView` may be one id or a list, most specific first. |
-| `useHelpNavigation.js` | App-level Help state `{ topic, anchor, context, origin, request }` and its actions `openHome()`, `openFor(context, origin)`, `showTopic(topic, anchor)`, `settle(topic, anchor)`. In the initial bundle; holds no content. |
+| `HelpLink.jsx` | The `HelpLink` component. It ships in the `studio-shared` chunk with `components/InfoTip.jsx`. Most pages load that chunk already; on Licenses (both UIs) and the setup wizard a `HelpLink` adds it (about 29 KB gzip). |
+| `useHelpSubView.js` | `useHelpSubView(declaration, facets)`, the page side of sub-view reporting. |
+| `helpActions.js` | `HelpActionsContext` and `useHelpShell(openTopic)`, the shell side: each shell provides `{ openTopic, report }` and asks `subViewsFor(mode, page)` when the help icon is pressed. In the initial bundle. |
+| `helpSourceChecks.js` | Node-only checks of help targets and `*.help.js` declarations, used by the integrity test. |
+| `useHelpNavigation.js` | App-level Help state `{ topic, anchor, context, origin, request }` and its actions `openHome()`, `openFor(context, origin)`, `openTopic(topic, anchor, origin)`, `showTopic(topic, anchor)`, `settle(topic, anchor)`. In the initial bundle; holds no content. |
 | `helpPages.js` | `HELP_GATE_PAGES`: the first-run page ids `SetupWizard` and `FirstWorkspace`. |
 | `HelpScreen.jsx` | The lazy Help page. Imports `virtual:help-topics` (`topics`, `contexts`) and renders topics with `components/Markdown.jsx`. |
 | `apps/web/vite-plugin-editor-guides.js` | Builds `virtual:help-topics` and fails the build on any topic error. |

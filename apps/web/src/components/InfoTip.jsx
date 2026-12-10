@@ -1,5 +1,6 @@
 import React, { useId, useRef, useState } from "react";
 import { useDismissOnOutsideOrEscape } from "../hooks/useDismissOnOutsideOrEscape.js";
+import { HelpLink } from "../help/HelpLink.jsx";
 import "./InfoTip.css";
 
 // InfoTip — a small (i) next to a field label whose explanation opens in a tooltip, so guidance
@@ -13,6 +14,11 @@ import "./InfoTip.css";
 //
 // Only for explanations. Errors, live status and anything with an action the user must see keep
 // rendering inline.
+//
+// `help="<topic>#<anchor>"` (or `help="<topic>"`) adds a "Learn more" link to that help section
+// inside the bubble (SW-7493). The bubble then stays open while the pointer is on it or focus is
+// inside it, so the link is reachable by mouse, by Tab from the (i) and when pinned. Write the
+// target as a string literal: the help integrity test checks it against docs/help.
 // A node's visible caption text without any InfoTip inside it (the (i) and its tooltip text).
 export function withoutInfoTips(node) {
   if (!node) return "";
@@ -22,14 +28,22 @@ export function withoutInfoTips(node) {
   return copy.textContent ?? "";
 }
 
-export function InfoTip({ children, label = "More info", tone, className }) {
+export function InfoTip({ children, label = "More info", tone, className, help }) {
   const tipId = useId();
   const [pinned, setPinned] = useState(false);
   const rootRef = useRef(null);
   useDismissOnOutsideOrEscape(rootRef, pinned, setPinned);
 
   if (children == null || children === false || children === "") return null;
-  const classes = ["info-tip", tone === "warn" ? "warn" : "", pinned ? "pinned" : "", className].filter(Boolean).join(" ");
+  const [helpTopic, helpAnchor = null] = help ? String(help).split("#", 2) : [];
+  const classes = ["info-tip", tone === "warn" ? "warn" : "", pinned ? "pinned" : "", helpTopic ? "info-tip--help" : "", className].filter(Boolean).join(" ");
+  // aria-hidden keeps the text out of the surrounding <label>'s accessible name; it is still
+  // read as the button's description, since aria-describedby includes hidden targets.
+  const text = (
+    <span aria-hidden="true" className={helpTopic ? "info-tip-text" : "info-tip-bubble"} id={tipId} role="tooltip">
+      {children}
+    </span>
+  );
   return (
     <span className={classes} ref={rootRef}>
       <button
@@ -49,11 +63,13 @@ export function InfoTip({ children, label = "More info", tone, className }) {
           <path d="M8 7.2v4M8 4.9h.01" />
         </svg>
       </button>
-      {/* aria-hidden keeps the text out of the surrounding <label>'s accessible name; it is still
-          read as the button's description, since aria-describedby includes hidden targets. */}
-      <span aria-hidden="true" className="info-tip-bubble" id={tipId} role="tooltip">
-        {children}
-      </span>
+      {/* With a help target the link sits beside the hidden text, so it stays focusable. */}
+      {helpTopic ? (
+        <span className="info-tip-bubble">
+          {text}
+          <HelpLink anchor={helpAnchor || null} className="info-tip-more" topic={helpTopic} />
+        </span>
+      ) : text}
     </span>
   );
 }
