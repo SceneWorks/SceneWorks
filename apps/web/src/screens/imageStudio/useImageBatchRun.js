@@ -29,9 +29,9 @@ function batchRequestPlan({
   BATCH_ACTIVE_JOB_LIMIT, batchPrompts, batchVariables, resolutionOptions, sizeEnvelope,
   structuredPromptModel, batchJobCount, selectedModel, token,
   buildBatchJobRequest, onMagicExpand, batchExpansion, createImageJob,
-  datasetBatch,
+  datasetBatch, batchNegativePrompts,
 }) {
   return { BATCH_ACTIVE_JOB_LIMIT, batchPrompts, batchVariables, resolutionOptions, sizeEnvelope,
     structuredPromptModel, batchJobCount, selectedModel, token,
-    buildBatchJobRequest, onMagicExpand, batchExpansion, createImageJob, datasetBatch, loadRuntime };
+    buildBatchJobRequest, onMagicExpand, batchExpansion, createImageJob, datasetBatch, batchNegativePrompts, loadRuntime };
 }

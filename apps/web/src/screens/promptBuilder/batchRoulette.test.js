@@ -14,6 +14,7 @@ import {
   duplicateCount,
   emptyCount,
   hasUnsavedBatchList,
+  negativePromptsByPrompt,
   overLimit,
   PROMPT_BUILDER_BATCH,
   promptKey,
@@ -239,5 +240,14 @@ describe("Batch Roulette entries as prompt-batch lines (SW-7478)", () => {
     expect(hasUnsavedBatchList(joinPromptLines(["two\nlines"]), saved, joinPromptLines)).toBe(false);
     expect(hasUnsavedBatchList("a fox\na crane", saved, joinPromptLines)).toBe(true);
     expect(hasUnsavedBatchList("a fox", [], joinPromptLines)).toBe(true);
+  });
+});
+
+describe("negativePromptsByPrompt (SW-7483)", () => {
+  it("keys each prompt's own negative phrases by its line and leaves out prompts without any", () => {
+    expect(negativePromptsByPrompt([
+      { prompt: "a clean-shaven man", negativePrompt: "beard, stubble" },
+      { prompt: "a bearded man", negativePrompt: "" },
+    ])).toEqual({ "a clean-shaven man": "beard, stubble" });
   });
 });

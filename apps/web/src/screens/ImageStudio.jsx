@@ -439,7 +439,7 @@ export function ImageStudio() {
   // Text/Character batch templated prompts; Edit batches saved dataset images with one prompt.
   const {
     batchMode, setBatchMode, batchPromptsText, setBatchPromptsText,
-    batchTagsText, setBatchTagsText,
+    batchTagsText, setBatchTagsText, batchNegativePrompts,
     batchVariableValues, setBatchVariableValues, batchName, setBatchName,
     batchScope, setBatchScope, loadedBatchId, batchError, setBatchError,
     batchBusy, batchRun: localBatchRun, setBatchRun: localSetBatchRun, batchConfirmPending, setBatchConfirmPending,
@@ -1018,7 +1018,8 @@ export function ImageStudio() {
   // fill; a structured caption written in the Builder tab stays, and a notice says Generate skips it.
   // SW-7478: a Batch Roulette return carries the prompt batch the builder saved (`batch`). Edit mode
   // ignores it (its batch is a dataset batch with one prompt). Otherwise it becomes the batch list,
-  // its entries' negative phrases (`negative`, their union) join the negative prompt, and it runs
+  // each prompt keeps its own negative phrases (the batch's `negativePrompts`, SW-7483), which the
+  // runner adds to that prompt's job only, leaving the studio's negative box as it was, and it runs
   // (the effect after useImageBatchRun) unless a batch is running or no project is open. The
   // builder turns Generate off in those cases (BatchRoulettePanel); this is the backstop: the list
   // stays as it was and the batch panel says why. A single prompt goes into the prompt box:
@@ -1039,7 +1040,7 @@ export function ImageStudio() {
       if (format === PROMPT_FORMAT_DIRECTIVES) setPromptMode("plain");
       setBuilderPlainNotice(format === PROMPT_FORMAT_DIRECTIVES);
     }
-    if (negative) setNegativePrompt((draft) => mergeNegativePhrases(draft ?? defaultNegativeFor(target), negative));
+    if (negative && !batch) setNegativePrompt((draft) => mergeNegativePhrases(draft ?? defaultNegativeFor(target), negative));
   };
   const onOpenPromptBuilder = launchPromptBuilder && promptBuilderSupportsModel(selectedModel)
     ? () => launchPromptBuilder({
@@ -2732,6 +2733,7 @@ export function ImageStudio() {
     batchMode,
     batchDatasetId: datasetBatchState.datasetId,
     batchPromptsText,
+    batchNegativePrompts,
     batchTagsText,
     batchVariableValues,
     batchName,
@@ -3052,7 +3054,7 @@ export function ImageStudio() {
     composeJobPrompt, mossEdit, mossPromptBatch,
     stackResolution: generalStack.length > 0 && composedStack.resolution ? parseResolution(composedStack.resolution) : null,
     promptCharLimit, caption, magicPromptBackend,
-    batchTagsText,
+    batchTagsText, negativePromptEnabled: cfgNegativeEnabled,
   });
 
   // The Iris post-processing plan covers what the next run renders: the Studio size for a single
@@ -3332,6 +3334,7 @@ export function ImageStudio() {
   datasetBatch: datasetBatchMode ? {
     datasetId: datasetBatchState.datasetId, items: datasetBatchState.items.map(({ id, path }) => ({ id, path })), prompt,
   } : null,
+  batchNegativePrompts,
   selectedModel,
   token,
   buildBatchJobRequest,

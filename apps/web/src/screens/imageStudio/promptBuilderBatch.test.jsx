@@ -32,6 +32,7 @@ import { ImageStudio } from "../ImageStudio.jsx";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const manifestModels = JSON5.parse(readFileSync(resolve(HERE, "../../../../../config/manifests/builtin.models.jsonc"), "utf8")).models;
 const Z_IMAGE = { ...manifestModels.find((model) => model.id === "z_image_turbo"), installState: "installed", usable: true };
+const QWEN_IMAGE = { ...manifestModels.find((model) => model.id === "qwen_image"), installState: "installed", usable: true };
 
 function context(overrides = {}) {
   let sequence = 0;
@@ -234,6 +235,73 @@ describe("Batch Roulette in Advanced Image Studio (SW-7478)", () => {
     await vi.waitFor(() => expect(value.createImageJob).toHaveBeenCalledTimes(51));
     expect(value.createImageJob.mock.calls.map(([request]) => request.prompt)).toEqual(prompts);
     expect(value.createImageJob.mock.calls.every(([request]) => request.count === 2)).toBe(true);
+  });
+
+  // Three rolls: two clean-shaven ones carry "beard, stubble" as their own negative, the bearded one
+  // carries none (SW-7483).
+  const rolledWithNegatives = () => {
+    const prompts = ["a man, a clean-shaven jaw", "a man, a full beard", "a woman, a clean-shaven jaw"];
+    const negativePrompts = { [prompts[0]]: "beard, stubble", [prompts[2]]: "beard, stubble" };
+    const result = batchResult(prompts);
+    result.prompts = prompts.map((prompt) => ({ prompt, negativePrompt: negativePrompts[prompt] ?? "" }));
+    result.negative = "beard, stubble";
+    result.batch = { ...result.batch, negativePrompts };
+    return { prompts, result };
+  };
+
+  it("sends each rolled prompt only its own negative phrases, added to the studio's negative prompt", async () => {
+    // Qwen-Image always sends its negative prompt.
+    saveSettings({ batchMode: false, model: "qwen_image", negativePrompt: "blurry" });
+    const value = context({ imageModels: [Z_IMAGE, QWEN_IMAGE], models: [Z_IMAGE, QWEN_IMAGE] });
+    await render(value);
+    const launch = await openBuilder(value);
+    const { prompts, result } = rolledWithNegatives();
+    await act(async () => launch.onReturn(result));
+    await settle();
+
+    await vi.waitFor(() => expect(value.createImageJob).toHaveBeenCalledTimes(3));
+    const requests = value.createImageJob.mock.calls.map(([request]) => request);
+    expect(requests.map((request) => request.prompt)).toEqual(prompts);
+    // The bearded prompt never gets the clean-shaven prompts' "beard" negative.
+    expect(requests.map((request) => request.negativePrompt)).toEqual(["blurry, beard, stubble", "blurry", "blurry, beard, stubble"]);
+  });
+
+  it("Update keeps the negative phrases of the lines still in the batch and drops an edited line's", async () => {
+    const value = context();
+    saveSettings({ batchMode: false });
+    await render(value);
+    const launch = await openBuilder(value);
+    const { prompts, result } = rolledWithNegatives();
+    // Leave the jobs queued: this test is about the saved list.
+    value.createImageJob.mockImplementation(async () => null);
+    await act(async () => launch.onReturn(result));
+    await settle();
+
+    const textarea = container.querySelector('textarea[aria-label="Batch prompts"]');
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value").set;
+    await act(async () => {
+      setter.call(textarea, [prompts[0], prompts[1], "a woman, a braided updo"].join("\n"));
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const update = [...container.querySelectorAll("button")].find((button) => button.textContent.trim() === "Update");
+    await click(update);
+    await settle(2);
+
+    expect(value.updatePromptBatch).toHaveBeenCalledTimes(1);
+    expect(value.updatePromptBatch.mock.calls[0][1].negativePrompts).toEqual({ [prompts[0]]: "beard, stubble" });
+  });
+
+  it("sends no rolled negative phrases to an engine whose negative prompt is off", async () => {
+    // Z-Image-Turbo's negative prompt is off at its default guidance.
+    saveSettings({ batchMode: false });
+    const value = context();
+    await render(value);
+    const launch = await openBuilder(value);
+    await act(async () => launch.onReturn(rolledWithNegatives().result));
+    await settle();
+
+    await vi.waitFor(() => expect(value.createImageJob).toHaveBeenCalledTimes(3));
+    expect(value.createImageJob.mock.calls.map(([request]) => request.negativePrompt)).toEqual(["", "", ""]);
   });
 
   it("a single prompt returned in Batch mode leaves Batch for the prompt box it fills", async () => {

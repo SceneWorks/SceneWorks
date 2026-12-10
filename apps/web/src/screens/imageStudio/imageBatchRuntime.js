@@ -59,6 +59,7 @@ export function createImageBatchRuntime(setBatchRun) {
         ready.push({
           prompt: expanded,
           resolution: size ? { width: Number(size[1]), height: Number(size[2]) } : item.resolution,
+          negativePrompt: item.negativePrompt,
         });
       } catch (error) {
         if (stopped() || error?.name === "AbortError") return [];
@@ -80,7 +81,7 @@ export function createImageBatchRuntime(setBatchRun) {
     BATCH_ACTIVE_JOB_LIMIT, batchPrompts, batchVariables, resolutionOptions, sizeEnvelope = null,
     structuredPromptModel, batchJobCount, selectedModel, token = "",
     buildBatchJobRequest, onMagicExpand, batchExpansion = null, createImageJob,
-    datasetBatch = null,
+    datasetBatch = null, batchNegativePrompts = {},
   }) {
     const owner = fanOut.begin(batchJobCount);
     if (!owner) return;
@@ -96,8 +97,9 @@ export function createImageBatchRuntime(setBatchRun) {
       }
       for (const entry of iterateBatch(batchPrompts, batchVariables)) {
         // Strip a leading [WxH] directive (sc-10063): the model gets the clean prompt, the job
-        // gets that per-prompt resolution.
-        yield parsePromptResolution(entry.prompt, resolutionOptions, sizeEnvelope);
+        // gets that per-prompt resolution. A Batch Roulette line carries its own negative phrases
+        // (SW-7483), added to the studio's negative prompt for that job only.
+        yield { ...parsePromptResolution(entry.prompt, resolutionOptions, sizeEnvelope), negativePrompt: batchNegativePrompts?.[entry.prompt] ?? "" };
       }
     }
     // Prompt expansion runs to the end BEFORE the first image job is queued, so the expander and
@@ -106,7 +108,9 @@ export function createImageBatchRuntime(setBatchRun) {
     function* chunks() {
       let chunk = [];
       for (const item of items) {
-        if (chunk.length >= size || (chunk[0] && JSON.stringify(chunk[0].resolution) !== JSON.stringify(item.resolution))) {
+        // One native prompt-batch job has one size and one negative prompt.
+        if (chunk.length >= size || (chunk[0] && (JSON.stringify(chunk[0].resolution) !== JSON.stringify(item.resolution)
+          || (chunk[0].negativePrompt ?? "") !== (item.negativePrompt ?? "")))) {
           yield chunk;
           chunk = [];
         }
@@ -152,7 +156,7 @@ export function createImageBatchRuntime(setBatchRun) {
       if (stopped()) return [];
       for (const [index, chunk] of window.entries()) {
         if (stopped()) return [];
-        const [{ prompt: cleanPrompt, resolution: promptResolution }] = chunk;
+        const [{ prompt: cleanPrompt, resolution: promptResolution, negativePrompt }] = chunk;
         let resolution = promptResolution;
         const entry = { n: chunk.length };
         prepared.push(entry);
@@ -183,12 +187,13 @@ export function createImageBatchRuntime(setBatchRun) {
               submitBackend: PROMPT_REFINE_MODEL_ID,
               resolution,
               editSourceAssetId,
+              negativePrompt,
             });
           } else {
-            entry.request = buildBatchJobRequest(cleanPrompt, { resolution, editSourceAssetId, appearancePromptBatch: entry.n > 1 ? chunk.map((item) => item.prompt) : undefined });
+            entry.request = buildBatchJobRequest(cleanPrompt, { resolution, editSourceAssetId, negativePrompt, appearancePromptBatch: entry.n > 1 ? chunk.map((item) => item.prompt) : undefined });
             // Each prompt composed exactly as its own job would be; `prompt` stays prompts[0].
             if (entry.n > 1) {
-              const requests = chunk.map((item) => buildBatchJobRequest(item.prompt, { resolution }));
+              const requests = chunk.map((item) => buildBatchJobRequest(item.prompt, { resolution, negativePrompt }));
               entry.request.prompts = requests.map((item) => item.prompt);
             }
           }

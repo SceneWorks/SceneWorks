@@ -23,7 +23,8 @@ const STUDIOS = ["image", "video", "audio", "yue2lab", "character", "editor-vide
 // dropped WHOLE and the user's whole studio silently fails to restore. They stay in the
 // localStorage cache, which is what actually serves within-session navigation; the contract is
 // "your setup comes back after a relaunch, an in-progress batch sheet doesn't".
-const NON_DURABLE_FIELDS = ["batchPromptsText", "batchVariableValues"];
+// `batchNegativePrompts` (SW-7483) follows the batch sheet it belongs to.
+const NON_DURABLE_FIELDS = ["batchPromptsText", "batchNegativePrompts", "batchVariableValues"];
 
 // Free-text fields that are durable only while they are small (sc-23000). The YuE2 lab's ABC
 // scores can reach 256 KiB and its lyrics 16 000 characters; one of them at full size would push

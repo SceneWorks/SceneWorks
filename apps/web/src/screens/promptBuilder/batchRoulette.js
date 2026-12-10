@@ -175,6 +175,15 @@ export function emptyCount(entries) {
   return entries.filter((entry) => !promptKey(entry.prompt)).length;
 }
 
+/**
+ * A saved prompt batch's `negativePrompts`: each prompt's own negative phrases, keyed by the prompt
+ * line, for prompts that have any. Image Studio's batch runner sends each job its prompt's entry
+ * added to the studio's negative prompt, so one roll's negatives never reach another roll's job.
+ */
+export function negativePromptsByPrompt(prompts) {
+  return Object.fromEntries(prompts.filter((item) => item.negativePrompt).map((item) => [item.prompt, item.negativePrompt]));
+}
+
 /** The payload Generate returns to the studio, before the saved `batch` is added. */
 export function batchResult(entries) {
   return {
