@@ -19126,6 +19126,75 @@
       }
     },
     {
+      "id": "regime:chroma1_base:mlx:bf16:base:base:optimized:chroma1-base-bf16-mlx-shared-ladder-v1:imc-e1466a5e0d9f8ad8a64c",
+      "modelQuantId": "chroma1_base:mlx:bf16",
+      "modelId": "chroma1_base",
+      "modelFamily": "chroma",
+      "route": "chroma1_base",
+      "provider": "chroma1_base",
+      "backend": "mlx",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/chroma1-base-bf16-mlx-optimized-evidence.json",
+        "sha256": "8de282ea9b2f9bc4eeb12c49af6bebe23cb0f10fe46d189877e34ba1f6d4b0d7",
+        "recordId": "imc-e1466a5e0d9f8ad8a64c",
+        "calibrationFingerprint": "chroma1-base-bf16-mlx-shared-ladder-v1",
+        "loaderClosureDigest": "c365380af6f4f436c4b145956fe9f82d7cf51499561b56903d44428b668b9605"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 1765869604,
+        "denoise": 3513993982,
+        "decode": 6625490402
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 1775159868,
+        "denoise": 3916834878,
+        "decode": 6625490402
+      },
+      "overallAllocatorEnvelopeBytes": 7028331298,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 12296516041,
+        "transformer": 15029075161,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 57,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
       "id": "regime:chroma1_flash:candle:bf16:base:base:resident:chroma1-flash-bf16-cuda-request-scoped-staged-residency-v1:imc-a05d14beea4788d0851c",
       "modelQuantId": "chroma1_flash:candle:bf16",
       "modelId": "chroma1_flash",
