@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:d29a94f1259e84230033d11a3a3bd08dcb98fdf359a021ac003985c60c59cbac",
+    "sceneWorksRevision": "source-tree:e83f568bca6a13f17aa88362c3d151ed42a92d33f58f139b9a12f60bb312d509",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "ddd67f04a3b972fef3fec9718ff3ce7c1f74beb37a43aa5653b5e58008edbc3a"
+        "sha256": "ad77c48c8007d6dd93dac266eea8102f6b9c8613ab71222770a096fef5e28e39"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "31cc12c51c9e0d41c106483055a660a8ffe6821d006b458db17c7c99fe742a18"
+        "sha256": "71e6acdc0a651933a40df93c4f7b986683039b09b169d429290ec7a87e1b0ed0"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -267355,13 +267355,13 @@
       "decoder": null,
       "residentAnchorId": "sd3_5_medium:mlx:bf16:base:base:sd3-5-medium-bf16-mlx-shared-ladder-v1:imc-539465e8abd534380fcf",
       "residentPeakBytes": 33253122882,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 20636189426,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#sd3_5_medium:mlx:bf16:base:base:sd3-5-medium-bf16-mlx-shared-ladder-v1:imc-539465e8abd534380fcf",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "optimizedAnchorId": "regime:sd3_5_medium:mlx:bf16:base:base:optimized:sd3-5-medium-bf16-mlx-shared-ladder-v1:imc-0e9436a385a9448d0472",
+      "optimizedPeakBytes": 23763335414,
+      "minimumBytes": 23763335414,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:sd3_5_medium:mlx:bf16:base:base:optimized:sd3-5-medium-bf16-mlx-shared-ladder-v1:imc-0e9436a385a9448d0472",
+      "residentDerivedOptimizedBytes": 19088002662,
+      "residentDerivedGapBytes": -4675332752
     },
     {
       "modelQuantId": "sd3_5_medium:mlx:q4",
@@ -267375,7 +267375,7 @@
       "residentPeakBytes": 20674144096,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
-      "minimumBytes": 20674144096,
+      "minimumBytes": 16832233062,
       "minimumBasis": "anchor_derived",
       "minimumSource": "config/memory-anchors.json#sd3_5_medium:mlx:q4:base:base:sd3-5-medium-q4-mlx-shared-ladder-v1:imc-666ccf6eceaccacd818b",
       "residentDerivedOptimizedBytes": null,
@@ -267393,7 +267393,7 @@
       "residentPeakBytes": 24534365536,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
-      "minimumBytes": 24534365536,
+      "minimumBytes": 17616871014,
       "minimumBasis": "anchor_derived",
       "minimumSource": "config/memory-anchors.json#sd3_5_medium:mlx:q8:base:base:sd3-5-medium-q8-mlx-shared-ladder-v1:imc-6be8c9aa799061a0d3e3",
       "residentDerivedOptimizedBytes": null,
