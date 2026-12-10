@@ -2,6 +2,7 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./main.jsx";
+import { API_BASE_URL } from "./api.js";
 import { withTrainingStudioContext, withTrainingDataSetsLibraryContext, FakeEventSource, response, settle, field, buttonInside, openAdvancedSection, zImageTrainingTarget, zImageTrainingPresets, changeField } from "./main.testSupport.jsx";
 import { chooseMenuItem, click, openMenu, setFileInput } from "./testUtils/dom.js";
 
@@ -1751,10 +1752,10 @@ describe("SceneWorks app shell", () => {
     // defaultChipLabel ("rendering" -> "Rendering"); same content, different style.
     expect(container.textContent).toContain("Rendering");
     expect([...document.body.querySelectorAll(".worker-progress-card__thumb-media")].map((image) => image.src)).toEqual([
-      "http://localhost:8000/api/v1/projects/project-a/files/loras/lora_1/samples/sample-1.png?thumbnail=384",
-      "http://localhost:8000/api/v1/projects/project-a/files/loras/lora_1/samples/sample-2.png?thumbnail=384",
-      "http://localhost:8000/api/v1/projects/project-a/files/loras/lora_1/samples/sample-3.png?thumbnail=384",
-      "http://localhost:8000/api/v1/projects/project-a/files/loras/lora_1/samples/sample-4.png?thumbnail=384",
+      `${API_BASE_URL}/api/v1/projects/project-a/files/loras/lora_1/samples/sample-1.png?thumbnail=384`,
+      `${API_BASE_URL}/api/v1/projects/project-a/files/loras/lora_1/samples/sample-2.png?thumbnail=384`,
+      `${API_BASE_URL}/api/v1/projects/project-a/files/loras/lora_1/samples/sample-3.png?thumbnail=384`,
+      `${API_BASE_URL}/api/v1/projects/project-a/files/loras/lora_1/samples/sample-4.png?thumbnail=384`,
     ]);
   });
 
