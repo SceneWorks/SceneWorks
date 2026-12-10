@@ -759,7 +759,7 @@ export function AssetSelectionBar({ batch, showDiscard = true, allowLibraryTarge
 function DiscardUpscaledDialog({ sourceCount, busy, onDiscardBoth, onDiscardUpscaledOnly, onCancel }) {
   const plural = sourceCount === 1 ? "" : "s";
   return (
-    <Modal className="discard-confirm-modal" labelledBy="discard-confirm-title" onClose={onCancel}>
+    <Modal className="discard-confirm-modal" help={false} labelledBy="discard-confirm-title" onClose={onCancel}>
       <h2 className="discard-confirm-title" id="discard-confirm-title">
         Discard source image{plural} too?
       </h2>

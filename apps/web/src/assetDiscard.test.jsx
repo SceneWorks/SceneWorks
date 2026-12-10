@@ -7,6 +7,7 @@ import { useAssetActions } from "./hooks/useAssetActions.js";
 import { LibraryScreen } from "./screens/LibraryScreen.jsx";
 import { CharacterAssets } from "./screens/characterPanels.jsx";
 import { deferred } from "./testUtils/async.js";
+import { settle } from "./testUtils/dom.js";
 
 const noop = () => {};
 const character = { id: "c", name: "Ada" };
@@ -76,6 +77,8 @@ describe("discarded image previews", () => {
     expect(container.querySelector('img[src*="trash/picture/picture.png"]')).not.toBeNull();
     expect(container.querySelector('img[src*="assets/images/picture.png"]')).toBeNull();
     await click(button("Purge"));
+    // The purge itself loads lazily (hooks/assetPurge.js); let it finish.
+    await settle({ lazy: true });
     expect(container.querySelector("img")).toBeNull();
   });
 

@@ -4,6 +4,7 @@ import { AssetThumbnail } from "../../components/assetMedia.jsx";
 import { Icon } from "../../components/Icons.jsx";
 import { OverflowMenu } from "../../components/OverflowMenu.jsx";
 import { RefModGuideLink } from "../../components/RefModGuide.jsx";
+import { HelpLink } from "../../help/HelpLink.jsx";
 import { REFMOD_BATCH_MAX_ITEMS, describePlan, describePlannedSource } from "../../refMods.js";
 import { datasetItemCount } from "../../training/datasetHelpers.js";
 import { RefModDatasetItems } from "./RefModDatasetItems.jsx";
@@ -209,7 +210,7 @@ export function RefModSources({
           })}
         </ol>
       ) : (
-        <p className="refmod-empty">No sources yet. Add them in the order the RefMod should hold them.</p>
+        <p className="refmod-empty">No sources yet. Add them in the order the RefMod should hold them. <HelpLink topic="training-studio" anchor="one-refmod" /></p>
       )}
       {picking ? (
         <MediaSourcePickerModal
@@ -310,7 +311,7 @@ export function RefModBatchDatasets({ datasets, items, maxInputs, onChooseItems,
           })}
         </ul>
       ) : (
-        <p className="refmod-empty">This project has no training datasets yet.</p>
+        <p className="refmod-empty">This project has no training datasets yet. <HelpLink topic="data-sets" /></p>
       )}
       {choosing ? (
         <RefModDatasetItems
