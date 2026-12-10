@@ -12662,6 +12662,77 @@
       }
     },
     {
+      "id": "sdxl:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-b4486699b908b0990897",
+      "modelQuantId": "sdxl:mlx:q8",
+      "modelId": "sdxl",
+      "modelFamily": "sdxl",
+      "route": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/sdxl-q8-mlx-evidence.json",
+        "sha256": "4b2d52866995bca761990254e1ac08276c7cfadb38de38e6839ad5cd67af96dd",
+        "recordId": "imc-b4486699b908b0990897",
+        "calibrationFingerprint": "sdxl-mlx-unet-shared-ladder-v5",
+        "loaderClosureDigest": "6a476afcf82a4dfc0356e815feb2af748d841d7c88abf1e06f27e6ad0fe547b9"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 5669833100,
+        "denoise": 5661311864,
+        "decode": 20639463624
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 9898179706,
+        "denoise": 9953336982,
+        "decode": 20639463624
+      },
+      "overallAllocatorEnvelopeBytes": 24931488742,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 922211389,
+        "transformer": 3087403347,
+        "decoder": 167772160
+      },
+      "modeComponentBytes": {
+        "character_image": 167772160,
+        "edit_image": 167772160,
+        "image_detail": 167772160,
+        "image_inpaint": 167772160
+      },
+      "architectureFacts": {
+        "headDim": 64,
+        "latentChannels": 4,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "sensenova_u1_8b:candle:bf16:base:base:sensenova-u1-quality-bf16-candle-request-memory-ladder-v1:imc-969f2ad67e0c3dae1864",
       "modelQuantId": "sensenova_u1_8b:candle:bf16",
       "modelId": "sensenova_u1_8b",
@@ -17652,17 +17723,6 @@
       "modelId": "scail2_14b",
       "modelFamily": "scail2",
       "route": "scail2_14b",
-      "backend": "mlx",
-      "tier": "q8",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
-    },
-    {
-      "id": "analytic:sdxl:mlx:q8",
-      "modelId": "sdxl",
-      "modelFamily": "sdxl",
-      "route": "sdxl",
       "backend": "mlx",
       "tier": "q8",
       "basis": "no_retained_evidence",
