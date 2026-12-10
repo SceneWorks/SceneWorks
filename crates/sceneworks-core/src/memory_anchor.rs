@@ -2393,6 +2393,10 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         include_str!("../../../docs/calibration/sw-f398/realvisxl-lightning-q4-candle-resident-evidence.json"),
     ),
     (
+        "docs/calibration/sw-f398/realvisxl-lightning-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/realvisxl-lightning-q4-mlx-evidence.json"),
+    ),
+    (
         "docs/calibration/sw-f398/realvisxl-lightning-q8-candle-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/realvisxl-lightning-q8-candle-evidence.json"),
     ),
