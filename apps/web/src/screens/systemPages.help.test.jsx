@@ -1,7 +1,8 @@
 // SW-7504 — the System pages report their sub-views to the help icon, and the icon target
 // follows them: Queue opens "Move to top" while jobs are ticked and "Project" while the Project
 // filter shows one workspace; Generation Stats opens "Run detail" while a run's detail shows.
-// Resolved against the real docs/help corpus, as the Help screen does.
+// Resolved against the real docs/help corpus, as the Help screen does. Also pins the help links on
+// the empty states and warnings of Queue, Generation Stats, Settings and Simple Queue.
 
 import React, { act, useState } from "react";
 import { dirname, resolve } from "node:path";
@@ -16,6 +17,12 @@ import { reportedSubViews } from "../help/useHelpSubView.js";
 import { buildHelpCorpus } from "../help/topicFormat.js";
 import { click, mountRoot, unmountRoot } from "../testUtils/dom.js";
 import { QueueScreen } from "./QueueScreen.jsx";
+import { DeviceTab } from "./settings/DeviceTab.jsx";
+import { ServerTab } from "./settings/ServerTab.jsx";
+import { SettingsTab } from "./settings/SettingsTab.jsx";
+import { NO_WORKER_CONNECTED } from "../deviceSummary.js";
+import { SimpleQueue } from "../simple/SimpleQueue.jsx";
+import { SimpleUiContext } from "../simple/SimpleUiContext.js";
 
 const feed = vi.hoisted(() => ({ rows: [] }));
 vi.mock("../hooks/useGenerationMetrics.js", () => ({
@@ -97,6 +104,52 @@ describe("Queue sub-views", () => {
     ));
     const hrefs = [...container.querySelectorAll("a.help-link")].map((link) => link.getAttribute("href"));
     expect(hrefs).toEqual(["#help/queue/gpu-workers", "#help/queue/project"]);
+  });
+});
+
+const helpHrefs = () => [...container.querySelectorAll("a.help-link")].map((link) => link.getAttribute("href"));
+
+describe("Settings and Simple Queue help links", () => {
+  it("links an empty credential list to Service credentials", async () => {
+    await act(async () => root.render(
+      <SettingsTab DesktopUpdatesGroup={() => null} SCHEME_OPTIONS={[["bearer", "Bearer header"]]} credentials={[]} />,
+    ));
+    expect(container.textContent).toContain("No credentials saved.");
+    expect(helpHrefs()).toEqual(["#help/settings/service-credentials"]);
+  });
+
+  it("links the Device tab's no-worker and unreadable-memory messages", async () => {
+    await act(async () => root.render(
+      <DeviceTab
+        device={{ engine: "Detecting…", gpu: NO_WORKER_CONNECTED }}
+        gpu={{ platform: "linux" }}
+        cudaGpuMemory={false}
+        macGpuMemory={false}
+        visibleWorkers={[]}
+      />,
+    ));
+    expect(container.textContent).toContain("GPU memory target unavailable");
+    expect(helpHrefs()).toEqual(["#help/settings/this-machine", "#help/settings/memory-target"]);
+  });
+
+  it("links the Server tab's missing LAN address to Server", async () => {
+    await act(async () => root.render(
+      <ServerTab remote={{ enabled: false, passwordSet: false, minimumPasswordLength: 8 }} remotePassword="" remotePasswordCandidate={() => null} remotePort="7860" />,
+    ));
+    expect(container.textContent).toContain("LAN address");
+    expect(helpHrefs()).toEqual(["#help/settings/server"]);
+  });
+
+  it("links the empty Simple Queue to its Simple UI section", async () => {
+    await act(async () => root.render(
+      <AppContext.Provider value={{ jobs: [] }}>
+        <SimpleUiContext.Provider value={{ toast: () => {} }}>
+          <SimpleQueue />
+        </SimpleUiContext.Provider>
+      </AppContext.Provider>,
+    ));
+    expect(container.textContent).toContain("Nothing in the queue.");
+    expect(helpHrefs()).toEqual(["#help/queue/simple-ui"]);
   });
 });
 

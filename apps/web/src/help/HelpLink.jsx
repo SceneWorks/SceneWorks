@@ -12,8 +12,8 @@ import { HelpActionsContext } from "./helpActions.js";
 // Outside a shell (no HelpActionsContext) it is a plain link to that address.
 //
 // The address repeats helpContext.js `helpHref` (helpLinks.test.jsx keeps them equal) rather
-// than importing it: InfoTip ships this file in the studio-shared chunk, and the build would pull
-// helpContext.js in with it, so opening Help would also load that chunk.
+// than importing it: this file is its own small `help-link` chunk (vite.config.js), and the build
+// would pull helpContext.js in with it, growing every page that links to help.
 export function HelpLink({ topic, anchor = null, children, label = "Learn more", className, onClick, ...rest }) {
   const actions = useContext(HelpActionsContext);
   return (

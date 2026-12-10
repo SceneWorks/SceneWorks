@@ -94,8 +94,9 @@ after the controls they explain, using the labels you see on screen, shown in **
 
 Some pages link to their help directly. A small (i) button beside a control shows a short tip;
 when the tip ends with **Learn more**, that link opens the section of help that explains the
-control. Empty lists and setup messages, such as "No GPU workers registered" in the Queue, also
-carry a link to the help that explains them. Help opened from one of these links shows **Back
+control. Many empty lists and warnings also end with a link to the help that explains them, for
+example "No GPU workers registered" in the Queue, "No credentials saved." in Settings, and a
+license text that cannot be loaded on the Licenses page. Help opened from one of these links shows **Back
 to** the page, like the question-mark button.
 
 ## Links to a topic

@@ -26,8 +26,10 @@ the **Server** tab, **Updates**, **Storage**, **GPU memory** and the setup wizar
 browser, including a browser on another device using [remote access](#server), those controls
 are left out.
 
-A line under the tabs confirms each change, or says why it failed. It also says when a change
-needs a restart of SceneWorks to take effect.
+A line under the tabs confirms changes to the default quality, credentials, storage, local
+model copies, the memory target, the worker and remote access, or says why one failed. It also
+says when a change needs a restart of SceneWorks to take effect. Theme, accent, Simple mode and
+Sharing show no message: the switch or swatch you chose is the confirmation.
 
 ## Appearance
 
@@ -170,7 +172,8 @@ it.
 
 **This machine** lists the **Engine** (**MLX · Apple Silicon** on a Mac, **Candle · discrete
 GPU** on an NVIDIA machine) and the **GPU** with its memory, read from the running worker. It
-says "No worker connected" when no worker is running. In the desktop app on a Mac it also shows
+says "No worker connected" when no worker is running; restart it with **Restart** under
+[Maintenance](#maintenance), and check [Logs](help:logs) if it does not come back. In the desktop app on a Mac it also shows
 the **Unified memory** and the system cap on how much of it the GPU may use.
 
 ### Memory target
@@ -188,8 +191,12 @@ amount shown above it.
   selected GPU's memory. Other jobs keep their own memory policy.
 
 Changes apply to new jobs as soon as you let go of the slider, without a restart. A job that is
-already running keeps the memory it was given. On Windows and Linux a note says when current
-NVIDIA drivers are needed or the GPU memory could not be read.
+already running keeps the memory it was given.
+
+On Windows and Linux a note says SceneWorks needs current NVIDIA drivers with CUDA support. When
+it says "GPU memory target unavailable", SceneWorks could not read how much memory the GPU has,
+so the slider is hidden. Update or reinstall the NVIDIA driver, restart SceneWorks and open this
+tab again.
 
 ### DLSS 5 (Experimental)
 
@@ -220,11 +227,17 @@ other devices on your local network, such as a laptop or tablet, use this comput
 SceneWorks. Generation still runs on this computer.
 
 1. Under **Access**, type a password of at least the stated number of characters and choose
-   **Save**. The switch stays off until a password exists.
+   **Save**. SceneWorks asks "Set remote-access password?" in a system dialog; confirm it. The
+   switch stays off until a password exists.
 2. Check **Port**, a number between 1024 and 65535.
-3. Turn on **Let other devices on this network in**, then restart SceneWorks.
+3. Turn on **Let other devices on this network in**. SceneWorks asks "Enable remote access?" in
+   a system dialog; confirm it, then restart SceneWorks.
 4. On the other device, open the address shown here. **Copy** copies it. Other addresses this
    computer can be reached at are listed under it.
+
+The two system dialogs make sure a change to remote access came from you, not from a web page.
+If you decline one, nothing changes and the line under the tabs says the confirmation was
+declined.
 
 The port is saved when you turn the switch on or off, so to change it, turn remote access off
 and on again with the new port. **Clear** removes the password and turns remote access off.
@@ -235,8 +248,8 @@ networks in the Windows Security prompt.
 Use remote access on trusted local networks only. The traffic is plain HTTP, so the password
 and your content travel unencrypted. Never port-forward it or expose it to the internet.
 
-If the page says it couldn't determine this computer's LAN address, check the network
-connection.
+If the page says it couldn't determine this computer's LAN address, there is no address to
+share yet: check that this computer is connected to a network, then open Settings again.
 
 ## Simple UI
 
@@ -246,14 +259,18 @@ page, so a change in one shows in the other.
 
 - **Appearance** has **Theme** (**Light** or **Dark**) and **Accent**.
 - **Generation** has **Default quality** with **Auto**, **bf16**, **Q8** and **Q4**, and
-  **Use Simple UI by default**. A message confirms each change.
+  **Use Simple UI by default**. Choosing a **Default quality** shows a short message naming
+  it.
 - **Sharing** has **Include the recipe in generated images**, with the same explanation as the
   [Advanced page](#sharing).
 - **Service credentials** takes a host and an **Access token** and saves them with **Add**,
-  which reads **Saving…** while it works. The hosts already saved are listed above the form.
+  which reads **Saving…** while it works; a short message confirms the host. The hosts already
+  saved are listed above the form.
   Tokens are always sent as a bearer header, so there is no scheme choice or label, and there is
   no **Remove**.
-- **Device** shows the **Engine** and **GPU**.
+- **Device** shows the **Engine** and **GPU**. When it says "No worker connected", nothing can
+  generate yet: quit and reopen SceneWorks, or switch to the Advanced UI to restart the worker
+  from [Maintenance](#maintenance).
 
 The Simple screen leaves out updates, storage, local model copies, removing credentials, the GPU
 memory target, DLSS 5, the worker restart, the setup wizard and remote access. Switch to the

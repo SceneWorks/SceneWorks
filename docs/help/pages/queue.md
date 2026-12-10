@@ -116,7 +116,7 @@ Each job has a card. From top to bottom it shows:
 - **Type and status.** A chip names the kind of job, such as **Generate Image**, **Generate
   Video**, **Training Run** or **Model Import**. The badge beside it shows the status:
   **Queued**, **Preparing prompt**, **Creating source image**, **Running**, **Complete**,
-  **Cancelled**, **Failed** or **Interrupted**.
+  **Canceled**, **Failed** or **Interrupted**.
 - **Title.** The prompt, model or file the job is about. A long prompt is shortened; **Show full
   prompt** expands it and **Show less** collapses it again. The short code at the right is the
   job's id, which you can match against [Logs](help:logs).
@@ -131,6 +131,20 @@ Each job has a card. From top to bottom it shows:
 - **Outputs.** Small previews of what the job made. Choose one to open it in the preview. While a
   generation runs, a model that supports live preview shows the image forming, starting with
   **Preview starting…**.
+
+Some cards carry an extra line for one kind of job:
+
+- **Prompt cache** appears on Qwen-Image 2.1 renders. It names the path the render ran:
+  **cached** reused a stored copy of the prompt's processed start, **prefill** worked it out
+  afresh. Choose it to open the details for each image: the cache size, the memory SceneWorks set
+  aside for it, and whether the cache was dropped (**cache shed**) because the prompt and
+  reference images needed more memory than was set aside.
+- **Observed attention** appears on runs that report how the model's attention ran: **Dense**,
+  **Sparse** or a mix, with the details the worker recorded.
+- **Training seed** appears on MOSS training runs, with the seed saved in the run's plan.
+- "Continues run" and a job id "from step" a number, then "Original LoRA preserved.", appears on
+  a run started with **Continue training**. It names the run it extends; the earlier LoRA file is
+  kept.
 
 ### Why a job is waiting
 
@@ -158,7 +172,8 @@ The buttons on a card depend on the job's state.
 - **Cancel** stops a job that is waiting or running. It reads **Canceling…** until the worker
   confirms.
 - **Retry** queues the job again with the same settings, as its next attempt. It appears on
-  completed, failed, canceled and interrupted jobs.
+  completed, failed, canceled and interrupted jobs. The retry is a new card in the queue, linked
+  to the original; the original card stays, so you can compare them or clear it.
 - **Duplicate** queues a copy of the job as a separate new job, whose attempt count starts again
   at one. For an older music job, choose a precision under **Compute precision for duplicate**
   (**Auto**, **BF16** or **FP32**) first.
@@ -169,21 +184,25 @@ The buttons on a card depend on the job's state.
 - **Resume Download** continues a model download that stopped, keeping what was already
   downloaded. **Retry Download** starts the download again from the beginning; it appears once a
   download has already been resumed or retried.
-- On a training run that stopped, **Resume from step** and a number continues from the last
-  saved checkpoint, and **Restart from step 0** starts over.
+- On a training run, **Restart from step 0** takes the place of **Retry** and trains again from
+  the start. It appears on stopped and completed runs. On a run that stopped after saving a
+  checkpoint, **Resume from step** and a number continues from that checkpoint.
 - **Continue training** appears on a finished LoRA training run. Enter **Additional steps**
   and choose **Start continued run** to train further as a new linked run; the original LoRA is
   kept. See [Training Studio](help:training-studio#continue-training).
 - The **×** at the top right of a finished card (**Clear from queue**) removes that one job from
   the list. Cancel a running job first.
 
-**Retry**, **Duplicate** and the download buttons disappear once a job has used five attempts,
-the count shown as **Attempt:**. Use the studio to start it afresh.
+**Retry**, **Duplicate**, **Resume from step**, **Restart from step 0** and the download buttons
+disappear once a job has used five attempts, the count shown as **Attempt:**. Use the studio to
+start it afresh.
 
 ## Simple UI
 
 The Simple UI has its own **Queue** screen, with the subtitle "Running & recent jobs". It shows
-the same live job list as the Advanced page, so the two always agree.
+the same live job feed as the Advanced page. It always lists every job: the Advanced page's
+**Project** filter does not apply here, so the Simple screen can show jobs that the Advanced page
+is hiding.
 
 Three tiles at the top count the jobs that are **Running**, **Queued** and **Done**. Jobs that
 failed, were canceled or were interrupted are listed but not counted in a tile.
@@ -193,13 +212,14 @@ Below the tiles every job is a row:
 - a coloured dot for its state;
 - a title, which is the model, and a line with the job type, size, number of variations or
   duration;
-- a badge: the percentage while it runs, then **Queued**, **Done**, **Failed**, **Canceled** or
-  **Interrupted**;
+- a badge: **Queued** while it waits, **Running** until the first progress arrives, then the
+  percentage, and finally **Done**, **Failed**, **Canceled** or **Interrupted**;
 - the waiting message while it is queued, or the reason it did not finish;
 - a progress bar while it runs, full once it is done.
 
-**Cancel** stops a job that has not finished; it reads **Canceling…** until the job stops, and
-a "Run canceled" message confirms it. When there are no jobs, the screen says "Nothing in the
+**Cancel** stops a job that has not finished. It reads **Canceling…** while the request is
+sent, and a "Run canceled" message confirms the request. The row's badge changes to
+**Canceled** once the worker has stopped the job, which can take a moment for a running job. When there are no jobs, the screen says "Nothing in the
 queue. Runs you start in a studio show up here."
 
 The Simple screen leaves out the GPU worker cards, **GPU**, **Project**, **Move to top**,

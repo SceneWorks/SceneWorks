@@ -70,8 +70,10 @@ The page holds up to the latest 5,000 entries of the session and draws the newes
 entries match than are drawn, a line says "Showing the latest" with the two counts. Search or
 filter to reach an older entry.
 
-The list says "No log entries yet for this session." when it has nothing to show, which is also
-what it says when the filters or the search match nothing. If the page cannot reach the logs, a
+The list says "No log entries yet for this session." when the session has logged nothing yet.
+When the session has entries but the source, level or search hide them all, it says "No entries
+match these filters." instead, with a **Clear filters** button that returns to all sources, all
+levels and an empty search. If the page cannot reach the logs, a
 red message beginning "Couldn't load logs" shows the reason, and the page keeps retrying, waiting
 longer between tries.
 
