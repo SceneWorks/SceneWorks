@@ -5215,6 +5215,72 @@ mod tests {
         assert!(error.contains("missing"), "{error}");
     }
 
+    /// SW-7508: a data set carrying every item extra kind — the Iris holdout split and named
+    /// captions, Iris depth and restoration sidecars, an LTX-2.5 prepared bundle, a Catalog video
+    /// source and an unknown key — planned for FLUX.3 Klein through the real plan builder, maps to
+    /// a request the FLUX.3 engine's own options check accepts (it refuses any per-item option).
+    #[cfg(native_lane)]
+    #[test]
+    fn a_flux3_run_accepts_a_data_set_carrying_every_item_extra_kind() {
+        use sceneworks_core::training::{build_training_plan, BuildTrainingPlan, TrainingDataset};
+        let dir = tempfile::tempdir().expect("tempdir");
+        let data_dir = dir.path().canonicalize().expect("canonical data root");
+        let settings = test_settings(&data_dir);
+        let root = data_dir.join("datasets").join("ds-1");
+        std::fs::create_dir_all(root.join("images")).expect("images dir");
+        let items: Vec<Value> = (0..2)
+            .map(|index| {
+                std::fs::write(root.join(format!("images/{index}.png")), b"png").expect("image");
+                json!({
+                    "id": format!("item_{index}"), "path": format!("images/{index}.png"),
+                    "displayName": format!("{index}.png"), "addedAt": "2026-12-10T00:00:00Z",
+                    "caption": {"text": "a cat", "source": "manual", "triggerWords": []},
+                    "split": if index == 0 { "holdout" } else { "train" },
+                    "captions": {"short": "cat"},
+                    "irisDepth": {"path": format!("sidecars/{index}.depth.npy")},
+                    "irisDegradedImage": format!("sidecars/{index}.degraded.png"),
+                    "ltxPreparedBundlePath": format!("prepared/{index}.safetensors"),
+                    "ltxPreparedBundleSize": 123,
+                    "ltxPreparedBundleSha256": "a".repeat(64),
+                    "videoSource": {"catalogId": "cat", "recordId": format!("item_{index}")},
+                    "sourceUrl": "https://example.invalid/cat.png",
+                })
+            })
+            .collect();
+        let dataset: TrainingDataset = serde_json::from_value(json!({
+            "schemaVersion": 1, "id": "ds-1", "version": 1, "projectId": "p1", "name": "every extra",
+            "modality": "image", "status": "ready", "createdAt": "2026-12-10T00:00:00Z",
+            "updatedAt": "2026-12-10T00:00:00Z", "items": items,
+        }))
+        .expect("dataset");
+        let target = sceneworks_core::training::flux3::target(false);
+        let plan = build_training_plan(BuildTrainingPlan {
+            job_id: "job-flux3-extras",
+            target: &target,
+            dataset: &dataset,
+            config: target.defaults.clone(),
+            preset: None,
+            lora_id: "lora_flux3_extras",
+            base_model_path: data_dir.join("models/flux3").display().to_string(),
+            dataset_root: &root,
+            output_dir: &data_dir.join("loras/lora_flux3_extras"),
+            file_name: "flux3_extras.safetensors".to_owned(),
+            created_at: "2026-12-10T00:00:00Z".to_owned(),
+        })
+        .expect("the FLUX.3 plan builds");
+        let mut prepared_inputs = PreparedTrainingInputs::default();
+        let request = training_request_from_plan(&settings, &plan, &mut prepared_inputs, false)
+            .expect("the plan maps to a request");
+        prepared_inputs.close().expect("close prepared inputs");
+        assert_eq!(request.items.len(), 2);
+        assert!(request
+            .items
+            .iter()
+            .all(|item| item.model_options.is_empty()));
+        gen_core_flux3::training::options::TrainingOptions::parse(&request)
+            .expect("the FLUX.3 engine accepts the request");
+    }
+
     /// A complete resolved plan as the API serializes it, parameterized by the
     /// fields the worker glue reads. `baseModelPath` is a path that does not exist,
     /// so `baseModelInstalled` is false unless a test overrides it.
