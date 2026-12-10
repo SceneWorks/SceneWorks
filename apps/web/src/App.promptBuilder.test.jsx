@@ -555,9 +555,9 @@ describe("Prompt Builder lifetime behind the access gate (SW-7472)", () => {
 });
 
 // PR #3658 security review: a session holds draft prompt text, so the public preferences read
-// paints the shell without sessions, and they come from the token-gated sessions route after sign-in.
+// paints the shell without sessions, and they come from the token-gated private read after sign-in.
 describe("Prompt Builder sessions behind the access gate (SW-7477)", () => {
-  const SESSIONS_PATH = "/api/v1/ui-preferences/prompt-builder-sessions";
+  const SESSIONS_PATH = "/api/v1/ui-preferences/private";
   const session = (variant, updatedAt) => ({ version: 1, variant, selections: {}, edits: {}, updatedAt });
   let requests;
 

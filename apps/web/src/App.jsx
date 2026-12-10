@@ -272,10 +272,14 @@ export function App() {
   const [setupCompleted, setSetupCompleted] = useState(isDesktopShell ? null : true);
   const [activeProject, setActiveProject] = useState(null);
   const [activeView, setActiveView] = useState("Library");
+  // True once BOTH preference reads have settled: the public one (shell paint, last view) and the
+  // token-gated one (studio settings, tier picks, builder sessions). Every durable studio writer
+  // waits on it, so nothing writes its defaults over a server copy this client has not read yet.
   const [navigationHydrated, setNavigationHydrated] = useState(false);
+  const preferenceReadsRef = useRef({ public: false, private: false, view: null });
   // Bumped when the durable studio snapshot is seeded into the localStorage cache (sc-15425).
   // Part of the studios' React key, so a studio that mounted before the seed landed
-  // remounts and re-reads it. See the seed call in the ui-preferences effect.
+  // remounts and re-reads it. See the seed call in the private ui-preferences effect.
   const [studioRestoreEpoch, setStudioRestoreEpoch] = useState(0);
   const [simpleActiveScreen, setSimpleActiveScreen] = useState("image");
   const [jobs, setStoredJobs] = useState([]);
@@ -1335,6 +1339,20 @@ export function App() {
   // the access gate has a token, and the server keeps the GET public precisely so the theme
   // can paint pre-auth without a flash. Only the disk-writing PUT is gated (sc-8869,
   // F-067), which is why the writes go through `putUiPreferences` instead (sc-15136).
+  // Both reads have to settle before the last view is restored and the studio writers start: the
+  // view can mount a studio, which must find the private read's seed already in its cache.
+  const settlePreferenceRead = useCallback((read) => {
+    const reads = preferenceReadsRef.current;
+    reads[read] = true;
+    if (!reads.public || !reads.private) return;
+    const view = reads.view;
+    reads.view = null;
+    if (navSections.some((section) => section.items.some((item) => item.id === view && !item.opens))) {
+      setActiveView(view);
+    }
+    setNavigationHydrated(true);
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     systemApi.uiPreferences("")
@@ -1366,33 +1384,8 @@ export function App() {
         if (prefs?.defaultGenerationQuality) {
           writeDefaultGenerationQuality(prefs.defaultGenerationQuality);
         }
-        // Re-prime the per-(screen,model) tier sticky cache from the durable server copy (epic 10721
-        // R1), so a tier a user picked for a model in a previous session is returned by readLastTier
-        // even after the desktop origin — and its localStorage — changed on relaunch.
-        if (prefs?.perModelTier) {
-          seedLastTiersFromServer(prefs.perModelTier);
-        }
         // SW-7208: the MiniMax-H3-Image expander's saved model, for the same reason.
         seedH3ExpanderModelFromServer(prefs?.h3ImageExpanderModel);
-        // Re-prime the Simple studios' settings cache from the durable server copy, for exactly
-        // the same reason as the tier sticky above: the desktop shell's per-launch origin wipes
-        // localStorage, so the model/prompt/resolution a user left in a Simple studio would be
-        // gone every relaunch. SimpleShell waits for `navigationHydrated` before reading this,
-        // so it can't race the seed and restore an empty snapshot.
-        if (prefs?.simpleStudio) {
-          seedSimpleStudiosFromServer(prefs.simpleStudio);
-        }
-        // The advanced studios' equivalent (sc-15425). Seeded BEFORE `setActiveView` below, on
-        // purpose: restoring the view can mount a studio in the same commit, and that
-        // studio reads `loadStudioSettings` synchronously at mount — so the cache has to already
-        // hold the durable copy or it would come up on defaults and never re-read.
-        if (prefs?.advancedStudio && seedStudioSettingsFromServer(prefs.advancedStudio) > 0) {
-          // Remount the kept-alive studios so a studio the user opened BEFORE this landed
-          // re-reads the now-seeded cache — an already-mounted page cannot re-read initial state on its own. Only
-          // when something was actually restored, so the common case (nothing stored yet)
-          // doesn't throw away what they typed while the GET was in flight.
-          setStudioRestoreEpoch((epoch) => epoch + 1);
-        }
         // The embedded-workflow preference and its disclosure flag (sc-15953). Both ABSENT
         // states are meaningful and both are the permissive one: absent embedding means ON (the
         // worker's own reader agrees), and an absent notice flag means the user has never been
@@ -1419,19 +1412,10 @@ export function App() {
             settlePendingWorkflowGeneration(true);
           }
         }
-        const persistedView = prefs?.activeView;
-        if (navSections.some((section) => section.items.some((item) => item.id === persistedView && !item.opens))) {
-          setActiveView(persistedView);
-        }
+        // Restored once the private read has seeded the studios too (see `settlePreferenceRead`).
+        preferenceReadsRef.current.view = prefs?.activeView;
       })
-      .catch((error) => {
-        if (!cancelled) {
-          if (isSettingsRefusal(error)) setStudioSettingsRefusal(error);
-          else if (error instanceof UpgradeError) {
-            setError(`Saved studio settings could not be restored: ${error.message}`);
-          }
-        }
-      })
+      .catch(() => {})
       .finally(() => {
         if (!cancelled) {
           // Only now may the disclosure fire: before this, `seen` is whatever localStorage said,
@@ -1440,21 +1424,54 @@ export function App() {
           for (const resolve of workflowEmbedHydrationWaitersRef.current.splice(0)) {
             resolve();
           }
-          setNavigationHydrated(true);
+          settlePreferenceRead("public");
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [setAccent, setTheme, setError, settlePendingWorkflowGeneration]);
+  }, [setAccent, setTheme, settlePendingWorkflowGeneration, settlePreferenceRead]);
 
-  // SW-7477: the Prompt Builder's last build per target studio, seeded for the same reason as the
-  // settings above. A session holds draft prompt text, so it is read with the token once the gate
-  // lets this client in, never from the public read above.
+  // The preferences that carry user content (studio prompts, tier picks by model, Prompt Builder
+  // drafts), read with the token once the gate lets this client in, never from the public read
+  // above. A no-token install and the loopback-trusted desktop pass without one. Each seed re-primes
+  // a localStorage cache the desktop shell's per-launch origin wipes on every relaunch.
   useEffect(() => {
-    if (!authenticated) return;
-    import("./promptBuilderSessionStore.js").then((store) => store.loadPromptBuilderSessionsFromServer(token), () => {});
-  }, [authenticated, token]);
+    if (!authenticated) return undefined;
+    let cancelled = false;
+    systemApi.privateUiPreferences(token)
+      .then((prefs) => {
+        if (cancelled) return;
+        // Epic 10721 R1: a tier picked for a model in a previous session.
+        seedLastTiersFromServer(prefs?.perModelTier);
+        // The Simple studios' settings; SimpleShell reads them once `navigationHydrated` is set.
+        seedSimpleStudiosFromServer(prefs?.simpleStudio);
+        // The advanced studios' equivalent (sc-15425), seeded before the last view is restored
+        // (`settlePreferenceRead`), because a studio reads `loadStudioSettings` synchronously at
+        // mount. A studio the user opened BEFORE this landed is remounted to re-read the cache, but
+        // only when something was restored, so the common case (nothing stored yet) keeps what
+        // they typed meanwhile.
+        if (seedStudioSettingsFromServer(prefs?.advancedStudio) > 0) {
+          setStudioRestoreEpoch((epoch) => epoch + 1);
+        }
+        // SW-7477: the Prompt Builder's last build per target studio.
+        import("./promptBuilderSessionStore.js").then((store) => store.seedPromptBuilderSessionsFromServer(prefs?.promptBuilderSessions), () => {});
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        if (isSettingsRefusal(error)) setStudioSettingsRefusal(error);
+        else if (error instanceof UpgradeError) setError(`Saved studio settings could not be restored: ${error.message}`);
+        // A refused read means this client's credential lapsed: the gate re-locks and this effect
+        // runs again after sign-in. Until then the studio copies stay unknown, so no writer runs.
+        if (error?.status === 401) throw error;
+      })
+      .then(() => {
+        if (!cancelled) settlePreferenceRead("private");
+      }, () => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [authenticated, token, setError, settlePreferenceRead]);
 
   const refreshHealth = useCallback(() => {
     healthRequestRef.current?.abort();

@@ -292,8 +292,8 @@ DELETE	/api/v1/credentials/:host	token
 GET	/api/v1/ui-preferences	public
 HEAD	/api/v1/ui-preferences	token
 PUT	/api/v1/ui-preferences	token
-GET	/api/v1/ui-preferences/prompt-builder-sessions	token
-HEAD	/api/v1/ui-preferences/prompt-builder-sessions	token
+GET	/api/v1/ui-preferences/private	token
+HEAD	/api/v1/ui-preferences/private	token
 GET	/api/v1/model-library	token
 HEAD	/api/v1/model-library	token
 POST	/api/v1/model-library/relocate	token

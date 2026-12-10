@@ -157,7 +157,7 @@ function hasCachedStudioSettings(studio, workspaceId) {
 
 /**
  * Seed the localStorage cache from the durable server copy on launch (App.jsx, after
- * GET /api/v1/ui-preferences).
+ * the token-gated GET /api/v1/ui-preferences/private).
  *
  * Without this the advanced studios lose everything on a desktop relaunch: the shell's
  * `127.0.0.1:<port>` origin changes each launch and takes origin-keyed storage with it, so the

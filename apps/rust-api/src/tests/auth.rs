@@ -692,60 +692,90 @@ async fn ui_preferences_get_is_public_but_put_requires_token() {
     assert_eq!(prefs["accent"], "coral");
 }
 
+/// The UiPreferences fields that carry user content, as the PUT accepts them.
+fn user_content_preferences() -> Value {
+    json!({
+        "perModelTier": { "image": { "private_custom_model": "q8" } },
+        "simpleStudio": { "p1": { "image": { "prompt": "a private simple prompt" } } },
+        "advancedStudio": {
+            "p1": { "image": { "prompt": "a private advanced prompt", "negativePrompt": "a private negative" } }
+        },
+        "promptBuilderSessions": {
+            "advanced-image": {
+                "version": 1,
+                "variant": "woman",
+                "selections": {},
+                "edits": { "subject": "a private draft" },
+                "updatedAt": 1
+            }
+        }
+    })
+}
+
+const GATED_PREFERENCE_FIELDS: [&str; 4] = [
+    "perModelTier",
+    "simpleStudio",
+    "advancedStudio",
+    "promptBuilderSessions",
+];
+
+fn assert_no_user_content(body: &Value) {
+    for field in GATED_PREFERENCE_FIELDS {
+        assert!(body.get(field).is_none(), "{field} leaked: {body}");
+    }
+    let text = body.to_string();
+    assert!(!text.contains("a private"), "user content leaked: {text}");
+    assert!(
+        !text.contains("private_custom_model"),
+        "model id leaked: {text}"
+    );
+}
+
 #[tokio::test]
-async fn prompt_builder_sessions_are_served_only_behind_the_token() {
-    // PR #3658 security review: a Prompt Builder session holds the user's draft prompt text, and
-    // the preferences GET is public (it paints the shell before sign-in). The public read leaves
-    // sessions out, even for a token holder; only the gated sessions route returns them.
+async fn user_content_preferences_are_served_only_behind_the_token() {
+    // PR #3658 security review: the preferences GET is public (it paints the shell before
+    // sign-in), so it serves no field that carries user content. Those are read only through
+    // the gated private route, and written only through the gated PUT.
     let temp_dir = tempfile::tempdir().expect("temp dir creates");
     let mut settings = test_settings(&temp_dir);
     settings.access_token = "secret-token".to_owned();
     let app = create_app(settings).expect("app creates");
     let token = [("x-sceneworks-token", "secret-token")];
-    let session = json!({
-        "version": 1,
-        "variant": "woman",
-        "selections": {},
-        "edits": { "subject": "a private draft" },
-        "updatedAt": 1
-    });
+    let private = "/api/v1/ui-preferences/private";
 
     // An unauthenticated write is refused and stores nothing.
     let (status, _) = request(
         app.clone(),
         "PUT",
         "/api/v1/ui-preferences",
-        json!({ "promptBuilderSessions": { "advanced-image": session.clone() } }),
+        user_content_preferences(),
     )
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    let (status, body) = request_with_headers(
-        app.clone(),
-        "GET",
-        "/api/v1/ui-preferences/prompt-builder-sessions",
-        Value::Null,
-        &token,
-    )
-    .await;
+    let (status, body) =
+        request_with_headers(app.clone(), "GET", private, Value::Null, &token).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, json!({ "promptBuilderSessions": {} }));
 
+    let mut payload = user_content_preferences();
+    payload["theme"] = json!("dark");
+    payload["activeView"] = json!("Images");
     let (status, _) = request_with_headers(
         app.clone(),
         "PUT",
         "/api/v1/ui-preferences",
-        json!({ "theme": "dark", "promptBuilderSessions": { "advanced-image": session.clone() } }),
+        payload,
         &token,
     )
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    // The public read paints the theme and never carries the draft, with or without a token.
+    // The public read paints the shell and carries no user content, with or without a token.
     let (status, prefs) = request(app.clone(), "GET", "/api/v1/ui-preferences", Value::Null).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(prefs["theme"], "dark");
-    assert!(prefs.get("promptBuilderSessions").is_none());
-    assert!(!prefs.to_string().contains("a private draft"));
+    assert_eq!(prefs["activeView"], "Images");
+    assert_no_user_content(&prefs);
     let (status, prefs) = request_with_headers(
         app.clone(),
         "GET",
@@ -755,28 +785,44 @@ async fn prompt_builder_sessions_are_served_only_behind_the_token() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert!(prefs.get("promptBuilderSessions").is_none());
+    assert_eq!(prefs["theme"], "dark");
+    assert_no_user_content(&prefs);
 
-    // The sessions route refuses a caller without the token and serves one with it.
-    let (status, body) = request(
-        app.clone(),
-        "GET",
-        "/api/v1/ui-preferences/prompt-builder-sessions",
-        Value::Null,
-    )
-    .await;
+    // The private route refuses a caller without the token and serves every field with it.
+    let (status, body) = request(app.clone(), "GET", private, Value::Null).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    assert!(!body.to_string().contains("a private draft"));
-    let (status, body) = request_with_headers(
-        app,
-        "GET",
-        "/api/v1/ui-preferences/prompt-builder-sessions",
-        Value::Null,
-        &token,
+    assert_no_user_content(&body);
+    let (status, body) = request_with_headers(app, "GET", private, Value::Null, &token).await;
+    assert_eq!(status, StatusCode::OK);
+    let stored = user_content_preferences();
+    for field in GATED_PREFERENCE_FIELDS {
+        assert_eq!(body[field], stored[field], "{field}");
+    }
+    assert!(body.get("theme").is_none());
+}
+
+#[tokio::test]
+async fn private_ui_preferences_answer_without_a_token_when_none_is_configured() {
+    // A no-token install (and the loopback-trusted desktop) restores its studios as before.
+    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let app = create_app(test_settings(&temp_dir)).expect("app creates");
+    let (status, _) = request(
+        app.clone(),
+        "PUT",
+        "/api/v1/ui-preferences",
+        user_content_preferences(),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["promptBuilderSessions"]["advanced-image"], session);
+    let (status, prefs) = request(app.clone(), "GET", "/api/v1/ui-preferences", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_no_user_content(&prefs);
+    let (status, body) = request(app, "GET", "/api/v1/ui-preferences/private", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let stored = user_content_preferences();
+    for field in GATED_PREFERENCE_FIELDS {
+        assert_eq!(body[field], stored[field], "{field}");
+    }
 }
 
 #[tokio::test]
@@ -1124,7 +1170,13 @@ async fn ui_preferences_per_model_tier_round_trips_and_merges() {
     assert_eq!(saved["perModelTier"]["image"]["sana_sprint_1600m"], "bf16");
 
     // Survives a "relaunch": a fresh GET reads it back from disk.
-    let (status, prefs) = request(app.clone(), "GET", "/api/v1/ui-preferences", Value::Null).await;
+    let (status, prefs) = request(
+        app.clone(),
+        "GET",
+        "/api/v1/ui-preferences/private",
+        Value::Null,
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(prefs["perModelTier"]["image"]["sana_sprint_1600m"], "bf16");
 
@@ -1137,9 +1189,16 @@ async fn ui_preferences_per_model_tier_round_trips_and_merges() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let (_, prefs) = request(app.clone(), "GET", "/api/v1/ui-preferences", Value::Null).await;
+    let (_, prefs) = request(
+        app.clone(),
+        "GET",
+        "/api/v1/ui-preferences/private",
+        Value::Null,
+    )
+    .await;
     assert_eq!(prefs["perModelTier"]["image"]["sana_sprint_1600m"], "bf16");
-    assert_eq!(prefs["theme"], "light");
+    let (_, public) = request(app.clone(), "GET", "/api/v1/ui-preferences", Value::Null).await;
+    assert_eq!(public["theme"], "light");
 
     // A new full map replaces (the web sends the merged map after adding another model's pick).
     let (status, saved) = request(
@@ -1182,7 +1241,13 @@ async fn ui_preferences_simple_studio_round_trips_per_workspace_and_merges() {
     );
 
     // Survives a "relaunch": read back from disk, which is the whole point of the field.
-    let (status, prefs) = request(app.clone(), "GET", "/api/v1/ui-preferences", Value::Null).await;
+    let (status, prefs) = request(
+        app.clone(),
+        "GET",
+        "/api/v1/ui-preferences/private",
+        Value::Null,
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         prefs["simpleStudio"]["project-1"]["image"]["prompt"],
@@ -1198,12 +1263,19 @@ async fn ui_preferences_simple_studio_round_trips_per_workspace_and_merges() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let (_, prefs) = request(app.clone(), "GET", "/api/v1/ui-preferences", Value::Null).await;
+    let (_, prefs) = request(
+        app.clone(),
+        "GET",
+        "/api/v1/ui-preferences/private",
+        Value::Null,
+    )
+    .await;
     assert_eq!(
         prefs["simpleStudio"]["project-1"]["image"]["model"],
         "z_image"
     );
-    assert_eq!(prefs["theme"], "dark");
+    let (_, public) = request(app.clone(), "GET", "/api/v1/ui-preferences", Value::Null).await;
+    assert_eq!(public["theme"], "dark");
 
     // A second workspace arrives in the full merged map the web sends; both are kept, and the
     // per-workspace keying means project-2's prompt is its own.
@@ -1279,7 +1351,13 @@ async fn ui_preferences_advanced_studio_is_independent_of_simple_studio() {
     );
 
     // Both survive a "relaunch".
-    let (_, prefs) = request(app.clone(), "GET", "/api/v1/ui-preferences", Value::Null).await;
+    let (_, prefs) = request(
+        app.clone(),
+        "GET",
+        "/api/v1/ui-preferences/private",
+        Value::Null,
+    )
+    .await;
     assert_eq!(
         prefs["simpleStudio"]["p1"]["image"]["prompt"],
         "from simple"

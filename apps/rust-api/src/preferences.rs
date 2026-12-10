@@ -8,7 +8,9 @@
 //!
 //! AUTH IS METHOD-ASYMMETRIC here — the routes are NOT simply public (sc-8869, F-067; see
 //! `auth::requires_token`). The GET is public because the theme has to paint before the
-//! access gate to avoid a flash, and the value is non-sensitive. The PUT writes this file to
+//! access gate to avoid a flash, so it serves only the non-sensitive shell fields; every field
+//! that carries user content is served by the token-gated `get_private_ui_preferences` (see
+//! `UiPreferences::take_private`). The PUT writes this file to
 //! DISK, so it is gated like every other write (epic 4484): an unauthenticated LAN caller
 //! must not be able to overwrite it. A client that sends the PUT without the access token
 //! gets a 401 on every remote-auth deployment — exactly the bug sc-15136 fixed, after this
@@ -153,9 +155,43 @@ pub(crate) struct UiPreferences {
     /// `merge_prompt_builder_sessions` for the bounds.
     ///
     /// A build carries the user's draft prompt text, so the public GET leaves this field out; it
-    /// is read through the token-gated `get_prompt_builder_sessions`.
+    /// is read through the token-gated `get_private_ui_preferences`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     prompt_builder_sessions: Option<BTreeMap<String, serde_json::Value>>,
+}
+
+/// The preferences that carry user content, served only behind the access token by
+/// `get_private_ui_preferences`. The studio maps hold prompts, negative prompts, LoRA picks and
+/// file references; a Prompt Builder session holds draft prompt text; the tier map's keys are
+/// model ids, which name the user's own installed or custom-repository models. The other three
+/// stay absent when nothing is stored, as they were on the public read, so the web seeds only a
+/// stored map. The sessions map is always concrete, so the web can tell "the server has none"
+/// (upload what this client cached) from "this read did not happen".
+#[derive(Debug, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PrivateUiPreferences {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    per_model_tier: Option<BTreeMap<String, BTreeMap<String, String>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    simple_studio: Option<BTreeMap<String, serde_json::Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    advanced_studio: Option<BTreeMap<String, serde_json::Value>>,
+    prompt_builder_sessions: BTreeMap<String, serde_json::Value>,
+}
+
+impl UiPreferences {
+    /// Move every user-content field out, leaving only what the public read may serve: theme,
+    /// accent, sidebar and Simple-UI layout, the last view and catalog (opaque ids), and the
+    /// app-wide quality, workflow-embedding and expander settings (fixed vocabularies). A new
+    /// field that carries user content belongs here, not on the public read.
+    fn take_private(&mut self) -> PrivateUiPreferences {
+        PrivateUiPreferences {
+            per_model_tier: self.per_model_tier.take(),
+            simple_studio: self.simple_studio.take(),
+            advanced_studio: self.advanced_studio.take(),
+            prompt_builder_sessions: self.prompt_builder_sessions.take().unwrap_or_default(),
+        }
+    }
 }
 
 /// The saved MiniMax-H3-Image expander model (SW-7208), when one is stored and still valid.
@@ -403,32 +439,25 @@ pub(crate) async fn get_ui_preferences(
     prefs.default_generation_quality = Some(normalize_generation_quality(
         prefs.default_generation_quality.as_deref(),
     ));
-    // This read is public (it paints the shell before sign-in), and a Prompt Builder session
-    // holds the user's draft prompt text, so sessions are served only by the token-gated
-    // `get_prompt_builder_sessions`.
-    prefs.prompt_builder_sessions = None;
+    // This read is public (it paints the shell before sign-in), so the user-content fields are
+    // served only by the token-gated `get_private_ui_preferences`.
+    prefs.take_private();
     Ok(Json(prefs))
 }
 
-/// The Prompt Builder sessions (SW-7477, E19), behind the access token like every other route
-/// that is not in `PUBLIC_PATHS`. Always a concrete map, `{}` when none is stored, so the web
-/// can tell "the server has none" from "this read did not happen".
-pub(crate) async fn get_prompt_builder_sessions(
+/// The user-content preferences (`PrivateUiPreferences`), behind the access token like every
+/// other route that is not in `PUBLIC_PATHS`. A no-token install and the loopback-trusted
+/// desktop shell pass the access check without one, so they read it exactly as before.
+pub(crate) async fn get_private_ui_preferences(
     State(state): State<AppState>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Json<PrivateUiPreferences>, ApiError> {
     let path = preferences_path(&state);
     let lock = manifest_write_lock(&state, &path);
     let _guard = lock.lock().await;
-    let sessions = tokio::task::spawn_blocking(move || {
-        load_preferences(&path)
-            .prompt_builder_sessions
-            .unwrap_or_default()
-    })
-    .await
-    .map_err(|err| ApiError::internal(format!("UI preferences load task failed: {err}")))?;
-    Ok(Json(
-        serde_json::json!({ "promptBuilderSessions": sessions }),
-    ))
+    let private = tokio::task::spawn_blocking(move || load_preferences(&path).take_private())
+        .await
+        .map_err(|err| ApiError::internal(format!("UI preferences load task failed: {err}")))?;
+    Ok(Json(private))
 }
 
 /// Merge the supplied preferences in and persist. Only recognized fields/values

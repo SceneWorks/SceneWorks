@@ -18,9 +18,9 @@ pub(super) fn routes() -> Router<AppState> {
             UI_PREFERENCES_PATH,
             get(get_ui_preferences).put(set_ui_preferences),
         )
-        // Gated: not in PUBLIC_PATHS (the public preferences read leaves sessions out).
+        // Gated: not in PUBLIC_PATHS (the public preferences read leaves user content out).
         .route(
-            "/api/v1/ui-preferences/prompt-builder-sessions",
-            get(get_prompt_builder_sessions),
+            "/api/v1/ui-preferences/private",
+            get(get_private_ui_preferences),
         )
 }
