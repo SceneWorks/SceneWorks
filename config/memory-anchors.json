@@ -30697,6 +30697,75 @@
       }
     },
     {
+      "id": "regime:sd3_5_large_turbo:mlx:q4:base:base:optimized:sd3-5-large-turbo-q4-mlx-shared-ladder-v1:imc-1a37616b4d0b2175ed2e",
+      "modelQuantId": "sd3_5_large_turbo:mlx:q4",
+      "modelId": "sd3_5_large_turbo",
+      "modelFamily": "sd3",
+      "route": "sd3_5_large_turbo",
+      "provider": "sd3_5_large_turbo",
+      "backend": "mlx",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/sd3-5-large-turbo-q4-mlx-optimized-evidence.json",
+        "sha256": "b70a0c2977e35f54e2901c1b973c030939405b11e0521db1dce88cb4770d64f5",
+        "recordId": "imc-1a37616b4d0b2175ed2e",
+        "calibrationFingerprint": "sd3-5-large-turbo-q4-mlx-shared-ladder-v1",
+        "loaderClosureDigest": "1a77660eef4df9f5815555360d144dbeb68c8627a434fdd1b09eb10b8d0ed196"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 15240817918,
+        "denoise": 15719563678,
+        "decode": 14252390006
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 15240818942,
+        "denoise": 27177276626,
+        "decode": 14252390006
+      },
+      "overallAllocatorEnvelopeBytes": 27177276626,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 15685983109,
+        "transformer": 11358815355,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 38,
+        "headDim": 64,
+        "transformerBlocks": 38,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
       "id": "regime:sd3_5_medium:candle:bf16:base:base:resident:sd35-medium-candle-resident-staged-v1:imc-c7889d84b193b87c3764",
       "modelQuantId": "sd3_5_medium:candle:bf16",
       "modelId": "sd3_5_medium",

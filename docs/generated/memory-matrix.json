@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:ea247a8d5f53ee324a7e8deb2cedb47d927ca2ce7491af374002f01ce6246c41",
+    "sceneWorksRevision": "source-tree:ba857978c7e3b3ee93d2da5506bedd2711f4f8bccdc217531d6283d3dac77a97",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "591442a463a7d4412440a5c287583f4755680059ceca64f1f87d80f9a1853f4f"
+        "sha256": "9f596c82c3c85d5f34157b4e48517ba602a9a941a0e404d3f8006b5b77801fd9"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "845ef7c49a295fae503dd3c1e36963c96729b62e40a3e9818cc92a7ab3ad6e70"
+        "sha256": "6f8bca8b33c9bd9ea9a066c91f9e3e3b93e5f0a23b76b5439813f51ec0badbba"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -267157,13 +267157,13 @@
       "decoder": null,
       "residentAnchorId": "sd3_5_large_turbo:mlx:q4:base:base:sd3-5-large-turbo-q4-mlx-shared-ladder-v1:imc-379b3d930ad86f0beee8",
       "residentPeakBytes": 23742177474,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 15685983109,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#sd3_5_large_turbo:mlx:q4:base:base:sd3-5-large-turbo-q4-mlx-shared-ladder-v1:imc-379b3d930ad86f0beee8",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "optimizedAnchorId": "regime:sd3_5_large_turbo:mlx:q4:base:base:optimized:sd3-5-large-turbo-q4-mlx-shared-ladder-v1:imc-1a37616b4d0b2175ed2e",
+      "optimizedPeakBytes": 15719563678,
+      "minimumBytes": 15719563678,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:sd3_5_large_turbo:mlx:q4:base:base:optimized:sd3-5-large-turbo-q4-mlx-shared-ladder-v1:imc-1a37616b4d0b2175ed2e",
+      "residentDerivedOptimizedBytes": 15685983109,
+      "residentDerivedGapBytes": -33580569
     },
     {
       "modelQuantId": "sd3_5_large_turbo:mlx:q8",
