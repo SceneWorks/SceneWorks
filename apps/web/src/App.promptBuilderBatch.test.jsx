@@ -325,7 +325,9 @@ describe("a Batch Roulette discarded while its save is pending", () => {
     await settle({ lazy: true });
     await generateThenDiscard(() => click(navItem("Video")));
 
-    // The user went where they asked; the saved batch did not move them to Image Studio.
+    // The user went where they asked, and the builder closed; the saved batch did not move them to
+    // Image Studio.
+    expect(builder()).toBeNull();
     expect(container.querySelector(".image-studio")).toBeNull();
     expect(container.querySelector(".video-studio")).not.toBeNull();
     expect(imageJobs).toEqual([]);

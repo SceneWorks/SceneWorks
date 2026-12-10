@@ -862,10 +862,12 @@ export function App() {
     (getClaimedIds) => editorScratchRegistry.registerClaim(getClaimedIds, () => jobsRef.current),
     [editorScratchRegistry],
   );
+  // An accepted page exit also closes the Prompt Builder (its own guard asked about its work), so
+  // a builder with no studio behind it does not stay over the page the user moved to.
   const requestPageExit = useCallback((onAccepted) => {
     const guards = [...leaveGuardsRef.current];
     function proceed(index) {
-      if (index === guards.length) { onAccepted(); return true; }
+      if (index === guards.length) { setPromptBuilderLaunch(null); onAccepted(); return true; }
       const decision = guards[index]();
       if (decision && typeof decision.then === "function") {
         return decision.then((ok) => ok !== false && proceed(index + 1));

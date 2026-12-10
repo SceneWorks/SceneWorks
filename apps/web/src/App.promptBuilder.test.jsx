@@ -289,6 +289,58 @@ describe("Prompt Builder from Advanced Image Studio (SW-7472)", () => {
   });
 });
 
+// SW-7473: the main-navigation builder has no studio behind it whose unmounting closes it, so an
+// accepted page exit has to close it itself (PR #3658 review). The builder covers the shell;
+// dispatching on the hidden nav button stands in for any navigation that reaches App's page-exit
+// path while it is open (a dropped workflow image's "Use this recipe", the workflow-sharing
+// notice's Settings link, a project switch).
+describe("Prompt Builder from the main navigation and app navigation (SW-7473)", () => {
+  const navItem = (label) => [...container.querySelectorAll(".nav-item")].find((button) => button.textContent === label);
+  const currentPage = () => container.querySelector('.nav-item[aria-current="page"]')?.textContent;
+
+  async function openFromNavigation() {
+    await act(async () => root.render(<App />));
+    await settle();
+    await click(navItem("Prompt Builder"));
+    await settle({ lazy: true });
+    await click(buttonByText(document.querySelector(".prompt-builder-target[role='dialog']"), "Open Prompt Builder"));
+    await settle({ lazy: true });
+    expect(builder()).not.toBeNull();
+  }
+
+  it("a confirmed discard closes the builder and shows the page navigated to", async () => {
+    await openFromNavigation();
+    await pickTile(firstOption(PROMPT_BUILDER_CATALOG.steps[0]).title);
+    await click(navItem("Video"));
+    await settle();
+    expect(document.querySelector(".app-confirm-modal").textContent).toContain("Discard this prompt build?");
+    await click(buttonByText(document.querySelector(".app-confirm-modal"), "Discard"));
+    await settle({ lazy: true });
+    expect(builder()).toBeNull();
+    expect(currentPage()).toBe("Video");
+  });
+
+  it("Keep building leaves the builder open and the page where it was", async () => {
+    await openFromNavigation();
+    await pickTile(firstOption(PROMPT_BUILDER_CATALOG.steps[0]).title);
+    await click(navItem("Video"));
+    await settle();
+    await click(buttonByText(document.querySelector(".app-confirm-modal"), "Keep building"));
+    await settle({ lazy: true });
+    expect(builder()).not.toBeNull();
+    expect(currentPage()).toBe("Assets");
+  });
+
+  it("with nothing to discard, the navigation closes the builder without asking", async () => {
+    await openFromNavigation();
+    await click(navItem("Video"));
+    await settle({ lazy: true });
+    expect(document.querySelector(".app-confirm-modal")).toBeNull();
+    expect(builder()).toBeNull();
+    expect(currentPage()).toBe("Video");
+  });
+});
+
 describe("Prompt Builder subject variants, exclusions and search (SW-7475)", () => {
   const tileByTitle = (title) => [...builder().querySelectorAll(".prompt-builder-tile")].find((button) => button.textContent.trim() === title);
   const stepTextBox = (stepId) => builder().querySelector(`#prompt-builder-text-${stepId}`);
