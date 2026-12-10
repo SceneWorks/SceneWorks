@@ -10,6 +10,7 @@ import { resetAccessTokenForTests } from "./accessToken.js";
 import { FakeEventSource, response, settle } from "./main.testSupport.jsx";
 import { click, mountRoot, unmountRoot } from "./testUtils/dom.js";
 import { writeWorkflowEmbedNoticeSeen } from "./workflowEmbed.js";
+import { catalogView, PROMPT_BUILDER_CATALOG } from "./screens/promptBuilder/catalog.js";
 
 let root;
 let container;
@@ -115,6 +116,51 @@ describe.each(["advanced", "simple"])("in the %s UI, Help does not open under an
     expect(helpTitle()).toBe("Prompt Builder");
     expect(window.location.hash).toBe("#help/prompt-builder/save-build-and-load-build");
     expect(buildsDialog()).toBeNull();
+    expect(builder()).toBeNull();
+    expect(anyDialog()).toBeNull();
+  });
+});
+
+// Codex review on PR #3661: Help from a studio's builder with unsent picks waits for the page-exit
+// guard's discard question. Keeping the build leaves the studio, the builder and its picks as they
+// were (the studio did not unmount and release the builder); discarding opens Help.
+describe("in the Simple UI, Help from a studio's builder with unsent picks", () => {
+  const subjectStep = PROMPT_BUILDER_CATALOG.steps[0];
+  const subjectTitle = catalogView(PROMPT_BUILDER_CATALOG, "person").stepById.get(subjectStep.id).categories[0].options[0].title;
+  const subjectTile = () => [...builder().querySelectorAll(".prompt-builder-tile")].find((button) => button.textContent.trim() === subjectTitle);
+  const confirmDialog = () => document.querySelector(".app-confirm-modal");
+
+  async function askForHelpWithUnsentPicks() {
+    await renderApp("simple");
+    await click(container.querySelector('.su-root button[data-tool="promptBuilder"]'));
+    await settle();
+    expect(builder()).not.toBeNull();
+    await click(subjectTile());
+    await settle();
+    expect(subjectTile().getAttribute("aria-pressed")).toBe("true");
+    await openHelpFrom(builder());
+    expect(confirmDialog()).not.toBeNull();
+  }
+
+  it("keeps the studio, the builder and its picks when the user keeps building", async () => {
+    await askForHelpWithUnsentPicks();
+    await click(buttonByText(confirmDialog(), "Keep building"));
+    await settle();
+    expect(confirmDialog()).toBeNull();
+    expect(helpTitle()).toBeUndefined();
+    expect(window.location.hash).toBe("");
+    expect(container.querySelector(".su-topbar-title strong").textContent).toBe("Image Studio");
+    expect(container.querySelector("#su-image-prompt")).not.toBeNull();
+    expect(builder()).not.toBeNull();
+    expect(subjectTile().getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("opens Help at the builder's topic and closes the builder when the user discards", async () => {
+    await askForHelpWithUnsentPicks();
+    await click(buttonByText(confirmDialog(), "Discard"));
+    await settle();
+    expect(confirmDialog()).toBeNull();
+    expect(helpTitle()).toBe("Prompt Builder");
     expect(builder()).toBeNull();
     expect(anyDialog()).toBeNull();
   });

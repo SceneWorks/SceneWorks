@@ -368,26 +368,28 @@ export function SimpleShell({
 
   const active = SCREEN_BY_ID.get(screen) ?? SCREEN_BY_ID.get("image");
 
-  // In-app help (SW-7491). Simple navigation has no page leave guard: Help moves through
-  // goTo like every other Simple screen. The help icon opens the current screen's topic at
-  // its "Simple UI" section; Back returns to that screen.
-  const openHelpHome = () => {
-    if (onOpenHelp?.() === false) return;
-    help.openHome();
-    goTo("help");
+  // In-app help (SW-7491). The help icon opens the current screen's topic at its "Simple UI"
+  // section; Back returns to that screen.
+  // Every way into Help goes through App's `onOpenHelp(open)` (its `enterHelp`): the page leave
+  // guards decide first (a studio's builder may ask whether to discard, and that answer can come
+  // later), then App closes its overlays and runs `open`, which picks the topic and moves this
+  // shell to Help. A refusal, or a library relocation in flight, leaves the screen as it is.
+  const enterHelp = (open) => {
+    const show = () => {
+      open();
+      goTo("help");
+    };
+    if (onOpenHelp) onOpenHelp(show);
+    else show();
   };
+  const openHelpHome = () => enterHelp(() => help.openHome());
   // The help icon (no target) and HelpLink / InfoTip "Learn more" (`{ topic, anchor }`, SW-7493),
-  // from this shell or from the App-level overlays it renders (`overlays`), which
-  // `onOpenHelp` closes first. The sub-views the screen reported go along for Help to resolve.
+  // from this shell or from the App-level overlays it renders (`overlays`). The sub-views the
+  // screen reported go along for Help to resolve.
   const helpActions = useHelpActions((target) => {
-    // App's way into Help: closes its overlays, or returns false while it cannot (a library
-    // relocation in flight).
-    if (onOpenHelp?.() === false) return;
-    help.openFor(
-      { mode: SIMPLE_MODE, page: active.id, reports: [...helpActions.reports], ...target },
-      active.id === "help" ? help.origin : { mode: SIMPLE_MODE, page: active.id, label: active.title },
-    );
-    goTo("help");
+    const reports = [...helpActions.reports];
+    const origin = active.id === "help" ? help.origin : { mode: SIMPLE_MODE, page: active.id, label: active.title };
+    enterHelp(() => help.openFor({ mode: SIMPLE_MODE, page: active.id, reports, ...target }, origin));
   });
   const returnFromHelp = () => {
     if (help.origin && SCREEN_BY_ID.has(help.origin.page)) goTo(help.origin.page);
