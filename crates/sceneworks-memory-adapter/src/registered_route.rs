@@ -956,7 +956,7 @@ pub fn resolve_planned_route_with_env_keys<'a>(
             .map_err(|error| format!("resolve Ideogram 4.6 capture inventory: {error}"))?;
         let pins = paths
             .iter()
-            .map(|path| gen_core::PinnedWeightsFile::pin(path))
+            .map(gen_core::PinnedWeightsFile::pin)
             .collect::<gen_core::Result<Vec<_>>>()
             .map_err(|error| format!("pin Ideogram 4.6 capture inventory: {error}"))?;
         load_spec
