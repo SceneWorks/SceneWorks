@@ -19750,6 +19750,75 @@
       }
     },
     {
+      "id": "regime:chroma1_hd:mlx:q4:base:base:optimized:chroma1-hd-q4-mlx-shared-ladder-v1:imc-11cadaa343254cf46575",
+      "modelQuantId": "chroma1_hd:mlx:q4",
+      "modelId": "chroma1_hd",
+      "modelFamily": "chroma",
+      "route": "chroma1_hd",
+      "provider": "chroma1_hd",
+      "backend": "mlx",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/chroma1-hd-q4-mlx-optimized-evidence.json",
+        "sha256": "52f8893ed193d0142a31fad4d8f4a86caddd699e6339cb85b2b0bbdd39f22541",
+        "recordId": "imc-11cadaa343254cf46575",
+        "calibrationFingerprint": "chroma1-hd-q4-mlx-shared-ladder-v1",
+        "loaderClosureDigest": "868b7766a307ad63ae2d82493047bde4e1fa77fed9711347e458dcf6b3bf5544"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 15120709526,
+        "denoise": 2842771754,
+        "decode": 6625490402
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 15129999790,
+        "denoise": 3245612650,
+        "decode": 6625490402
+      },
+      "overallAllocatorEnvelopeBytes": 15523550422,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 6729046079,
+        "transformer": 8224389652,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 57,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
       "id": "regime:flux2_dev:candle:q4:base:base:optimized:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-9d3e5bba4b34ac19ca3f",
       "modelQuantId": "flux2_dev:candle:q4",
       "modelId": "flux2_dev",
