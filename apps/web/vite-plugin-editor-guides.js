@@ -1,5 +1,9 @@
 import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { readHelpTopicFiles } from "./src/help/helpTopicFiles.js";
+import { buildHelpCorpus } from "./src/help/topicFormat.js";
 
 // Bundle only these first-party documents as in-app help. Do not expose the repository docs
 // directory through the development server's filesystem allow-list.
@@ -7,7 +11,13 @@ import { fileURLToPath } from "node:url";
 // - `virtual:editor-guides`: the Film Editor's script and operator guides.
 // - `virtual:refmod-guide` (SW-6062): the RefMod user guide, which Training Studio and Video Studio
 //   load on demand (a dynamic import, so it never joins a route's static closure).
-const docs = (path) => fileURLToPath(new URL(`../../docs/${path}`, import.meta.url));
+// - `virtual:help-topics` (SW-7491): every help topic under docs/help/<group>/, parsed and
+//   validated by src/help/topicFormat.js. Exports `topics` (front matter, headings, anchors and
+//   Markdown body per topic) and `contexts` (context key -> { topic, anchor }). Any topic error
+//   fails the build with a file-and-line message. Only the lazy Help screen imports it.
+// Resolved from this file's path, not a `new URL()` template literal: under vitest, Vite
+// rewrites that pattern into a glob over the whole docs directory.
+const docs = (path) => resolve(dirname(fileURLToPath(import.meta.url)), "../../docs", path);
 const modules = {
   "virtual:editor-guides": {
     scriptGuide: docs("film-script-writing.md"),
@@ -17,13 +27,25 @@ const modules = {
     refModGuide: docs("refmods.md"),
   },
 };
+const HELP_MODULE = "virtual:help-topics";
 
-export default function editorGuidesPlugin() {
+export default function editorGuidesPlugin({ helpRoot = docs("help") } = {}) {
   return {
     name: "editor-guides",
-    resolveId(source) { return Object.hasOwn(modules, source) ? `\0${source}` : null; },
+    resolveId(source) {
+      return Object.hasOwn(modules, source) || source === HELP_MODULE ? `\0${source}` : null;
+    },
     load(source) {
       const id = source.startsWith("\0") ? source.slice(1) : "";
+      if (id === HELP_MODULE) {
+        const files = readHelpTopicFiles(helpRoot);
+        for (const { file } of files) this.addWatchFile(file);
+        const { topics, contexts, errors } = buildHelpCorpus(files);
+        if (errors.length) {
+          throw new Error(`Help topics have ${errors.length} error(s) (see docs/help/README.md):\n${errors.join("\n")}`);
+        }
+        return `export const topics = ${JSON.stringify(topics)};\nexport const contexts = ${JSON.stringify(contexts)};`;
+      }
       if (!Object.hasOwn(modules, id)) return null;
       const files = modules[id];
       return Object.entries(files).map(([name, path]) => {

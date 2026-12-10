@@ -8,7 +8,8 @@ import { assetCanRenderAsAudio } from "../components/assetMedia.jsx";
 import { lazyScreen } from "../components/LazyScreen.jsx";
 import { terminalStatuses } from "../constants.js";
 import { breakpointFor, contentMaxWidth } from "./breakpoint.js";
-import { ADVANCED_MODE } from "./uiMode.js";
+import { ADVANCED_MODE, SIMPLE_MODE } from "./uiMode.js";
+import { useHelpNavigation } from "../help/useHelpNavigation.js";
 import { useContainerWidth } from "./useContainerWidth.js";
 import { SimpleUiContext } from "./SimpleUiContext.js";
 import {
@@ -54,6 +55,13 @@ const SimpleLicenses = lazyScreen(
   "Licenses",
 );
 
+// In-app help (SW-7491): the same lazy Help screen the Advanced shell opens.
+const HelpScreen = lazyScreen(
+  () => import("../help/HelpScreen.jsx"),
+  "HelpScreen",
+  "Help",
+);
+
 export const SIMPLE_SCREENS = [
   {
     group: "Studios",
@@ -70,6 +78,7 @@ export const SIMPLE_SCREENS = [
       { id: "models", label: "Model Manager", icon: Icon.Model, title: "Model Manager", sub: "Download & manage checkpoints" },
       { id: "queue", label: "Queue", icon: Icon.Queue, title: "Queue", sub: "Running & recent jobs" },
       { id: "settings", label: "Settings", icon: Icon.Sliders, title: "Settings", sub: "Appearance, generation & device" },
+      { id: "help", label: "Help", icon: Icon.Help, title: "Help", sub: "How each screen works" },
       { id: "licenses", label: "Licenses", icon: Icon.Book, title: "Licenses", sub: "Software & model terms" },
     ],
   },
@@ -100,6 +109,7 @@ export function SimpleShell({
   sidebarCollapsed = false,
   onSidebarCollapsedChange,
   workspaceSwitcher,
+  help: helpProp,
 }) {
   const {
     jobs = [],
@@ -111,6 +121,10 @@ export function SimpleShell({
     sendAssetToVideo,
     activeProject,
   } = useAppContext();
+
+  // App passes its Help navigation state; a shell rendered on its own keeps a local one.
+  const localHelp = useHelpNavigation();
+  const help = helpProp ?? localHelp;
 
   const [rootRef, width] = useContainerWidth();
   const breakpoint = breakpointFor(width);
@@ -319,6 +333,24 @@ export function SimpleShell({
   );
 
   const active = SCREEN_BY_ID.get(screen) ?? SCREEN_BY_ID.get("image");
+
+  // In-app help (SW-7491). Simple navigation has no page leave guard: Help moves through
+  // goTo like every other Simple screen. The help icon opens the current screen's topic at
+  // its "Simple UI" section; Back returns to that screen.
+  const openHelpHome = () => {
+    help.openHome();
+    goTo("help");
+  };
+  const openContextHelp = () => {
+    help.openFor(
+      { mode: SIMPLE_MODE, page: active.id },
+      active.id === "help" ? help.origin : { mode: SIMPLE_MODE, page: active.id, label: active.title },
+    );
+    goTo("help");
+  };
+  const returnFromHelp = () => {
+    if (help.origin && SCREEN_BY_ID.has(help.origin.page)) goTo(help.origin.page);
+  };
   const queueCount = useMemo(
     () => jobs.filter((job) => !terminalStatuses.has(job.status)).length,
     [jobs],
@@ -405,7 +437,7 @@ export function SimpleShell({
                           aria-current={screen === item.id ? "page" : undefined}
                           className={screen === item.id ? "su-nav-item active" : "su-nav-item"}
                           key={item.id}
-                          onClick={() => goTo(item.id)}
+                          onClick={item.id === "help" ? openHelpHome : () => goTo(item.id)}
                           type="button"
                         >
                           <IconComponent size={group.group === "Studios" ? 19 : 18} />
@@ -461,6 +493,15 @@ export function SimpleShell({
               <strong>{active.title}</strong>
               <span>{active.sub}</span>
             </div>
+            <button
+              aria-label={`Help for ${active.title}`}
+              className="icon-btn su-topbar-help"
+              onClick={openContextHelp}
+              title={`Help for ${active.title}`}
+              type="button"
+            >
+              <Icon.Help size={20} />
+            </button>
           </header>
 
           <div className="su-body su-scroll">
@@ -489,6 +530,11 @@ export function SimpleShell({
                 />
               ) : null}
               {screen === "licenses" ? <SimpleLicenses /> : null}
+              {screen === "help" ? (
+                <div className="su-screen">
+                  <HelpScreen help={help} mode={SIMPLE_MODE} onBack={returnFromHelp} />
+                </div>
+              ) : null}
             </div>
           </div>
         </div>

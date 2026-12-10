@@ -1,0 +1,56 @@
+// SW-7491 (E12) — help integrity. Reads docs/help/ directly and fails when:
+//   - an Advanced sidebar page, a Simple screen or a first-run screen has no topic;
+//   - a topic id is used twice;
+//   - a help link or appliesTo anchor points at a missing topic or anchor;
+//   - a required front-matter field is missing or malformed.
+// The build runs the same buildHelpCorpus (vite-plugin-editor-guides.js); this test is what
+// names the page that lost its topic. See docs/help/README.md.
+
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { navSections } from "../components/shell/ShellChrome.jsx";
+import { SIMPLE_SCREENS } from "../simple/SimpleShell.jsx";
+import { HELP_GATE_PAGES, resolveHelpTarget } from "./helpContext.js";
+import { readHelpTopicFiles } from "./helpTopicFiles.js";
+import { buildHelpCorpus, GETTING_STARTED_TOPIC, HELP_GROUPS } from "./topicFormat.js";
+
+const HELP_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../../../docs/help");
+const files = readHelpTopicFiles(HELP_ROOT);
+const corpus = buildHelpCorpus(files);
+const topics = new Map(corpus.topics.map((topic) => [topic.id, topic]));
+
+const advancedPages = navSections.flatMap((section) => section.items.map((item) => item.id));
+const simpleScreens = SIMPLE_SCREENS.flatMap((group) => group.items.map((item) => item.id));
+const gatePages = Object.values(HELP_GATE_PAGES);
+
+describe("help integrity (SW-7491)", () => {
+  it("has a valid topic corpus: front matter, unique ids, links and anchors", () => {
+    expect(files.length).toBeGreaterThan(0);
+    expect(corpus.errors).toEqual([]);
+  });
+
+  it.each([
+    ...advancedPages.map((page) => ["advanced", page]),
+    ...gatePages.map((page) => ["advanced", page]),
+  ])("opens a page topic for %s:%s", (mode, page) => {
+    const target = resolveHelpTarget({ contexts: corpus.contexts, topics }, { mode, page });
+    expect(target.topic, `${mode}:${page} has no topic — claim it in a topic's appliesTo`).not.toBeNull();
+    expect(topics.get(target.topic).body.trim().length).toBeGreaterThan(200);
+  });
+
+  it.each(simpleScreens)("opens the Simple UI section of a shared topic for simple:%s", (screen) => {
+    const target = resolveHelpTarget({ contexts: corpus.contexts, topics }, { mode: "simple", page: screen });
+    expect(target.topic, `simple:${screen} has no topic — claim it in a topic's appliesTo`).not.toBeNull();
+    expect(target.anchor).toBe("simple-ui");
+  });
+
+  it("covers every page, in the Help home groups, with the Getting started entry", () => {
+    // Every Advanced page claims a topic explicitly, so a Simple-only claim can never satisfy it.
+    for (const page of [...advancedPages, ...gatePages]) expect(corpus.contexts[`advanced:${page}`], page).toBeTruthy();
+    expect(topics.get(GETTING_STARTED_TOPIC)?.group).toBe("getting-started");
+    for (const group of HELP_GROUPS) {
+      expect(corpus.topics.some((topic) => topic.group === group.folder), group.label).toBe(true);
+    }
+  });
+});

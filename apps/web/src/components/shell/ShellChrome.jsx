@@ -40,6 +40,8 @@ export const navSections = [
       { id: "Stats", icon: Icon.Chart },
       { id: "Logs", icon: Icon.Logs },
       { id: "Settings", icon: Icon.Sliders },
+      // In-app help (SW-7491): directly below Settings. Its sidebar click always opens Help home.
+      { id: "Help", icon: Icon.Help },
       { id: "Licenses", icon: Icon.Info },
     ],
   },
@@ -76,6 +78,7 @@ export const viewTitles = {
     title: "Settings",
     blurb: "Appearance, generation defaults, storage, credentials and this machine.",
   },
+  Help: { title: "Help", blurb: "How each page, concept and control in SceneWorks works." },
   Licenses: {
     title: "Licenses",
     blurb: "Third-party components bundled with SceneWorks and their license notices.",

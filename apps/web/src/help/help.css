@@ -1,0 +1,260 @@
+/* The Help page (SW-7491). Loaded with the lazy Help screen. Every colour, radius and font is
+   a token from styles.css, so light/dark themes and accents apply unchanged. The screen sizes
+   itself from its own width (container query), so it fits the Advanced workspace, the Simple
+   content column and a phone alike. */
+
+.help-screen {
+  container-type: inline-size;
+  gap: 14px;
+}
+
+.help-search:empty {
+  display: none;
+}
+
+.help-layout {
+  display: grid;
+  grid-template-columns: minmax(190px, 250px) minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.help-rail {
+  position: sticky;
+  top: 0;
+  max-height: calc(100vh - 140px);
+  overflow-y: auto;
+}
+
+.help-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.help-tree-group h3 {
+  margin: 0 0 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+.help-tree-group ul {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.help-tree-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.help-tree-item:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.help-tree-item.active {
+  border-color: color-mix(in oklch, var(--accent) 40%, transparent);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* Help home lists the tree in columns, each entry with its summary. */
+.help-tree--home {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 18px 24px;
+}
+
+.help-tree--home .help-tree-item {
+  padding: 8px 10px;
+}
+
+.help-tree--home .help-tree-title {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.help-tree-summary {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.help-home {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.help-home-head h2 {
+  margin: 0 0 4px;
+  font-size: 20px;
+}
+
+.help-home-head p {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.help-start {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 640px;
+  padding: var(--pad-panel, 16px);
+  border: 1px solid var(--border);
+  border-top: 3px solid var(--accent);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.help-start:hover {
+  background: var(--surface-hover);
+}
+
+.help-start-label {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.help-start-summary {
+  color: var(--text-muted);
+  font-size: 13.5px;
+}
+
+.help-topic {
+  min-width: 0;
+  max-width: 78ch;
+}
+
+.help-topic-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.help-back,
+.help-all-topics {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.help-back:hover,
+.help-all-topics:hover {
+  background: var(--surface-hover);
+}
+
+/* The rail is beside the topic on wide screens, so "All topics" only shows when it is not. */
+.help-all-topics {
+  display: none;
+}
+
+.help-topic-title {
+  margin: 2px 0 6px;
+  font-size: 22px;
+  line-height: 1.25;
+}
+
+.help-topic-summary {
+  margin: 0 0 16px;
+  color: var(--text-muted);
+  font-size: 14.5px;
+}
+
+.help-topic :is(h2, h3, h4)[id] {
+  scroll-margin-top: 12px;
+}
+
+.help-topic :is(h2, h3, [data-help-focus]):focus-visible,
+.help-home-head h2:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: var(--r-xs, 4px);
+}
+
+.help-topic :is(h2, h3, [data-help-focus]):focus:not(:focus-visible),
+.help-home-head h2:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.help-topic .markdown-body a:focus-visible,
+.help-related a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.help-related {
+  margin-top: 22px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.help-related h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+
+.help-related ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.help-related a {
+  color: var(--accent);
+}
+
+@container (max-width: 720px) {
+  .help-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .help-rail {
+    display: none;
+  }
+
+  .help-all-topics {
+    display: inline-flex;
+  }
+
+  .help-tree--home {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

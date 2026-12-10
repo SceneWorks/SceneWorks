@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import { Modal } from "./Modal.jsx";
 import { Markdown } from "./Markdown.jsx";
+import { helpSlug } from "../help/helpSlug.js";
 
 // The RefMod user guide (docs/refmods.md) as in-app help (SW-6062). The document ships with the app
 // (the `virtual:refmod-guide` module, loaded on first open) so help works offline, like the Film
@@ -10,14 +11,9 @@ import { Markdown } from "./Markdown.jsx";
 
 const DOCS_URL = "https://github.com/SceneWorks/SceneWorks/blob/main/docs/";
 
-// GitHub's heading anchor: lowercase, punctuation dropped, spaces to hyphens.
-export function guideSlug(text) {
-  return String(text)
-    .trim()
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s-]/gu, "")
-    .replace(/\s/g, "-");
-}
+// GitHub's heading anchor: lowercase, punctuation dropped, spaces to hyphens. The one slug rule
+// shared with in-app help (help/helpSlug.js).
+export const guideSlug = helpSlug;
 
 // The guide split at its `##` headings: [{ slug, title, content, anchors }], where `anchors` are
 // the slugs of the section's own heading and every `###` inside it. The preamble before the first
