@@ -31177,6 +31177,75 @@
       }
     },
     {
+      "id": "regime:sd3_5_medium:mlx:q8:base:base:optimized:sd3-5-medium-q8-mlx-shared-ladder-v1:imc-3e36bc547283654f920c",
+      "modelQuantId": "sd3_5_medium:mlx:q8",
+      "modelId": "sd3_5_medium",
+      "modelFamily": "sd3",
+      "route": "sd3_5_medium",
+      "provider": "sd3_5_medium",
+      "backend": "mlx",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/sd3-5-medium-q8-mlx-optimized-evidence.json",
+        "sha256": "9f28f5ffc73d038f118b41203d54e575481a7a5f7f0d246c79c814f4a5c69874",
+        "recordId": "imc-3e36bc547283654f920c",
+        "calibrationFingerprint": "sd3-5-medium-q8-mlx-shared-ladder-v1",
+        "loaderClosureDigest": "904080fe6f8b5e8ecb16d6463f1657f31b8ac2f10bbea16c02355505ed2fe8be"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 13710499110,
+        "denoise": 14265512394,
+        "decode": 15102795638
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 13710500134,
+        "denoise": 26120167466,
+        "decode": 15102795638
+      },
+      "overallAllocatorEnvelopeBytes": 26957450710,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 17616871014,
+        "transformer": 7550087578,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 64,
+        "transformerBlocks": 24,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
       "id": "regime:sdxl:candle:bf16:base:base:resident:sdxl-candle-sdxl-staged-decode-attention-v3:imc-c8ea7f3fc9b0fc761b66",
       "modelQuantId": "sdxl:candle:bf16",
       "modelId": "sdxl",
