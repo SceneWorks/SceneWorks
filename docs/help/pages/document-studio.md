@@ -67,10 +67,15 @@ text".
 
 The **Advanced** section is collapsed by default and is headed "GPU · system prompt".
 
-- A GPU choice appears here only when more than one GPU is listed; **Auto** lets SceneWorks
-  pick.
+- **GPU** chooses which graphics card runs the job. It always lists **Auto**, which lets
+  SceneWorks pick, followed by each GPU worker SceneWorks can use.
 - **System prompt** steers how the model composes. It is prefilled with the default; edit it
   to change behavior, and choose **Reset to default** to restore it.
+
+## Model settings
+
+[Document Studio model settings](help:document-model-settings) explains each setting of a
+document job: what it does, its range and default, and which models offer it.
 
 ## Compose document
 

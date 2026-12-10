@@ -112,11 +112,17 @@ the stance. See [Pose Library](help:pose-library) for creating poses.
 **Test** makes sample images to check how well the character holds up. Enter a **Prompt**,
 choose a **Look** (**Character defaults** uses none), a **Model**, a **Count** and a
 **Resolution**, then choose **Test Character**. The note **Preset-only test** states that the
-outputs use the prompt and record this character in their metadata, but image-reference
-conditioning and LoRA loading are not active in this test.
+outputs use the prompt and the LoRAs attached under **Character adapters**, and record this
+character in their metadata, but image-reference conditioning is not active in this test.
 
 **Show this character's images** reveals the results, with **Images** and **Trashcan** views.
 **Approve as Reference** on a result adds it to the approved set.
+
+## Model settings
+
+[Characters model settings](help:character-model-settings) explains each setting of the
+**Test** tab and of angle set and pose generation: what it does, its range and default, and
+which models offer it.
 
 ## Archived characters
 

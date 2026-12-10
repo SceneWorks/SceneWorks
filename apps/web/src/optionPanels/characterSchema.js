@@ -6,18 +6,9 @@
 import { character as CHARACTER_NATIVE_SPECS } from "./characterPanelSchema.json";
 import { IMAGE_OPTION_REGISTRY } from "./imageSchema.js";
 import { createOptionRegistry } from "./registry.js";
+import { CHARACTER_UI_ONLY_SPECS } from "./characterUiSpecs.js";
 
-// UI-only controls that have no wire carrier in `crates/sceneworks-options`:
-// character CRUD metadata (`character.*`) and the Character Test resolution preset
-// picker (`characterTest.resolution`, which splits into native `characterTest.width`
-// and `characterTest.height`).
-export const CHARACTER_UI_ONLY_SPECS = [
-  { id: "character.builder", shape: "object", appliesWhen: "always", ui: { label: "Character identity", renderer: "characterBuilder" } },
-  { id: "character.name", shape: "text", appliesWhen: "always", ui: { label: "Name", renderer: "text" } },
-  { id: "character.type", shape: "oneOf", appliesWhen: "always", ui: { label: "Type", renderer: "select" } },
-  { id: "character.description", shape: "text", appliesWhen: "always", ui: { label: "Notes", renderer: "textarea" } },
-  { id: "characterTest.resolution", shape: "oneOf", default: { literal: '"1024x1024"' }, appliesWhen: { modality: "image" }, ui: { label: "Resolution", renderer: "select" } },
-];
+export { CHARACTER_UI_ONLY_SPECS };
 
 export const PRESET_EXTRA_SPECS = [
   { id: "preset.order", shape: "integer", appliesWhen: "always", ui: { label: "Sort order", renderer: "number", placeholder: "0" } },

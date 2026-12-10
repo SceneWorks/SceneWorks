@@ -14,3 +14,5 @@ const dump = execFileSync("cargo", ["run", "--locked", "-q", "-j2", "-p", "scene
 });
 writeFileSync(output, `${renderBaseline(JSON.parse(dump))}\n`);
 console.log(`Updated native candidate at ${output}`);
+// The Help model settings reference lists each control's models from this catalog; keep it current.
+execFileSync("npm", ["run", "gen:help-reference"], { cwd: fileURLToPath(new URL("../../apps/web/", import.meta.url)), stdio: "inherit" });
