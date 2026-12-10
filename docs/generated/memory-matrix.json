@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:22ceb5c90b47172346b39acd6a42448cdfaace59585af865feb5e6955adfcda0",
+    "sceneWorksRevision": "source-tree:ca4c55935133c9d68703a5506d9d21877aaced35be32457b224ec77ed56b3446",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "02526c614f80c5055f8772d0b38c66b386fb91610188bc4b8106fc9370612585"
+        "sha256": "bdf423abac5c294db7124097a378b368e8352ee467b5852644c63a07617c8947"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "6f33748d174c90edcfcb699ffc34db95531eedeaec6c40defa82974c17691b6e"
+        "sha256": "440e85b6cf367a302b7d939e80ad64b4e581e9b3dd02ffbc85c72789c5fda280"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -266455,11 +266455,11 @@
       "decoder": null,
       "residentAnchorId": "qwen_image_edit_2511:mlx:bf16:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-7f6261f473226af60fb4",
       "residentPeakBytes": 61372210242,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": null,
-      "minimumBasis": "none",
-      "minimumSource": null,
+      "optimizedAnchorId": "regime:qwen_image_edit_2511:mlx:bf16:base:base:optimized:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-bef7b512cf961aaf443c",
+      "optimizedPeakBytes": 59137379466,
+      "minimumBytes": 59137379466,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:qwen_image_edit_2511:mlx:bf16:base:base:optimized:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-bef7b512cf961aaf443c",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },

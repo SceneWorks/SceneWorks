@@ -1,0 +1,235 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "SceneWorks/qwen-image-edit-2511-mlx",
+        "resolvedRevision": "0dfbf3a018bcee42d77de14494c35f97a7531def",
+        "variant": "bf16"
+      },
+      "backend": "mlx",
+      "calibrationFingerprint": "qwen-image-mlx-shared-ladder-2026-08-01-v1",
+      "capturedAt": "2026-12-10T11:37:20Z",
+      "diagnostics": {
+        "adapter": "memory-mlx-adapter:qwen-edit-shared-ladder",
+        "blockers": [],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "conditioningActivePeak",
+            "unit": "bytes",
+            "value": 57874901650
+          },
+          {
+            "name": "denoiseActivePeak",
+            "unit": "bytes",
+            "value": 58875915406
+          },
+          {
+            "name": "decodeActivePeak",
+            "unit": "bytes",
+            "value": 59137379466
+          },
+          {
+            "name": "overallAllocatorEnvelope",
+            "unit": "bytes",
+            "value": 69671590554
+          },
+          {
+            "name": "referenceImages",
+            "unit": "count",
+            "value": 1
+          },
+          {
+            "name": "builtInAdapters",
+            "unit": "count",
+            "value": 0
+          }
+        ]
+      },
+      "evidenceScope": "candidate",
+      "fixture": "qwen-edit-mlx-bf16-seed16353-step2-optimized",
+      "hardware": {
+        "chip": "Apple M5 Max",
+        "memoryBytes": 137438953472,
+        "metalDevice": "Apple M5 Max",
+        "mlxMemoryLimitBytes": 130567005798,
+        "model": "Mac17,6",
+        "osVersion": "27.2.1",
+        "probe": "sysctl + sw_vers + system_profiler + mlx_rs::memory::get_memory_limit; wired=mlx_default_memory_limit/1.5",
+        "wiredLimitBytes": 87044670532
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-bef7b512cf961aaf443c",
+      "loadShape": "deferred_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "SceneWorks/qwen-image-edit-2511-mlx@0dfbf3a018bcee42d77de14494c35f97a7531def:bf16",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-943494fc1d9b0e8cf049",
+      "negativeMutation": {
+        "maximumError": 0.7607843137254902,
+        "meanError": 0.27510784650569803,
+        "measured": true,
+        "parameters": {
+          "attentionChunkSize": 67108864,
+          "decodeOverlap": 64,
+          "decodeTileEdge": 256
+        },
+        "result": "failed_as_expected"
+      },
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 57874901650,
+          "allocatorBytes": 60187527282,
+          "reclaimableBytes": 2312625632
+        },
+        "decode": {
+          "activeBytes": 59137379466,
+          "allocatorBytes": 59137379466,
+          "reclaimableBytes": 0
+        },
+        "denoise": {
+          "activeBytes": 58875915406,
+          "allocatorBytes": 69410126494,
+          "reclaimableBytes": 10534211088
+        },
+        "overall": {
+          "activeBytes": 59137379466,
+          "allocatorBytes": 69671590554,
+          "reclaimableBytes": 10534211088
+        }
+      },
+      "predictedPeakBytes": {
+        "conditioning": 63216549888,
+        "decode": 62142808064,
+        "denoise": 72947335168,
+        "overall": 73215770624
+      },
+      "quality": {
+        "contract": "same seed, reference, prompt, sampling, precision, and loaded provider; selected rung versus unselected request",
+        "identicalInputs": true,
+        "identicalLatents": false,
+        "maximumError": 0.00784313725490196,
+        "maximumErrorThreshold": 0.18823529411764706,
+        "meanError": 0.00020026800506068814,
+        "meanErrorThreshold": 0.00196078431372549,
+        "result": "passed"
+      },
+      "repositories": {
+        "inference": {
+          "dirty": false,
+          "revision": "1e49f2be61536a84ba6ed9b57c32284b5a4329b8"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:22ceb5c90b47172346b39acd6a42448cdfaace59585af865feb5e6955adfcda0",
+          "revision": "4c9962f4b61c975d5011fab3e10e714730b8532a"
+        }
+      },
+      "scenarios": [
+        {
+          "effectiveBudgetBytes": 73215770624,
+          "name": "exact_fit",
+          "predictedBytes": 73215770624,
+          "result": "passed"
+        },
+        {
+          "name": "unknown_budget",
+          "result": "passed"
+        },
+        {
+          "name": "stale_evidence",
+          "result": "passed"
+        },
+        {
+          "name": "warm_repeat",
+          "result": "passed"
+        },
+        {
+          "cleanupVerified": true,
+          "name": "cancel",
+          "result": "passed",
+          "warmFollowUpPassed": true
+        },
+        {
+          "cleanupVerified": true,
+          "name": "error",
+          "result": "passed",
+          "warmFollowUpPassed": true
+        },
+        {
+          "name": "loadability",
+          "result": "passed"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; the pinned MLX Qwen-Image-Edit-2511 provider path executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "complete",
+      "strategy": {
+        "engagedRungs": [
+          "resident",
+          "bounded_decode",
+          "bounded_attention"
+        ],
+        "parameters": {
+          "attentionChunkSize": 67108864,
+          "decodeOverlap": 64,
+          "decodeTileEdge": 256
+        },
+        "rung": "bounded_attention"
+      },
+      "sweep": {
+        "axes": [
+          {
+            "parameter": "attentionChunkSize",
+            "testedValues": [
+              67108864
+            ]
+          },
+          {
+            "parameter": "decodeOverlap",
+            "testedValues": [
+              64
+            ]
+          },
+          {
+            "parameter": "decodeTileEdge",
+            "testedValues": [
+              256
+            ]
+          }
+        ],
+        "cases": [
+          {
+            "parameters": {
+              "attentionChunkSize": 67108864,
+              "decodeOverlap": 64,
+              "decodeTileEdge": 256
+            },
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": true
+      },
+      "target": {
+        "anchorRegime": "optimized",
+        "geometry": {
+          "batch": 1,
+          "frames": 1,
+          "height": 768,
+          "width": 768
+        },
+        "mode": "edit_image",
+        "modelId": "qwen_image_edit_2511",
+        "overlay": "none",
+        "provider": "qwen_image_edit",
+        "tier": "bf16"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}
