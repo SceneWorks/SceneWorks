@@ -34,6 +34,7 @@ import {
   subViewErrors,
 } from "./helpSourceChecks.js";
 import { buildHelpCorpus, GETTING_STARTED_TOPIC, HELP_GROUPS } from "./topicFormat.js";
+import { REFMOD_HELP_TARGETS } from "../screens/training/refModHelpTargets.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const HELP_ROOT = resolve(HERE, "../../../../docs/help");
@@ -110,6 +111,9 @@ const REVIEWED_HELP_TARGET_USES = [
   // The generated option renderers take InfoTip as a parameter; none passes `help` today.
   "src/optionPanels/structuredRenderers.jsx InfoTip forwarded",
   "src/screens/imageStudio/imageOptionRenderers.jsx InfoTip forwarded",
+  // RefModField forwards its `helpTarget` prop; RefModPanel passes the REFMOD_HELP_TARGETS values,
+  // which the test below checks.
+  "src/components/RefModField.jsx InfoTip computed",
 ];
 
 describe("help links and sub-views (SW-7493)", () => {
@@ -124,6 +128,15 @@ describe("help links and sub-views (SW-7493)", () => {
 
   it("lists every computed or forwarded help target use for review", () => {
     expect(reviewedHelpTargetUses(targets)).toEqual([...REVIEWED_HELP_TARGET_USES].sort());
+  });
+
+  it("points every RefMod field's help target at an existing topic and anchor (SW-7502)", () => {
+    const refModTargets = Object.entries(REFMOD_HELP_TARGETS).map(([field, target]) => {
+      const [topic, anchor = null] = target.split("#", 2);
+      return { path: "src/screens/training/refModHelpTargets.js", line: field, component: "RefModField", topic, anchor };
+    });
+    expect(refModTargets.length).toBeGreaterThan(0);
+    expect(helpTargetErrors(refModTargets, topics)).toEqual([]);
   });
 
   it("has valid sub-view declarations, each claimed by a topic, and every appliesTo sub-view is declared", () => {

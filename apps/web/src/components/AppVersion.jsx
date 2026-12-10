@@ -116,7 +116,7 @@ export function AppVersion({ update }) {
       ) : null}
       {update.error ? <span className="app-update-error" role="alert">{update.error}</span> : null}
       {update.phase && update.phase !== "Checking work…" ? (
-        <Modal label="Updating SceneWorks" onClose={() => {}}>
+        <Modal help={false} label="Updating SceneWorks" onClose={() => {}}>
           <p role="status">{update.phase}</p>
           <p>SceneWorks will restart when the update is installed.</p>
         </Modal>

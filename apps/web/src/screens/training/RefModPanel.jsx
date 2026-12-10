@@ -16,6 +16,9 @@ import { RefModGuideLink } from "../../components/RefModGuide.jsx";
 import { terminalStatuses } from "../../jobTypes.js";
 import { RefModBatchItems } from "./RefModBatchItems.jsx";
 import { RefModBatchDatasets, RefModSources } from "./RefModSources.jsx";
+import { REFMOD_HELP_TARGETS } from "./refModHelpTargets.js";
+import { trainingStudioHelp } from "./trainingStudio.help.js";
+import { useHelpSubView } from "../../help/useHelpSubView.js";
 import {
   REFMOD_BATCH_MAX_ITEMS,
   batchBody,
@@ -50,8 +53,8 @@ let inputKeySeed = 0;
 const nextInputKey = () => `input-${(inputKeySeed += 1)}`;
 
 // Field help, consistent with docs/refmods.md ("Creating a RefMod"); each group's Guide link
-// opens that guide at the matching section.
-const HELP = {
+// opens that guide at the matching section, and each (i) links its own section (`more`).
+const HELP_TEXT = {
   concept: "What the RefMod represents. With the description it builds the prompt hint Video Studio offers.",
   description: "Free text for the prompt hint (concept: description). It never changes the extraction.",
   tags: "Comma-separated, up to 32 tags of 64 characters, written after the automatic tags (sources, repeat, mask).",
@@ -84,6 +87,7 @@ const HELP = {
     "Longest edge after the load-time downscale of videos, folder files and GIFs read with every frame. A library or dataset GIF read as a still is not capped here.",
   gifFrames: "A GIF is a still (its first frame) or a video (every frame).",
 };
+const HELP = Object.fromEntries(Object.entries(HELP_TEXT).map(([key, text]) => [key, { text, more: REFMOD_HELP_TARGETS[key] }]));
 
 // SW-7370: which model the job loads the H3 VAE encoder from. MiniMax-H3 References and
 // MiniMax-H3-Image install the same one, so creation needs either; with neither, the job downloads
@@ -126,7 +130,7 @@ function EncoderSource({ encoder, onOpenModels }) {
 
 function NumberField({ label, field, draft, update, bounds, step, help }) {
   return (
-    <RefModField help={help} label={label}>
+    <RefModField help={help?.text} helpTarget={help?.more} label={label}>
       <input
         max={bounds?.max}
         min={bounds?.min}
@@ -141,7 +145,7 @@ function NumberField({ label, field, draft, update, bounds, step, help }) {
 
 function SelectField({ label, help, value, onChange, options }) {
   return (
-    <RefModField help={help} label={label}>
+    <RefModField help={help?.text} helpTarget={help?.more} label={label}>
       <select onChange={(event) => onChange(event.target.value)} value={value}>
         {options.map(([id, text]) => (
           <option key={id} value={id}>{text}</option>
@@ -254,6 +258,7 @@ export function RefModPanel() {
   // SW-6061: "single" builds one RefMod from ordered sources; "batch" builds one per selected
   // training dataset with the shared recipe, each named after its dataset unless renamed.
   const [mode, setMode] = useState("single");
+  useHelpSubView(trainingStudioHelp, { refmod: mode });
   const [batchItems, setBatchItems] = useState([]);
   const [batchPreview, setBatchPreview] = useState(null);
   const [batchPreviewFor, setBatchPreviewFor] = useState("");
@@ -826,10 +831,10 @@ export function RefModPanel() {
                   options={concepts.map((item) => [item.id, item.label])}
                   value={draft.conceptType}
                 />
-                <RefModField help={HELP.description} label="Description">
+                <RefModField help={HELP.description.text} helpTarget={HELP.description.more} label="Description">
                   <input onChange={(event) => update("description", event.target.value)} type="text" value={draft.description} />
                 </RefModField>
-                <RefModField help={HELP.tags} label="Tags">
+                <RefModField help={HELP.tags.text} helpTarget={HELP.tags.more} label="Tags">
                   <input onChange={(event) => update("tags", event.target.value)} placeholder="comma, separated" type="text" value={draft.tags} />
                 </RefModField>
                 {concept ? (

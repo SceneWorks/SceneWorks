@@ -3,13 +3,14 @@ import { InfoTip } from "./InfoTip.jsx";
 import "./RefMods.css";
 
 // A RefMod form field: the label and its (i) on one line, the control under them. The RefMod screens
-// share RefMods.css, which this module loads for them.
-export function RefModField({ label, help, className, children }) {
+// share RefMods.css, which this module loads for them. `helpTarget` ("<topic>#<anchor>") adds the
+// (i)'s "Learn more" link to that help section.
+export function RefModField({ label, help, helpTarget, className, children }) {
   return (
     <label className={className ? `refmod-field ${className}` : "refmod-field"}>
       <span className="field-label">
         {label}
-        {help ? <InfoTip label={`About ${label}`}>{help}</InfoTip> : null}
+        {help ? <InfoTip help={helpTarget} label={`About ${label}`}>{help}</InfoTip> : null}
       </span>
       {children}
     </label>

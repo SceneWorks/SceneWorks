@@ -5,6 +5,7 @@ import { datasetItemProjectPath } from "../../training/datasetHelpers.js";
 import { AssetThumbnail } from "../../components/assetMedia.jsx";
 import { Icon } from "../../components/Icons.jsx";
 import { Modal } from "../../components/Modal.jsx";
+import { HelpLink } from "../../help/HelpLink.jsx";
 
 const VIDEO_FILE = /\.(mp4|webm|mov|mkv|avi|m4v)$/i;
 
@@ -120,6 +121,7 @@ export function RefModDatasetItems({ dataset, itemIds, max, onCancel, onConfirm 
         {shown.length ? null : (
           <p className="refmod-empty" role="status">
             {error || (loaded ? (items.length ? "No images match your search." : "This dataset has no images.") : "Loading images…")}
+            {loaded && !error ? <> <HelpLink topic="training-studio" anchor="one-refmod" /></> : null}
           </p>
         )}
       </div>
