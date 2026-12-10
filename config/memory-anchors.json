@@ -21188,6 +21188,80 @@
       }
     },
     {
+      "id": "regime:flux2_klein_9b:mlx:bf16:base:base:optimized:flux2-klein-9b-bf16-mlx-shared-ladder-rehost-t2i-v1:imc-282df34bcb968467f004",
+      "modelQuantId": "flux2_klein_9b:mlx:bf16",
+      "modelId": "flux2_klein_9b",
+      "modelFamily": "flux2-klein",
+      "route": "flux2_klein_9b",
+      "provider": "flux2_klein_9b",
+      "backend": "mlx",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/flux2-klein-9b-bf16-mlx-optimized-evidence.json",
+        "sha256": "7ea517b20929b265348d45d4776094fdffae7ac2c2bea2008fed189adffa8916",
+        "recordId": "imc-282df34bcb968467f004",
+        "calibrationFingerprint": "flux2-klein-9b-bf16-mlx-shared-ladder-rehost-t2i-v1",
+        "loaderClosureDigest": "79eb84d5f87b5d22659b47ba1df8117ae13d484eb18f0de567b3c84997c8d5de"
+      },
+      "geometry": {
+        "width": 768,
+        "height": 768,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 30986157130,
+        "denoise": 33231883350,
+        "decode": 34193016950
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 31962125386,
+        "denoise": 33231883350,
+        "decode": 53437636128
+      },
+      "overallAllocatorEnvelopeBytes": 53437636128,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 16104294170,
+        "transformer": 18160161510,
+        "decoder": 335544320
+      },
+      "modeComponentBytes": {
+        "character_image": 167772160,
+        "edit_image": 167772160,
+        "image_to_image": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 32,
+        "headDim": 128,
+        "transformerBlocks": 32,
+        "patchSize": 2,
+        "latentChannels": 32,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
       "id": "regime:flux2_klein_9b:mlx:q4:base:base:optimized:flux2-klein-9b-q4-mlx-shared-ladder-rehost-t2i-v1:imc-e32c76392f8ff4858ee8",
       "modelQuantId": "flux2_klein_9b:mlx:q4",
       "modelId": "flux2_klein_9b",
