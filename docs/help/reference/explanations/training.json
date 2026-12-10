@@ -32,7 +32,7 @@
     },
     "training.config.gradientAccumulation": {
       "heading": "Gradient accumulation",
-      "text": "How many steps' gradients are added together before the optimizer makes one update. It lets you train as if the batch were **Batch size** × this value without the memory a batch that large would need. **Steps**, **LR warmup steps** and checkpoint saves still count steps, not updates."
+      "text": "How many steps' gradients are averaged into one optimizer update. It lets you train as if the batch were **Batch size** × this value without the memory a batch that large would need. **Steps**, **LR warmup steps** and checkpoint saves still count steps, not updates."
     },
     "training.config.resolution": {
       "heading": "Resolution",
@@ -44,7 +44,11 @@
     },
     "training.config.optimizer": {
       "heading": "Optimizer",
-      "text": "The method that turns gradients into weight updates. `adamw` is the standard choice; `adam` is the same without weight decay. `adamw8bit` is accepted for compatibility but the SceneWorks native trainers run it as ordinary full-precision AdamW. `prodigyopt` (Prodigy) estimates its own learning rate, and `rose` keeps no per-weight optimizer state; FLUX.3 targets accept only `adamw`."
+      "text": "The method that turns gradients into weight updates. `adamw` is the standard choice; `adam` is the same without weight decay. `adamw8bit` is AdamW that keeps its optimizer state in 8 bits, which saves memory; a run started with it resumes only with it. `prodigyopt` (Prodigy) estimates its own learning rate (scaled by **Prodigy d_coef**), and `rose` keeps no per-weight optimizer state; FLUX.3 targets and Krea 2 Control accept only `adamw`."
+    },
+    "training.advanced.optimizerDCoef": {
+      "heading": "Prodigy d_coef",
+      "text": "Scales the step size the Prodigy optimizer estimates from the run: below 1 trains more cautiously, above 1 more aggressively. Empty uses 1, the trainer default. Shown only when **Optimizer** is `prodigyopt`, and it must be greater than 0."
     },
     "training.config.triggerWord": {
       "heading": "Trigger phrase",
@@ -348,11 +352,11 @@
     },
     "training.advanced.ltxVideo": {
       "heading": "Video conditions",
-      "text": "The video stream of an LTX-2.5 **Workflow**: whether it is **generated** (the model learns to produce it) or **conditioning only** (given clean, with no loss), and its conditions, which mark parts of each example as clean input. `firstFrame` keeps the first frame, `prefix` and `suffix` keep the first or last **Temporal boundary** latent frames, `spatialCrop` keeps the **Spatial region** box (y1,x1,y2,x2 in pixels), `mask` keeps what a per-item mask marks, and `reference` adds a clean reference clip; `mask` and `reference` need a **Tensor key** naming the tensor in the prepared dataset. Each condition applies to an example with its **probability**. The workflow fills all of these in, and the trainer refuses any probability, boundary, region or generated setting that differs from the workflow's own; a reference's scale factors must be 32 (spatial) and 8 (temporal) and are filled in when blank."
+      "text": "The video stream of an LTX-2.5 **Workflow**: whether it is **generated** (the model learns to produce it) or **conditioning only** (given clean, with no loss), and its conditions, which mark parts of each example as clean input. `firstFrame` keeps the first frame, `prefix` and `suffix` keep the first or last **Temporal boundary** latent frames, `spatialCrop` keeps the **Spatial region** box (y1,x1,y2,x2 in pixels), `mask` keeps what a per-item mask marks, and `reference` adds a clean reference clip; `mask` and `reference` need a **Tensor key** naming the tensor in the prepared dataset. Each condition applies to an example with its **probability**. The workflow fills all of these in, and the trainer refuses any probability, boundary, region or generated setting that differs from the workflow's own, so the Studio shows them read-only; only **Tensor key** is editable. A reference's scale factors are 32 (spatial) and 8 (temporal)."
     },
     "training.advanced.ltxAudio": {
       "heading": "Audio conditions",
-      "text": "The audio stream of an LTX-2.5 **Workflow**: whether it is **generated** (the model learns to produce it) or **conditioning only** (given clean, with no loss), and its conditions, which mark parts of each example as clean input. `firstFrame` keeps the first frame, `prefix` and `suffix` keep the first or last **Temporal boundary** latent frames, `spatialCrop` keeps the **Spatial region** box (y1,x1,y2,x2 in pixels), `mask` keeps what a per-item mask marks, and `reference` adds a clean reference clip; `mask` and `reference` need a **Tensor key** naming the tensor in the prepared dataset. Each condition applies to an example with its **probability**. The workflow fills all of these in, and the trainer refuses any probability, boundary, region or generated setting that differs from the workflow's own; a reference's scale factors must be 1 (spatial) and 4 (temporal) and are filled in when blank."
+      "text": "The audio stream of an LTX-2.5 **Workflow**: whether it is **generated** (the model learns to produce it) or **conditioning only** (given clean, with no loss), and its conditions, which mark parts of each example as clean input. `firstFrame` keeps the first frame, `prefix` and `suffix` keep the first or last **Temporal boundary** latent frames, `spatialCrop` keeps the **Spatial region** box (y1,x1,y2,x2 in pixels), `mask` keeps what a per-item mask marks, and `reference` adds a clean reference clip; `mask` and `reference` need a **Tensor key** naming the tensor in the prepared dataset. Each condition applies to an example with its **probability**. The workflow fills all of these in, and the trainer refuses any probability, boundary, region or generated setting that differs from the workflow's own, so the Studio shows them read-only; only **Tensor key** is editable. A reference's scale factors are 1 (spatial) and 4 (temporal)."
     },
     "training.advanced.ltxValidation": {
       "heading": "Validation recipe",
@@ -368,7 +372,7 @@
     },
     "training.advanced.iris.nan_loss_tolerance": {
       "heading": "NaN-loss tolerance",
-      "text": "How many steps with a broken loss (NaN or infinite) the run skips before it stops with an error. The count covers the whole run, carries over a resume, and is 20 by default. Iris 3B and Iris 3B Depth."
+      "text": "How many steps with a broken loss (NaN or infinite) the run skips before it stops with an error; on Iris 3B a broken gradient norm counts too. The count covers the whole run, carries over a resume, and is 20 by default. Iris 3B and Iris 3B Depth."
     },
     "training.advanced.iris.keep_last_checkpoints": {
       "heading": "Keep last checkpoints",
@@ -516,7 +520,7 @@
     },
     "training.advanced.iris.muon_nesterov": {
       "heading": "Muon Nesterov",
-      "text": "Turns Nesterov momentum (momentum applied with a one-step look-ahead) on or off for the Muon optimizer; the trainer default is on. Shown only when **Optimizer** is `muon`. On Iris 3B it is a **Trainer default / On / Off** choice; on Iris 3B Depth it is a checkbox that sends nothing until you change it, so an untouched unchecked box still means the trainer default (on)."
+      "text": "Turns Nesterov momentum (momentum applied with a one-step look-ahead) on or off for the Muon optimizer; the trainer default is on. Shown only when **Optimizer** is `muon`. On Iris 3B it is a **Trainer default / On / Off** choice; on Iris 3B Depth it is a checkbox that starts checked, matching the trainer default, and sends nothing until you change it."
     },
     "training.advanced.iris.muon_adjust_lr": {
       "heading": "Muon LR adjustment",
@@ -824,7 +828,7 @@
     },
     "training.advanced.iris_restore.lora_init": {
       "heading": "Adapter init",
-      "text": "How a new LoRA adapter (a small add-on trained instead of the full weights, then merged into the export) gets its starting values. `gaussian` (HYPIR's choice) draws the adapter's first matrix from a normal distribution with spread 1/rank; `kaiming` uses the standard uniform draw; either way the adapter starts with no effect on the model. Shown only when **Network type** is `lora` or `lokr`, but only `lora` adapters use it."
+      "text": "How a new LoRA adapter (a small add-on trained instead of the full weights, then merged into the export) gets its starting values. `gaussian` (HYPIR's choice) draws the adapter's first matrix from a normal distribution with spread 1/rank; `kaiming` uses the standard uniform draw; either way the adapter starts with no effect on the model. Shown only when **Network type** is `lora`; a `lokr` adapter does not use it, so the run refuses it there."
     }
   }
 }

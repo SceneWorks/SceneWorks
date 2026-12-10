@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use gen_core::{
-    CancelFlag, LrSchedule, NetworkType, TrainingConfig as EngineTrainingConfig, TrainingItem,
-    TrainingRequest,
+    CancelFlag, LrSchedule, NetworkType, OptimizerPrecision,
+    TrainingConfig as EngineTrainingConfig, TrainingItem, TrainingRequest,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -91,6 +91,23 @@ pub fn installed_aux_training_model_dir(
         .filter(|dir| dir.join(model.file).is_file())
 }
 
+/// The optimizer state precision a Studio optimizer choice asks for (SW-7507). The engine parses
+/// `adamw8bit` as plain AdamW and keeps 8-bit moments for an explicit
+/// `TrainingConfig::optimizer_precision`, so the 8-bit choice must also travel there or it trains
+/// at full precision.
+fn optimizer_precision_for(optimizer: &str) -> OptimizerPrecision {
+    let name: String = optimizer
+        .to_ascii_lowercase()
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect();
+    if name == "adamw8bit" {
+        OptimizerPrecision::Int8
+    } else {
+        OptimizerPrecision::Fp32
+    }
+}
+
 pub fn map_training_config(config: &TrainingConfig) -> Result<EngineTrainingConfig, String> {
     let options = TrainingExecutionOptions::for_config(config, "", "")?;
     map_training_config_resolved(config, &options)
@@ -133,7 +150,7 @@ pub fn map_training_config_resolved(
         training_adapter: None,
         block_residency: Default::default(),
         qlora_quantized_base: false,
-        optimizer_precision: Default::default(),
+        optimizer_precision: optimizer_precision_for(&config.optimizer),
         weight_decay: resolved.weight_decay,
         lr_warmup_steps: resolved.lr_warmup_steps,
         decompose_factor: resolved.decompose_factor,
@@ -385,6 +402,70 @@ pub fn flux3_training_config_witness(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SW-7507: the engine config SceneWorks builds for an `adamw8bit` run resolves, through the
+    /// engine's own resolver (the one both shared optimizer builders call), to 8-bit moments; every
+    /// other choice stays FP32 (Prodigy would refuse Int8).
+    ///
+    /// *Mutation that reds this:* mapping `optimizer_precision` back to `Default::default()`.
+    /// SW-7507: a Prodigy run's `optimizerDCoef` reaches the engine's `model_options`, where the
+    /// shared optimizer builders read it, on a target whose wire forwards the advanced bag and on
+    /// MOSS, whose wire otherwise carries only its own options bag.
+    ///
+    /// *Mutation that reds this:* the MOSS branch of `training_model_options_wire` returning
+    /// `moss_model_options(advanced)` alone.
+    #[test]
+    fn the_prodigy_d_coef_reaches_the_engine_model_options() {
+        let registry = crate::training::builtin_training_targets();
+        for target_id in ["z_image_turbo_lora", "moss_image_base_lora"] {
+            let target = registry
+                .targets
+                .iter()
+                .find(|target| target.id == target_id)
+                .unwrap();
+            let mut config = target.defaults.clone();
+            config.optimizer = "prodigyopt".to_owned();
+            config
+                .advanced
+                .insert("optimizerDCoef".to_owned(), json!(0.5));
+            let options =
+                TrainingExecutionOptions::for_config(&config, &target.kernel, &target.base_model)
+                    .unwrap();
+            let mapped = map_training_config_resolved(&config, &options).unwrap();
+            assert_eq!(
+                mapped.model_options.get("optimizerDCoef"),
+                Some(&json!(0.5)),
+                "{target_id}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_adamw8bit_choice_reaches_the_engine_as_8_bit_optimizer_state() {
+        let registry = crate::training::builtin_training_targets();
+        let target = registry
+            .targets
+            .iter()
+            .find(|target| target.id == "z_image_turbo_lora")
+            .unwrap();
+        for (optimizer, expected) in [
+            ("adamw8bit", OptimizerPrecision::Int8),
+            ("adamw", OptimizerPrecision::Fp32),
+            ("adam", OptimizerPrecision::Fp32),
+            ("prodigyopt", OptimizerPrecision::Fp32),
+            ("rose", OptimizerPrecision::Fp32),
+        ] {
+            let mut config = target.defaults.clone();
+            config.optimizer = optimizer.to_owned();
+            let mapped = map_training_config(&config).unwrap();
+            assert_eq!(mapped.optimizer, optimizer);
+            assert_eq!(
+                gen_core_train::optimizer_precision_from_config(&mapped).unwrap(),
+                expected,
+                "{optimizer}"
+            );
+        }
+    }
 
     #[test]
     fn training_config_only_forces_whole_block_checkpointing_for_ltx_2_3() {

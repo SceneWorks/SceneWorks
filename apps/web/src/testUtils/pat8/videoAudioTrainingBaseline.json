@@ -4246,7 +4246,7 @@
             "disabled": false,
             "persistenceKey": "sceneworks-studio-training-baseline-project",
             "min": "1",
-            "disabledReason": "Optimizer steps accumulated before an update — multiplies the effective batch size without extra VRAM."
+            "disabledReason": "Micro-batches whose gradients are averaged into one optimizer update. Trains as if the batch were batch size × this value, without that batch's memory."
           },
           {
             "role": "combobox",
@@ -4919,7 +4919,7 @@
             "disabled": false,
             "persistenceKey": "sceneworks-studio-training-baseline-project",
             "min": "1",
-            "disabledReason": "Optimizer steps accumulated before an update — multiplies the effective batch size without extra VRAM."
+            "disabledReason": "Micro-batches whose gradients are averaged into one optimizer update. Trains as if the batch were batch size × this value, without that batch's memory."
           },
           {
             "role": "combobox",
@@ -5454,7 +5454,7 @@
             "disabled": false,
             "persistenceKey": "sceneworks-studio-training-baseline-project",
             "min": "1",
-            "disabledReason": "Optimizer steps accumulated before an update — multiplies the effective batch size without extra VRAM."
+            "disabledReason": "Micro-batches whose gradients are averaged into one optimizer update. Trains as if the batch were batch size × this value, without that batch's memory."
           },
           {
             "role": "combobox",
@@ -5647,7 +5647,7 @@
             "min": "0",
             "max": "1",
             "step": "0.05",
-            "disabledReason": "Probability of training a step with an empty caption (classifier-free guidance)."
+            "disabledReason": "Probability that each image in a batch trains with an empty caption (for classifier-free guidance). The draw is per image, so one batch can mix captioned and uncaptioned images."
           },
           {
             "role": "number",
@@ -5676,7 +5676,7 @@
             "persistenceKey": "sceneworks-studio-training-baseline-project",
             "min": "0",
             "step": "1",
-            "disabledReason": "Consecutive non-finite losses the run skips before it stops."
+            "disabledReason": "How many non-finite losses or gradient norms the run skips before it stops. The count covers the whole run (it never resets, and a resume carries it over), not consecutive steps."
           },
           {
             "role": "combobox",
@@ -6257,7 +6257,7 @@
           {
             "role": "checkbox",
             "label": "Scale warmup by rank count",
-            "value": false,
+            "value": true,
             "disabled": false,
             "persistenceKey": "sceneworks-studio-training-baseline-project"
           },
@@ -6783,7 +6783,7 @@
             "disabled": false,
             "persistenceKey": "sceneworks-studio-training-baseline-project",
             "min": "1",
-            "disabledReason": "Optimizer steps accumulated before an update — multiplies the effective batch size without extra VRAM."
+            "disabledReason": "Micro-batches whose gradients are averaged into one optimizer update. Trains as if the batch were batch size × this value, without that batch's memory."
           },
           {
             "role": "combobox",
@@ -7352,7 +7352,7 @@
             "disabled": false,
             "persistenceKey": "sceneworks-studio-training-baseline-project",
             "min": "1",
-            "disabledReason": "Optimizer steps accumulated before an update — multiplies the effective batch size without extra VRAM."
+            "disabledReason": "Micro-batches whose gradients are averaged into one optimizer update. Trains as if the batch were batch size × this value, without that batch's memory."
           },
           {
             "role": "combobox",

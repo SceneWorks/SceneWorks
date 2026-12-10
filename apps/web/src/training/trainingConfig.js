@@ -567,6 +567,10 @@ function cloneJson(value) {
   return value == null ? value : JSON.parse(JSON.stringify(value));
 }
 
+// The workflow's video/audio plan. Both LTX-2.5 trainers refuse any probability, temporal
+// boundary, spatial region or reference scale factor other than the workflow's own (SW-7507), so
+// those always come from the plan; only a condition's tensor key (which names the tensor in the
+// prepared dataset) carries over from `previousVideo` / `previousAudio`.
 export function ltx25WorkflowPlan(target, workflow, previousVideo = null, previousAudio = null) {
   const plans = target?.ui?.ltxWorkflowPlans ?? {};
   const canonical = plans[workflow] ?? plans[target?.defaults?.advanced?.ltxWorkflow];
@@ -577,7 +581,7 @@ export function ltx25WorkflowPlan(target, workflow, previousVideo = null, previo
       isGenerated: next.isGenerated,
       conditions: next.conditions.map((entry) => {
         const old = previous?.conditions?.find((candidate) => candidate?.type === entry.type);
-        return old ? { ...entry, ...old, type: entry.type } : { ...entry };
+        return Object.hasOwn(old ?? {}, "tensorKey") ? { ...entry, tensorKey: old.tensorKey } : { ...entry };
       }),
     };
   };
@@ -695,6 +699,11 @@ export function baseTierLabel(value) {
 export function baseTierSnapshot(target, draftValue) {
   if (!rangeOptions(target?.limits, "baseTiers").length) return undefined;
   return asText(draftValue).trim() || "auto";
+}
+
+// Whether an optimizer name is Prodigy, the only optimizer `optimizerDCoef` applies to (SW-7507).
+export function isProdigyOptimizer(value) {
+  return ["prodigy", "prodigyopt"].includes(asText(value).trim().toLowerCase().replace(/[^a-z0-9]/g, ""));
 }
 
 export function optimizerLabel(value) {
@@ -849,6 +858,8 @@ export function configDraftFromTarget(target, dataset, gpuOptions, triggerPhrase
     loraTargetModules: loraTargetModulesDraft(advanced.loraTargetModules),
     captionDropoutRate: numericDraft(advanced.modelOptions?.caption_dropout_rate),
     optimizer: asText(defaults.optimizer),
+    // Prodigy's d_coef (SW-7507): empty = the trainer default of 1. A preset may seed it.
+    optimizerDCoef: numericDraft(advanced.optimizerDCoef),
     learningRate: numericDraft(defaults.learningRate),
     weightDecay: numericDraft(advanced.weightDecay),
     lrScheduler: asText(advanced.lrScheduler || "constant"),
@@ -1165,6 +1176,13 @@ export function configValidation(
       issues.push(issue.error("seed", "This browser cannot represent that seed exactly; choose a smaller integer or submit the exact i64 through the API"));
     }
   }
+  // Prodigy's d_coef: optional; when set, a positive finite number (the trainer refuses others).
+  if (isProdigyOptimizer(configDraft.optimizer) && String(configDraft.optimizerDCoef ?? "").trim()) {
+    const dCoef = numberFromDraft(configDraft.optimizerDCoef);
+    if (!Number.isFinite(dCoef) || dCoef <= 0 || !Number.isFinite(Math.fround(dCoef))) {
+      issues.push(issue.error("optimizerDCoef", "Prodigy d_coef must be a number greater than 0"));
+    }
+  }
   // Weight noising: optional, but when set it must sit inside the API's bound (same max, E6),
   // and it only perturbs adapter weights, so a full base fine-tune cannot use it (E5).
   if (String(configDraft.weightNoiseSigma ?? "").trim()) {
@@ -1304,30 +1322,13 @@ export function configValidation(
     if (missingPrepared.length) {
       issues.push(issue.error(null, `Attach an LTX prepared bundle to all ${missingPrepared.length} unprepared dataset item(s).`));
     }
-    for (const modality of [configDraft.ltxVideo, configDraft.ltxAudio].filter(Boolean)) {
+    // Every other condition value is the workflow's own (ltx25WorkflowPlan); the tensor key is the
+    // one the user edits.
+    const ltxPlan = ltx25WorkflowPlan(selectedTarget, configDraft.ltxWorkflow, configDraft.ltxVideo, configDraft.ltxAudio);
+    for (const modality of [ltxPlan?.video, ltxPlan?.audio].filter(Boolean)) {
       for (const condition of modality.conditions ?? []) {
-        const probability = Number(condition.probability);
-        if (!Number.isFinite(probability) || probability < 0 || probability > 1) {
-          issues.push(issue.error("ltxWorkflow", "LTX condition probability must be between 0 and 1"));
-        }
         if (["mask", "reference"].includes(condition.type) && !String(condition.tensorKey ?? "").trim()) {
           issues.push(issue.error("ltxWorkflow", `${optionLabel(condition.type)} conditions require a tensor key`));
-        }
-        if (["prefix", "suffix"].includes(condition.type) && Number(condition.temporalBoundary) <= 0) {
-          issues.push(issue.error("ltxWorkflow", "LTX temporal boundaries must be greater than zero"));
-        }
-        if (condition.type === "spatialCrop") {
-          const region = Array.isArray(condition.spatialRegion)
-            ? condition.spatialRegion.map(Number)
-            : String(condition.spatialRegion ?? "").split(",").map((part) => Number(part.trim()));
-          if (region.length !== 4 || region.some((value) => !Number.isFinite(value)) || region[2] <= region[0] || region[3] <= region[1]) {
-            issues.push(issue.error("ltxWorkflow", "LTX spatial regions require y1,x1,y2,x2 with positive area"));
-          }
-        }
-        for (const scale of [condition.spatialScaleFactor, condition.temporalScaleFactor]) {
-          if (scale !== undefined && scale !== "" && Number(scale) <= 0) {
-            issues.push(issue.error("ltxWorkflow", "LTX condition scale factors must be greater than zero"));
-          }
         }
       }
     }
@@ -1419,6 +1420,8 @@ export function trainingConfigSnapshot({ activeDataset, configDraft, selectedPre
           : {}),
       },
     } : {}),
+    // Prodigy's d_coef travels only with Prodigy (every other trainer refuses it); empty = default.
+    optimizerDCoef: isProdigyOptimizer(configDraft.optimizer) ? numberFromDraft(configDraft.optimizerDCoef) : undefined,
     weightDecay: numberFromDraft(configDraft.weightDecay),
     lrScheduler: asText(configDraft.lrScheduler).trim() || "constant",
     lrWarmupSteps: numberFromDraft(configDraft.lrWarmupSteps),

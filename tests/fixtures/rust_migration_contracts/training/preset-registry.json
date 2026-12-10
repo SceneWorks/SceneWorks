@@ -255,7 +255,7 @@
         }
       },
       "ui": {
-        "description": "Experimental Prodigy optimizer variant; prefer AdamW8bit for first runs. Resolution buckets (512/768/1024 ×4:2:1) and subject-masked loss are on: in a 76-image A/B they raised face likeness from 0.33 to 0.50. Missing subject masks are generated with SAM3 when training starts.",
+        "description": "Experimental Prodigy optimizer variant: it sets its own step size from the run. Prefer an AdamW preset for first runs. Resolution buckets (512/768/1024 ×4:2:1) and subject-masked loss are on: in a 76-image A/B they raised face likeness from 0.33 to 0.50. Missing subject masks are generated with SAM3 when training starts.",
         "experimental": true,
         "order": 40
       }
