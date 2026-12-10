@@ -44,11 +44,16 @@ function load(plugin, id) {
   return { resolved, code, watched };
 }
 
-// Evaluate the generated module's two `export const` lines.
-function exportsOf(code) {
-  const values = {};
-  for (const match of code.matchAll(/^export const (\w+) = (.*);$/gm)) values[match[1]] = JSON.parse(match[2]);
-  return values;
+// Evaluate a generated module; its `() => import("virtual:...")` loaders load that module from
+// the same plugin.
+function evaluate(plugin, id) {
+  const { code } = load(plugin, id);
+  const exports = {};
+  new Function("exports", "load", code.replace(/export const (\w+) =/g, "exports.$1 =").replace(/\(\) => import\(/g, "() => load("))(
+    exports,
+    async (child) => evaluate(plugin, child),
+  );
+  return exports;
 }
 
 afterEach(() => {
@@ -57,20 +62,31 @@ afterEach(() => {
 });
 
 describe("virtual:help-topics (SW-7491)", () => {
-  it("exports every topic with its anchors and the context index, and watches the files", () => {
+  it("exports every topic with its anchors and the context index, and watches the files", async () => {
     const root = helpRoot({
       "README.md": "# Authoring guide, not a topic\n",
       "pages/alpha.md": TOPIC("alpha", " See [beta](help:beta#simple-ui)."),
       "concepts/nested/beta.md": TOPIC("beta"),
     });
-    const { resolved, code, watched } = load(editorGuidesPlugin({ helpRoot: root }), "virtual:help-topics");
+    const plugin = editorGuidesPlugin({ helpRoot: root });
+    const { resolved, watched } = load(plugin, "virtual:help-topics");
     expect(resolved).toBe("\0virtual:help-topics");
-    const { topics, contexts } = exportsOf(code);
+    const { topics, contexts, bodies, searchShards } = evaluate(plugin, "virtual:help-topics");
     expect(topics.map((topic) => [topic.id, topic.group, topic.path, topic.anchors])).toEqual([
       ["beta", "concepts", "concepts/nested/beta.md", ["simple-ui"]],
       ["alpha", "pages", "pages/alpha.md", ["simple-ui"]],
     ]);
-    expect(topics[1].body).toContain("See [beta](help:beta#simple-ui).");
+    // SW-F404: bodies and the search corpus are separate lazy modules, not in the topic index.
+    expect(topics.every((topic) => !("body" in topic))).toBe(true);
+    expect(Object.keys(bodies)).toEqual(["beta", "alpha"]);
+    expect(plugin.resolveId("virtual:help-body-alpha")).toBe("\0virtual:help-body-alpha");
+    expect((await bodies.alpha()).body).toContain("See [beta](help:beta#simple-ui).");
+    expect(searchShards).toHaveLength(1);
+    expect((await searchShards[0]()).sections).toEqual([
+      ["beta", [[null, null, "Intro."], ["simple-ui", "Simple UI", "Simple text."]]],
+      ["alpha", [[null, null, "Intro. See beta."], ["simple-ui", "Simple UI", "Simple text."]]],
+    ]);
+    expect(() => load(plugin, "virtual:help-body-gamma")).toThrow(/no help topic has this id/);
     expect(contexts).toEqual({
       "advanced:Beta": { topic: "beta", anchor: null },
       "simple:beta": { topic: "beta", anchor: "simple-ui" },
@@ -91,10 +107,20 @@ describe("virtual:help-topics (SW-7491)", () => {
     );
   });
 
-  it("bundles the repository's own docs/help topics", () => {
-    const { topics, contexts } = exportsOf(load(editorGuidesPlugin(), "virtual:help-topics").code);
+  it("bundles the repository's own docs/help topics", async () => {
+    const plugin = editorGuidesPlugin();
+    const { topics, contexts, bodies, searchShards } = evaluate(plugin, "virtual:help-topics");
     expect(topics.find((topic) => topic.id === "help")?.group).toBe("pages");
     expect(contexts["advanced:Help"]).toEqual({ topic: "help", anchor: null });
+    expect(Object.keys(bodies)).toEqual(topics.map((topic) => topic.id));
+    // The search corpus covers every topic once, in topic order, across shards that each stay
+    // near the shard size however much help there is.
+    const shards = await Promise.all(searchShards.map((loadShard) => loadShard()));
+    expect(shards.flatMap(({ sections }) => sections.map(([id]) => id))).toEqual(topics.map((topic) => topic.id));
+    for (const { sections } of shards) {
+      const largest = Math.max(...sections.map((entry) => JSON.stringify(entry).length));
+      expect(JSON.stringify(sections).length).toBeLessThanOrEqual(160_000 + largest);
+    }
   });
 
   it("still exports the editor and RefMod guides and ignores other modules", () => {

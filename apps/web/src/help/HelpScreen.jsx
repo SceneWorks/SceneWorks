@@ -4,6 +4,7 @@ import { Icon } from "../components/Icons.jsx";
 import { Markdown } from "../components/Markdown.jsx";
 import { helpHref, parseAppLink, parseHelpLink, resolveHelpTarget } from "./helpContext.js";
 import { readHelpAddress } from "./helpAddress.js";
+import { loadHelpSearch, useTopicBody } from "./helpContent.js";
 import { HelpSearch } from "./HelpSearch.jsx";
 import { reportedSubViews } from "./useHelpSubView.js";
 import { headingAnchor, helpAnchorId } from "./helpSlug.js";
@@ -12,9 +13,10 @@ import { GETTING_STARTED_TOPIC, HELP_GROUPS } from "./topicFormat.js";
 import "./help.css";
 
 // The Help page (SW-7491): Help home (topic tree + Getting started) and the topic reader, with
-// the search box above both (SW-7492). Lazy-loaded through the app's screen path with the whole
-// topic corpus and the search engine, so none of it is in the initial bundle. Navigation state
-// lives in App (useHelpNavigation); this screen reads it and calls back into it.
+// the search box above both (SW-7492). Lazy-loaded through the app's screen path with the topic
+// index only; each topic body and the search corpus load on demand (helpContent.js, SW-F404), so
+// none of it is in the initial bundle. Navigation state lives in App (useHelpNavigation); this
+// screen reads it and calls back into it.
 //
 // `onOpenPage(pageId)` follows an `app:<pageId>` link (an Advanced `navSections` id); each
 // shell routes it through its own navigation, so the page leave guard still applies.
@@ -100,6 +102,10 @@ export function HelpScreen({ help, mode = "advanced", onBack, onOpenPage }) {
     return { topic: topic.id, anchor: wanted.anchor && topic.anchors.includes(wanted.anchor) ? wanted.anchor : null };
   }, [context, help]);
   const topic = target.topic ? TOPICS.get(target.topic) : null;
+  const content = useTopicBody(topic?.id);
+  // Focus and scrolling wait for the body: its headings are the anchors. A failed load settles
+  // on the title.
+  const settled = !topic || content.body !== null || content.error !== null;
 
   useEffect(() => {
     if (context) settle(target.topic, target.anchor);
@@ -139,14 +145,14 @@ export function HelpScreen({ help, mode = "advanced", onBack, onOpenPage }) {
   // topic title, or the Help home title. Focus never scrolls by itself (scrollHelpView does).
   useEffect(() => {
     const root = rootRef.current;
-    if (!root) return;
+    if (!root || !settled) return;
     const section = target.anchor && root.ownerDocument.getElementById(helpAnchorId(target.anchor));
     const element = (section && root.contains(section) ? section : null) || root.querySelector("[data-help-focus]");
     if (!element) return;
     if (!element.hasAttribute("tabindex")) element.setAttribute("tabindex", "-1");
     scrollHelpView(root, element === section ? section : null);
     element.focus({ preventScroll: true });
-  }, [help.request, target.topic, target.anchor]);
+  }, [help.request, target.topic, target.anchor, settled]);
 
   const link = useCallback(
     (href) => {
@@ -186,7 +192,7 @@ export function HelpScreen({ help, mode = "advanced", onBack, onOpenPage }) {
   return (
     <section className={topic ? "page-frame help-screen help-screen--topic" : "page-frame help-screen"} ref={rootRef}>
       <div className="help-search" data-help-search-slot="">
-        <HelpSearch onChoose={showTopic} topics={topics} />
+        <HelpSearch load={loadHelpSearch} onChoose={showTopic} />
       </div>
       {topic ? (
         <div className="help-layout">
@@ -205,8 +211,19 @@ export function HelpScreen({ help, mode = "advanced", onBack, onOpenPage }) {
               {topic.title}
             </h2>
             <p className="help-topic-summary">{topic.summary}</p>
-            <Markdown content={topic.body} headingId={headingId} link={link} />
-            {topic.id === PROMPT_GUIDES_TOPIC ? <PromptGuideList /> : null}
+            {content.body !== null ? (
+              <>
+                <Markdown content={content.body} headingId={headingId} link={link} />
+                {topic.id === PROMPT_GUIDES_TOPIC ? <PromptGuideList /> : null}
+              </>
+            ) : content.error ? (
+              <div className="help-topic-load" role="alert">
+                <span>This topic could not be loaded. Check the connection and try again.</span>
+                <button onClick={content.retry} type="button">Try again</button>
+              </div>
+            ) : (
+              <p aria-busy="true" className="help-topic-load" role="status">Loading topic…</p>
+            )}
             {topic.related.length ? (
               <section aria-label="Related topics" className="help-related">
                 <h3>Related topics</h3>

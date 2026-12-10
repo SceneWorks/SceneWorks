@@ -164,11 +164,14 @@ it("opens a search result at its section, tracks topics in history and clears th
 
   // Search from Help home: the first result opens its topic at its section, with focus there.
   const box = container.querySelector('.help-search [role="combobox"]');
+  // The search corpus and the chosen topic's body load on demand (SW-F404): settle each.
   await act(async () => { box.focus(); setInput(box, "back to the page"); });
+  await settle();
   const first = container.querySelector('[role="option"]');
   const resultTopic = first.querySelector(".help-search-result-title").firstChild.textContent;
   const resultSection = first.querySelector(".help-search-result-section").textContent;
   await act(async () => box.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+  await settle();
   expect(topicTitle()).toBe(resultTopic);
   expect(document.activeElement.textContent).toBe(resultSection);
   const sectionAddress = window.location.hash;

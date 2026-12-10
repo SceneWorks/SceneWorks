@@ -3,26 +3,31 @@
 import React, { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { HelpSearch } from "./HelpSearch.jsx";
-import { mountRoot, setInput, unmountRoot } from "../testUtils/dom.js";
+import { searchHelp } from "./helpSearch.js";
+import { mountRoot, setInput, settle, unmountRoot } from "../testUtils/dom.js";
 
 const TOPICS = [
   { id: "models", title: "Models", summary: "Download models.", keywords: ["models"], body: "Intro.\n\n## Quant tier\n\nThe **Quant tier** picks precision.\n" },
   { id: "glossary", title: "Glossary", summary: "Terms.", keywords: ["terms"], body: "Intro.\n\n## Tier\n\nA quant tier trades memory for quality.\n" },
 ];
 
-let root, container, onChoose;
+let root, container, onChoose, load;
 beforeEach(async () => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   ({ root, container } = mountRoot());
   onChoose = vi.fn();
-  await act(async () => root.render(<HelpSearch onChoose={onChoose} topics={TOPICS} />));
+  load = vi.fn(async () => (query) => searchHelp(TOPICS, query));
+  await act(async () => root.render(<HelpSearch load={load} onChoose={onChoose} />));
 });
 afterEach(() => unmountRoot(root, container));
 
 const input = () => container.querySelector('[role="combobox"]');
 const listbox = () => container.querySelector('[role="listbox"]');
 const options = () => [...container.querySelectorAll('[role="option"]')];
-const type = (value) => act(async () => { input().focus(); setInput(input(), value); });
+const type = async (value) => {
+  await act(async () => { input().focus(); setInput(input(), value); });
+  await settle();
+};
 const key = (name) => act(async () => { input().dispatchEvent(new window.KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true })); });
 
 it("is a labelled combobox that controls a listbox of results", async () => {
@@ -94,6 +99,34 @@ it("leaves Enter to an input method that is composing", async () => {
   expect(input().getAttribute("aria-expanded")).toBe("true");
   await key("Enter");
   expect(onChoose).toHaveBeenCalledWith("models", "quant-tier");
+});
+
+// SW-F404: the corpus loads on first use, once; a failed load says so and retries.
+it("loads search when the box is first focused, says it is loading, and loads only once", async () => {
+  let finish;
+  load.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  expect(load).not.toHaveBeenCalled();
+  await act(async () => { input().focus(); setInput(input(), "quant"); });
+  expect(load).toHaveBeenCalledTimes(1);
+  expect(container.querySelector(".help-search-empty").textContent).toBe("Loading search…");
+  expect(input().getAttribute("aria-expanded")).toBe("false");
+  await act(async () => finish((query) => searchHelp(TOPICS, query)));
+  await settle();
+  expect(options()[0].querySelector(".help-search-result-title").textContent).toBe("ModelsQuant tier");
+  await type("tier");
+  expect(load).toHaveBeenCalledTimes(1);
+});
+
+it("says when search could not be loaded and tries again", async () => {
+  load.mockImplementationOnce(async () => { throw new Error("chunk failed"); });
+  await type("quant");
+  const alert = container.querySelector('.help-search-empty[role="alert"]');
+  expect(alert.textContent).toBe("Search could not be loaded. Try again");
+  expect(options()).toEqual([]);
+  await act(async () => alert.querySelector("button").dispatchEvent(new window.MouseEvent("click", { bubbles: true })));
+  await settle();
+  expect(load).toHaveBeenCalledTimes(2);
+  expect(options()[0].querySelector(".help-search-result-title").textContent).toBe("ModelsQuant tier");
 });
 
 it("keeps focus in the box when the list itself (its scrollbar) or a result is pressed", async () => {

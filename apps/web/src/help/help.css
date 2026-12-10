@@ -323,6 +323,16 @@
   font-size: 14.5px;
 }
 
+.help-topic-load {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 16px;
+  color: var(--text-muted);
+  font-size: 14px;
+}
+
 .help-topic :is(h2, h3, h4)[id] {
   scroll-margin-top: 12px;
 }

@@ -1,20 +1,44 @@
-import React, { useId, useMemo, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Icon } from "../components/Icons.jsx";
-import { searchHelp } from "./helpSearch.js";
 
 // The Help search box (SW-7492, E8), on Help home and above every topic. An ARIA 1.2 combobox
 // with a listbox popup: typing lists ranked sections, Up/Down move through them, Enter opens
 // the highlighted one (the first when none is), Escape closes the list and then clears the
 // box. Choosing a result calls `onChoose(topic, anchor)`; the Help screen moves focus there.
+//
+// `load()` resolves to the search function `(query) => results` (helpContent.js
+// loadHelpSearch). It is called when the box is first focused or typed into (SW-F404); until it
+// resolves a typed query shows "Loading search…", and a failed load says so with a retry.
 
-export function HelpSearch({ topics, onChoose }) {
+export function HelpSearch({ load, onChoose }) {
   const id = useId();
   const listId = `${id}-results`;
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
-  const results = useMemo(() => searchHelp(topics, query), [topics, query]);
+  const [engine, setEngine] = useState({ search: null, error: null });
+  const loading = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const start = () => {
+    if (engine.search || loading.current) return;
+    loading.current = true;
+    setEngine({ search: null, error: null });
+    load().then(
+      (search) => mounted.current && setEngine({ search, error: null }),
+      (error) => mounted.current && setEngine({ search: null, error }),
+    ).finally(() => {
+      loading.current = false;
+    });
+  };
+  const results = useMemo(() => (engine.search ? engine.search(query) : []), [engine, query]);
   const typed = query.trim() !== "";
+  const ready = engine.search !== null;
   const expanded = open && typed && results.length > 0;
   const optionId = (index) => `${id}-option-${index}`;
 
@@ -65,11 +89,15 @@ export function HelpSearch({ topics, onChoose }) {
         className="help-search-input"
         onBlur={() => setOpen(false)}
         onChange={(event) => {
+          start();
           setQuery(event.target.value);
           setOpen(true);
           setActive(-1);
         }}
-        onFocus={() => setOpen(true)}
+        onFocus={() => {
+          start();
+          setOpen(true);
+        }}
         onKeyDown={onKeyDown}
         placeholder="Search help"
         role="combobox"
@@ -111,9 +139,18 @@ export function HelpSearch({ topics, onChoose }) {
           ))
           : null}
       </ul>
-      {open && typed && !results.length ? <p className="help-search-empty">No help topics match “{query.trim()}”.</p> : null}
+      {open && typed && engine.error ? (
+        <p className="help-search-empty" role="alert">
+          Search could not be loaded.{" "}
+          <button className="link-button" onClick={start} onMouseDown={(event) => event.preventDefault()} type="button">
+            Try again
+          </button>
+        </p>
+      ) : null}
+      {open && typed && !ready && !engine.error ? <p className="help-search-empty">Loading search…</p> : null}
+      {open && typed && ready && !results.length ? <p className="help-search-empty">No help topics match “{query.trim()}”.</p> : null}
       <p aria-live="polite" className="help-sr-only">
-        {open && typed ? `${results.length || "No"} result${results.length === 1 ? "" : "s"}` : ""}
+        {open && typed && ready ? `${results.length || "No"} result${results.length === 1 ? "" : "s"}` : ""}
       </p>
     </div>
   );

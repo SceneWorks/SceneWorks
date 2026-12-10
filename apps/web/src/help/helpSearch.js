@@ -1,15 +1,15 @@
 import MiniSearch from "minisearch";
-import { headingAnchor } from "./helpSlug.js";
+import { topicSections } from "./helpSections.js";
+
+export { plainText, topicSections } from "./helpSections.js";
 
 // Help search (SW-7492, E8; MiniSearch per decision D4). Offline: the index is built in the
-// browser from the bundled topics the first time someone searches, inside the lazy Help chunk.
+// browser the first time someone uses the search box, from the search corpus the build splits
+// out of the topics (helpSections.js; loaded by helpContent.js, in its own lazy chunks).
 //
-// Every topic is split into sections: its introduction (the text before the first heading,
-// which also carries the topic's summary and keywords) and one section per heading. A result
-// is one section, so choosing it opens the topic at that heading.
+// A result is one section of a topic (its introduction or one heading), so choosing it opens
+// the topic at that heading.
 
-const HEADING = /^(#{1,6})\s+(.*)$/;
-const FENCE = /^```/;
 const LIMIT = 12;
 const BEFORE = 50;
 const AFTER = 110;
@@ -24,63 +24,13 @@ const SEARCH = {
   fuzzy: (term) => (term.length >= 3 ? 1 : 0),
 };
 
-// Markdown -> the text a reader sees: no markup, links reduced to their text.
-export function plainText(markdown) {
-  return String(markdown)
-    .split("\n")
-    .filter((line) => !FENCE.test(line.trim()) && !/^\s*\|?\s*:?-{3,}/.test(line))
-    .map((line) => line
-      .replace(/^\s*(?:#{1,6}|>|[-*+]|\d+\.)\s+/, "")
-      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-      .replace(/\*\*|[*`|]/g, " "))
-    .join(" ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-// A topic -> its sections: `{ id, topic, label, anchor, heading, title, topicTitle, summary,
-// keywords, text }`. `label` is the topic title shown in results; `title`, `summary` and
-// `keywords` are searched on the introduction only, `topicTitle` on every other section.
-export function topicSections(topic) {
-  const sections = [];
-  let current = { anchor: null, heading: null, lines: [] };
-  let fenced = false;
-  const close = () => {
-    const intro = current.anchor === null;
-    sections.push({
-      id: `${topic.id}#${current.anchor ?? ""}`,
-      topic: topic.id,
-      label: topic.title,
-      anchor: current.anchor,
-      heading: current.heading,
-      title: intro ? topic.title : "",
-      topicTitle: intro ? "" : topic.title,
-      summary: intro ? topic.summary : "",
-      keywords: intro ? topic.keywords.join(" ") : "",
-      text: plainText(current.lines.join("\n")),
-    });
-  };
-  for (const line of String(topic.body).split("\n")) {
-    if (FENCE.test(line.trim())) fenced = !fenced;
-    const heading = !fenced && HEADING.exec(line);
-    if (heading) {
-      close();
-      current = { anchor: headingAnchor(heading[2]), heading: plainText(heading[2]), lines: [] };
-    } else {
-      current.lines.push(line);
-    }
-  }
-  close();
-  return sections;
-}
-
 const indexes = new WeakMap();
+const topicLists = new WeakMap();
 
-// The search index for `topics` (built once per topic list).
-export function helpSearchIndex(topics) {
-  let entry = indexes.get(topics);
+// The search index for `sections` (built once per section list).
+export function helpSearchIndex(sections) {
+  let entry = indexes.get(sections);
   if (!entry) {
-    const sections = topics.flatMap(topicSections);
     const index = new MiniSearch({
       fields: ["title", "heading", "keywords", "summary", "topicTitle", "text"],
       storeFields: [],
@@ -88,7 +38,7 @@ export function helpSearchIndex(topics) {
     });
     index.addAll(sections);
     entry = { index, sections: new Map(sections.map((section) => [section.id, section])) };
-    indexes.set(topics, entry);
+    indexes.set(sections, entry);
   }
   return entry;
 }
@@ -131,12 +81,13 @@ export function snippet(text, terms) {
   };
 }
 
-// `query` -> up to 12 ranked results: `{ id, topic, title, anchor, heading, snippet }`. Every
-// word must match somewhere in a section; when no section has them all, any word may match.
-export function searchHelp(topics, query) {
+// `query` -> up to 12 ranked results over `sections` (helpSections.js): `{ id, topic, title,
+// anchor, heading, snippet }`. Every word must match somewhere in a section; when no section
+// has them all, any word may match.
+export function searchSections(sectionList, query) {
   const text = String(query ?? "").trim();
   if (!text) return [];
-  const { index, sections } = helpSearchIndex(topics);
+  const { index, sections } = helpSearchIndex(sectionList);
   let hits = index.search(text, { combineWith: "AND" });
   if (!hits.length) hits = index.search(text, { combineWith: "OR" });
   return hits.slice(0, LIMIT).map((hit) => {
@@ -157,4 +108,14 @@ export function searchHelp(topics, query) {
       snippet: shown,
     };
   });
+}
+
+// The same search over whole topics (front matter and body), as the integrity test has them.
+export function searchHelp(topics, query) {
+  let sections = topicLists.get(topics);
+  if (!sections) {
+    sections = topics.flatMap(topicSections);
+    topicLists.set(topics, sections);
+  }
+  return searchSections(sections, query);
 }

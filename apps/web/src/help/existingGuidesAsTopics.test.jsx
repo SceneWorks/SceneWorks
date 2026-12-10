@@ -31,7 +31,8 @@ function pluginModule(id) {
 
 describe("existing guides as help topics (SW-7494)", () => {
   const { topics, contexts } = pluginModule("virtual:help-topics");
-  const byId = new Map(topics.map((topic) => [topic.id, topic]));
+  // Each body is its own lazy module (SW-F404); `virtual:help-body-<id>` is what its loader imports.
+  const byId = new Map(topics.map((topic) => [topic.id, { ...topic, body: pluginModule(`virtual:help-body-${topic.id}`).body }]));
 
   it.each(Object.entries(GUIDE_FILES))("serves %s from docs/%s with sidecar metadata", (id, file) => {
     const topic = byId.get(id);
