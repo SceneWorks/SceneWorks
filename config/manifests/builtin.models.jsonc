@@ -9680,6 +9680,11 @@
       "type": "video",
       "adapter": "ltx_video",
       "capabilities": ["image_to_video", "text_to_video", "first_last_frame", "extend_clip", "video_bridge", "replace_person"],
+      // SW-7506: the distilled engine on both backends declares no guidance axis and no negative
+      // branch (`supports_guidance` / `supports_negative_prompt` false on the mlx-gen-ltx and
+      // candle-gen-ltx LTX-2.3 routes; guidance is distilled in), and the worker sends neither, so
+      // the studios hide Guidance and Negative prompt for it.
+      "video": { "supportsGuidance": false, "supportsNegativePrompt": false },
       // Native turnkey source (sc-5608 / sc-13870): every platform downloads the packed q4 LTX
       // tier plus its sibling Gemma encoder from the SceneWorks HF org. MLX consumes it on macOS;
       // candle consumes the same layout for generation and QLoRA training on Windows/Linux NVIDIA.
@@ -9886,6 +9891,9 @@
       // the cross-platform LTX choice.
       "macOnly": true,
       "capabilities": ["image_to_video", "text_to_video", "first_last_frame", "extend_clip", "video_bridge", "replace_person"],
+      // SW-7506: Eros runs on the same MLX LTX-2.3 engine as base LTX-2.3, which declares no
+      // guidance axis and no negative branch, so the studios hide both controls for it too.
+      "video": { "supportsGuidance": false, "supportsNegativePrompt": false },
       "downloads": [
         {
           // MLX requires the external Gemma-3-12B encoder. Provision the same pinned shared bundle

@@ -11965,16 +11965,6 @@ input.dataset-name-input.boxed:focus {
   align-items: center;
   gap: 9px;
 }
-.ve-snap {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  border: 0;
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 11.5px;
-  cursor: pointer;
-}
 .ve-timeline-body {
   display: flex;
   min-height: 0;
@@ -12027,21 +12017,6 @@ input.dataset-name-input.boxed:focus {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.ve-track-btn {
-  width: 24px;
-  height: 24px;
-  display: grid;
-  place-items: center;
-  border: 1px solid var(--border);
-  border-radius: var(--r-xs);
-  background: var(--surface-2);
-  color: var(--text-muted);
-  cursor: pointer;
-}
-.ve-track-btn.off {
-  color: var(--text-faint);
-  opacity: 0.5;
 }
 .ve-track-mschips {
   display: flex;

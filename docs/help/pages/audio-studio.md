@@ -209,10 +209,6 @@ The chips come from the model; for ACE-Step they are:
 - **cover** restyles the whole clip to follow your description. It needs ACE-Step's extra cover
   component (about 9 GB); if that is missing, the run stops with an error that names it.
 
-**Edit strength** appears once a source is set. It takes a value from 0 to 1, and SceneWorks saves
-it with the take, but ACE-Step, the only model with edits today, does not read it, so changing it
-does not change the result. See [Edit strength](help:audio-model-settings#edit-strength).
-
 ### Reference song
 
 YuE song models show a **Reference** band. It is active only for an ICL checkpoint (a model

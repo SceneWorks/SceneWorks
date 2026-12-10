@@ -485,25 +485,29 @@ export function SimpleVideoStudio() {
         ) : null}
       </div>
 
-      <div className="su-tiles su-tiles--single">
-        <ReferenceTile
-          asset={sourceAsset}
-          assets={recentImageAssets}
-          hint={supportsLastFrame ? "Choose a first frame, a last frame, or both" : mode === "image_to_video" ? "Required for Image → Video" : "Used in Image → Video only"}
-          label="Reference image"
-          onChange={setSourceAssetId}
-          required={mode === "image_to_video" && !supportsLastFrame}
-        />
-        {supportsLastFrame ? (
+      {/* Image → Video only (SW-7506): a Text → Video request carries no image, so the tab offers
+          no reference to attach. */}
+      {mode === "image_to_video" ? (
+        <div className="su-tiles su-tiles--single">
           <ReferenceTile
-            asset={assets.find((asset) => asset.id === lastFrameAssetId) ?? null}
+            asset={sourceAsset}
             assets={recentImageAssets}
-            hint="Choose a first frame, a last frame, or both"
-            label="Last frame"
-            onChange={setLastFrameAssetId}
+            hint={supportsLastFrame ? "Choose a first frame, a last frame, or both" : "Required for Image → Video"}
+            label="Reference image"
+            onChange={setSourceAssetId}
+            required={!supportsLastFrame}
           />
-        ) : null}
-      </div>
+          {supportsLastFrame ? (
+            <ReferenceTile
+              asset={assets.find((asset) => asset.id === lastFrameAssetId) ?? null}
+              assets={recentImageAssets}
+              hint="Choose a first frame, a last frame, or both"
+              label="Last frame"
+              onChange={setLastFrameAssetId}
+            />
+          ) : null}
+        </div>
+      ) : null}
 
       <GeneratedOptionPanel
         className="su-settings-bar"

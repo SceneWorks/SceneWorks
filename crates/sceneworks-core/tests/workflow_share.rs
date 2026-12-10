@@ -632,7 +632,8 @@ fn assert_builder_is_fully_classified(builder: &AdvancedBuilder) {
         "`ADVANCED_KEY_RULES` classifies {stale:?} as coming from {function}, but {path} no \
          longer emits them.\n\
          Either the knob was removed (drop the rule), it moved to another builder (re-tag the \
-         rule), or it moved to the server (`AdvancedKeySource::Server`). A rule that no longer \
+         rule), it moved to the server (`AdvancedKeySource::Server`), or the control was retired \
+         and older shares still carry it (`AdvancedKeySource::Retired`). A rule that no longer \
          matches its source is a classification nobody is maintaining."
     );
 }
@@ -685,12 +686,16 @@ fn every_source_tag_names_exactly_one_registered_builder() {
             .iter()
             .filter(|builder| builder.source == *source)
             .count();
-        let expected = usize::from(*source != AdvancedKeySource::Server);
+        // `Server` keys are stamped by the API and `Retired` keys by older builds only, so no
+        // builder in today's web app owns either tag.
+        let expected = usize::from(
+            *source != AdvancedKeySource::Server && *source != AdvancedKeySource::Retired,
+        );
         assert_eq!(
             entries, expected,
             "`AdvancedKeySource::{source:?}` has {entries} `ADVANCED_BUILDERS` entries, expected \
-             {expected}. Every variant but `Server` names exactly one builder — that pairing is \
-             what lets the lint read the right file for a rule's tag."
+             {expected}. Every variant but `Server` and `Retired` names exactly one builder — that \
+             pairing is what lets the lint read the right file for a rule's tag."
         );
     }
     for builder in ADVANCED_BUILDERS {

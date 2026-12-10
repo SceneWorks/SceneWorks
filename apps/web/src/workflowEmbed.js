@@ -116,7 +116,7 @@ const L_INPUTS =
 // The video lane (sc-15956). Its knobs are the same CLASS as the image ones — what to make,
 // never what this machine can afford — so several of them share the labels above.
 const L_CLIP = "the clip length, frame rate and quality preset a video run asked for";
-const L_MOTION = "the camera-motion preset, and which timeline action produced a clip";
+const L_MOTION = "which timeline action produced a clip";
 const L_VIDEO_ENGINE =
   "which video pipeline, transformer, checkpoint and VAE decoder variants, and fast-step recipe a video run used";
 const L_VIDEO_TIMING =
@@ -220,10 +220,7 @@ export const WORKFLOW_FIELDS_IN_FILE = Object.freeze([
   ["durationSeconds", L_CLIP],
   ["fps", L_CLIP],
   ["quality", L_CLIP],
-  ["advanced.motion", L_MOTION],
   ["advanced.timelineAction", L_MOTION],
-  ["advanced.ltxPipeline", L_VIDEO_ENGINE],
-  ["advanced.distilledVariant", L_VIDEO_ENGINE],
   ["advanced.transformerVariant", L_VIDEO_ENGINE],
   ["advanced.vaeDecoder", L_VIDEO_ENGINE],
   ["advanced.autoDuration", L_VIDEO_TIMING],
@@ -233,9 +230,6 @@ export const WORKFLOW_FIELDS_IN_FILE = Object.freeze([
   ["advanced.textEncoderModel", L_TEXT_ENCODER],
   ["advanced.lightning", L_VIDEO_ENGINE],
   ["advanced.veda", L_SETTINGS],
-  ["advanced.videoCfgGuidanceScale", L_SETTINGS],
-  ["advanced.videoStgGuidanceScale", L_SETTINGS],
-  ["advanced.videoRescaleScale", L_SETTINGS],
   ["advanced.videoConditioningStrength", L_SETTINGS],
   ["advanced.bridgeRightVideoConditioningStrength", L_SETTINGS],
   // SW-6060: the MiniMax-H3 continuation guide.
@@ -310,8 +304,6 @@ export const WORKFLOW_FIELDS_NOT_IN_FILE = Object.freeze([
   ["advanced.selectedPersonTrack", N_PERSON],
   ["advanced.replacementModeLabel", N_PERSON],
   ["advanced.timelineContext", N_TIMELINE],
-  ["advanced.precision", N_BUDGET],
-  ["advanced.quantization", N_BUDGET],
   ["advanced.durationHint", N_ADVICE],
 ]);
 

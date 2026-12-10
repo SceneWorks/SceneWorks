@@ -248,12 +248,6 @@ input or an incompatible [LoRA](help:loras#which-models-accept-a-lora).
 The card keeps its state while closed, so a rewrite in progress is not lost. See
 [Prompt guides](help:prompt-guides) for how prompt refinement uses each model's guide.
 
-### Motion
-
-**Motion** lists camera moves such as **Static**, **Slow push-in** and **Pan left**. The choice is
-saved with the clip's recipe, but no video model reads it today, so it does not change the clip.
-Describe the camera move in the prompt instead.
-
 ### Render clip
 
 **Render clip** (**Replace person** in that mode) sends the clip to the [Queue](help:queue). It
@@ -308,9 +302,6 @@ What loads and what comes out.
 - **Source precision** shows the fixed precision of a model that has only one.
 - **Quant tier** picks [which tier runs](help:quant-tiers#quant-tier), when the model has more than one; higher precision uses
   [more memory](help:memory-admission). Tiers you have not downloaded are listed but cannot be picked. See [Quant tier](help:video-model-settings#quant-tier).
-- **Quantization** lists precision variants on some models. The choice is saved, but no video
-  model reads it today, so it does not change what loads. See
-  [Quantization](help:video-model-settings#quantization).
 - **GPU** picks which GPU runs the clip on a machine with several; **Auto** lets SceneWorks
   choose.
 - **Text encoder model** and **Enhance prompt before generation** appear on models that can
@@ -363,19 +354,15 @@ Leave these empty to use the model's defaults ("Cleared values → model default
 
 - **Seed** repeats a result when set; empty means random.
 - **Steps**, **Guidance**, **Sampler**, **Scheduler** and **Schedule shift** control the
-  denoising. Some models run a fixed number of steps; the field then says so.
+  denoising. Some models run a fixed number of steps; the field then says so. LTX-2.3 and
+  LTX-2.3 10Eros have guidance built in, so they hide **Guidance**.
 - **Clip strength** (Extend, and Video → Video on Krea Realtime), and **Left clip strength** and
   **Right clip strength** (Bridge), set how closely the new footage follows its clips. MiniMax-H3
   models do not show them.
 - **Quality** (**Draft**, **Balanced**, **Final**) is a step-count preset for Stable Video
   Diffusion only. A **Steps** value overrides it.
-- **Video CFG**, **Video STG** and **Video rescale** appear on LTX-2.3.
-- **Negative prompt** lists what to avoid, on models that support one.
-
-On LTX-2.3 several of these controls are saved with the recipe but not read by the engine
-today, so changing them does not change the clip: **Guidance**, **Negative prompt**, **Video
-CFG**, **Video STG** and **Video rescale**, and under **For this model** the **LTX pipeline**,
-**Distilled variant** and **Precision** choices.
+- **Negative prompt** lists what to avoid, on models that support one. LTX-2.3 and LTX-2.3
+  10Eros do not, so they hide it.
 
 See [Video Studio model settings](help:video-model-settings#sampling) for each control and the
 models that offer it.
@@ -392,7 +379,6 @@ A group of controls that belong to one model family. It appears only when one ap
   reference schedule. Without an adapter the list is disabled; install one from the LoRA library
   in [Models](help:models).
 - **Veda sparse attention** (MiniMax-H3) speeds up attention by skipping parts of it.
-- **LTX pipeline**, **Distilled variant** and **Precision** (LTX-2.3); see the note above.
 - **Transformer**, **VAE decoder**, **Choose duration from the prompt**, **Auto duration minimum
   (seconds)**, **Auto duration maximum (seconds)** and **Temporal upsampling** (LTX-2.5). Choosing
   a **Duration** under Model & output turns duration from the prompt off.
@@ -497,8 +483,8 @@ The [Prompt guides](help:prompt-guides) topic has the per-model guides of the Ad
 
 ### Simple Text → Video
 
-Makes a clip from the prompt. The **Reference image** tile is shown in this mode too, but its
-image is used only in Image → Video; switch modes to animate a picture.
+Makes a clip from the prompt alone, so the screen shows no **Reference image** tile. Switch to
+Image → Video to animate a picture.
 
 ### Simple Image → Video
 

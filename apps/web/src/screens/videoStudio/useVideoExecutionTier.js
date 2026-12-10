@@ -18,8 +18,7 @@ export function useVideoExecutionTier({
   macCapabilities,
   setModel,
   setRecipeTierRequest,
-  setRecipeModelNotice,
-  supportsQuantization
+  setRecipeModelNotice
 }) {
   // Sampler / scheduler menus and execution-tier lanes follow the active served backend.
   const activeBackend = servedBackend(macCapabilities);
@@ -238,11 +237,9 @@ export function useVideoExecutionTier({
     }
   }, [recipeTierRequest, replayTierBlockMessage, model, selectedModel?.id, macVideoModels, baseExecutionTierBlockMessage, nativeTierLane, availableTiers, quantTier, setRecipeModelNotice, setRecipeTierRequest, handleTierChange]);
 
-  const showTorchQuantization = !fixedSource && activeBackend !== "mlx" && !nativeTierLane && supportsQuantization;
-
   const selectedTierQuantize =
     nativeTierLane && availableTiers.includes(quantTier) ? tierQuantize(quantTier) : null;
 
   const tierHasMemoryRisk = showTierPicker && ["q8", "bf16"].includes(quantTier);
-  return { activeBackend, tierPickerItems, showTierPicker, quantTier, tierSwitching, handleExecutionTierChange, executionTierBlockMessage, canStartNewGenerationFromReplay, startNewGenerationLabel, handleStartNewGenerationFromReplay, showTorchQuantization, selectedTierQuantize, tierHasMemoryRisk };
+  return { activeBackend, tierPickerItems, showTierPicker, quantTier, tierSwitching, handleExecutionTierChange, executionTierBlockMessage, canStartNewGenerationFromReplay, startNewGenerationLabel, handleStartNewGenerationFromReplay, selectedTierQuantize, tierHasMemoryRisk };
 }

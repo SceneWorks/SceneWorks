@@ -29,7 +29,7 @@ import { pidToggleEligible } from "../pidEligibility.js";
 import { showTransparencyToggle } from "../qwenAlpha.js";
 import { sourcePrecisionLabel } from "../quantTier.js";
 import { nagCapabilityForModel, supportsH3ImageSampler } from "../screens/imageStudio/samplingControls.js";
-import { isLtx23PipelineModel, isLtx25VideoModel } from "../screens/videoStudio/videoTierHelpers.js";
+import { isLtx25VideoModel } from "../screens/videoStudio/videoTierHelpers.js";
 import { isMinimaxH3CatalogModel } from "../minimaxH3Composition.js";
 import { modelIsMinimaxH3 } from "../minimaxH3Turbo.js";
 import { replacementModeApplies } from "../videoStudioValidation.js";
@@ -182,7 +182,6 @@ const CHARACTER = {
 
 const videoGuidance = (model) => model.video?.supportsGuidance !== false;
 const ltx25 = (model) => isLtx25VideoModel(model);
-const ltx23 = (model) => isLtx23PipelineModel(model);
 // `nativeTierLane` (useVideoExecutionTier): MLX always, candle with a shipped variant ladder.
 const nativeTierLane = (model, env) => !sourcePrecisionLabel(model) && (env.backend === "mlx" || (env.backend === "candle" && candleVideoTierPickerAvailable(model)));
 
@@ -204,11 +203,6 @@ const VIDEO = {
     // `showQualitySegment`: only the SVD adapter reads `quality`.
     "video.quality": (model) => model.adapter === "svd_video",
     "advanced.quantTier": (model, env) => nativeTierLane(model, env) && downloadTiers(model) > 0,
-    // `showTorchQuantization`: candle, torch quantization variants, and no native tier ladder. The
-    // catalog's Wan 2.2 models list variants but take the tier picker on candle instead.
-    "advanced.quantization": onThisMachine(
-      "none of the catalog's video models on this version: the Wan 2.2 models that list torch quantization variants use the quality tier picker instead. It appears on Windows or Linux for a video model that lists torch quantization variants but ships no Windows or Linux tier downloads, such as an imported checkpoint.",
-    ),
     // `supportsPromptEnhancement && supportsTextEncoderSelection`; the API fills the options per machine.
     "advanced.textEncoderModel": onThisMachine(TEXT_ENCODER_TEXT),
     // `supportsPromptEnhancement`: a text encoder to choose, or LTX-2.5's stock enhancer on a Mac.
@@ -218,9 +212,6 @@ const VIDEO = {
     "advanced.lossyAttention": (model, env) => lossyAttentionAvailable(env.backend, model),
     "advanced.lightning": (model) => wanLightningAvailable(model),
     "advanced.veda": (model) => modelIsMinimaxH3(model),
-    "advanced.ltxPipeline": ltx23,
-    "advanced.distilledVariant": ltx23,
-    "advanced.precision": (model) => ltx23(model) && !sourcePrecisionLabel(model),
     "advanced.transformerVariant": ltx25,
     "advanced.vaeDecoder": ltx25,
     "advanced.autoDuration": ltx25,
@@ -233,10 +224,6 @@ const VIDEO = {
       (["extend_clip", "video_bridge"].includes(env.mode) && !isMinimaxH3CatalogModel(model.id)) ||
       (env.mode === "video_to_video" && model.adapter === "krea_realtime"),
     "advanced.bridgeRightVideoConditioningStrength": (model, env) => env.mode === "video_bridge" && !isMinimaxH3CatalogModel(model.id),
-    // `showsLegacyLtxGuidanceControls`: the legacy LTX adapter only, never LTX-2.5.
-    "advanced.videoCfgGuidanceScale": (model) => model.adapter === "ltx_video" && !ltx25(model),
-    "advanced.videoStgGuidanceScale": (model) => model.adapter === "ltx_video" && !ltx25(model),
-    "advanced.videoRescaleScale": (model) => model.adapter === "ltx_video" && !ltx25(model),
     // LTX-2.5 takes a negative prompt on its Dev transformer only, which the user can pick.
     "video.negativePrompt": (model) => ltx25(model) || model.video?.supportsNegativePrompt !== false,
     "video.personTrackId": (model, env) => env.mode === "replace_person",
@@ -277,7 +264,6 @@ const AUDIO = {
     // `showEditModes`: the Music tab for a model that lists edit modes.
     "audio.editRegionStartSecs": (model, env) => env.mode === "music" && (audioBlock(model).editModes ?? []).length > 0,
     "audio.editRegionEndSecs": (model, env) => env.mode === "music" && (audioBlock(model).editModes ?? []).length > 0,
-    "audio.editStrength": (model, env) => env.mode === "music" && (audioBlock(model).editModes ?? []).length > 0,
     // Drawn twice: the sampling knob (`showGuidance`) and the song-model guidance (`songModel`).
     "audio.guidance": (model, env) =>
       SAMPLING_KNOB_MODES.has(env.mode) || (env.mode === "music" && Boolean(audioBlock(model).supportsGuidance)) || songModel(model, env),

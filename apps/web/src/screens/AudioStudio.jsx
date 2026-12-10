@@ -141,8 +141,6 @@ export function AudioStudio() {
     setEditRegionStartSecs,
     editRegionEndSecs,
     setEditRegionEndSecs,
-    editStrength,
-    setEditStrength,
     referenceAudioAssetId,
     setReferenceAudioAssetId,
     matchStrength,
@@ -416,7 +414,6 @@ export function AudioStudio() {
   sourceAudioAssetId,
   editRegionStartSecs,
   editRegionEndSecs,
-  editStrength,
   referenceAudioAssetId,
   matchStrength,
   yueSections,
@@ -520,7 +517,6 @@ export function AudioStudio() {
   editMode,
   editRegionStartSecs,
   editRegionEndSecs,
-  editStrength,
   referenceAudioAssetId,
   selectedIsNativeClone,
   matchStrength
@@ -717,8 +713,6 @@ export function AudioStudio() {
             editRegionStartSecs={editRegionStartSecs}
             setEditRegionEndSecs={setEditRegionEndSecs}
             editRegionEndSecs={editRegionEndSecs}
-            setEditStrength={setEditStrength}
-            editStrength={editStrength}
             validationSummary={panelValidationSummary}
           />
 

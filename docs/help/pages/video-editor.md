@@ -290,12 +290,11 @@ The panel on the right acts on the selection. Its heading says what is selected 
 
 The generation settings below the actions apply to these renders:
 
-- **Video model**, and **Quality** (**Draft**, **Balanced**, **Final**). Quality changes the
-  step count on Stable Video Diffusion only; other models ignore it.
+- **Video model**, and, for Stable Video Diffusion only, **Quality** (**Draft**, **Balanced**,
+  **Final**), which sets its step count. Other models do not read it, so the rail hides it.
 - **Preset** applies a [saved preset](help:how-presets-work); **Save current settings as a preset** stores the current
   ones under a **Preset name**.
-- **Resolution**, **Frame rate** and **Duration (s)**. **Motion** is saved with the request, but no
-  video model reads it today.
+- **Resolution**, **Frame rate** and **Duration (s)**. Describe camera moves in the **Prompt**.
 - [LoRAs](help:loras): add one from the list, set its **Weight**, and remove it with its **×**. **Prompt**
   ("Describe the motion to generate…"), **Seed** (with a randomize button) and **Negative
   prompt**.
@@ -326,9 +325,10 @@ and the audio tracks **A1** and up. AI clips are marked in the legend.
 - **M** mutes an audio track and **S** solos it. Solo is for listening only; export includes all
   unmuted tracks.
 - **+ Audio** (tooltip "Add audio track") adds an audio track.
-- The visibility toggle on the video tracks does not change preview or export today.
-- **Snap** turns snapping on and off, but clips are not dragged on the timeline, so it has no
-  effect today. Use the trim fields and move buttons below instead.
+- Clips are not dragged on the timeline. Use the trim fields and move buttons below to change a
+  clip's length or order.
+- The video tracks have no visibility switch: preview shows the selected clip, and export always
+  renders the main track (V1).
 - Shots that are still rendering appear as pending clips.
 
 ### Clip editing

@@ -1888,6 +1888,43 @@ fn bernini_r2v_rejects_missing_excess_and_duplicate_asset_ids_before_loading() {
     validate_r2v_reference_ids(&exact).expect("one ordered wrapper may contain eight distinct ids");
 }
 
+/// SW-7506: Bernini's **Steps** and **Guidance** reach the engine request both Bernini lanes build,
+/// where the engine's `bernini_plan` reads them as its step count and text guidance. Left blank,
+/// the request carries neither, so the engine's own defaults apply. No provider runs.
+#[cfg(native_lane)]
+#[test]
+fn bernini_engine_request_carries_steps_and_guidance() {
+    let engine_request = |advanced: Value| {
+        let request = request(json!({
+            "projectId": "p",
+            "model": "bernini",
+            "mode": "text_to_video",
+            "prompt": "a lighthouse at dusk",
+            "width": 848,
+            "height": 480,
+            "duration": 5,
+            "fps": 16,
+            "advanced": advanced,
+        }));
+        let mut input = bernini_video_input(
+            &request,
+            "bernini",
+            PathBuf::from("bernini-fixture"),
+            None,
+            Vec::new(),
+        );
+        take_video_request(&mut input, &CancelFlag::new())
+    };
+
+    let set = engine_request(json!({ "steps": 18, "guidanceScale": 6.5 }));
+    assert_eq!(set.steps, Some(18));
+    assert_eq!(set.guidance, Some(6.5));
+
+    let blank = engine_request(json!({}));
+    assert_eq!(blank.steps, None);
+    assert_eq!(blank.guidance, None);
+}
+
 /// The shared video funnel resolves NO closure currency (sc-22738): a packaged curve, anchor or
 /// bound matches a request on its identity alone, so the funnel must not read the provider
 /// closure ledger at all — the lookup this test used to pin (keyed on the active lane and the
@@ -18865,7 +18902,7 @@ fn video_workflow_payload() -> serde_json::Map<String, Value> {
         "personTrackId": "track_9f3c1b2a",
         "replacementMode": "full_person_replace_outfit",
         "advanced": {
-            "motion": "slow push-in",
+            "transformerVariant": "distilled",
             "precision": "fp8",
             "replacementModeLabel": "Full Person, Replace Outfit",
             "selectedPersonTrack": { "name": "Sarah Whitfield" }
@@ -18921,7 +18958,10 @@ async fn the_envelope_survives_the_whole_encode_chain() {
     assert_eq!(read.prompt, "a fox crossing a frozen river");
     assert_eq!(read.duration_seconds, Some(1.0));
     assert_eq!(read.fps, Some(9));
-    assert_eq!(read.advanced.get("motion"), Some(&json!("slow push-in")));
+    assert_eq!(
+        read.advanced.get("transformerVariant"),
+        Some(&json!("distilled"))
+    );
 
     // The clip still plays: the tag did not displace the moov or break the framing.
     assert!(media_path.metadata().unwrap().len() > 0);

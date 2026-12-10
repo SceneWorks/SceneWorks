@@ -78989,6 +78989,10 @@
           "video_bridge",
           "replace_person"
         ]
+      },
+      "video": {
+        "supportsGuidance": false,
+        "supportsNegativePrompt": false
       }
     },
     "routes": {},
@@ -81914,6 +81918,10 @@
           "video_bridge",
           "replace_person"
         ]
+      },
+      "video": {
+        "supportsGuidance": false,
+        "supportsNegativePrompt": false
       }
     },
     "routes": {},
