@@ -13,17 +13,23 @@ import { promptBuilderSupportsModel } from "./usePromptBuilderLaunch.js";
 // is also the `view` of the studio launch that carries the prompt there. The Simple UI has no
 // Character Studio. `studio` is the shell-independent studio id the builder launch carries (the same
 // one each studio's own button sets); SW-7477 keys the builder session by it.
-export const PROMPT_BUILDER_TARGET_STUDIOS = Object.freeze({
-  advanced: Object.freeze([
-    { view: "Image", studio: "image", label: "Image Studio" },
-    { view: "Video", studio: "video", label: "Video Studio" },
-    { view: "Characters", studio: "character", label: "Character Studio" },
-  ]),
-  simple: Object.freeze([
-    { view: "image", studio: "image", label: "Image Studio" },
-    { view: "video", studio: "video", label: "Video Studio" },
-  ]),
-});
+// Two constants rather than a map keyed by shell name: workflow_share.rs reads any `advanced` key
+// as a job's advanced-settings map, and this is not one.
+const ADVANCED_SHELL_TARGETS = Object.freeze([
+  { view: "Image", studio: "image", label: "Image Studio" },
+  { view: "Video", studio: "video", label: "Video Studio" },
+  { view: "Characters", studio: "character", label: "Character Studio" },
+]);
+const SIMPLE_SHELL_TARGETS = Object.freeze([
+  { view: "image", studio: "image", label: "Image Studio" },
+  { view: "video", studio: "video", label: "Video Studio" },
+]);
+export const PROMPT_BUILDER_SHELLS = Object.freeze(["advanced", "simple"]);
+export function promptBuilderTargetStudios(shell) {
+  if (shell === "advanced") return ADVANCED_SHELL_TARGETS;
+  if (shell === "simple") return SIMPLE_SHELL_TARGETS;
+  return [];
+}
 
 const imageMode = (mode) => (IMAGE_MODES.includes(mode) ? mode : "text_to_image");
 const videoMode = (mode) => (VIDEO_MODES.includes(mode) ? mode : "text_to_video");
@@ -57,7 +63,7 @@ function offeredModels(shell, view, mode, { imageModels = [], videoModels = [], 
  *   one when the studio still offers it, otherwise the first offered model.
  */
 export function promptBuilderTargets(shell, { lastSelection = () => ({}), ...catalogs }) {
-  return (PROMPT_BUILDER_TARGET_STUDIOS[shell] ?? []).map((target) => {
+  return promptBuilderTargetStudios(shell).map((target) => {
     const last = lastSelection(target.view) ?? {};
     const models = offeredModels(shell, target.view, last.mode, catalogs);
     const defaultModelId = models.some((entry) => entry.id === last.model) ? last.model : models[0]?.id ?? "";

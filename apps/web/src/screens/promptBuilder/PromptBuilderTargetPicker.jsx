@@ -9,10 +9,10 @@ import {
 import "./PromptBuilderTargetPicker.css";
 
 // The catalogs the picker reads, per shell. The Simple UI has no Character Studio.
-const PICKER_CATALOGS = Object.freeze({
-  advanced: Object.freeze(["models", "characters"]),
-  simple: Object.freeze(["models"]),
-});
+// Two constants rather than a map keyed by shell name: workflow_share.rs reads any `advanced` key
+// as a job's advanced-settings map, and this is not one.
+const ADVANCED_SHELL_CATALOGS = Object.freeze(["models", "characters"]);
+const SIMPLE_SHELL_CATALOGS = Object.freeze(["models"]);
 const CATALOG_NAMES = { models: "model list", characters: "character list" };
 // No project means no characters, not a failed load.
 const catalogLoaded = (result) => result?.ok === true || result?.reason === "missing-project";
@@ -36,7 +36,7 @@ export function PromptBuilderTargetPicker({ shell, studioState = null, onChoose,
     holdCatalogDomains,
   } = useAppContext();
   const workspaceId = activeProject?.id ?? null;
-  const catalogDomains = PICKER_CATALOGS[shell] ?? PICKER_CATALOGS.simple;
+  const catalogDomains = shell === "advanced" ? ADVANCED_SHELL_CATALOGS : SIMPLE_SHELL_CATALOGS;
   // The picker opens over any page, and not every page keeps these catalogs loaded: hold them
   // while it is open, and load them once the hold is in place.
   useEffect(() => holdCatalogDomains?.(catalogDomains), [holdCatalogDomains, catalogDomains]);

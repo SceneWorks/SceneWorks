@@ -8,7 +8,7 @@ import { resetNavigationPreferenceQueueForTests } from "../../uiPreferences.js";
 import { catalogView, PROMPT_BUILDER_CATALOG } from "./catalog.js";
 import { DISCARD_PROMPT_BUILD_CONFIRM, PromptBuilderScreen } from "./PromptBuilderScreen.jsx";
 import { promptBuilderSessionKey, resetPromptBuilderSessionWritesForTests, writePromptBuilderSession } from "./persistence.js";
-import { PROMPT_BUILDER_TARGET_STUDIOS } from "./promptBuilderTargets.js";
+import { PROMPT_BUILDER_SHELLS, promptBuilderTargetStudios } from "./promptBuilderTargets.js";
 import { REPLACE_BUILD_CONFIRM } from "./SavedBuildsDialog.jsx";
 
 // SW-7477 (E19 session restore, E20 saved builds), driven through the real screen. The server is a
@@ -181,7 +181,9 @@ describe("Prompt Builder session restore (SW-7477, E19)", () => {
     expect(promptBuilderSessionKey({ studioLabel: "Image Studio", shell: "advanced" })).toBeNull();
     expect(promptBuilderSessionKey({ studio: "audio", shell: "advanced" })).toBeNull();
     // The main-navigation targets carry the same ids, so their launches share the studio's session.
-    for (const [shell, targets] of Object.entries(PROMPT_BUILDER_TARGET_STUDIOS)) {
+    for (const shell of PROMPT_BUILDER_SHELLS) {
+      const targets = promptBuilderTargetStudios(shell);
+      expect(targets.length).toBeGreaterThan(0);
       for (const target of targets) expect(promptBuilderSessionKey({ studio: target.studio, shell })).toBe(`${shell}-${target.studio}`);
     }
   });
