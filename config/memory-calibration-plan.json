@@ -2,6 +2,519 @@
   "$schema": "../packages/schemas/memory-anchor-plan.schema.json",
   "schemaVersion": 1,
   "anchors": {
+    "ideogram_4_6_dev:bf16:mlx": {
+      "provider": "ideogram_4_6_dev",
+      "mode": "edit_image",
+      "overlay": "none",
+      "referenceCount": 1,
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "sw-7490-mlx-bf16-1024-seed16402-step12",
+      "loadShape": "eager_materialization",
+      "calibrationFingerprint": "ideogram-4-6-dev-bf16-mlx-shared-ladder-v1",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ],
+        "parameters": {}
+      }
+    },
+    "ideogram_4_6_dev:bf16:mlx:optimized": {
+      "provider": "ideogram_4_6_dev",
+      "mode": "edit_image",
+      "overlay": "none",
+      "referenceCount": 1,
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "sw-7490-mlx-bf16-1024-seed16402-step12",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "ideogram-4-6-dev-bf16-mlx-shared-ladder-v1",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 512,
+          "decodeOverlap": 64,
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "ideogram_4_6_dev:q4:mlx": {
+      "provider": "ideogram_4_6_dev",
+      "mode": "edit_image",
+      "overlay": "none",
+      "referenceCount": 1,
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "sw-7490-mlx-q4-1024-seed16402-step12",
+      "loadShape": "eager_materialization",
+      "calibrationFingerprint": "ideogram-4-6-dev-q4-mlx-shared-ladder-v1",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ],
+        "parameters": {}
+      }
+    },
+    "ideogram_4_6_dev:q4:mlx:optimized": {
+      "provider": "ideogram_4_6_dev",
+      "mode": "edit_image",
+      "overlay": "none",
+      "referenceCount": 1,
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "sw-7490-mlx-q4-1024-seed16402-step12",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "ideogram-4-6-dev-q4-mlx-shared-ladder-v1",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 512,
+          "decodeOverlap": 64,
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "ideogram_4_6_dev:q8:mlx": {
+      "provider": "ideogram_4_6_dev",
+      "mode": "edit_image",
+      "overlay": "none",
+      "referenceCount": 1,
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "sw-7490-mlx-q8-1024-seed16402-step12",
+      "loadShape": "eager_materialization",
+      "calibrationFingerprint": "ideogram-4-6-dev-q8-mlx-shared-ladder-v1",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ],
+        "parameters": {}
+      }
+    },
+    "ideogram_4_6_dev:q8:mlx:optimized": {
+      "provider": "ideogram_4_6_dev",
+      "mode": "edit_image",
+      "overlay": "none",
+      "referenceCount": 1,
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "sw-7490-mlx-q8-1024-seed16402-step12",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "ideogram-4-6-dev-q8-mlx-shared-ladder-v1",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 512,
+          "decodeOverlap": 64,
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "ideogram_4_6_dev:bf16:candle": {
+      "provider": "ideogram_4_6_dev",
+      "mode": "edit_image",
+      "overlay": "none",
+      "referenceCount": 1,
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "sw-7490-candle-bf16-1024-seed16402-step12",
+      "loadShape": "eager_materialization",
+      "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-bf16",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ],
+        "parameters": {}
+      }
+    },
+    "ideogram_4_6_dev:bf16:candle:optimized": {
+      "provider": "ideogram_4_6_dev",
+      "mode": "edit_image",
+      "overlay": "none",
+      "referenceCount": 1,
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "sw-7490-candle-bf16-1024-seed16402-step12",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-bf16",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 512,
+          "decodeOverlap": 64,
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 4,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "ideogram_4_6_dev:q4:candle": {
+      "provider": "ideogram_4_6_dev",
+      "mode": "edit_image",
+      "overlay": "none",
+      "referenceCount": 1,
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "sw-7490-candle-q4-1024-seed16402-step12",
+      "loadShape": "eager_materialization",
+      "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-q4",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ],
+        "parameters": {}
+      }
+    },
+    "ideogram_4_6_dev:q4:candle:optimized": {
+      "provider": "ideogram_4_6_dev",
+      "mode": "edit_image",
+      "overlay": "none",
+      "referenceCount": 1,
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "sw-7490-candle-q4-1024-seed16402-step12",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-q4",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 512,
+          "decodeOverlap": 64,
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 4,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "ideogram_4_6_dev:q8:candle": {
+      "provider": "ideogram_4_6_dev",
+      "mode": "edit_image",
+      "overlay": "none",
+      "referenceCount": 1,
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "sw-7490-candle-q8-1024-seed16402-step12",
+      "loadShape": "eager_materialization",
+      "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-q8",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ],
+        "parameters": {}
+      }
+    },
+    "ideogram_4_6_dev:q8:candle:optimized": {
+      "provider": "ideogram_4_6_dev",
+      "mode": "edit_image",
+      "overlay": "none",
+      "referenceCount": 1,
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "sw-7490-candle-q8-1024-seed16402-step12",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-q8",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 512,
+          "decodeOverlap": 64,
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 4,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "ideogram_4_6_dev:fp8:candle": {
+      "provider": "ideogram_4_6_dev",
+      "mode": "edit_image",
+      "overlay": "none",
+      "referenceCount": 1,
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "sw-7490-candle-fp8-1024-seed16402-step12",
+      "loadShape": "eager_materialization",
+      "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-fp8",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ],
+        "parameters": {}
+      }
+    },
+    "ideogram_4_6_dev:fp8:candle:optimized": {
+      "provider": "ideogram_4_6_dev",
+      "mode": "edit_image",
+      "overlay": "none",
+      "referenceCount": 1,
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "sw-7490-candle-fp8-1024-seed16402-step12",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-fp8",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 512,
+          "decodeOverlap": 64,
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 4,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "ideogram_4_6_dev:nf4:candle": {
+      "provider": "ideogram_4_6_dev",
+      "mode": "edit_image",
+      "overlay": "none",
+      "referenceCount": 1,
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "sw-7490-candle-nf4-1024-seed16402-step12",
+      "loadShape": "eager_materialization",
+      "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-nf4",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ],
+        "parameters": {}
+      }
+    },
+    "ideogram_4_6_dev:nf4:candle:optimized": {
+      "provider": "ideogram_4_6_dev",
+      "mode": "edit_image",
+      "overlay": "none",
+      "referenceCount": 1,
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "sw-7490-candle-nf4-1024-seed16402-step12",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-nf4",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 512,
+          "decodeOverlap": 64,
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 4,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
+    "ideogram_4_6_dev:int8-convrot:candle": {
+      "provider": "ideogram_4_6_dev",
+      "mode": "edit_image",
+      "overlay": "none",
+      "referenceCount": 1,
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "sw-7490-candle-int8-convrot-1024-seed16402-step12",
+      "loadShape": "eager_materialization",
+      "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-int8-convrot",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ],
+        "parameters": {}
+      }
+    },
+    "ideogram_4_6_dev:int8-convrot:candle:optimized": {
+      "provider": "ideogram_4_6_dev",
+      "mode": "edit_image",
+      "overlay": "none",
+      "referenceCount": 1,
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "sw-7490-candle-int8-convrot-1024-seed16402-step12",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-int8-convrot",
+      "strategy": {
+        "rung": "bounded_transformer_residency",
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 512,
+          "decodeOverlap": 64,
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 4,
+          "transformerWindowComponent": "dit"
+        }
+      }
+    },
     "flux2_dev:bf16:candle": {
       "provider": "flux2_dev",
       "mode": "text_to_image",
