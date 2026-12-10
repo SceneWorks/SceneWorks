@@ -55,7 +55,7 @@ describe("help integrity (SW-7491)", () => {
   });
 
   it("fails on an app: link to a page that is not in the sidebar", () => {
-    const broken = [...files, ...external].map((file) => (file.path === "pages/help.md"
+    const broken = files.map((file) => (file.path === "pages/help.md"
       ? { ...file, text: `${file.text}\n[Nowhere](app:NoSuchPage) and [Settings](app:Settings)\n` }
       : file));
     const { errors } = buildHelpCorpus([...broken, ...external], { appPages: advancedPages });
