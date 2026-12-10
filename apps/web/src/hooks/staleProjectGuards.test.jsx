@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { usePresets } from "./usePresets.js";
 import { usePromptBatches } from "./usePromptBatches.js";
 import { useTraining } from "./useTraining.js";
+import { waitForLazyScreenImports } from "../components/LazyScreen.jsx";
 
 const pendingRequests = [];
 vi.mock("../api.js", async (importOriginal) => {
@@ -300,6 +301,9 @@ describe("useTraining stale-project guards (sc-13626)", () => {
     act(() => {
       mutation = mounted.get().updateTrainingDataset("dataset", { name: "updated" }, "A");
     });
+    // The action's code loads lazily (trainingActions.js) before it sends the request.
+    await act(async () => waitForLazyScreenImports());
+    expect(pendingRequests).toHaveLength(1);
     activeProjectRef.current = { id: "B" };
     await act(async () => {
       pendingRequests[0].resolve({ id: "dataset" });
