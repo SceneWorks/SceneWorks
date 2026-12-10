@@ -1,19 +1,21 @@
-// The browser address of a help topic (SW-7492, E11): `#help`, `#help/<topic>` or
-// `#help/<topic>/<anchor>`. Only Help uses the address; no other page has URL routing.
-// In the initial bundle (App reads the address at load): keep it tiny.
-
-export function helpAddress(topic, anchor) {
-  return `#help${topic ? `/${topic}${anchor ? `/${anchor}` : ""}` : ""}`;
-}
+// The browser address of Help (SW-7492, E11): `#help`, `#help/<topic>` or
+// `#help/<topic>/<anchor>` (written by helpContext.js helpHref). Only Help uses the address; no
+// other page has URL routing. In the initial bundle (App reads the address at load and on
+// back/forward): keep it tiny.
 
 // `location.hash` -> `{ topic, anchor }` (null when absent), or null when it is not a help
-// address. Browsers percent-encode non-ASCII anchors, so the parts are decoded.
+// address. Browsers percent-encode non-ASCII anchors, so the address is decoded first.
 export function readHelpAddress(hash) {
-  const match = /^#help(?:\/([^/]+)(?:\/([^/]+))?)?\/?$/.exec(String(hash ?? ""));
-  if (!match) return null;
   try {
-    return { topic: match[1] ? decodeURIComponent(match[1]) : null, anchor: match[1] && match[2] ? decodeURIComponent(match[2]) : null };
+    const match = /^#help(?:\/([^/]+)(?:\/([^/]+))?)?\/?$/.exec(decodeURIComponent(hash));
+    return match && { topic: match[1] ?? null, anchor: match[2] ?? null };
   } catch {
     return null;
   }
+}
+
+// Drop a help address from the bar (leaving Help), keeping the page's path and query.
+export function clearHelpAddress() {
+  const { location, history } = window;
+  if (readHelpAddress(location.hash)) history.replaceState(history.state, "", location.pathname + location.search);
 }

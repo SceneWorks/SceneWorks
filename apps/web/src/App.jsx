@@ -30,7 +30,7 @@ import { AccentPicker } from "./components/AccentPicker.jsx";
 import { Icon } from "./components/Icons.jsx";
 import { InteractionLoadError, lazyInteraction, lazyScreen } from "./components/LazyScreen.jsx";
 import { AccessGate } from "./components/AccessGate.jsx";
-import { useHelpAddress, useHelpNavigation } from "./help/useHelpNavigation.js";
+import { useHelpHistory, useHelpNavigation } from "./help/useHelpNavigation.js";
 import { readHelpAddress } from "./help/helpAddress.js";
 import { HELP_GATE_PAGES } from "./help/helpPages.js";
 import { Logo } from "./components/Logo.jsx";
@@ -1783,10 +1783,10 @@ export function App() {
   const returnFromHelp = useCallback(() => {
     if (help.origin) navTo(help.origin.page);
   }, [help.origin, navTo]);
-  // The address bar mirrors Help in whichever shell shows it (SW-7492). Back/forward onto a
-  // help address opens Help; off one, returns to the page shown before Help. The Advanced
-  // side goes through navTo, so the page leave guard applies.
-  useHelpAddress(help, {
+  // Back/forward onto a help address opens Help in whichever shell shows it (SW-7492); off one,
+  // returns to the page shown before Help. The Advanced side goes through navTo, so the page
+  // leave guard applies. The Help screen writes the address.
+  useHelpHistory(help.showTopic, {
     open: showSimpleShell ? simpleActiveScreen === "help" : onHelp,
     onOpen: () => (showSimpleShell ? setSimpleActiveScreen("help") : navTo("Help")),
     onLeave: () => (showSimpleShell

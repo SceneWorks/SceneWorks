@@ -119,7 +119,8 @@ topic at that heading, so name sections after the controls they explain. Nothing
 a new topic or heading is searchable once it is in `docs/help/`.
 
 While Help is open the address is `#help`, `#help/<topic>` or `#help/<topic>/<anchor>`
-(`helpAddress.js`); loading it opens that topic. No other page uses the address.
+(`helpHref` writes it, `readHelpAddress` reads it); loading it opens that topic, and
+back/forward move between visited topics. No other page uses the address.
 
 ## The integrity test
 
@@ -143,12 +144,12 @@ All under `apps/web/src/help/` unless noted.
 | `topicFormat.js` | Front-matter parser and corpus validator (`buildHelpCorpus`), shared by the build and the integrity test. |
 | `helpSlug.js` | The anchor rule: `helpSlug`, `headingAnchor`, and `helpAnchorId` (the DOM id `help-<anchor>`). |
 | `helpContext.js` | Context grammar (`helpContextKey`, `parseAppliesTo`), links (`parseHelpLink`, `parseAppLink`, `helpHref`), and `resolveHelpTarget({ contexts, topics }, { mode, page, subView })`. `subView` may be one id or a list, most specific first. |
-| `useHelpNavigation.js` | App-level Help state `{ topic, anchor, context, origin, request, entry }` and its actions `openHome()`, `openFor(context, origin)`, `showTopic(topic, anchor)`, `settle(topic, anchor)`; `useHelpAddress(help, { open, onOpen, onLeave })` mirrors it to the address bar and handles back/forward. In the initial bundle; holds no content. |
-| `helpAddress.js` | `helpAddress(topic, anchor)` and `readHelpAddress(hash)`: the `#help/<topic>/<anchor>` address. In the initial bundle. |
+| `useHelpNavigation.js` | App-level Help state `{ topic, anchor, context, origin, request }` (`useHelpNavigation(start)`, `start` = the address at load) and its actions `openHome()`, `openFor(context, origin)`, `showTopic(topic, anchor)`, `settle(topic, anchor)`; `useHelpHistory(showTopic, { open, onOpen, onLeave })` handles back/forward. In the initial bundle; holds no content. |
+| `helpAddress.js` | `readHelpAddress(hash)` and `clearHelpAddress()`. In the initial bundle. |
 | `helpSearch.js` | `searchHelp(topics, query)` -> ranked section results with a snippet; the index is built on first search. |
 | `HelpSearch.jsx` | The search box (combobox + listbox). |
 | `helpPages.js` | `HELP_GATE_PAGES`: the first-run page ids `SetupWizard` and `FirstWorkspace`. |
-| `HelpScreen.jsx` | The lazy Help page. Imports `virtual:help-topics` (`topics`, `contexts`) and renders topics with `components/Markdown.jsx`. Props: `help`, `mode`, `onBack`, and `onOpenPage(pageId)` for `app:` links. |
+| `HelpScreen.jsx` | The lazy Help page. Imports `virtual:help-topics` (`topics`, `contexts`) and renders topics with `components/Markdown.jsx`. Props: `help`, `mode`, `onBack`, and `onOpenPage(pageId)` for `app:` links. Writes the address while mounted and clears it on unmount. |
 | `apps/web/vite-plugin-editor-guides.js` | Builds `virtual:help-topics` and fails the build on any topic error. |
 
 ## Writing the content

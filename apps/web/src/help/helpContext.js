@@ -16,8 +16,6 @@
 // Pure functions only: nothing here imports topic content, so the shell can use it without
 // pulling help into the initial bundle.
 
-import { helpAddress } from "./helpAddress.js";
-
 export const HELP_MODES = Object.freeze(["advanced", "simple"]);
 
 export { HELP_GATE_PAGES } from "./helpPages.js";
@@ -63,10 +61,11 @@ export function parseAppLink(href) {
   return APP_LINK.exec(String(href ?? "").trim())?.[1] ?? null;
 }
 
-// A topic's browser address (E11, help/helpAddress.js). Links render with this href, so copying
-// one gives an address that opens the same topic and section.
+// Help's browser address (E11, SW-7492): `#help`, `#help/<topic>` or `#help/<topic>/<anchor>`
+// (read back by help/helpAddress.js). Links render with this href, so copying one gives an
+// address that opens the same topic and section.
 export function helpHref(topic, anchor) {
-  return helpAddress(topic, anchor);
+  return `#help${topic ? `/${topic}${anchor ? `/${anchor}` : ""}` : ""}`;
 }
 
 // Resolve a context to `{ topic, anchor }` with the fallback sub-view -> page -> Help home.

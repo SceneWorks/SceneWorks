@@ -3,6 +3,7 @@ import { topics, contexts } from "virtual:help-topics";
 import { Icon } from "../components/Icons.jsx";
 import { Markdown } from "../components/Markdown.jsx";
 import { helpHref, parseAppLink, parseHelpLink, resolveHelpTarget } from "./helpContext.js";
+import { clearHelpAddress, readHelpAddress } from "./helpAddress.js";
 import { HelpSearch } from "./HelpSearch.jsx";
 import { headingAnchor, helpAnchorId } from "./helpSlug.js";
 import { GETTING_STARTED_TOPIC, HELP_GROUPS } from "./topicFormat.js";
@@ -25,6 +26,24 @@ const GROUPS = HELP_GROUPS.map((group) => ({
 })).filter((group) => group.topics.length);
 const GROUP_LABEL = new Map(HELP_GROUPS.map((group) => [group.folder, group.label]));
 const headingId = (text) => helpAnchorId(headingAnchor(text));
+const SCROLL_GAP = 12;
+
+// Scroll the Help screen's scroll container so a section heading sits just below whatever is
+// pinned at the container's top (the Advanced top bar is `position: sticky` inside the
+// `.workspace` scroller), or, with no section, so the top of the Help screen (search, Back,
+// title) shows. A plain scrollIntoView put the heading under the sticky top bar.
+function scrollHelpView(root, section) {
+  const view = root.ownerDocument.defaultView;
+  let scroller = root.parentElement;
+  while (scroller && !/^(auto|scroll)$/.test(view.getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+  scroller ??= root.ownerDocument.scrollingElement;
+  if (!scroller) return;
+  const pinned = [...scroller.children]
+    .filter((child) => !child.contains(root) && view.getComputedStyle(child).position === "sticky")
+    .reduce((height, child) => height + child.getBoundingClientRect().height, 0);
+  const top = (section ?? root).getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+  scroller.scrollTop = Math.max(0, top - pinned - SCROLL_GAP);
+}
 
 function TopicTree({ current, onOpen, withSummaries = false }) {
   return (
@@ -68,14 +87,25 @@ export function HelpScreen({ help, mode = "advanced", onBack, onOpenPage }) {
   }, [context, help.topic, help.anchor]);
   const topic = target.topic ? TOPICS.get(target.topic) : null;
 
-  // Commit what is shown: a resolved context, or the correction of a topic or section that
-  // does not exist (an old address), so the address bar never names a missing topic.
   useEffect(() => {
-    if (context || help.topic !== target.topic || help.anchor !== target.anchor) settle(target.topic, target.anchor);
-  }, [context, settle, target, help.topic, help.anchor]);
+    if (context) settle(target.topic, target.anchor);
+  }, [context, settle, target]);
+
+  // The address bar shows what Help shows (SW-7492, E11): `#help/<topic>/<anchor>`. A new
+  // topic (or arriving in Help) pushes a history entry, so back/forward move between topics; a
+  // section of the same topic, or the correction of an address naming a missing topic, replaces
+  // it. Leaving Help clears the address. Back/forward arrive in useHelpHistory (App).
+  useEffect(() => {
+    const { history, location } = window;
+    const current = readHelpAddress(location.hash);
+    if (current?.topic === target.topic && current.anchor === target.anchor) return;
+    const replace = current && (current.topic === target.topic || (current.topic && !TOPICS.has(current.topic)));
+    history[replace ? "replaceState" : "pushState"](history.state, "", helpHref(target.topic, target.anchor));
+  }, [target.topic, target.anchor]);
+  useEffect(() => clearHelpAddress, []);
 
   // Every navigation moves focus (and the view) to what it opened: the section heading, the
-  // topic title, or the Help home title.
+  // topic title, or the Help home title. Focus never scrolls by itself (scrollHelpView does).
   useEffect(() => {
     const root = rootRef.current;
     if (!root) return;
@@ -83,7 +113,7 @@ export function HelpScreen({ help, mode = "advanced", onBack, onOpenPage }) {
     const element = (section && root.contains(section) ? section : null) || root.querySelector("[data-help-focus]");
     if (!element) return;
     if (!element.hasAttribute("tabindex")) element.setAttribute("tabindex", "-1");
-    element.scrollIntoView?.({ block: "start" });
+    scrollHelpView(root, element === section ? section : null);
     element.focus({ preventScroll: true });
   }, [help.request, target.topic, target.anchor]);
 
