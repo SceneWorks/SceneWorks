@@ -3280,19 +3280,25 @@ pub(crate) fn write_image_asset_staged(
     if !request.prompts.is_empty() {
         raw_settings.insert(PROMPT_BATCH_KEY.to_owned(), json!(request.prompts));
     }
-    if request.model == sceneworks_core::image_request::ideogram46::ID {
-        let ids: Vec<_> = request
-            .source_asset_id
-            .iter()
-            .chain(&request.reference_asset_ids)
-            .chain(request.reference_asset_id.iter())
-            .collect();
+    let ideogram_refs = if request.model == sceneworks_core::image_request::ideogram46::ID {
+        let carriers = json!({
+            "sourceAssetId": request.source_asset_id,
+            "referenceAssetIds": request.reference_asset_ids,
+            "referenceAssetId": request.reference_asset_id,
+        });
+        let ids = sceneworks_core::image_request::ideogram46::reference_ids(
+            carriers.as_object().expect("carriers object"),
+        )
+        .map_err(WorkerError::InvalidPayload)?;
         raw_settings.insert("referenceAssetIds".into(), json!(ids));
         raw_settings.insert(
             "ideogram46RequestedSize".into(),
             json!([request.width, request.height]),
         );
-    }
+        Some(ids)
+    } else {
+        None
+    };
     if sceneworks_core::moss_image::is_moss(request.policy_model()) && request.mode == "edit_image"
     {
         // Lineage anchors the first source only. History needs every semantic slot, including
@@ -3446,13 +3452,32 @@ pub(crate) fn write_image_asset_staged(
     // multi-image reference pickers (FLUX.2-dev multi-select, Krea two-reference)
     // send `referenceAssetIds` with no scalar source, so anchor to the first
     // reference. Non-edit jobs keep their own `sourceAssetId` (usually none).
-    let source_asset_id = request.source_asset_id.clone().or_else(|| {
-        if request.mode == "edit_image" {
-            request.reference_asset_ids.first().cloned()
-        } else {
-            None
-        }
-    });
+    let source_asset_id = ideogram_refs
+        .as_ref()
+        .and_then(|refs| refs.first().cloned())
+        .or_else(|| request.source_asset_id.clone())
+        .or_else(|| {
+            if request.mode == "edit_image" {
+                request.reference_asset_ids.first().cloned()
+            } else {
+                None
+            }
+        });
+    // Record the delivered dimensions while retaining the authored sizing intent separately.
+    let reference_sized = ideogram_refs.is_some()
+        || request
+            .flux3_reference_request
+            .as_ref()
+            .is_some_and(|intent| {
+                intent
+                    .as_ref()
+                    .is_ok_and(|intent| !intent.asset_ids.is_empty())
+            });
+    let (normalized_width, normalized_height) = if reference_sized {
+        (width, height)
+    } else {
+        (request.width, request.height)
+    };
 
     let fact = json!({
         "assetId": fresh_asset_id(),
@@ -3461,10 +3486,8 @@ pub(crate) fn write_image_asset_staged(
         "mimeType": "image/png",
         "width": width,
         "height": height,
-        // Reference-derived/cropped output is not the original plan's generic numeric default.
-        // Authored nullable sides live separately in the resolver-owned reference fact.
-        "normalizedWidth": if request.flux3_reference_request.as_ref().is_some_and(|intent| intent.as_ref().is_ok_and(|intent| !intent.asset_ids.is_empty())) { width } else { request.width },
-        "normalizedHeight": if request.flux3_reference_request.as_ref().is_some_and(|intent| intent.as_ref().is_ok_and(|intent| !intent.asset_ids.is_empty())) { height } else { request.height },
+        "normalizedWidth": normalized_width,
+        "normalizedHeight": normalized_height,
         // MOSS records the whole native prompt batch in the recipe. Its replay count is
         // images per prompt; the generation set and expectedCount retain the total.
         "count": if sceneworks_core::moss_image::is_moss(request.policy_model()) { request.count } else { plan.image_count },
@@ -3486,6 +3509,9 @@ pub(crate) fn write_image_asset_staged(
         "rawAdapterSettings": raw_settings,
     });
     let mut fact = fact.as_object().cloned().expect("json! object literal");
+    if let Some(ids) = ideogram_refs {
+        fact.insert("referenceAssetIds".into(), json!(ids));
+    }
     if sceneworks_core::moss_image::is_moss(request.policy_model()) && request.mode == "edit_image"
     {
         fact.insert("parents".into(), json!(moss_input_parents(request)?));

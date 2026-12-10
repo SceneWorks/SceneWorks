@@ -4515,6 +4515,43 @@ fn converted_edit_image_job_still_reaches_the_flux2_edit_lane() {
 }
 
 #[test]
+fn ideogram46_edit_fact_keeps_requested_and_delivered_geometry_and_ordered_slots() {
+    let project = tempfile::tempdir().unwrap();
+    let request = request(json!({
+        "projectId": "p",
+        "model": "ideogram_4_6_dev",
+        "mode": "edit_image",
+        "prompt": "Place the object from reference 2 into reference 1",
+        "width": 0,
+        "height": 0,
+        "sourceAssetId": "first",
+        "referenceAssetIds": ["second", "first"],
+        "referenceAssetId": "last",
+    }));
+    let plan = ImagePlan::new(&request);
+    let fact = write_image_asset(
+        &plan,
+        0,
+        17,
+        320,
+        288,
+        vec![21; 320 * 288 * 3],
+        "mlx_ideogram",
+        JsonObject::new(),
+        project.path(),
+    )
+    .unwrap();
+    let refs = json!(["first", "second", "first", "last"]);
+    assert_eq!(fact["normalizedWidth"], 320);
+    assert_eq!(fact["normalizedHeight"], 288);
+    assert_eq!(fact["referenceAssetIds"], refs);
+    assert_eq!(fact["sourceAssetId"], "first");
+    let settings = &fact["rawAdapterSettings"];
+    assert_eq!(settings["referenceAssetIds"], refs);
+    assert_eq!(settings["ideogram46RequestedSize"], json!([0, 0]));
+}
+
+#[test]
 fn render_and_save_writes_png_and_contract_fact() {
     let dir = tempfile::tempdir().unwrap();
     let project_path = dir.path();
