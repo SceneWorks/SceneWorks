@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:0efee7f7a4c3af9b108d0a81e9142a84a94bc429b1951faff37bc7733c0f2c38",
+    "sceneWorksRevision": "source-tree:72aa08ad8e9333395edc9535f0096ce64b8cd6bcf6b482c85315d345b09e52c2",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "05b990e02e1ca314d48004efd9d0175a9a8faefb3d68909f13cce5ca381e50e5"
+        "sha256": "4e08887d6627b3495177ebfca3dfc1a3be3170867f67368242ae183115bfbec3"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "91c776af19ee12779bc70d3d48bb37043bee0019c3cf82ffb20013671427e4ab"
+        "sha256": "c7be4bec695e8e93c4ec637a8890d12a1c4a8e41aecbc4c4f1cbba13fffcafa9"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -154,10 +154,10 @@
       "video": 11
     },
     "cells": 10660,
-    "publishedCells": 4218,
-    "elidedCells": 6442,
+    "publishedCells": 4224,
+    "elidedCells": 6436,
     "elidedByState": {
-      "Implemented": 1093,
+      "Implemented": 1087,
       "Missing": 5349
     },
     "publicationPredicate": "A coordinate is published when it carries a claim a per-lane census cannot: a measured memory anchor covers its (model, tier, backend lane), or it is structurally exempt. A bare `Implemented` or `Missing` state is a property of the whole lane, replicated across every tier x mode x overlay, and is counted in `summary.elidedByState` and the per-(entry, backend, rung) `coverage` census instead of restated thousands of times.",
@@ -190,9 +190,9 @@
         "reason": "a utility-modality entry with its own engine memory-strategy contract (a composed, resident-only route registered by mlx-gen-iris and candle-gen-iris): outside the image/video matrix universe by modality, and anchored — planned, armed and closed over on both lanes"
       }
     ],
-    "anchors": 239,
-    "analyticOnlyCells": 92,
-    "anchoredCells": 4218,
+    "anchors": 240,
+    "analyticOnlyCells": 91,
+    "anchoredCells": 4224,
     "staleAnchors": 64,
     "attestedAnchors": 0,
     "fullModels": 0
@@ -7112,6 +7112,24 @@
       "current": true,
       "currencyAttestation": null,
       "cells": 7
+    },
+    {
+      "id": "realvisxl_lightning:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-cd548cccbcca0f4d303f",
+      "modelId": "realvisxl_lightning",
+      "backend": "mlx",
+      "tier": "q8",
+      "provider": "sdxl",
+      "mode": "text_to_image",
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "source": "docs/calibration/sw-f398/realvisxl-lightning-q8-mlx-evidence.json",
+      "current": true,
+      "currencyAttestation": null,
+      "cells": 6
     },
     {
       "id": "realvisxl:candle:bf16:base:base:sdxl-candle-realvisxl-staged-decode-attention-v3:imc-f4f88ba5ab85ab59e559",
@@ -15281,12 +15299,11 @@
       "backend": "mlx",
       "rung": "bounded_transformer_residency",
       "coordinates": 6,
-      "published": 4,
-      "elided": 2,
+      "published": 6,
+      "elided": 0,
       "implemented": 6,
       "states": {
-        "Anchored/underived": 4,
-        "Implemented": 2
+        "Anchored/underived": 6
       }
     },
     {
@@ -15294,12 +15311,11 @@
       "backend": "mlx",
       "rung": "resident",
       "coordinates": 6,
-      "published": 4,
-      "elided": 2,
+      "published": 6,
+      "elided": 0,
       "implemented": 6,
       "states": {
-        "Anchored/underived": 4,
-        "Implemented": 2
+        "Anchored/underived": 6
       }
     },
     {
@@ -15307,12 +15323,11 @@
       "backend": "mlx",
       "rung": "staged_residency",
       "coordinates": 6,
-      "published": 4,
-      "elided": 2,
+      "published": 6,
+      "elided": 0,
       "implemented": 6,
       "states": {
-        "Anchored/underived": 4,
-        "Implemented": 2
+        "Anchored/underived": 6
       }
     },
     {
@@ -167365,6 +167380,352 @@
       }
     },
     {
+      "id": "realvisxl_lightning:sdxl:mlx:q8:text_to_image:lora:bounded_transformer_residency",
+      "modelId": "realvisxl_lightning",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "text_to_image",
+      "overlay": "lora",
+      "rung": "bounded_transformer_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {
+        "transformerWindowSize": 10,
+        "transformerWindowComponent": "Dit",
+        "publishedRanges": {
+          "transformerWindowSizes": [
+            1,
+            2,
+            5,
+            10
+          ],
+          "transformerWindowComponents": [
+            "Dit"
+          ]
+        }
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "realvisxl_lightning:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-cd548cccbcca0f4d303f",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#realvisxl_lightning:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-cd548cccbcca0f4d303f",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15497,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "inference:crates/media/mlx-gen/mlx-gen-sdxl/src/memory_strategy.rs"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#realvisxl_lightning:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-cd548cccbcca0f4d303f"
+          }
+        ]
+      }
+    },
+    {
+      "id": "realvisxl_lightning:sdxl:mlx:q8:text_to_image:lora:resident",
+      "modelId": "realvisxl_lightning",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "text_to_image",
+      "overlay": "lora",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "realvisxl_lightning:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-cd548cccbcca0f4d303f",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#realvisxl_lightning:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-cd548cccbcca0f4d303f",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15497,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#MODEL_TABLE"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#realvisxl_lightning:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-cd548cccbcca0f4d303f"
+          }
+        ]
+      }
+    },
+    {
+      "id": "realvisxl_lightning:sdxl:mlx:q8:text_to_image:lora:staged_residency",
+      "modelId": "realvisxl_lightning",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "text_to_image",
+      "overlay": "lora",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "realvisxl_lightning:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-cd548cccbcca0f4d303f",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#realvisxl_lightning:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-cd548cccbcca0f4d303f",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15497,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/mlx_fit_gate.rs#engine_engages_staged_residency"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#realvisxl_lightning:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-cd548cccbcca0f4d303f"
+          }
+        ]
+      }
+    },
+    {
+      "id": "realvisxl_lightning:sdxl:mlx:q8:text_to_image:none:bounded_transformer_residency",
+      "modelId": "realvisxl_lightning",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "rung": "bounded_transformer_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {
+        "transformerWindowSize": 10,
+        "transformerWindowComponent": "Dit",
+        "publishedRanges": {
+          "transformerWindowSizes": [
+            1,
+            2,
+            5,
+            10
+          ],
+          "transformerWindowComponents": [
+            "Dit"
+          ]
+        }
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "realvisxl_lightning:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-cd548cccbcca0f4d303f",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#realvisxl_lightning:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-cd548cccbcca0f4d303f",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15497,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "inference:crates/media/mlx-gen/mlx-gen-sdxl/src/memory_strategy.rs"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#realvisxl_lightning:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-cd548cccbcca0f4d303f"
+          }
+        ]
+      }
+    },
+    {
+      "id": "realvisxl_lightning:sdxl:mlx:q8:text_to_image:none:resident",
+      "modelId": "realvisxl_lightning",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "realvisxl_lightning:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-cd548cccbcca0f4d303f",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#realvisxl_lightning:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-cd548cccbcca0f4d303f",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15497,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#MODEL_TABLE"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#realvisxl_lightning:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-cd548cccbcca0f4d303f"
+          }
+        ]
+      }
+    },
+    {
+      "id": "realvisxl_lightning:sdxl:mlx:q8:text_to_image:none:staged_residency",
+      "modelId": "realvisxl_lightning",
+      "resolvedRoute": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "1024x1024",
+        "resolutions": [
+          "1024x1024",
+          "1152x896",
+          "896x1152",
+          "1216x832",
+          "832x1216",
+          "1344x768",
+          "768x1344"
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "realvisxl_lightning:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-cd548cccbcca0f4d303f",
+        "tier": "q8",
+        "source": "config/memory-anchors.json#realvisxl_lightning:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-cd548cccbcca0f4d303f",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 15525,
+      "owningModelStory": 15497,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/mlx_fit_gate.rs#engine_engages_staged_residency"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#realvisxl_lightning:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-cd548cccbcca0f4d303f"
+          }
+        ]
+      }
+    },
+    {
       "id": "realvisxl:sdxl:candle:bf16:character_image:identity:bounded_attention",
       "modelId": "realvisxl",
       "resolvedRoute": "sdxl",
@@ -261050,7 +261411,13 @@
       "realvisxl_lightning:sdxl:mlx:q4:text_to_image:none:bounded_decode",
       "realvisxl_lightning:sdxl:mlx:q4:text_to_image:none:bounded_transformer_residency",
       "realvisxl_lightning:sdxl:mlx:q4:text_to_image:none:resident",
-      "realvisxl_lightning:sdxl:mlx:q4:text_to_image:none:staged_residency"
+      "realvisxl_lightning:sdxl:mlx:q4:text_to_image:none:staged_residency",
+      "realvisxl_lightning:sdxl:mlx:q8:text_to_image:lora:bounded_transformer_residency",
+      "realvisxl_lightning:sdxl:mlx:q8:text_to_image:lora:resident",
+      "realvisxl_lightning:sdxl:mlx:q8:text_to_image:lora:staged_residency",
+      "realvisxl_lightning:sdxl:mlx:q8:text_to_image:none:bounded_transformer_residency",
+      "realvisxl_lightning:sdxl:mlx:q8:text_to_image:none:resident",
+      "realvisxl_lightning:sdxl:mlx:q8:text_to_image:none:staged_residency"
     ],
     "sana_1600m": [
       "sana_1600m:sana_1600m:candle:bf16:image_to_image:none:bounded_attention",
@@ -266338,8 +266705,8 @@
       "tier": "q8",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": null,
-      "residentPeakBytes": null,
+      "residentAnchorId": "realvisxl_lightning:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-cd548cccbcca0f4d303f",
+      "residentPeakBytes": 21510561488,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
       "minimumBytes": null,

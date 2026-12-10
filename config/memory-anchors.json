@@ -10530,6 +10530,71 @@
       }
     },
     {
+      "id": "realvisxl_lightning:mlx:q8:base:base:sdxl-mlx-unet-shared-ladder-v5:imc-cd548cccbcca0f4d303f",
+      "modelQuantId": "realvisxl_lightning:mlx:q8",
+      "modelId": "realvisxl_lightning",
+      "modelFamily": "sdxl",
+      "route": "sdxl",
+      "provider": "sdxl",
+      "backend": "mlx",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/realvisxl-lightning-q8-mlx-evidence.json",
+        "sha256": "80e0544cf22d4aae1fdaf36cce7c857515d8214d785eda56c51856e0f03f5d58",
+        "recordId": "imc-cd548cccbcca0f4d303f",
+        "calibrationFingerprint": "sdxl-mlx-unet-shared-ladder-v5",
+        "loaderClosureDigest": "a660921770c5a61f4e197a7e888a542e060de16e117b126ec89bf090ba1179e5"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 6947964304,
+        "denoise": 6948078992,
+        "decode": 21510561488
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 11015832662,
+        "denoise": 11016711302,
+        "decode": 21510561488
+      },
+      "overallAllocatorEnvelopeBytes": 25579193798,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 1200156461,
+        "transformer": 4017915108,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "headDim": 64,
+        "latentChannels": 4,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "sana_1600m:candle:bf16:base:base:sana-candle-dense-base-full-ladder-v1:imc-bcb6318873b25441cc91",
       "modelQuantId": "sana_1600m:candle:bf16",
       "modelId": "sana_1600m",
@@ -17768,17 +17833,6 @@
       "route": "sdxl",
       "backend": "mlx",
       "tier": "bf16",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
-    },
-    {
-      "id": "analytic:realvisxl_lightning:mlx:q8",
-      "modelId": "realvisxl_lightning",
-      "modelFamily": "sdxl",
-      "route": "sdxl",
-      "backend": "mlx",
-      "tier": "q8",
       "basis": "no_retained_evidence",
       "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
       "evidence": null
