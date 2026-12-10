@@ -1,0 +1,80 @@
+---
+id: document-studio
+title: Document Studio
+kind: page
+summary: Compose a document in which one model writes text and generates matching images in a single pass.
+keywords: [document, interleave, storyboard, guide, poster, comic, infographic, reference frames, brief]
+related: [image-studio, models, assets, queue]
+appliesTo:
+  - advanced:Document
+order: 50
+---
+
+Document Studio produces a finished document from one brief. The model writes prose and
+generates the images that go with it, interleaved, so you get something like an illustrated
+guide, a poster, an ad page, an infographic or a comic strip in one job. Use it when you want
+text and pictures planned together instead of generating images one at a time.
+
+The page needs a model that can interleave text and images, such as SenseNova-U1. When none is
+installed, it shows **Document Studio needs an interleave-capable model** with a download
+offer; once the download finishes, the page unlocks. See [Models](help:models).
+
+## Start from an example
+
+The row under **Start from an example** offers scaffolds: **Blank**, **Storyboard**,
+**Illustrated guide**, **Poster**, **Ad / landing page**, **Infographic / chart**,
+**Tutorial**, **Comic strip** and **Lookbook**. Choosing one fills the brief with a template
+that has bracketed blanks for you to replace. Some also set a size or a maximum number of
+images (for example, **Poster** sets a tall size and one image). A scaffold never limits what
+you can ask for. **Blank** clears the template.
+
+## What should it cover?
+
+Write the brief in **What should it cover?**: the beats you want as images, their order, and
+one consistent style. The panel **Writing a good brief** gives four tips: name each beat you
+want as an image, give an order, state one style, and keep people and props named so they
+recur.
+
+Under **Starters**, the chips **Set the scene**, **Add a beat**, **Name a character**,
+**Describe the mood** and **Add a caption line** insert a short phrase into the brief at the
+cursor.
+
+## Storyboard
+
+**Storyboard** is optional. Add reference frames when you want the model to look at images
+you already have. The model reads the frames for their content; it does not copy their style.
+Your prompt decides what to do with them, for example "keep this character" or "illustrate my
+text".
+
+- **Add frame** adds a numbered slot. Choose a slot (**Pick or drop**) to pick an image from
+  the **Reference frame** picker.
+- Each frame has a caption field (**Beat 1…**, **Beat 2…** and so on) and a remove button.
+- Drag frames to reorder them. The order is the order of the beats.
+- **Reference guidance** sets how strongly the model leans on the frames, between **Follow
+  the prompt** and **Stay close to references**. Higher holds tighter to what the frames
+  show; lower gives your prompt more room. It only has an effect once at least one frame has
+  an image.
+
+## Model, Size and Max images
+
+- **Model** chooses the interleave-capable model. A badge and notice appear when an update
+  for the model is available.
+- **Size** sets the resolution of the generated images.
+- **Max images** sets how many images the model may generate, from 1 to 10. The model makes
+  one image per beat, up to this limit.
+
+## Advanced
+
+The **Advanced** section is collapsed by default and is headed "GPU · system prompt".
+
+- A GPU choice appears here only when more than one GPU is listed; **Auto** lets SceneWorks
+  pick.
+- **System prompt** steers how the model composes. It is prefilled with the default; edit it
+  to change behavior, and choose **Reset to default** to restore it.
+
+## Compose document
+
+Choose **Compose document** to start the job. The button reads **Submitting…** while the job
+is sent. Progress appears in the results area, and you can cancel the job there or open the
+[Queue](help:queue). The finished document shows the generated text and images in order. Until
+then the area reads **Your generated document will appear here.**

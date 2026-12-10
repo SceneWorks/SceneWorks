@@ -33,7 +33,8 @@ beforeEach(() => {
 });
 afterEach(() => { unmountRoot(root, container); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-it.each(["status", "simple", "collapsed-simple"])("honors a cancelled leave guard for the %s control", async (control) => {
+// "help" and "help-nav" (SW-7491): the top-bar help icon and the sidebar Help item.
+it.each(["status", "simple", "collapsed-simple", "help", "help-nav"])("honors a cancelled leave guard for the %s control", async (control) => {
   await act(async () => root.render(<App />));
   await settle();
   await click([...container.querySelectorAll(".nav-item")].find((button) => button.textContent === "Image Editor"));
@@ -43,7 +44,9 @@ it.each(["status", "simple", "collapsed-simple"])("honors a cancelled leave guar
   if (control === "collapsed-simple") await click(container.querySelector('[aria-label="Collapse sidebar"]'));
   const exit = control === "status" ? container.querySelector(".status-summary")
     : control === "simple" ? container.querySelector(".sidebar-footer .su-switch button")
-      : container.querySelector('[aria-label="Switch to Simple UI"]');
+      : control === "help" ? container.querySelector('.topbar [aria-label="Help for Image Editor"]')
+        : control === "help-nav" ? [...container.querySelectorAll(".nav-item")].find((button) => button.textContent === "Help")
+          : container.querySelector('[aria-label="Switch to Simple UI"]');
   await click(exit);
   expect(document.querySelector(".app-confirm-modal")).not.toBeNull();
   await click([...document.querySelectorAll(".app-confirm-modal button")].find((button) => button.textContent === "Cancel"));

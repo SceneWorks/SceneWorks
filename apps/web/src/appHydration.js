@@ -26,6 +26,7 @@ const ADVANCED_ROUTE_DOMAINS = Object.freeze({
   Stats: [],
   Logs: [],
   Licenses: [],
+  Help: [],
   Image: ["assets", "models", "loras", "presets", "promptBatches", "characters", "trainingDatasets"],
   Video: ["assets", "models", "loras", "presets", "characters", "personTracks"],
   Audio: ["assets", "models", "savedVoices"],
@@ -73,6 +74,7 @@ const SIMPLE_ROUTE_DOMAINS = Object.freeze({
   queue: [],
   settings: [],
   licenses: [],
+  help: [],
 });
 
 export function hydrationDomainsForRoute(route, { simple = false, deferred = false } = {}) {

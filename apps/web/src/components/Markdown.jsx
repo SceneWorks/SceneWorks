@@ -12,6 +12,11 @@ import React from "react";
 // row and all — the MiniMax-H3 guide opens with two of them, so its cost table
 // (the thing a first-time user most needs to read before starting a two-hour
 // render) was the least legible part of the page.
+//
+// In-app help (SW-7491) renders its topics with this same component and two options:
+// `headingId(text)` gives each heading a DOM id (the help anchor rule, help/helpSlug.js), and
+// `link(href)` may claim a link as in-app navigation by returning `{ href, onClick }`; such a
+// link opens in place instead of a new window. Without the options nothing changes.
 
 const HEADING = /^(#{1,6})\s+(.*)$/;
 const LIST_ITEM = /^\s*([-*+]|\d+\.)\s+/;
@@ -58,22 +63,30 @@ const INLINE_RULES = [
   { re: /`([^`]+)`/, node: (m, key) => <code key={key}>{m[1]}</code> },
   {
     re: /\[([^\]]+)\]\(([^)\s]+)\)/,
-    node: (m, key) => {
+    node: (m, key, options) => {
+      const internal = options.link?.(m[2]);
+      if (internal) {
+        return (
+          <a key={key} href={internal.href} onClick={internal.onClick}>
+            {renderInline(m[1], key, options)}
+          </a>
+        );
+      }
       const href = safeHref(m[2]);
-      if (!href) return <span key={key}>{renderInline(m[1], key)}</span>;
+      if (!href) return <span key={key}>{renderInline(m[1], key, options)}</span>;
       return (
         <a key={key} href={href} target="_blank" rel="noopener noreferrer">
-          {renderInline(m[1], key)}
+          {renderInline(m[1], key, options)}
         </a>
       );
     },
   },
-  { re: /\*\*([^*]+)\*\*/, node: (m, key) => <strong key={key}>{renderInline(m[1], key)}</strong> },
-  { re: /\*([^*]+)\*/, node: (m, key) => <em key={key}>{renderInline(m[1], key)}</em> },
-  { re: /_([^_]+)_/, node: (m, key) => <em key={key}>{renderInline(m[1], key)}</em> },
+  { re: /\*\*([^*]+)\*\*/, node: (m, key, options) => <strong key={key}>{renderInline(m[1], key, options)}</strong> },
+  { re: /\*([^*]+)\*/, node: (m, key, options) => <em key={key}>{renderInline(m[1], key, options)}</em> },
+  { re: /_([^_]+)_/, node: (m, key, options) => <em key={key}>{renderInline(m[1], key, options)}</em> },
 ];
 
-function renderInline(text, keyPrefix) {
+function renderInline(text, keyPrefix, options = {}) {
   let earliest = null;
   for (const rule of INLINE_RULES) {
     const match = rule.re.exec(text);
@@ -87,8 +100,8 @@ function renderInline(text, keyPrefix) {
   const after = text.slice(match.index + match[0].length);
   const nodes = [];
   if (before) nodes.push(before);
-  nodes.push(rule.node(match, `${keyPrefix}-${match.index}`));
-  const rest = renderInline(after, `${keyPrefix}-r`);
+  nodes.push(rule.node(match, `${keyPrefix}-${match.index}`, options));
+  const rest = renderInline(after, `${keyPrefix}-r`, options);
   if (Array.isArray(rest)) nodes.push(...rest);
   else if (rest) nodes.push(rest);
   return nodes;
@@ -170,18 +183,22 @@ function parseBlocks(content) {
   return blocks;
 }
 
-function renderBlock(block, key) {
+function renderBlock(block, key, options) {
   switch (block.type) {
     case "heading": {
       const Tag = `h${Math.min(block.level, 6)}`;
-      return <Tag key={key}>{renderInline(block.text, key)}</Tag>;
+      return (
+        <Tag id={options.headingId?.(block.text)} key={key}>
+          {renderInline(block.text, key, options)}
+        </Tag>
+      );
     }
     case "list": {
       const Tag = block.ordered ? "ol" : "ul";
       return (
         <Tag key={key}>
           {block.items.map((item, index) => (
-            <li key={`${key}-${index}`}>{renderInline(item, `${key}-${index}`)}</li>
+            <li key={`${key}-${index}`}>{renderInline(item, `${key}-${index}`, options)}</li>
           ))}
         </Tag>
       );
@@ -189,7 +206,7 @@ function renderBlock(block, key) {
     case "quote":
       return (
         <blockquote key={key}>
-          <p>{renderInline(block.text, key)}</p>
+          <p>{renderInline(block.text, key, options)}</p>
         </blockquote>
       );
     case "table":
@@ -201,7 +218,7 @@ function renderBlock(block, key) {
               <tr>
                 {block.header.map((cell, index) => (
                   <th key={`${key}-h${index}`} style={{ textAlign: block.align[index] }}>
-                    {renderInline(cell, `${key}-h${index}`)}
+                    {renderInline(cell, `${key}-h${index}`, options)}
                   </th>
                 ))}
               </tr>
@@ -211,7 +228,7 @@ function renderBlock(block, key) {
                 <tr key={`${key}-r${rowIndex}`}>
                   {block.header.map((_, cellIndex) => (
                     <td key={`${key}-r${rowIndex}c${cellIndex}`} style={{ textAlign: block.align[cellIndex] }}>
-                      {renderInline(row[cellIndex] ?? "", `${key}-r${rowIndex}c${cellIndex}`)}
+                      {renderInline(row[cellIndex] ?? "", `${key}-r${rowIndex}c${cellIndex}`, options)}
                     </td>
                   ))}
                 </tr>
@@ -228,11 +245,12 @@ function renderBlock(block, key) {
       );
     case "paragraph":
     default:
-      return <p key={key}>{renderInline(block.text, key)}</p>;
+      return <p key={key}>{renderInline(block.text, key, options)}</p>;
   }
 }
 
-export function Markdown({ content }) {
+export function Markdown({ content, headingId, link }) {
   const blocks = parseBlocks(content || "");
-  return <div className="markdown-body">{blocks.map((block, index) => renderBlock(block, `b${index}`))}</div>;
+  const options = { headingId, link };
+  return <div className="markdown-body">{blocks.map((block, index) => renderBlock(block, `b${index}`, options))}</div>;
 }

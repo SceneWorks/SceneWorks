@@ -37,6 +37,7 @@ describe("route-owned hydration contract (sc-14783)", () => {
     ["Logs", []],
     ["Settings", []],
     ["Licenses", []],
+    ["Help", []],
   ])("declares every required domain for %s", (route, domains) => {
     expect(hydrationDomainsForRoute(route)).toEqual(domains);
   });
@@ -59,6 +60,7 @@ describe("route-owned hydration contract (sc-14783)", () => {
     ["queue", []],
     ["settings", []],
     ["licenses", []],
+    ["help", []],
   ])("keeps Simple %s demand-driven", (route, domains) => {
     expect(hydrationDomainsForRoute(route, { simple: true })).toEqual(domains);
   });

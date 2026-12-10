@@ -30,6 +30,8 @@ import { AccentPicker } from "./components/AccentPicker.jsx";
 import { Icon } from "./components/Icons.jsx";
 import { InteractionLoadError, lazyInteraction, lazyScreen } from "./components/LazyScreen.jsx";
 import { AccessGate } from "./components/AccessGate.jsx";
+import { useHelpNavigation } from "./help/useHelpNavigation.js";
+import { HELP_GATE_PAGES } from "./help/helpPages.js";
 import { Logo } from "./components/Logo.jsx";
 import { StatusDot } from "./components/StatusDot.jsx";
 import { isLibraryAsset, terminalStatuses } from "./constants.js";
@@ -219,6 +221,12 @@ const LicensesScreen = lazyScreen(
   "LicensesScreen",
   "Licenses",
 );
+// In-app help (SW-7491): the Help screen and its whole topic corpus load on first open.
+const HelpScreen = lazyScreen(
+  () => import("./help/HelpScreen.jsx"),
+  "HelpScreen",
+  "Help",
+);
 const SetupWizard = lazyScreen(
   () => import("./screens/SetupWizard.jsx"),
   "SetupWizard",
@@ -263,6 +271,8 @@ export function App() {
   // remounts and re-reads it. See the seed call in the ui-preferences effect.
   const [studioRestoreEpoch, setStudioRestoreEpoch] = useState(0);
   const [simpleActiveScreen, setSimpleActiveScreen] = useState("image");
+  // Help's open topic, section and return-to page (SW-7491), shared by both shells.
+  const help = useHelpNavigation();
   const [jobs, setStoredJobs] = useState([]);
   const jobsRef = useRef([]);
   const pageJobPolicyRef = useRef({ route: "Library", simple: false, projectId: null });
@@ -1212,7 +1222,9 @@ export function App() {
   }, [activeView]);
 
   useEffect(() => {
-    if (!navigationHydrated) return;
+    // Help is never the page a launch returns to (SW-7491): it would open with no way back and
+    // ahead of a first-run screen. The page Help was opened from stays the persisted one.
+    if (!navigationHydrated || activeView === "Help") return;
     persistNavigationPreferences({ activeView });
   }, [activeView, navigationHydrated]);
 
@@ -1329,7 +1341,7 @@ export function App() {
           }
         }
         const persistedView = prefs?.activeView;
-        if (navSections.some((section) => section.items.some((item) => item.id === persistedView))) {
+        if (persistedView !== "Help" && navSections.some((section) => section.items.some((item) => item.id === persistedView))) {
           setActiveView(persistedView);
         }
       })
@@ -1731,6 +1743,32 @@ export function App() {
   const shellGated = showSetupWizard || setupGateLoading || needsFirstProject;
   const showSimpleShell = uiMode === SIMPLE_MODE && !shellGated;
 
+  // In-app help (SW-7491). The help icon names what fills the page area: a first-run screen
+  // when one replaces the page, otherwise the active page. Help renders in place of the
+  // first-run screens, and Back returns to `activeView`, which shows them again.
+  const onHelp = activeView === "Help";
+  const helpPage = onHelp ? "Help"
+    : showSetupWizard ? HELP_GATE_PAGES.setup
+      : needsFirstProject ? HELP_GATE_PAGES.firstWorkspace : activeView;
+  const helpPageLabel = helpPage === HELP_GATE_PAGES.setup ? "Setup wizard"
+    : helpPage === HELP_GATE_PAGES.firstWorkspace ? "Create your first workspace"
+      : titleInfo.title;
+  // Both directions pass the page leave guard, like every other navigation.
+  const openContextHelp = useCallback(() => requestPageExit(() => {
+    help.openFor(
+      { mode: ADVANCED_MODE, page: helpPage },
+      onHelp ? help.origin : { mode: ADVANCED_MODE, page: activeView, label: helpPageLabel },
+    );
+    setActiveView("Help");
+  }), [activeView, help, helpPage, helpPageLabel, onHelp, requestPageExit]);
+  const openHelpHome = useCallback(() => requestPageExit(() => {
+    help.openHome();
+    setActiveView("Help");
+  }), [help, requestPageExit]);
+  const returnFromHelp = useCallback(() => {
+    if (help.origin) navTo(help.origin.page);
+  }, [help.origin, navTo]);
+
   // sc-1651 Phase B: shared primitives screens read via useAppContext() instead of
   // drilled props. Screens build any screen-specific wrappers from these (e.g. a
   // send-to-studio action with a mode). Grown one screen at a time as screens convert.
@@ -1891,6 +1929,7 @@ export function App() {
             onScreenChange={setSimpleActiveScreen}
             onSimpleDefaultChange={changeSimpleUiDefault}
             requestedScreen={simpleActiveScreen}
+            help={help}
             settingsSharingFocusRequest={settingsSharingFocusRequest}
             /* The same flag that gates the durable `activeView` write: until the
                ui-preferences GET has landed, the Simple studios must neither restore from
@@ -1957,7 +1996,7 @@ export function App() {
                       aria-current={activeView === item.id ? "page" : undefined}
                       className={activeView === item.id ? "nav-item active" : "nav-item"}
                       key={item.id}
-                      onClick={() => navTo(item.id)}
+                      onClick={item.id === "Help" ? openHelpHome : () => navTo(item.id)}
                       title={label}
                       type="button"
                     >
@@ -2036,6 +2075,15 @@ export function App() {
           >
             {theme === "light" ? <Icon.Moon /> : <Icon.Sun />}
           </button>
+          <button
+            aria-label={`Help for ${helpPageLabel}`}
+            className="icon-btn topbar-help"
+            onClick={openContextHelp}
+            title={`Help for ${helpPageLabel}`}
+            type="button"
+          >
+            <Icon.Help />
+          </button>
           {/* Lock/forget the saved password (epic 4484 story 7) — only meaningful in a
               remote browser where a password was entered to unlock the host. */}
           {access.authRequired && !isDesktopShell && token ? (
@@ -2079,19 +2127,26 @@ export function App() {
           />
         ) : null}
 
+        {onHelp ? <HelpScreen help={help} mode={ADVANCED_MODE} onBack={returnFromHelp} /> : null}
+        {/* A first-run screen stays mounted (hidden) while Help is open, so its step, typed
+            name and started downloads survive Help -> Back (SW-7491). */}
         {showSetupWizard ? (
-          <SetupWizard
-            token={token}
-            jobs={jobs}
-            macCapabilities={macCapabilities}
-            models={models}
-            onComplete={completeSetupWizard}
-            onCreateProject={createProject}
-            onDownloadModel={createModelDownloadJob}
-            onOpenQueue={() => navTo("Queue")}
-          />
+          <div className="first-run-host" hidden={onHelp}>
+            <SetupWizard
+              token={token}
+              jobs={jobs}
+              macCapabilities={macCapabilities}
+              models={models}
+              onComplete={completeSetupWizard}
+              onCreateProject={createProject}
+              onDownloadModel={createModelDownloadJob}
+              onOpenQueue={() => navTo("Queue")}
+            />
+          </div>
         ) : setupGateLoading ? null : needsFirstProject ? (
-          <FirstRunProjectGate disabled={!authenticated} onCreate={createProject} />
+          <div className="first-run-host" hidden={onHelp}>
+            <FirstRunProjectGate disabled={!authenticated} onCreate={createProject} />
+          </div>
         ) : (
           <>
         {/* Only the foreground top-level page is mounted. */}
