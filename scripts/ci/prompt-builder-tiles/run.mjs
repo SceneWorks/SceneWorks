@@ -19,7 +19,7 @@
 // logs/) are the same on both backends.
 //
 // What one MLX run does, in order:
-//   1. refuses anything but an Apple-silicon Mac, any runner but nax-macos-2, or a tile script
+//   1. refuses anything but an Apple-silicon Mac, any runner but the target's Mac, or a tile script
 //      that cannot load the catalog and its WebAssembly WebP encoder (a dry run of one tile) —
 //      before the build, so a wrong host or a missing `npm ci` costs seconds;
 //   2. builds the release sceneworks-rust-api from this exact checkout;
@@ -59,8 +59,13 @@ import { promisify } from "node:util";
 import { enterMacMetalExecution, metalChildOptions } from "../../lib/apple-metal-execution-lock.mjs";
 
 export const MODEL_ID = "z_image_turbo";
-// The only Mac this job may run on. The dev Mac (nax-macos) is never a target.
-export const RUNNER_NAMES = Object.freeze({ secondary: "nax-macos-2" });
+// The Macs this job may run on: nax-macos-2 (`secondary`, the default) and, only when a dispatch
+// names `primary`, the dev Mac nax-macos (Michael's machine, used on an explicit loan; its workflow
+// label is `signing`, which only it carries).
+export const RUNNER_NAMES = Object.freeze({ secondary: "nax-macos-2", primary: "nax-macos" });
+// The dev Mac shares its 128 GiB with Michael's own apps, so its worker cap is lower: 64 GiB still
+// clears the 49.8 GiB peak measured in run 48348776406, and the run needs cap + 10 GiB free to start.
+const PRIMARY_MLX_CAP_GIB = 64;
 // The Windows listeners that carry the real-weights label (the workflow's runs-on). The interactive
 // DevWorks listener is never a target.
 export const CUDA_RUNNERS = Object.freeze(["cuda-windows", "cuda-windows-2"]);
@@ -106,7 +111,8 @@ export function planRun(env, { platform = process.platform, arch = process.arch,
   }
   const targetDir = env.CARGO_TARGET_DIR || p.join(home, "sceneworks-prompt-builder-tiles-target");
   const exe = platform === "win32" ? "sceneworks-rust-api.exe" : "sceneworks-rust-api";
-  const capGiB = Number(env.PB_TILES_WORKER_CAP_GIB || WORKER_CAP_GIB[backend]);
+  const defaultCap = backend === "mlx" && target === "primary" ? PRIMARY_MLX_CAP_GIB : WORKER_CAP_GIB[backend];
+  const capGiB = Number(env.PB_TILES_WORKER_CAP_GIB || defaultCap);
   if (!Number.isFinite(capGiB) || capGiB <= 0) throw new Error("PB_TILES_WORKER_CAP_GIB must be a positive number");
   return {
     backend,
@@ -206,9 +212,9 @@ export function previousReportArgs(output, exists = existsSync) {
   return exists(file) ? ["--previous-report", file] : [];
 }
 
-/** Refuse every target but `secondary`, and every runner but the one it names. */
+/** Refuse every target but `secondary` or `primary`, and every runner but the one it names. */
 export function assertRunnerTarget(target, runnerName) {
-  if (!Object.hasOwn(RUNNER_NAMES, target)) throw new Error(`runner target must be secondary, got "${target}"`);
+  if (!Object.hasOwn(RUNNER_NAMES, target)) throw new Error(`runner target must be secondary or primary, got "${target}"`);
   if (runnerName !== RUNNER_NAMES[target]) {
     throw new Error(`runner target ${target} requires ${RUNNER_NAMES[target]}, landed on ${runnerName ?? "unknown"}`);
   }

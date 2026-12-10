@@ -27,8 +27,8 @@
 #
 # The SW-7481 prompt-builder-tiles profile calls prompt-builder-tiles.yml at this dispatch's exact
 # commit (`ref` = that 40-hex SHA): it renders and measures Prompt Builder preview tiles with
-# `backend` mlx on nax-macos-2 only (flux3_app_runner_target must stay `secondary`; the preflight
-# refuses `primary`, which would be the dev Mac) or with `backend` candle on the Windows
+# `backend` mlx on nax-macos-2 (flux3_app_runner_target `secondary`, the default) or, only when the
+# dispatch names `primary`, on the dev Mac nax-macos (Michael's explicit loan), or with `backend` candle on the Windows
 # real-weights CUDA listeners (the tile workflow's cuda backend), with the tile selection as JSON in moss_options_json,
 # e.g. {"sample":20,"projected_tiles_by_step":{"subject":700}}. No catalog job, branch, commit or
 # PR; artifact only.
@@ -124,7 +124,7 @@ on:
           - secondary
         default: primary
       flux3_app_runner_target:
-        description: "FLUX3 app, FLUX.1 owner proof or prompt-builder-tiles: secondary=rw-mage; primary=rw-starvector (prompt-builder-tiles accepts only secondary = nax-macos-2). Reserve an idle physical Mac before dispatch."
+        description: "FLUX3 app, FLUX.1 owner proof or prompt-builder-tiles: secondary=rw-mage; primary=rw-starvector (prompt-builder-tiles: secondary = nax-macos-2, primary = the dev Mac nax-macos only on an explicit loan). Reserve an idle physical Mac before dispatch."
         required: false
         type: choice
         options:
@@ -340,8 +340,9 @@ jobs:
           if (i.profile === 'load-progress-acceptance') { emit('enabled','false'); process.exit(0); }
           if (i.profile === 'tier2-ab') { emit('enabled','false'); process.exit(0); }
           if (i.profile === 'prompt-builder-tiles') {
-            // SW-7481 renders on nax-macos-2 only; `primary` here would mean the dev Mac.
-            if ((i.flux3_app_runner_target || 'secondary') !== 'secondary') { console.error('prompt-builder-tiles runs only on nax-macos-2: flux3_app_runner_target must be secondary'); process.exit(1); }
+            // SW-7481 renders on nax-macos-2 (secondary, the default). primary = the dev Mac, only when
+            // the dispatch names it (Michael's explicit loan); anything else is refused.
+            if (!['secondary','primary'].includes(i.flux3_app_runner_target || 'secondary')) { console.error('prompt-builder-tiles runs on nax-macos-2 (secondary) or, named explicitly, nax-macos (primary)'); process.exit(1); }
             emit('enabled','false'); process.exit(0);
           }
           let m;
@@ -647,12 +648,12 @@ jobs:
       actions: read
     # SW-7481: Prompt Builder preview tiles + size/time measurement on one host; artifact only.
     # moss_options_json carries the tile selection for this profile (see the header). backend
-    # candle renders on the Windows CUDA listeners, mlx on nax-macos-2: the preflight has already
-    # refused any flux3_app_runner_target but secondary.
+    # candle renders on the Windows CUDA listeners, mlx on nax-macos-2, or on the dev Mac nax-macos
+    # only when flux3_app_runner_target names primary (default secondary).
     uses: ./.github/workflows/prompt-builder-tiles.yml
     with:
       source_sha: ${{ inputs.ref }}
-      runner_target: secondary
+      runner_target: ${{ inputs.flux3_app_runner_target == 'primary' && 'primary' || 'secondary' }}
       backend: ${{ inputs.backend == 'candle' && 'cuda' || 'mlx' }}
       options_json: ${{ inputs.moss_options_json }}
   mlx:

@@ -109,14 +109,28 @@ test("resume_from_run seeds the output with that run's kept tiles before the run
   assert.match(job, /permissions:\n {6}contents: read\n(?: {6}#.*\n)? {6}actions: read\n/);
 });
 
-test("only nax-macos-2 can run the job: primary and any are refused, and so is the dev Mac", () => {
+test("secondary runs only on nax-macos-2, primary only on the dev Mac, and nothing else is a target", () => {
   assert.doesNotThrow(() => assertRunnerTarget("secondary", "nax-macos-2"));
   assert.throws(() => assertRunnerTarget("secondary", "nax-macos"), /requires nax-macos-2/);
   assert.throws(() => assertRunnerTarget("secondary", undefined), /requires nax-macos-2/);
-  for (const target of ["primary", "any", "other", ""]) {
-    assert.throws(() => assertRunnerTarget(target, "nax-macos"), /must be secondary/);
-    assert.throws(() => assertRunnerTarget(target, "nax-macos-2"), /must be secondary/);
+  assert.doesNotThrow(() => assertRunnerTarget("primary", "nax-macos"));
+  assert.throws(() => assertRunnerTarget("primary", "nax-macos-2"), /requires nax-macos,/);
+  assert.throws(() => assertRunnerTarget("primary", "nax-macos-3"), /requires nax-macos,/);
+  for (const target of ["any", "other", "", "toString"]) {
+    assert.throws(() => assertRunnerTarget(target, "nax-macos"), /must be secondary or primary/);
+    assert.throws(() => assertRunnerTarget(target, "nax-macos-2"), /must be secondary or primary/);
   }
+});
+
+test("the dev Mac is never the default: an unnamed target plans nax-macos-2, and primary gets the 64 GiB cap", () => {
+  const onMac = { platform: "darwin", arch: "arm64", root: "/src" };
+  const env = { RUNNER_TEMP: "/r/t", PB_TILES_OUTPUT: "/r/t/o" };
+  assert.equal(planRun({ ...env, RUNNER_NAME: "nax-macos-2" }, onMac).target, "secondary");
+  assert.throws(() => planRun({ ...env, RUNNER_NAME: "nax-macos" }, onMac), /requires nax-macos-2/);
+  const primary = planRun({ ...env, RUNNER_NAME: "nax-macos", PB_TILES_RUNNER_TARGET: "primary" }, onMac);
+  assert.equal(primary.target, "primary");
+  assert.equal(primary.capGiB, 64);
+  assert.equal(planRun({ ...env, RUNNER_NAME: "nax-macos-2", PB_TILES_RUNNER_TARGET: "secondary" }, onMac).capGiB, 80);
 });
 
 test("the host record names where the model library came from, never a path", () => {
@@ -502,15 +516,24 @@ test("the stop step runs the stop script on always(), after the run and before t
   assert.match(workflow, /if: failure\(\) \|\| cancelled\(\)/);
 });
 
-test("the tile workflow is manual-only, pinned to nax-macos-2, per-run and uploads tiles plus the report", async () => {
+test("the tile workflow is manual-only, defaults to nax-macos-2, takes the dev Mac only when named, and uploads tiles plus the report", async () => {
   const workflow = await read(".github/workflows/prompt-builder-tiles.yml");
   const triggers = workflow.slice(workflow.indexOf("\non:"), workflow.indexOf("\npermissions:"));
   assert.match(triggers, /workflow_dispatch:/);
   assert.match(triggers, /workflow_call:/);
   assert.doesNotMatch(triggers, /\n {2}(?:push|pull_request|schedule|merge_group):/);
-  assert.match(triggers, /options: \[secondary\]\n/);
-  assert.match(workflow, /runs-on: \[self-hosted, macOS, ARM64, rw-mage, cv-validation\]\n/);
-  assert.doesNotMatch(workflow, /signing|primary|'any'/);
+  // Both trigger kinds default to secondary; primary exists only as an explicit choice.
+  assert.match(triggers, /options: \[secondary, primary\]\n {8}default: secondary\n/);
+  assert.equal([...triggers.matchAll(/runner_target:\n(?: {8}.*\n)*? {8}default: secondary\n/g)].length, 2);
+  assert.doesNotMatch(triggers, /default: primary/);
+  // Only the exact value primary picks the dev Mac's own label (signing); everything else, the empty
+  // default included, falls to nax-macos-2's.
+  assert.match(
+    workflow,
+    /runs-on: \$\{\{ inputs\.runner_target == 'primary' && fromJSON\('\["self-hosted","macOS","ARM64","rw-mage","signing"\]'\) \|\| fromJSON\('\["self-hosted","macOS","ARM64","rw-mage","cv-validation"\]'\) \}\}\n/,
+  );
+  assert.match(workflow, /PB_TILES_HF_HOME: \$\{\{ inputs\.runner_target == 'primary' && '\/Volumes\/Models\/huggingface' \|\| '' \}\}\n/);
+  assert.doesNotMatch(workflow, /'any'/);
   assert.match(workflow, /group: prompt-builder-tiles-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}\n/);
   assert.match(workflow, /cancel-in-progress: false/);
   assert.match(workflow, /npm ci --prefix apps\/web/);
@@ -521,12 +544,16 @@ test("the tile workflow is manual-only, pinned to nax-macos-2, per-run and uploa
 
   const dispatcher = await read(".github/workflows/memory-catalog-campaign.yml");
   assert.match(dispatcher, /- prompt-builder-tiles\n/);
+  assert.match(dispatcher, /flux3_app_runner_target:\n(?: {8}.*\n)*? {8}default: secondary\n/);
   const job = dispatcher.slice(dispatcher.indexOf("\n  prompt-builder-tiles:\n"));
-  assert.match(job, /uses: \.\/\.github\/workflows\/prompt-builder-tiles\.yml\n {4}with:\n.*\n {6}runner_target: secondary\n/);
+  assert.match(
+    job,
+    /uses: \.\/\.github\/workflows\/prompt-builder-tiles\.yml\n {4}with:\n.*\n {6}runner_target: \$\{\{ inputs\.flux3_app_runner_target == 'primary' && 'primary' \|\| 'secondary' \}\}\n/,
+  );
   const preflight = dispatcher.slice(dispatcher.indexOf("if (i.profile === 'prompt-builder-tiles')"));
   assert.match(
     preflight,
-    /^if \(i\.profile === 'prompt-builder-tiles'\) \{\n.*\n.*\(i\.flux3_app_runner_target \|\| 'secondary'\) !== 'secondary'\) \{ console\.error\([^)]*\); process\.exit\(1\); \}\n\s*emit\('enabled','false'\); process\.exit\(0\);/,
+    /^if \(i\.profile === 'prompt-builder-tiles'\) \{\n.*\n.*\n.*if \(!\['secondary','primary'\]\.includes\(i\.flux3_app_runner_target \|\| 'secondary'\)\) \{ console\.error\('[^']*'\); process\.exit\(1\); \}\n\s*emit\('enabled','false'\); process\.exit\(0\);/,
   );
 });
 
