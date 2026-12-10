@@ -24293,6 +24293,78 @@
       }
     },
     {
+      "id": "regime:krea_2_turbo:mlx:q4:base:base:optimized:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-25cb2cabf56fbe2e11dc",
+      "modelQuantId": "krea_2_turbo:mlx:q4",
+      "modelId": "krea_2_turbo",
+      "modelFamily": "krea_2",
+      "route": "krea_2_turbo",
+      "provider": "krea_2_turbo",
+      "backend": "mlx",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/krea-2-turbo-q4-mlx-optimized-evidence.json",
+        "sha256": "13fbdfbb4c968cb5eecb2efb1d81255c538501f85efd0c6b59c7c5d576dee074",
+        "recordId": "imc-25cb2cabf56fbe2e11dc",
+        "calibrationFingerprint": "krea-2-turbo-q4-mlx-shared-ladder-v1",
+        "loaderClosureDigest": "99eaf6c285709058de7844e61ec4cba4c4b4cf2e079be9ff1cd1bb7275043a4a"
+      },
+      "geometry": {
+        "width": 768,
+        "height": 768,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 2824235008,
+        "denoise": 3507567712,
+        "decode": 6206687396
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 3004213812,
+        "denoise": 3623091308,
+        "decode": 6206687396
+      },
+      "overallAllocatorEnvelopeBytes": 6386666200,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 2587396872,
+        "transformer": 9733540616,
+        "decoder": 167772160
+      },
+      "modeComponentBytes": {
+        "edit_image": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 48,
+        "headDim": 128,
+        "transformerBlocks": 28,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:ltx_2_3:mlx:bf16:base:base:optimized:sc-20772-ltx-2-3-bf16-mlx-memory-ladder-v2:imc-90b533632e9ab8eb564c",
       "modelQuantId": "ltx_2_3:mlx:bf16",
       "modelId": "ltx_2_3",
