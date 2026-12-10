@@ -4,7 +4,11 @@
 import React, { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mountRoot, settle, unmountRoot } from "../testUtils/dom.js";
-import { HelpShell, helpTargetFor } from "../testUtils/helpTarget.jsx";
+import { HelpActionsContext } from "../help/helpActions.js";
+import { helpIconTarget, testHelpActions } from "../testUtils/helpTarget.js";
+
+let helpActions;
+const HelpShell = ({ children }) => <HelpActionsContext.Provider value={helpActions}>{children}</HelpActionsContext.Provider>;
 import { withAppContext } from "../main.testSupport.jsx";
 
 vi.mock("../appConfirm.jsx", () => ({ appConfirm: vi.fn(async () => true), useConfirm: () => vi.fn(), ConfirmHost: () => null }));
@@ -52,7 +56,7 @@ const MIRA = {
   loras: [],
 };
 
-const target = () => helpTargetFor("advanced", "Characters");
+const target = () => helpIconTarget(helpActions, "advanced", "Characters");
 const press = async (element) => {
   await act(async () => element.click());
   await settle();
@@ -64,6 +68,7 @@ describe("Characters help sub-views (SW-7501)", () => {
   let root;
   beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    helpActions = testHelpActions();
     window.localStorage.clear();
     ({ container, root } = mountRoot());
   });

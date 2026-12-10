@@ -4,7 +4,11 @@
 import React, { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { click, mountRoot, settle, unmountRoot } from "../testUtils/dom.js";
-import { HelpShell, helpTargetFor } from "../testUtils/helpTarget.jsx";
+import { HelpActionsContext } from "../help/helpActions.js";
+import { helpIconTarget, testHelpActions } from "../testUtils/helpTarget.js";
+
+let helpActions;
+const HelpShell = ({ children }) => <HelpActionsContext.Provider value={helpActions}>{children}</HelpActionsContext.Provider>;
 
 vi.mock("../hooks/usePortableFeedback.js", () => ({ usePortableFeedback: () => ({ state: "valid" }) }));
 const { ack } = vi.hoisted(() => ({ ack: { value: false, pending: false } }));
@@ -80,13 +84,14 @@ function context(models) {
 
 const buttonWithText = (root, text) =>
   [...root.querySelectorAll("button")].find((button) => button.textContent.replace(/\s+/g, " ").trim() === text);
-const target = () => helpTargetFor("advanced", "Audio");
+const target = () => helpIconTarget(helpActions, "advanced", "Audio");
 
 describe("Audio Studio help sub-views (SW-7501)", () => {
   let container;
   let root;
   beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    helpActions = testHelpActions();
     window.localStorage.clear();
     ack.value = false;
     ack.pending = false;

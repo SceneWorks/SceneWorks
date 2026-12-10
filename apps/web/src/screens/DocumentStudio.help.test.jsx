@@ -3,7 +3,11 @@
 import React, { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mountRoot, settle, unmountRoot } from "../testUtils/dom.js";
-import { HelpShell, helpTargetFor } from "../testUtils/helpTarget.jsx";
+import { HelpActionsContext } from "../help/helpActions.js";
+import { helpIconTarget, testHelpActions } from "../testUtils/helpTarget.js";
+
+let helpActions;
+const HelpShell = ({ children }) => <HelpActionsContext.Provider value={helpActions}>{children}</HelpActionsContext.Provider>;
 import { withAppContext } from "../main.testSupport.jsx";
 import { DocumentStudio } from "./DocumentStudio.jsx";
 
@@ -22,13 +26,14 @@ const context = (imageModels) => ({
   setActiveView: vi.fn(),
   setRequestedGpu: () => {},
 });
-const target = () => helpTargetFor("advanced", "Document");
+const target = () => helpIconTarget(helpActions, "advanced", "Document");
 
 describe("Document Studio help sub-views (SW-7501)", () => {
   let container;
   let root;
   beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    helpActions = testHelpActions();
     window.localStorage.clear();
     ({ container, root } = mountRoot());
   });

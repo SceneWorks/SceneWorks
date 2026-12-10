@@ -3,19 +3,24 @@
 import React, { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { click, mountRoot, settle, unmountRoot } from "../testUtils/dom.js";
-import { HelpShell, helpTargetFor } from "../testUtils/helpTarget.jsx";
+import { HelpActionsContext } from "../help/helpActions.js";
+import { helpIconTarget, testHelpActions } from "../testUtils/helpTarget.js";
+
+let helpActions;
+const HelpShell = ({ children }) => <HelpActionsContext.Provider value={helpActions}>{children}</HelpActionsContext.Provider>;
 import { AppContext } from "../context/AppContext.js";
 import { SimpleUiContext } from "./SimpleUiContext.js";
 import { createStudioStateStore } from "./useStudioState.js";
 import { SimpleAudioStudio } from "./SimpleAudioStudio.jsx";
 
-const target = () => helpTargetFor("simple", "audio");
+const target = () => helpIconTarget(helpActions, "simple", "audio");
 
 describe("Simple Audio help sub-views (SW-7501)", () => {
   let container;
   let root;
   beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    helpActions = testHelpActions();
     ({ container, root } = mountRoot());
   });
   afterEach(async () => {
