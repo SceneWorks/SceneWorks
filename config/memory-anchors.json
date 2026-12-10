@@ -19339,6 +19339,75 @@
       }
     },
     {
+      "id": "regime:chroma1_flash:mlx:q4:base:base:optimized:chroma1-flash-q4-mlx-shared-ladder-v1:imc-f72badd8db612127e577",
+      "modelQuantId": "chroma1_flash:mlx:q4",
+      "modelId": "chroma1_flash",
+      "modelFamily": "chroma",
+      "route": "chroma1_flash",
+      "provider": "chroma1_flash",
+      "backend": "mlx",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/chroma1-flash-q4-mlx-optimized-evidence.json",
+        "sha256": "690a9480278162eaaf1c46e9347f1565efdc948c624e9a512660d130ccef5416",
+        "recordId": "imc-f72badd8db612127e577",
+        "calibrationFingerprint": "chroma1-flash-q4-mlx-shared-ladder-v1",
+        "loaderClosureDigest": "7181afa9101207f690666d262c226fbffcb418bc7a9d204ec0dc19f1f900a97f"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 15120709526,
+        "denoise": 2706942306,
+        "decode": 6617099746
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 15129999790,
+        "denoise": 2913625478,
+        "decode": 6617099746
+      },
+      "overallAllocatorEnvelopeBytes": 15327392698,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 6729046116,
+        "transformer": 8224389697,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 57,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
       "id": "regime:chroma1_hd:candle:bf16:base:base:resident:chroma1-hd-bf16-cuda-request-scoped-staged-residency-v1:imc-0c4ddfd262a6c9bd44e1",
       "modelQuantId": "chroma1_hd:candle:bf16",
       "modelId": "chroma1_hd",
