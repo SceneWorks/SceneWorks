@@ -58,6 +58,29 @@ function scrollHelpView(root, section) {
   scroller.scrollTop = Math.max(0, top - pinnedHeight() - SCROLL_GAP);
 }
 
+// Input that means the user is moving the view themselves.
+const USER_SCROLL_EVENTS = ["wheel", "touchstart", "pointerdown", "keydown"];
+
+// Scroll as scrollHelpView does, then keep doing so while the Help screen's layout changes,
+// until the user scrolls. The layout can still move after a body lands: a Simple shell that has
+// just mounted (a swap from Advanced, say) lays out in its desktop band, beside a 244px sidebar,
+// until its first width measurement arrives (simple/breakpoint.js), and then reflows to the phone
+// band. A one-time scroll measured in the first layout leaves the section thousands of pixels
+// above the view in the second. Returns the release.
+function holdHelpView(root, section) {
+  scrollHelpView(root, section);
+  if (typeof ResizeObserver !== "function") return () => {};
+  const { scroller } = helpScroller(root);
+  const observer = new ResizeObserver(() => scrollHelpView(root, section));
+  const release = () => {
+    observer.disconnect();
+    for (const type of USER_SCROLL_EVENTS) scroller?.removeEventListener(type, release, true);
+  };
+  observer.observe(root);
+  for (const type of USER_SCROLL_EVENTS) scroller?.addEventListener(type, release, { capture: true, passive: true });
+  return release;
+}
+
 function TopicTree({ current, onOpen, withSummaries = false }) {
   return (
     <nav aria-label="Help topics" className={withSummaries ? "help-tree help-tree--home" : "help-tree"}>
@@ -149,19 +172,21 @@ export function HelpScreen({ help, mode = "advanced", onBack, onOpenPage }) {
   }, [help.request, target.topic, target.anchor]);
 
   // Every navigation moves focus (and the view) to what it opened: the section heading, the
-  // topic title, or the Help home title. Focus never scrolls by itself (scrollHelpView does).
+  // topic title, or the Help home title. Focus never scrolls by itself (holdHelpView does, and
+  // keeps the target in view until the next navigation or the user's own scroll).
   useEffect(() => {
     const root = rootRef.current;
-    if (!root || !settled) return;
+    if (!root || !settled) return undefined;
     const { activeElement, body } = root.ownerDocument;
-    if (activeElement !== focusAtNavigation.current && activeElement !== body) return;
+    if (activeElement !== focusAtNavigation.current && activeElement !== body) return undefined;
     const section = target.anchor && root.ownerDocument.getElementById(helpAnchorId(target.anchor));
     const element = (section && root.contains(section) ? section : null) || root.querySelector("[data-help-focus]");
-    if (!element) return;
+    if (!element) return undefined;
     if (!element.hasAttribute("tabindex")) element.setAttribute("tabindex", "-1");
-    scrollHelpView(root, element === section ? section : null);
+    const release = holdHelpView(root, element === section ? section : null);
     element.focus({ preventScroll: true });
     focusAtNavigation.current = element;
+    return release;
   }, [help.request, target.topic, target.anchor, settled]);
 
   const link = useCallback(

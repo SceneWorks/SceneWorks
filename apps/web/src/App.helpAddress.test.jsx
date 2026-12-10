@@ -141,6 +141,90 @@ it.each([
   }
 });
 
+// The shell swap a narrowing window makes while Help is open. A Simple shell that has just mounted
+// lays out in its desktop band (a 244px sidebar beside the content) until its first width
+// measurement arrives, then reflows to the phone band. A body that lands in between was scrolled
+// in the first layout; the Help screen must scroll again once the shell settles, and stop doing so
+// once the user scrolls. Geometry follows the shell's band (`data-bp`): the heading sits 4600px
+// into `.su-body` beside the sidebar and 1400px into it full width. Layout changes reach every
+// ResizeObserver here only when the test delivers them, as a browser does a frame later.
+it("scrolls to the section in the settled Simple layout after a swap from Advanced", async () => {
+  const style = document.head.appendChild(document.createElement("style"));
+  style.textContent = ".workspace, .su-body { overflow-y: auto; } .topbar { position: sticky; }";
+  const observers = new Set();
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback) { this.callback = callback; this.targets = new Set(); }
+    observe(target) { this.targets.add(target); observers.add(this); }
+    disconnect() { observers.delete(this); }
+  });
+  const width = () => window.innerWidth;
+  // Two frames: the shell hears its new width and reflows, which resizes the Help screen, whose
+  // observer hears about it in the next frame.
+  const layout = async () => {
+    for (let frame = 0; frame < 2; frame += 1) {
+      await act(async () => {
+        for (const observer of [...observers]) {
+          const entries = [...observer.targets].map((target) => ({ target, contentRect: { width: width() } }));
+          if (entries.length) observer.callback(entries);
+        }
+      });
+    }
+  };
+  const scrollTops = new WeakMap();
+  const scrollTop = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop");
+  Object.defineProperty(Element.prototype, "scrollTop", {
+    configurable: true,
+    get() { return scrollTops.get(this) ?? 0; },
+    set(value) { scrollTops.set(this, value); },
+  });
+  const scroller = () => container.querySelector(".su-body") ?? container.querySelector(".workspace");
+  const box = (top, height) => ({ top, height, bottom: top + height, left: 0, right: width(), width: width(), x: 0, y: top, toJSON() {} });
+  const sectionAt = () => (container.querySelector(".su-root")?.dataset.bp === "phone" ? 1400 : 4600);
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function rect() {
+    const scrolled = scroller()?.scrollTop ?? 0;
+    if (this.matches(".su-body")) return box(64, 812 - 64);
+    if (this.classList.contains("help-screen")) return box(64 + 80 - scrolled, 6000);
+    if (this.id === "help-clear-completed") return box(64 + sectionAt() - scrolled, 30);
+    return box(0, 0);
+  });
+  try {
+    await renderApp("/#help/simple-and-advanced-ui");
+    expect(container.querySelector(".su-root")).toBeNull();
+
+    // The window narrows to a phone: App swaps to the Simple shell, which keeps Help open.
+    window.innerWidth = 375;
+    await act(async () => window.dispatchEvent(new window.Event("resize")));
+    await settle();
+    await settle();
+    expect(container.querySelector(".su-root").dataset.bp).toBe("desktop");
+
+    // An address arrives before the shell has measured itself.
+    await act(async () => {
+      window.history.pushState(null, "", "/#help/queue/clear-completed");
+      window.dispatchEvent(new window.PopStateEvent("popstate"));
+    });
+    await settle();
+    expect(document.activeElement.id).toBe("help-clear-completed");
+    expect(scroller().scrollTop).toBe(4600 - 12);
+
+    // The shell measures 375px and reflows to the phone band: the heading is 12px below the
+    // top of `.su-body` again.
+    await layout();
+    expect(container.querySelector(".su-root").dataset.bp).toBe("phone");
+    expect(scroller().scrollTop).toBe(1400 - 12);
+
+    // Once the user scrolls, a later layout change leaves their position alone.
+    scroller().dispatchEvent(new window.WheelEvent("wheel", { bubbles: true }));
+    scroller().scrollTop = 900;
+    window.innerWidth = 380;
+    await layout();
+    expect(scroller().scrollTop).toBe(900);
+  } finally {
+    Object.defineProperty(Element.prototype, "scrollTop", scrollTop);
+    style.remove();
+  }
+});
+
 it("opens the address in the Simple UI too", async () => {
   prefs = { simpleUi: true };
   await renderApp("/#help/help/simple-ui");
