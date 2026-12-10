@@ -1,5 +1,6 @@
 import React, { useEffect } from "react";
 import { Modal } from "./Modal.jsx";
+import { HelpLink } from "../help/HelpLink.jsx";
 
 // The blocked prompt for a model that is installed on a library the app cannot reach right now
 // (sc-19709). Everything it renders comes from the seam's typed context — the model's name and the
@@ -143,6 +144,7 @@ export function ModelLibraryDialog({
             : "Relocating the model library is a desktop setting. On a shared server, reconnect the library on the machine running SceneWorks, then retry."}
         </p>
       )}
+      <HelpLink anchor="when-a-models-library-is-missing" topic="models">About model library locations</HelpLink>
     </Modal>
   );
 }

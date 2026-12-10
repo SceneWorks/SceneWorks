@@ -27,6 +27,9 @@ import {
   tierHostEligible,
 } from "../quantTier.js";
 import { useSimpleUi } from "./SimpleUiContext.js";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView } from "../help/useHelpSubView.js";
+import { simpleModelsHelp } from "./simpleModels.help.js";
 
 // Simple Model Manager (design handoff): a tabbed catalog (Image / Video / Utility /
 // LoRAs) of one-line rows — glyph, name, "size · needs N GB", and a right-aligned
@@ -71,6 +74,7 @@ export function SimpleModelManager() {
   const { toast, openInAdvanced } = useSimpleUi();
   const hostMemory = useHostMemory();
   const [tab, setTab] = useState("image");
+  useHelpSubView(simpleModelsHelp, { tab });
   const captureConsentOwner = useConsentRequestOwner(token, models, loras, tab);
   // Which lane's memory evidence the rows quote. Same derivation as ImageStudio / SimpleImageStudio —
   // the memory numbers are per-backend and must not be crossed (see `needsLabel`).
@@ -268,7 +272,10 @@ export function SimpleModelManager() {
           );
         })
       ) : (
-        <p className="su-empty">No {TABS.find((entry) => entry.id === tab)?.label.toLowerCase()} entries in the catalog.</p>
+        <p className="su-empty">
+          No {TABS.find((entry) => entry.id === tab)?.label.toLowerCase()} entries in the catalog.{" "}
+          <HelpLink anchor="simple-ui" topic="models">About the Model Manager</HelpLink>
+        </p>
       )}
 
       {hostMemory ? (

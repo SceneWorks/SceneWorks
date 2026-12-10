@@ -568,6 +568,8 @@ export function AssetGrid({
   selectedIds = null,
   onToggleSelect = null,
   audioPlayer = null,
+  // What an empty grid says; a page may add a help link (SW-7503).
+  empty = "No assets in this view",
 }) {
   // ONE transport per screen. The Library passes the same instance it gives AssetDetail, so a
   // grid tile and the detail stage can never play two clips over each other; a grid rendered
@@ -576,7 +578,7 @@ export function AssetGrid({
   const player = audioPlayer ?? ownPlayer;
   const loadedAudio = assets.find((asset) => asset.id === player.loadedTakeId) ?? null;
   if (!assets.length) {
-    return <div className="empty-panel">No assets in this view</div>;
+    return <div className="empty-panel">{empty}</div>;
   }
   const multi = typeof onToggleSelect === "function";
 

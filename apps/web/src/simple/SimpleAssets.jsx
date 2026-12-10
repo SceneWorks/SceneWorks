@@ -9,6 +9,7 @@ import { assetGridColumns } from "./breakpoint.js";
 import { SimpleAudioTile } from "./simpleAudioParts.jsx";
 import { useSimpleUi } from "./SimpleUiContext.js";
 import { recordStartupMark } from "../startupTiming.js";
+import { HelpLink } from "../help/HelpLink.jsx";
 
 // Simple Assets (design handoff): search + type pills + a responsive thumbnail grid.
 // Reuses the Library screen's own hygiene rules so the two views can't disagree about
@@ -129,9 +130,14 @@ export function SimpleAssets() {
         </div>
       ) : (
         <p className="su-empty">
-          {query.trim() || filter !== "all"
-            ? "Nothing matches that filter yet."
-            : "Nothing here yet — generate something in a studio and it lands in Assets."}
+          {query.trim() || filter !== "all" ? (
+            "Nothing matches that filter yet."
+          ) : (
+            <>
+              Nothing here yet — generate something in a studio and it lands in Assets.{" "}
+              <HelpLink anchor="simple-ui" topic="assets">About Assets</HelpLink>
+            </>
+          )}
         </p>
       )}
     </div>

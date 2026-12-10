@@ -134,4 +134,11 @@ describe("RequiredModelsNotice", () => {
     await render({ models: [model()] });
     expect(btn("Download").disabled).toBe(true);
   });
+
+  it("links to the Models help section on downloading a needed model (SW-7503)", async () => {
+    await render({ models: [model()] });
+    const link = container.querySelector(".required-models-notice a.help-link");
+    expect(link.textContent).toBe("How model downloads work");
+    expect(link.getAttribute("href")).toBe("#help/models/when-a-page-needs-a-model");
+  });
 });

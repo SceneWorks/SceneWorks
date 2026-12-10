@@ -1,5 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { WorkerProgressCard } from "./WorkerProgressCard.jsx";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView } from "../help/useHelpSubView.js";
+import { modelsHelp } from "../screens/modelManager/models.help.js";
+import { simpleModelsHelp } from "../simple/simpleModels.help.js";
 import { appConfirm } from "../appConfirm.jsx";
 import { formatBytes } from "../formatting.js";
 import { hasPresentCredential } from "../credentials.js";
@@ -110,6 +114,11 @@ export function CheckpointImportPanel({
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const [ownership, setOwnership] = useState(OWNERSHIP_LINKED);
+  // The open panel's ownership choice, for the help icon (SW-7503). The panel serves both UIs;
+  // each shell ignores the report addressed to the other mode.
+  const helpFacets = { import: open ? ownership : null };
+  useHelpSubView(modelsHelp, helpFacets);
+  useHelpSubView(simpleModelsHelp, helpFacets);
   // TWO independent operation tracks, because they run concurrently and neither may speak for the
   // other. A library scan resolving mid-import used to clear `busy` (re-enabling the submit button
   // under a running import) and overwrite the import's error with its own success — which took the
@@ -563,7 +572,8 @@ export function CheckpointImportPanel({
 
         {roots.length === 0 && rootsLoaded ? (
           <p className="checkpoint-empty">
-            No linked libraries yet. Point SceneWorks at a folder of checkpoints — the files stay where they are.
+            No linked libraries yet. Point SceneWorks at a folder of checkpoints — the files stay where they are.{" "}
+            <HelpLink anchor="use-existing-model-library" topic="models">How linked libraries work</HelpLink>
           </p>
         ) : null}
 
