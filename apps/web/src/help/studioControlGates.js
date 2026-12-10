@@ -214,7 +214,8 @@ const VIDEO = {
     "advanced.resolution": everyModel,
     "video.duration": everyModel,
     "video.fps": everyModel,
-    "advanced.appearance": everyModel,
+    // `styleAxisAvailable` (VideoStudio): no style axis for a promptless or booru-tag model.
+    "advanced.appearance": (model) => !model.promptless && model.captionStyle !== "tags",
     "advanced.schedulerShift": everyModel,
     "advanced.steps": everyModel,
     "advanced.sampler": everyModel,
@@ -249,9 +250,9 @@ const VIDEO = {
     "advanced.guidanceScale": videoGuidance,
     // `showClipStrength` (VideoStudio).
     "advanced.videoConditioningStrength": (model, env) =>
-      (["extend_clip", "video_bridge"].includes(env.mode) && !isMinimaxH3CatalogModel(model)) ||
+      (["extend_clip", "video_bridge"].includes(env.mode) && !isMinimaxH3CatalogModel(model.id)) ||
       (env.mode === "video_to_video" && model.adapter === "krea_realtime"),
-    "advanced.bridgeRightVideoConditioningStrength": (model, env) => env.mode === "video_bridge" && !isMinimaxH3CatalogModel(model),
+    "advanced.bridgeRightVideoConditioningStrength": (model, env) => env.mode === "video_bridge" && !isMinimaxH3CatalogModel(model.id),
     // `showsLegacyLtxGuidanceControls`: the legacy LTX adapter only, never LTX-2.5.
     "advanced.videoCfgGuidanceScale": (model) => model.adapter === "ltx_video" && !ltx25(model),
     "advanced.videoStgGuidanceScale": (model) => model.adapter === "ltx_video" && !ltx25(model),

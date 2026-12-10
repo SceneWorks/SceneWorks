@@ -290,8 +290,10 @@ describe("Expand prompt in the advanced Image Studio (SW-7102)", () => {
   // Batch mode: with the Expand prompt tool selected, Run batch is one click — every resolved
   // prompt (variables filled in, a leading [size] kept) is expanded first, then the images are
   // queued with the expansions. The batch list itself is not changed.
-  async function settle(rounds = 6) {
-    for (let round = 0; round < rounds; round += 1) {
+  async function settle(rounds = 6, until = () => true) {
+    // Lazy Image Studio chunks are transformed on first use, which takes real time when this file
+    // runs alone, so a fixed round count races them: keep going until `until()` holds.
+    for (let round = 0; round < rounds || (!until() && round < 2000); round += 1) {
       await act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 0));
       });
@@ -325,7 +327,7 @@ describe("Expand prompt in the advanced Image Studio (SW-7102)", () => {
     await openPromptTool("Expand", container);
     expect(container.textContent).toContain(H3_IMAGE_EXPAND_COPY.batch.hint);
     await click(buttonWithText(container, "Expand & run batch · 3"));
-    await settle();
+    await settle( 6, () => events.length >= 6);
 
     // Every expansion finishes before the first image is queued.
     expect(events).toEqual([

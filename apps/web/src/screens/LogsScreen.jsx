@@ -6,6 +6,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useAppStatic } from "../context/AppContext.js";
 import { isDesktop, tauriInvoke } from "../runtime.js";
 import { WorkPanel } from "../components/WorkPanel.jsx";
+import { HelpLink } from "../help/HelpLink.jsx";
 import { writeClipboardText } from "../clipboard.js";
 
 // In-app Logs viewer (sc-3452). Shows the current session's activity — most
@@ -256,6 +257,14 @@ export function LogsScreen() {
   const renderedEntries =
     visibleEntries.length > LOG_RENDER_WINDOW ? visibleEntries.slice(-LOG_RENDER_WINDOW) : visibleEntries;
   const hiddenCount = visibleEntries.length - renderedEntries.length;
+  // The typed search counts at once, so the "no match" message does not wait for the debounce.
+  const filtering = Boolean(source || level || search.trim() || debouncedSearch.trim());
+  const clearFilters = () => {
+    setSource("");
+    setLevel("");
+    setSearch("");
+    setDebouncedSearch("");
+  };
 
   // Self-scheduling poll with failure backoff (sc-11224 / F-033). Replaces a fixed
   // setInterval that fired every 2s regardless of outcome — a dead API in remote-auth
@@ -370,7 +379,21 @@ export function LogsScreen() {
 
       <div className="logs-list" aria-live="polite">
         {visibleEntries.length === 0 && !error ? (
-          <p className="logs-empty">No log entries yet for this session.</p>
+          filtering ? (
+            // A filter or search that matches nothing is not an empty session (SW-7504).
+            <p className="logs-empty">
+              No entries match these filters.{" "}
+              <button className="logs-clear-filters" onClick={clearFilters} type="button">
+                Clear filters
+              </button>{" "}
+              <HelpLink anchor="filter-the-stream" topic="logs">About the filters</HelpLink>
+            </p>
+          ) : (
+            <p className="logs-empty">
+              No log entries yet for this session.{" "}
+              <HelpLink anchor="the-log-list" topic="logs">About the log list</HelpLink>
+            </p>
+          )
         ) : null}
         {hiddenCount > 0 ? (
           <p className="logs-windowed" role="status">

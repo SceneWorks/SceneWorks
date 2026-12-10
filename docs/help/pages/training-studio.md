@@ -78,42 +78,42 @@ range and the targets that offer it.
 
 - **Dataset** picks a saved data set (**Select a saved dataset** until you choose one). Only
   saved data sets are listed; save a new one in Data Sets first.
-  ([reference](help:training-model-settings#datasetid))
+  ([reference](help:training-model-settings#dataset))
 - **Target** picks what you train and on which base model, such as a Z-Image-Turbo LoRA or an
   SDXL LoRA. The target decides which other settings appear. A target this machine cannot run
   is greyed out and marked **not on Mac (Cuda only)** or **Apple Silicon only**.
-  ([reference](help:training-model-settings#targetid))
+  ([reference](help:training-model-settings#target))
 - **Preset** picks a tested set of defaults for the target, such as a character or style
   recipe. If the target has no presets, the field shows **Target defaults**.
-  ([reference](help:training-model-settings#presetid))
+  ([reference](help:training-model-settings#preset))
 - **Quality** picks a quality tier of the preset. Choosing a tier swaps in the matching preset,
   so it changes several values at once. When the preset has only one tier, the field is read-only.
-  ([reference](help:training-model-settings#qualitypreset))
+  ([reference](help:training-model-settings#quality))
 - **LoRA name** names the output, which is how it appears in the LoRA library. It reads **Base
   checkpoint name** when the run produces a full model, and **Control branch name** for a
-  ControlNet target. ([reference](help:training-model-settings#outputname))
+  ControlNet target. ([reference](help:training-model-settings#lora-name))
 - **Trigger phrase** is the word or phrase you put in prompts to call up what was trained.
   Use something unusual, such as `miraStyle`, so it does not clash with ordinary words. Iris
   depth and restoration targets have no trigger phrase.
-  ([reference](help:training-model-settings#triggerword))
+  ([reference](help:training-model-settings#trigger-phrase))
 - **Steps** sets how long the run trains. More steps learn more, but too many can overfit a
   small data set. ([reference](help:training-model-settings#steps))
 - **Checkpoint cadence** sets how many steps pass between saved checkpoints. A checkpoint lets
-  you resume a run that stopped. ([reference](help:training-model-settings#saveevery))
+  you resume a run that stopped. ([reference](help:training-model-settings#checkpoint-cadence))
 - **Output scope** chooses whether the result is available in every workspace or only this
   one. A full base fine-tune always enters the global model library, so for those the field
-  only explains that. ([reference](help:training-model-settings#outputscope))
+  only explains that. ([reference](help:training-model-settings#output-scope))
 - **Sample count** sets how many preview images each sample round makes.
-  ([reference](help:training-model-settings#samplecount))
+  ([reference](help:training-model-settings#sample-count))
 - **Sample steps** sets the denoising steps of each preview image. For the MOSS Image SFT
   target the hint explains that 8 steps use its fast acceleration LoRA, and 30 or 50 suit an
-  ordinary check. ([reference](help:training-model-settings#samplesteps))
+  ordinary check. ([reference](help:training-model-settings#sample-steps))
 - **Sample cadence** sets how often, in training steps, preview images are made. 0 turns
   samples off, even when sample prompts are set.
-  ([reference](help:training-model-settings#sampleevery))
+  ([reference](help:training-model-settings#sample-cadence))
 - **Caption dropout** appears for MOSS targets. It is the fraction of training examples that
   have their caption left out, so 0.05 means 5%. Training some steps without a caption helps the
-  model follow prompts of any length. ([reference](help:training-model-settings#modeloptions))
+  model follow prompts of any length. ([reference](help:training-model-settings#moss-caption-dropout))
 
 Iris depth and restoration targets hide the sample fields, because those targets make no
 preview images.
@@ -140,7 +140,7 @@ Depending on the target, notes and extra controls appear under the main settings
   key**, **Temporal boundary**, **Spatial region (y1,x1,y2,x2)**, **Spatial scale factor** and
   **Temporal scale factor**) can be edited, but the trainer refuses any value other than the one
   the workflow filled in. Leave them as **Workflow** sets them.
-  ([reference](help:training-model-settings#ltxworkflow))
+  ([reference](help:training-model-settings#workflow))
 - **Base model licence** appears when the base model's licence also covers what you train from
   it. Read it with **Review license**, then tick **Accept …; adapters inherit it.** Start stays
   disabled until you accept.
@@ -159,49 +159,49 @@ empty field uses the preset's value. Which fields appear depends on the target. 
 section in the [Training Studio settings](help:training-model-settings) reference:
 
 - **Requested GPU** picks the GPU on a machine with several (**Auto** lets the scheduler
-  choose). ([reference](help:training-model-settings#requestedgpu))
+  choose). ([reference](help:training-model-settings#requested-gpu))
 - **Rank** and **Alpha** set the adapter's size and strength.
   ([Rank](help:training-model-settings#rank), [Alpha](help:training-model-settings#alpha))
 - **Seed** (MOSS targets) fixes the random seed; the **Randomize seed** button picks a new one.
   ([reference](help:training-model-settings#seed))
 - **Batch size** is the number of images per step.
-  ([reference](help:training-model-settings#batchsize))
+  ([reference](help:training-model-settings#batch-size))
 - **Gradient accumulation** adds the gradients of this many steps together before the weights
   change once, so the run trains as if the batch were **Batch size** × this value without the
   memory of a larger batch. Its tooltip calls these "optimizer steps"; the steps it counts are
   training steps, and **Steps** still counts steps, not updates.
-  ([reference](help:training-model-settings#gradientaccumulation))
+  ([reference](help:training-model-settings#gradient-accumulation))
 - **Network type** picks LoRA, LoKr or a full base fine-tune where the target offers them.
   **LoKr factor** and **MOSS target modules** appear for the network types that use them.
-  ([Network type](help:training-model-settings#networktype),
-  [LoKr factor](help:training-model-settings#decomposefactor),
-  [MOSS target modules](help:training-model-settings#loratargetmodules))
+  ([Network type](help:training-model-settings#network-type),
+  [LoKr factor](help:training-model-settings#lokr-factor),
+  [MOSS target modules](help:training-model-settings#moss-target-modules))
 - **Base tier** picks the precision of the frozen base model during training.
-  ([reference](help:training-model-settings#basetier))
+  ([reference](help:training-model-settings#base-tier))
 - **Optimizer**, **Learning rate**, **Weight decay**, **LR scheduler** and **LR warmup steps**
   control how the weights change. The `adamw8bit` choice is accepted, but SceneWorks' own
   trainers run it as ordinary full-precision AdamW.
   ([Optimizer](help:training-model-settings#optimizer),
-  [Learning rate](help:training-model-settings#learningrate),
-  [Weight decay](help:training-model-settings#weightdecay),
-  [LR scheduler](help:training-model-settings#lrscheduler),
-  [LR warmup steps](help:training-model-settings#lrwarmupsteps))
+  [Learning rate](help:training-model-settings#learning-rate),
+  [Weight decay](help:training-model-settings#weight-decay),
+  [LR scheduler](help:training-model-settings#lr-scheduler),
+  [LR warmup steps](help:training-model-settings#lr-warmup-steps))
 - **Timestep type**, **Timestep bias** and **Loss type** shape which noise levels a step trains
   on and how the error is measured.
-  ([Timestep type](help:training-model-settings#timesteptype),
-  [Timestep bias](help:training-model-settings#timestepbias),
-  [Loss type](help:training-model-settings#losstype))
+  ([Timestep type](help:training-model-settings#timestep-type),
+  [Timestep bias](help:training-model-settings#timestep-bias),
+  [Loss type](help:training-model-settings#loss-type))
 - **De-distill adapter** picks the version of the adapter some distilled base models need
-  during training. ([reference](help:training-model-settings#trainingadapterversion))
+  during training. ([reference](help:training-model-settings#de-distill-adapter))
 - **Resolution** is the training size. ([reference](help:training-model-settings#resolution))
 - **Precision** is the number format used while training; a full fine-tune may fix it.
-  ([reference](help:training-model-settings#mixedprecision))
+  ([reference](help:training-model-settings#precision))
 - **Guidance scale** and **Sample prompts** control the preview images. Leave **Sample prompts**
   empty to use prompts built from the trigger phrase; write one prompt per line otherwise.
-  ([Guidance scale](help:training-model-settings#sampleguidancescale),
-  [Sample prompts](help:training-model-settings#sampleprompts))
+  ([Guidance scale](help:training-model-settings#guidance-scale),
+  [Sample prompts](help:training-model-settings#sample-prompts))
 - **Source options (JSON)** appears for FLUX.3 targets and takes that trainer's extra options.
-  ([reference](help:training-model-settings#flux3))
+  ([reference](help:training-model-settings#source-options-json))
 - **Iris training options** and **Curriculum, alignment and ranks** appear for the Iris 3B
   target. **Official stage preset** applies a published training stage. An Iris checkbox that
   you have not touched sends nothing, so the trainer's own default applies even while the box
@@ -214,35 +214,35 @@ unless the preset turns it on, and only the ones the target supports appear:
 
 - **Cache VAE latents** and **Cache text embeddings** (MOSS targets) keep encoded images and
   captions in memory instead of encoding them again each epoch.
-  ([VAE latents](help:training-model-settings#cachelatents),
-  [text embeddings](help:training-model-settings#cachetextembeddings))
+  ([VAE latents](help:training-model-settings#cache-vae-latents),
+  [text embeddings](help:training-model-settings#cache-text-embeddings))
 - **Gradient checkpointing** saves memory at the cost of speed. When the target or this machine
   cannot use it, a note says so instead.
-  ([reference](help:training-model-settings#gradientcheckpointing))
+  ([reference](help:training-model-settings#gradient-checkpointing))
 - **Weight noise** and **Gradient noise** add small random noise during training to reduce
   overfitting on a small data set.
-  ([Weight noise](help:training-model-settings#weightnoisesigma),
-  [Gradient noise](help:training-model-settings#gradientnoiseeta))
+  ([Weight noise](help:training-model-settings#weight-noise-sigma),
+  [Gradient noise](help:training-model-settings#gradient-noise-eta))
 - **Multi-resolution buckets** opens [Resolution buckets](#resolution-buckets).
-  ([reference](help:training-model-settings#resolutionbuckets))
+  ([reference](help:training-model-settings#multi-resolution-buckets))
 - **Depth anchoring**, **Body proportion loss**, **Body shape loss**, **Surface normals loss**,
   **Identity loss**, **Face landmark loss**, **VAE anchor loss** and **E-LatentLPIPS loss** add
   an extra check of each prediction against the training image, such as its depth or face.
   Turning one on shows its weight, its noise window (**window min**, **window max**) and **every
   N steps**. Most need extra models installed.
-  ([Depth anchoring](help:training-model-settings#depthanchoringweight),
-  [Body proportion](help:training-model-settings#bodyproportionweight),
-  [Body shape](help:training-model-settings#bodyshapeweight),
-  [Surface normals](help:training-model-settings#normalweight),
-  [Identity](help:training-model-settings#identitylossweight),
-  [Face landmark](help:training-model-settings#facelandmarklossweight),
-  [VAE anchor](help:training-model-settings#vaeanchorweight),
-  [E-LatentLPIPS](help:training-model-settings#latentlpipsweight))
+  ([Depth anchoring](help:training-model-settings#depth-anchoring-weight),
+  [Body proportion](help:training-model-settings#body-proportion-weight),
+  [Body shape](help:training-model-settings#body-shape-weight),
+  [Surface normals](help:training-model-settings#surface-normals-weight),
+  [Identity](help:training-model-settings#identity-loss-weight),
+  [Face landmark](help:training-model-settings#face-landmark-loss-weight),
+  [VAE anchor](help:training-model-settings#vae-anchor-weight),
+  [E-LatentLPIPS](help:training-model-settings#e-latentlpips-weight))
 - **Subject-masked loss** weights the person in each image more than the background, using a
   subject mask per image. **Background weight** and **Subject weight** set the two weights. A
   line shows how many images have a mask; images without one get a mask made with SAM3 when
   training starts, or choose **Generate subject masks** to make them now.
-  ([reference](help:training-model-settings#subjectmaskloss))
+  ([reference](help:training-model-settings#subject-masked-loss))
 
 ### Resolution buckets
 

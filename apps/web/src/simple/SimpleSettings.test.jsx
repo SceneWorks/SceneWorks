@@ -79,6 +79,14 @@ describe("SimpleSettings — durable default-quality write (sc-15136)", () => {
     await click(chip);
   };
 
+  // SW-7504: with no worker running, the Device card's GPU line links to the Simple UI help.
+  it("links 'No worker connected' to the Settings help", async () => {
+    await render();
+    const link = container.querySelector("a.help-link");
+    expect(link.closest(".su-kv").textContent).toContain("No worker connected");
+    expect(link.getAttribute("href")).toBe("#help/settings/simple-ui");
+  });
+
   it("carries the access token on the gated PUT (remote auth)", async () => {
     // A non-empty token is pinned deliberately: asserting the "" default passes with the fix
     // reverted. This call site had no token coverage at all before sc-15136.

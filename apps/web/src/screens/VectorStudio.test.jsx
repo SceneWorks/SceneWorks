@@ -461,7 +461,7 @@ describe("Create from Prompt disclosure", () => {
     expect(container.textContent).toContain("SVG sanitizer rejected the output");
     expect(container.textContent).not.toContain("Saved SVG result");
     await render([vectorModel()], undefined, { jobs: [cancelled] });
-    expect(container.textContent).toContain("Cancelled");
+    expect(container.querySelector(".worker-progress-card__status.canceled").textContent).toBe("Canceled");
     expect(container.textContent).not.toContain("Saved SVG result");
   });
 
