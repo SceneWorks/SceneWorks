@@ -26,7 +26,7 @@ export function StyleStrip({ value, onChange }) {
   const options = [{ id: null, name: "None" }, ...STYLE_GROUPS.map((g) => ({ id: g.id, name: g.name }))];
   return (
     <div>
-      <span className="su-section-label">Style &amp; Presets</span>
+      <span className="su-section-label">Style</span>
       <div className="su-style-strip su-scroll" role="radiogroup" aria-label="Style">
         {options.map((option) => (
           <StyleTile

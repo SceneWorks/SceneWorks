@@ -139,8 +139,8 @@ export async function emptyTrash(trashedAssets, { purgeAsset, purgeAssets } = {}
   }
   const proceed = await appConfirm({
     title: "Empty trash?",
-    message: `Permanently delete ${items.length} discarded item${items.length === 1 ? "" : "s"}? This cannot be undone.`,
-    confirmLabel: "Delete permanently",
+    message: `Move ${items.length} discarded item${items.length === 1 ? "" : "s"} to your computer's Trash? You can recover ${items.length === 1 ? "it" : "them"} there until you empty it. If an item cannot be moved, SceneWorks asks before deleting it permanently.`,
+    confirmLabel: "Move to Trash",
     cancelLabel: "Cancel",
     tone: "danger",
   });

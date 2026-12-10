@@ -74,9 +74,9 @@ The **Settings** tab collects the rest of the app's choices.
 
 ### Sharing
 
-**Include the recipe in generated images** decides whether new PNG files carry a small block of
-JSON describing how they were made. When it is on, dropping one of those images back into
-SceneWorks reloads the [recipe](help:glossary#recipe) that made it, and image galleries such as
+**Include the recipe in generated images** decides whether new PNG images and MP4 videos carry a
+small block of JSON describing how they were made. When it is on, dropping one of those files
+back into SceneWorks reloads the [recipe](help:glossary#recipe) that made it, and image galleries such as
 Civitai can show the prompt and settings beside it. The text under the switch lists exactly what
 travels in the file and what is left out. Your prompt is recorded as you wrote it, so leave the
 switch off if your prompts contain names or details you do not want to share.

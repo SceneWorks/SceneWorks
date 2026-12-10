@@ -48,7 +48,7 @@ export const navSections = [
 
 // Exported alongside navSections so a view's title/blurb registration is unit-testable.
 export const viewTitles = {
-  Library: { title: "Assets", blurb: "Browse stills and clips across all your projects." },
+  Library: { title: "Assets", blurb: "Browse this workspace's stills and clips." },
   LibraryDataSets: { title: "Data Sets", blurb: "Create and caption training datasets." },
   DatasetCatalogs: {
     title: "Dataset Catalogs",

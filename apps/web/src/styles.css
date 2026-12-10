@@ -15381,6 +15381,11 @@ input.dataset-name-input.boxed:focus {
   line-height: 1.5;
 }
 
+.setup-wizard-help {
+  margin: 0;
+  font-size: 0.85rem;
+}
+
 .setup-wizard-models {
   width: 100%;
   display: flex;

@@ -151,6 +151,23 @@ it("keeps the first-workspace screen's typed name across Help and Back", async (
   expect(nameInput().value).toBe("My film");
 });
 
+it("opens the workspaces topic from the first-workspace screen's link (SW-7498)", async () => {
+  projects = [];
+  await renderApp();
+  const link = container.querySelector('.first-run-gate a[href^="#help"]');
+  expect(link.getAttribute("href")).toBe("#help/workspaces");
+  await click(link);
+  await settle();
+  expect(container.querySelector(".help-topic-title").textContent).toBe("Workspaces");
+  expect(container.querySelector(".first-run-host").hidden).toBe(true);
+  expect(container.querySelector(".help-back").textContent).toContain("Back to Create your first workspace");
+
+  await click(container.querySelector(".help-back"));
+  expect(container.querySelector(".help-screen")).toBeNull();
+  expect(container.querySelector(".first-run-host").hidden).toBe(false);
+  expect(container.querySelector(".first-run-gate")).not.toBeNull();
+});
+
 it("never persists Help as the page to reopen, and ignores a stored Help", async () => {
   storedPreferences = { simpleUi: false, activeView: "Help" };
   await renderApp();

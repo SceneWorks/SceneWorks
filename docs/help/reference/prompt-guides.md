@@ -13,8 +13,10 @@ Each model reads prompts a little differently: some want a full sentence, some w
 comma-separated tags, some take structured captions. A prompt guide says what that model
 understands, with examples.
 
-In a studio, the **Prompt guide** button beside the prompt opens the guide for the model you
-have selected. This page lists all of them, so you can read a guide before you pick a model.
+In an Advanced studio, the **Prompt guide** button beside the prompt opens the guide for the
+model you have selected. In the Simple UI, **Prompt guide** opens four general tips and an
+example to try, the same for every model, not the model's own guide. This page lists every
+model's guide, so you can read one before you pick a model.
 
 ## All prompt guides
 

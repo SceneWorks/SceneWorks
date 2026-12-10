@@ -73,6 +73,20 @@ it("keeps the wizard's step and typed project name across Help and Back", async 
   expect(input.value).toBe("Short film");
 });
 
+it("opens a topic from a wizard link, with Back returning to the wizard step (SW-7498)", async () => {
+  await renderApp();
+  await click(buttonByText("Continue"));
+  const link = [...wizard().querySelectorAll("a.help-link")].find((item) => item.textContent === "What a project holds");
+  await click(link);
+  expect(container.querySelector(".help-topic-title").textContent).toBe("Workspaces");
+  expect(container.querySelector(".help-back").textContent).toContain("Back to Setup wizard");
+
+  await click(container.querySelector(".help-back"));
+  expect(container.querySelector(".help-screen")).toBeNull();
+  expect(wizard().closest(".first-run-host").hidden).toBe(false);
+  expect(container.querySelector('input[aria-label="Project name"]')).not.toBeNull();
+});
+
 it("shows the wizard, not Help, when the stored page is Help", async () => {
   storedPreferences = { simpleUi: false, activeView: "Help" };
   await renderApp();

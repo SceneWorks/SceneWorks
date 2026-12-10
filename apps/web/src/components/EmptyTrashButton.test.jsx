@@ -72,7 +72,7 @@ describe("Empty Trash with batch purges, real confirmation and asset actions", (
     await act(async () => { button().click(); button().click(); });
     expect(button().disabled).toBe(true);
     expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
-    await choose("Delete permanently");
+    await choose("Move to Trash");
     expect(button().textContent).toBe(`Emptying Trash (0/${ids.length})`);
     await act(async () => button().click());
     expect(batch).toHaveBeenCalledTimes(1);
@@ -97,7 +97,7 @@ describe("Empty Trash with batch purges, real confirmation and asset actions", (
       .mockImplementationOnce(answer(() => ({ status: "purged" })))
       .mockImplementationOnce(() => second.promise);
     await act(async () => button().click());
-    await choose("Delete permanently");
+    await choose("Move to Trash");
     expect(button().textContent).toBe(`Emptying Trash (${PURGE_BATCH_SIZE}/${ids.length})`);
     expect(output()).toBe(ids[PURGE_BATCH_SIZE]);
     await act(async () => second.resolve({ results: [{ id: ids[PURGE_BATCH_SIZE], status: "purged" }] }));
@@ -108,7 +108,7 @@ describe("Empty Trash with batch purges, real confirmation and asset actions", (
     await render(["a", "b", "c"]);
     vi.spyOn(assetsApi, "purgeBatch").mockImplementation(answer((id) => ({ status: id === "a" ? "not_found" : "purged" })));
     await act(async () => button().click());
-    await choose("Delete permanently");
+    await choose("Move to Trash");
     expect(output()).toBe("");
     expect(errorText()).toBeNull();
   });
@@ -119,7 +119,7 @@ describe("Empty Trash with batch purges, real confirmation and asset actions", (
       { status: !permanent && id !== "b" ? "trash_unavailable" : "purged" }
     )));
     await act(async () => button().click());
-    await choose("Delete permanently");
+    await choose("Move to Trash");
     expect(dialog().textContent).toContain("Move to trash failed");
     expect(dialog().textContent).toContain("Cannot move 2 items to trash");
     expect(output()).toBe("a,c");
@@ -136,7 +136,7 @@ describe("Empty Trash with batch purges, real confirmation and asset actions", (
       { status: id === "a" ? "trash_unavailable" : "purged" }
     )));
     await act(async () => button().click());
-    await choose("Delete permanently");
+    await choose("Move to Trash");
     expect(dialog().textContent).toContain("Cannot move to trash. Continue to permanently delete.");
     await choose("Cancel");
     expect(batch).toHaveBeenCalledTimes(1);
@@ -150,7 +150,7 @@ describe("Empty Trash with batch purges, real confirmation and asset actions", (
       id === "b" ? { status: "failed", detail: "File is in use" } : { status: "purged" }
     )));
     await act(async () => button().click());
-    await choose("Delete permanently");
+    await choose("Move to Trash");
     expect(output()).toBe("b");
     expect(errorText()).toBe("File is in use");
     expect(button().disabled).toBe(false);
@@ -165,13 +165,13 @@ describe("Empty Trash with batch purges, real confirmation and asset actions", (
       .mockRejectedValueOnce(error)
       .mockImplementation(answer(() => ({ status: "purged" })));
     await act(async () => button().click());
-    await choose("Delete permanently");
+    await choose("Move to Trash");
     expect(batch).toHaveBeenCalledTimes(1);
     expect(output()).toBe("a,b,c");
     expect(errorText()).toBe(error.message);
     expect(button().disabled).toBe(false);
     await act(async () => button().click());
-    await choose("Delete permanently");
+    await choose("Move to Trash");
     expect(batch).toHaveBeenCalledTimes(2);
     expect(output()).toBe("");
     expect(errorText()).toBeNull();

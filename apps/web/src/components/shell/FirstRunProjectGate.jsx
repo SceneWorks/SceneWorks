@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { Logo } from "../Logo.jsx";
+import { HelpLink } from "../../help/HelpLink.jsx";
 
 // The create-your-first-workspace screen. It shows only while no workspace exists, so App loads it
 // lazily instead of with the shell.
@@ -32,6 +33,7 @@ export function FirstRunProjectGate({ onCreate, disabled }) {
           SceneWorks keeps your images, videos, characters, and timelines inside a
           workspace. Create one to start generating.
         </p>
+        <HelpLink topic="workspaces">About workspaces</HelpLink>
         <form className="first-run-form" onSubmit={submit}>
           <input
             aria-label="Workspace name"

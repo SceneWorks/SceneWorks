@@ -13,6 +13,9 @@ import {
 } from "../licenseAcknowledgment.js";
 import { audioModelUsable } from "../modelEligibility.js";
 import { isDesktop, tauriInvoke } from "../runtime.js";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView } from "../help/useHelpSubView.js";
+import { setupWizardHelp } from "./setupWizard.help.js";
 
 // The curated "getting started" set is catalog-driven: a model is recommended when
 // its manifest entry carries `recommended: true` (config/manifests/builtin.models.jsonc).
@@ -104,6 +107,7 @@ export function SetupWizard({
   onOpenQueue,
 }) {
   const [step, setStep] = useState("models");
+  useHelpSubView(setupWizardHelp, { step });
   const captureConsentOwner = useConsentRequestOwner(token, models, undefined, step);
   const [selected, setSelected] = useState(() => defaultSelection(models, macCapabilities));
   const [started, setStarted] = useState(() => new Set());
@@ -278,6 +282,11 @@ export function SetupWizard({
               Pick the models to download now. Recommended ones are pre-selected — you can add
               more later from Models. Downloads run in the background, so you can keep going.
             </p>
+            <p className="setup-wizard-help">
+              <HelpLink topic="models-and-downloads">How models and downloads work</HelpLink>
+              {" · "}
+              <HelpLink topic="license-acknowledgment">Why some models need a license accepted</HelpLink>
+            </p>
 
             <div className="setup-wizard-models">
               {downloadable.length === 0 ? (
@@ -373,6 +382,11 @@ export function SetupWizard({
             <p className="setup-wizard-lede">
               SceneWorks keeps your images, videos, characters, and timelines inside a project.
               Name your first one to jump into the studio.
+            </p>
+            <p className="setup-wizard-help">
+              <HelpLink topic="workspaces">What a project holds</HelpLink>
+              {" · "}
+              <HelpLink topic="getting-started">Your first image, video and audio</HelpLink>
             </p>
             <form className="setup-wizard-form" onSubmit={finish}>
               <input

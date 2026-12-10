@@ -207,8 +207,8 @@ export function SimpleSettings({
           <div>
             <div className="su-card-title">Include the recipe in generated images</div>
             <div className="su-card-sub">
-              New PNGs carry a small block of JSON, so dropping one back into SceneWorks reloads the
-              recipe that made it.
+              New PNG images and MP4 videos carry a small block of JSON, so dropping one back into
+              SceneWorks reloads the recipe that made it.
             </div>
           </div>
           <button

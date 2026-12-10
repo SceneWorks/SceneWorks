@@ -91,7 +91,7 @@ export function DeviceTab({
                       <>An MLX soft target, not an OS memory quota. Native MOSS training also uses
                         it for memory admission and refuses jobs that cannot fit. Changes apply
                         to new jobs without a restart; active jobs keep their admitted cap.{" "}
-                        <code>sudo sysctl iogpu.wired_limit_mb=&lt;bytes&gt;</code> raises the system cap
+                        <code>sudo sysctl iogpu.wired_limit_mb=&lt;MB&gt;</code> raises the system cap
                         on 96/128 GB Macs.</>
                     ) : (
                       <>For native MOSS training only: limits its admission budget using the actual

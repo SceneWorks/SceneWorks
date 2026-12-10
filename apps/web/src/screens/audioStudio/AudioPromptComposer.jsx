@@ -4,6 +4,8 @@ import { Icon } from "../../components/Icons.jsx";
 import { RefinePromptControl } from "../../components/RefinePromptControl.jsx";
 import { YueLyricsEditor } from "../audioYueControls.jsx";
 import { splitGenreTagLine } from "../../yueSong.js";
+import { onPromptKeyDown } from "../../components/generationStudio.jsx";
+import { SUBMIT_SHORTCUT_ARIA, SUBMIT_SHORTCUT_LABEL } from "../../components/submitShortcut.js";
 
 export function AudioPromptComposer({
   songModel,
@@ -66,6 +68,7 @@ export function AudioPromptComposer({
                           aria-label={`Segment ${index + 1} text`}
                           className="script-segment-text"
                           onChange={(event) => updateSegment(index, { text: event.target.value })}
+                          onKeyDown={onPromptKeyDown}
                           placeholder="What this speaker says…"
                           rows={2}
                           value={segment.text ?? ""}
@@ -111,6 +114,7 @@ export function AudioPromptComposer({
                   aria-label="Prompt"
                   className="prompt-input"
                   onChange={(event) => setPrompt(event.target.value)}
+                  onKeyDown={onPromptKeyDown}
                   placeholder={MODE_PLACEHOLDER[mode] ?? "Describe the audio…"}
                   value={prompt}
                 />
@@ -122,13 +126,12 @@ export function AudioPromptComposer({
               {/* The CTA and the shortcut hint that used to live in the results head — the hint
                   belongs with the action it describes (epic 14361, screen 2a). */}
               <div className="prompt-cta-stack">
-                <button className="prompt-cta" type="submit" disabled={!canGenerate}>
+                <button aria-keyshortcuts={SUBMIT_SHORTCUT_ARIA} className="prompt-cta" type="submit" disabled={!canGenerate}>
                   <Icon.Sparkle size={14} />
                   Generate
                 </button>
                 <span className="kbd-hint">
-                  <kbd>⌘</kbd>
-                  <kbd>↵</kbd>
+                  {SUBMIT_SHORTCUT_LABEL.split(" ").map((key) => <kbd key={key}>{key}</kbd>)}
                   to generate
                 </span>
               </div>
