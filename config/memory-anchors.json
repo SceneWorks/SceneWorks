@@ -25757,6 +25757,78 @@
       }
     },
     {
+      "id": "regime:qwen_image_2_1:candle:q8:base:base:resident:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-aefae0b9aa30bc325ea1",
+      "modelQuantId": "qwen_image_2_1:candle:q8",
+      "modelId": "qwen_image_2_1",
+      "modelFamily": "qwen-image-2-1",
+      "route": "qwen_image_2_1",
+      "provider": "qwen_image_2_1",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/qwen-image-2-1-q8-candle-resident-evidence.json",
+        "sha256": "07ae5717e54f5e7780b0953f1d72769d56781f79fb30a3474d3b2a5337498a95",
+        "recordId": "imc-aefae0b9aa30bc325ea1",
+        "calibrationFingerprint": "qwen-image-2-1-candle-derived-2026-09-22-v1",
+        "loaderClosureDigest": "49808d3e113e68c6f4bbeda57c6b30ab1e8df43d03869b1c7910b4723abe4afc"
+      },
+      "geometry": {
+        "width": 2048,
+        "height": 2048,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 12772704256,
+        "denoise": 12772704256,
+        "decode": 33679212544
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 12772704256,
+        "denoise": 12772704256,
+        "decode": 33679212544
+      },
+      "overallAllocatorEnvelopeBytes": 33679212544,
+      "componentBytes": {
+        "conditioning": 7055800248,
+        "transformer": 12543644885,
+        "decoder": 350000000
+      },
+      "modeComponentBytes": {
+        "edit_image": 350000000,
+        "image_to_image": 350000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 32,
+        "headDim": 128,
+        "transformerBlocks": 32,
+        "patchSize": 1,
+        "latentChannels": 64,
+        "vaeSpatialScale": 16,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:qwen_image_2_1_turbo:candle:bf16:base:base:resident:qwen-image-2-1-turbo-candle-derived-2026-10-13-v1:imc-3e039c7357bcd5c9dadc",
       "modelQuantId": "qwen_image_2_1_turbo:candle:bf16",
       "modelId": "qwen_image_2_1_turbo",

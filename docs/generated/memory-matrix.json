@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:4136d9782082da31ea20a1b276ada030966e9e0cb83ce2585dea73b947a2afd3",
+    "sceneWorksRevision": "source-tree:f2d1060d67e573ca881ec376e68273f25933a1a84e8b5841ca0388c5bc9b7993",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "75a0f594cae4470aeee038b39f9a862fd6a3a2d6fa86798f98be8ddae408bb34"
+        "sha256": "128a6177e5c35d1904da75e90d6024a5c37abe85a9a5476afcceb657c70c98f9"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "2ac15ada5e1733fa74b6113937759ce8387dfad25e1f745683d4487a55d0f44f"
+        "sha256": "7c0857dce11df93663ef9aa3cf9febe058a6cb488c6840706f241508db312739"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -263060,13 +263060,13 @@
       "tier": "q8",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": null,
-      "residentPeakBytes": null,
+      "residentAnchorId": "regime:qwen_image_2_1:candle:q8:base:base:resident:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-aefae0b9aa30bc325ea1",
+      "residentPeakBytes": 33679212544,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
       "minimumBytes": 12772704256,
       "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#qwen_image_2_1:candle:q8:base:base:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-1cbca8bec50cf7ae39a4",
+      "minimumSource": "config/memory-anchors.json#regime:qwen_image_2_1:candle:q8:base:base:resident:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-aefae0b9aa30bc325ea1",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
