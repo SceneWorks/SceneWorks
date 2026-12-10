@@ -80,7 +80,7 @@ import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
-import { readFile, writeFile, mkdir, cp, rm, realpath, stat, readdir, open } from "node:fs/promises";
+import { readFile, writeFile, mkdir, cp, rm, realpath, stat, lstat, readlink, readdir, open } from "node:fs/promises";
 
 import { stripJsoncComments } from "./lib/jsonc.mjs";
 import { stripTestOnlyItems } from "./rung4-contract-prerequisites.mjs";
@@ -2855,6 +2855,42 @@ async function hasComponentWeights(root) {
   return false;
 }
 
+// Validate a single `.safetensors` file by reading only its 8-byte length prefix and JSON tensor
+// header (not the tensor payload). Returns `null` when the file is well-formed and its declared
+// payload ends at the file's byte size, or a short reason describing the truncation/corruption.
+export async function validateSafetensorsHeader(filePath) {
+  let file;
+  try {
+    file = await open(filePath, "r");
+    const size = (await file.stat()).size;
+    const prefix = Buffer.alloc(8);
+    if ((await file.read(prefix, 0, 8, 0)).bytesRead !== 8) return "missing header";
+    const length = Number(prefix.readBigUInt64LE());
+    if (!Number.isSafeInteger(length) || length < 2 || length > 16 * 1024 * 1024 || length + 8 > size) {
+      return "invalid header length";
+    }
+    const bytes = Buffer.alloc(length);
+    if ((await file.read(bytes, 0, length, 8)).bytesRead !== length) return "truncated header";
+    const header = JSON.parse(bytes.toString("utf8"));
+    if (!header || typeof header !== "object" || Array.isArray(header)) return "invalid header";
+    const tensors = Object.entries(header).filter(([key]) => key !== "__metadata__");
+    if (tensors.length === 0) return "no tensors";
+    let end = 0;
+    for (const [, tensor] of tensors) {
+      const offsets = tensor?.data_offsets;
+      if (!Array.isArray(offsets) || offsets.length !== 2 || !offsets.every(Number.isSafeInteger)
+          || offsets[0] < 0 || offsets[1] < offsets[0]) return "invalid tensor offsets";
+      end = Math.max(end, offsets[1]);
+    }
+    if (8 + length + end !== size) return `declares ${8 + length + end} bytes, found ${size}`;
+    return null;
+  } catch (error) {
+    return error?.message ?? String(error);
+  } finally {
+    await file?.close();
+  }
+}
+
 // SenseNova can have a config-only tier or a finalized but truncated blob. Read only
 // the tensor header here: this is an inexpensive completeness check, not a content hash.
 export async function incompleteTierWeights(root) {
@@ -2863,36 +2899,47 @@ export async function incompleteTierWeights(root) {
   if (weights.length === 0) return ["*.safetensors (no weights)"];
   const incomplete = [];
   for (const name of weights) {
-    let file;
-    try {
-      file = await open(path.join(root, name), "r");
-      const size = (await file.stat()).size;
-      const prefix = Buffer.alloc(8);
-      if ((await file.read(prefix, 0, 8, 0)).bytesRead !== 8) throw new Error("missing header");
-      const length = Number(prefix.readBigUInt64LE());
-      if (!Number.isSafeInteger(length) || length < 2 || length > 16 * 1024 * 1024 || length + 8 > size) {
-        throw new Error("invalid header length");
-      }
-      const bytes = Buffer.alloc(length);
-      if ((await file.read(bytes, 0, length, 8)).bytesRead !== length) throw new Error("truncated header");
-      const header = JSON.parse(bytes.toString("utf8"));
-      const tensors = Object.entries(header).filter(([key]) => key !== "__metadata__");
-      if (tensors.length === 0) throw new Error("no tensors");
-      let end = 0;
-      for (const [, tensor] of tensors) {
-        const offsets = tensor?.data_offsets;
-        if (!Array.isArray(offsets) || offsets.length !== 2 || !offsets.every(Number.isSafeInteger)
-            || offsets[0] < 0 || offsets[1] < offsets[0]) throw new Error("invalid tensor offsets");
-        end = Math.max(end, offsets[1]);
-      }
-      if (8 + length + end !== size) throw new Error(`declares ${8 + length + end} bytes, found ${size}`);
-    } catch (error) {
-      incomplete.push(`${name} (${error.message})`);
-    } finally {
-      await file?.close();
-    }
+    const reason = await validateSafetensorsHeader(path.join(root, name));
+    if (reason) incomplete.push(`${name} (${reason})`);
   }
   return incomplete;
+}
+
+/**
+ * Walk `root` (or only the explicit `files` list under `root` for shared-root families such as
+ * `iris_3b`) and validate the header of every `.safetensors` file found.
+ *
+ * Returns `{ relative, absolute, reason }[]` sorted by `relative`. An empty tree or one with no
+ * `.safetensors` files returns `[]` (presence is enforced by `requiredTierFiles` /
+ * `incompleteTierWeights`). Dot-directories are skipped, matching `missingIndexedShards`.
+ */
+export async function corruptSafetensorsInTree(root, { files = null } = {}) {
+  const corrupt = [];
+  if (Array.isArray(files)) {
+    for (const relative of [...files].sort((a, b) => a.localeCompare(b))) {
+      if (!relative.endsWith(".safetensors")) continue;
+      const absolute = path.join(root, relative);
+      const reason = await validateSafetensorsHeader(absolute);
+      if (reason) corrupt.push({ relative, absolute, reason });
+    }
+    return corrupt;
+  }
+  const visit = async (dir) => {
+    let entries;
+    try { entries = await readdir(dir, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (entry.name.startsWith(".")) continue;
+      const child = path.join(dir, entry.name);
+      if (entry.isDirectory()) { await visit(child); continue; }
+      if (!entry.name.endsWith(".safetensors")) continue;
+      const reason = await validateSafetensorsHeader(child);
+      if (reason) {
+        corrupt.push({ relative: path.relative(root, child), absolute: child, reason });
+      }
+    }
+  };
+  await visit(root);
+  return corrupt;
 }
 
 /**
@@ -3269,8 +3316,10 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
   if (family.validateTierWeights) {
     const incomplete = await incompleteTierWeights(tierRoot);
     if (incomplete.length > 0) {
+      const corrupt = await corruptSafetensorsInTree(tierRoot, { files: family.inventoryFiles });
       return {
         ...row, status: "weights_missing",
+        ...(corrupt.length > 0 ? { corruptFiles: corrupt.map((entry) => entry.absolute) } : {}),
         reason: `tier root ${tierRoot} has incomplete weights: ${incomplete.join(", ")}; existing corrupt blobs require repair before capture`,
       };
     }
@@ -3282,6 +3331,18 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
     return {
       ...row, status: "weights_missing",
       reason: `tier root ${tierRoot} is missing ${missingShards.join(", ")}, which its own safetensors shard index names beside it; the mirror is partial and --download-missing resumes it`,
+    };
+  }
+  // A finalized-looking snapshot can still carry a truncated or corrupt `.safetensors` blob (e.g.
+  // `realvisxl:bf16` text_encoder or `iris_3b:bf16` model.safetensors failing safetensors offset
+  // validation at load). Validate every `.safetensors` header under the tier root so
+  // `--download-missing` unlinks the corrupt blob and re-fetches it before booking a capture.
+  const corruptTierWeights = await corruptSafetensorsInTree(tierRoot, { files: family.inventoryFiles });
+  if (corruptTierWeights.length > 0) {
+    return {
+      ...row, status: "weights_missing",
+      corruptFiles: corruptTierWeights.map((entry) => entry.absolute),
+      reason: `tier root ${tierRoot} has corrupt safetensors weights: ${corruptTierWeights.map((entry) => `${entry.relative} (${entry.reason})`).join(", ")}; --download-missing unlinks and re-fetches corrupt blobs`,
     };
   }
   if (family.bundle) {
@@ -3347,6 +3408,14 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
         reason: `no ${sibling.dir}/ beside ${label} on this host`,
       };
     }
+    const corruptSibling = await corruptSafetensorsInTree(siblingRoot);
+    if (corruptSibling.length > 0) {
+      return {
+        ...row, status: "weights_missing",
+        corruptFiles: corruptSibling.map((entry) => entry.absolute),
+        reason: `${sibling.dir}/ root ${siblingRoot} has corrupt safetensors weights: ${corruptSibling.map((entry) => `${entry.relative} (${entry.reason})`).join(", ")}; --download-missing unlinks and re-fetches corrupt blobs`,
+      };
+    }
     row.env[`SCENEWORKS_${sibling.env}_ROOT`] = siblingRoot;
   }
   if (family.upstream) {
@@ -3372,6 +3441,14 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
       return {
         ...row, status: "weights_missing",
         reason: `${family.upstream.repo} snapshot ${upstreamRoot} is missing ${missingUpstream.join(", ")}, which the pinned loader opens under the snapshot root`,
+      };
+    }
+    const corruptUpstream = await corruptSafetensorsInTree(upstreamRoot);
+    if (corruptUpstream.length > 0) {
+      return {
+        ...row, status: "weights_missing",
+        corruptFiles: corruptUpstream.map((entry) => entry.absolute),
+        reason: `${family.upstream.repo} snapshot ${upstreamRoot} has corrupt safetensors weights: ${corruptUpstream.map((entry) => `${entry.relative} (${entry.reason})`).join(", ")}; --download-missing unlinks and re-fetches corrupt blobs`,
       };
     }
     row.env[`SCENEWORKS_${family.upstream.env}_REPOSITORY`] = family.upstream.repo;
@@ -3416,6 +3493,14 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
           reason: `${component.repo} snapshot ${root} is missing ${missingComponentFiles.join(", ")}, which the ${backend} arm opens as this cell's staged component`,
         };
       }
+    }
+    const corruptComponent = await corruptSafetensorsInTree(root);
+    if (corruptComponent.length > 0) {
+      return {
+        ...row, status: "weights_missing",
+        corruptFiles: corruptComponent.map((entry) => entry.absolute),
+        reason: `${component.repo} snapshot ${root} has corrupt safetensors weights: ${corruptComponent.map((entry) => `${entry.relative} (${entry.reason})`).join(", ")}; --download-missing unlinks and re-fetches corrupt blobs`,
+      };
     }
     row.env[component.env] = root;
   }
@@ -3858,6 +3943,68 @@ export async function runHubFetch(clis, argv, { runCommand = run, env = process.
   return { ok: false, transient: hubFailureIsTransient(output), output, reason: failureReason(lastError) };
 }
 
+function isInsideDirectory(parent, child) {
+  const relative = path.relative(parent, child);
+  return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
+}
+
+/**
+ * Unlink verified-corrupt `.safetensors` snapshot entries (and their target HF cache blob under
+ * `<cacheRoot>/models--.../blobs/`) before re-running `hf download`.
+ *
+ * Each path is re-validated immediately before removal so a sibling anchor row in the same run
+ * (for example `:optimized` sharing a snapshot with its resident row) never unlinks a file that an
+ * earlier fetch already repaired. Paths outside `cacheRoot` are refused.
+ */
+export async function unlinkCorruptSafetensors(corruptFiles, cacheRoot, {
+  log = (line) => process.stdout.write(`${line}\n`),
+  key = "",
+} = {}) {
+  if (!Array.isArray(corruptFiles) || corruptFiles.length === 0 || !cacheRoot) return [];
+  const resolvedCacheRoot = await realpath(cacheRoot).catch(() => path.resolve(cacheRoot));
+  const cacheRootAbs = path.resolve(cacheRoot);
+  const removedSnapshots = [];
+  for (const filePath of new Set(corruptFiles)) {
+    const absPath = path.resolve(filePath);
+    const parentReal = await realpath(path.dirname(absPath)).catch(() => null);
+    if (!isInsideDirectory(cacheRootAbs, absPath) && !(parentReal && isInsideDirectory(resolvedCacheRoot, parentReal))) {
+      log(`download: ${key} refusing to unlink corrupt file outside cacheRoot ${cacheRoot}: ${filePath}`);
+      continue;
+    }
+    let linkStat;
+    try {
+      linkStat = await lstat(absPath);
+    } catch (error) {
+      if (error?.code === "ENOENT") continue;
+      throw error;
+    }
+    const validationError = await validateSafetensorsHeader(absPath);
+    if (validationError === null) continue;
+    let blobToRemove = null;
+    if (linkStat.isSymbolicLink()) {
+      const target = await realpath(absPath).catch(async () => {
+        const raw = await readlink(absPath).catch(() => null);
+        return raw ? path.resolve(path.dirname(absPath), raw) : null;
+      });
+      if (target && isInsideDirectory(resolvedCacheRoot, target)) {
+        const relParts = path.relative(resolvedCacheRoot, target).split(path.sep);
+        if (relParts.length === 3 && relParts[0].startsWith("models--") && relParts[1] === "blobs") {
+          blobToRemove = target;
+        }
+      }
+    }
+    await rm(absPath, { force: true });
+    removedSnapshots.push(absPath);
+    if (blobToRemove) await rm(blobToRemove, { force: true });
+    const rel = path.relative(cacheRootAbs, absPath);
+    log(
+      `download: ${key} unlinked corrupt safetensors ${rel}`
+      + `${blobToRemove ? ` (+ blob ${path.basename(blobToRemove)})` : ""} (${validationError})`,
+    );
+  }
+  return removedSnapshots;
+}
+
 /**
  * Fetch every snapshot one `weights_missing` anchor needs into `cacheRoot`, one at a time.
  *
@@ -3883,6 +4030,9 @@ export async function fetchAnchorSnapshots(row, models, {
   if (targets.length === 0) {
     return { fetched: [], failed: unfetchable.length > 0 ? unfetchable.join("; ") : "nothing to fetch", unfetchable };
   }
+  const unlinkedSnapshots = dryRun
+    ? []
+    : await unlinkCorruptSafetensors(row.corruptFiles, cacheRoot, { log, key: row.key });
   const fetched = [];
   for (const target of targets) {
     if (dryRun) {
@@ -3895,6 +4045,13 @@ export async function fetchAnchorSnapshots(row, models, {
       continue;
     }
     const staged = snapshotPath(cacheRoot, target.repo, target.revision);
+    const stagedAbs = path.resolve(staged);
+    const unlinkedInTarget = unlinkedSnapshots
+      .filter((filePath) => isInsideDirectory(stagedAbs, filePath))
+      .map((filePath) => ({
+        absolute: filePath,
+        relativePosix: path.relative(stagedAbs, filePath).split(path.sep).join("/"),
+      }));
     // One invocation per glob -- see `hfDownloadArgvs`. Every one of them must land: a target whose
     // second glob failed is exactly as unloadable as one whose first did.
     //
@@ -3910,14 +4067,29 @@ export async function fetchAnchorSnapshots(row, models, {
     // `HF_DEBUG=1`, so the hub's own reason is in the output this quotes.
     for (const [index, argv] of hfDownloadArgvs(target, cacheRoot).entries()) {
       const glob = target.include[index] ?? null;
+      const globPattern = glob === null ? null : hubGlobRegExp(glob);
+      const expectedRepairs = unlinkedInTarget.filter(
+        (entry) => globPattern === null || globPattern.test(entry.relativePosix),
+      );
       let outcome = null;
       for (let attempt = 1; attempt <= HF_FETCH_BACKOFF_MS.length + 1; attempt += 1) {
         outcome = await runHubFetch(clis, argv, { runCommand, env });
         if (outcome.missingCli) break;
         const unlanded = outcome.ok ? await unlandedGlobs(staged, glob === null ? [] : [glob]) : [];
-        if (outcome.ok && unlanded.length === 0) break;
+        const stillMissingRepairs = [];
+        if (outcome.ok && unlanded.length === 0) {
+          for (const entry of expectedRepairs) {
+            if (!(await isFile(entry.absolute))) stillMissingRepairs.push(entry.relativePosix);
+          }
+        }
+        if (outcome.ok && unlanded.length === 0 && stillMissingRepairs.length === 0) break;
         if (outcome.ok) {
-          outcome = { ok: false, transient: true, output: outcome.output, reason: `the hub CLI exited 0 but no file matching ${unlanded.join(" ")} is under ${staged}; huggingface_hub returns an existing snapshot unchanged when its Hub API call fails` };
+          outcome = {
+            ok: false, transient: true, output: outcome.output,
+            reason: unlanded.length > 0
+              ? `the hub CLI exited 0 but no file matching ${unlanded.join(" ")} is under ${staged}; huggingface_hub returns an existing snapshot unchanged when its Hub API call fails`
+              : `the hub CLI exited 0 but unlinked corrupt weight(s) ${stillMissingRepairs.join(", ")} did not re-land under ${staged}; huggingface_hub returns an existing snapshot unchanged when its Hub API call fails`,
+          };
         }
         if (!outcome.transient || attempt > HF_FETCH_BACKOFF_MS.length) break;
         const wait = HF_FETCH_BACKOFF_MS[attempt - 1];
@@ -5983,30 +6155,42 @@ export async function planRun(args, root = ROOT) {
         `::warning title=Hugging Face CLI missing::${DOWNLOAD_UNAVAILABLE_REASON}\n`,
       );
     }
+    let fetchedAny = false;
     for (const [index, row] of rows.entries()) {
       if (row.status !== "weights_missing") continue;
       if (!args.dryRun && !cli) {
         row.reason = `${row.reason} (download unavailable: ${DOWNLOAD_UNAVAILABLE_REASON})`;
         continue;
       }
-      const missingReason = row.reason;
+      let activeRow = row;
+      if (!args.dryRun && fetchedAny) {
+        const refreshed = settle(await classifyAnchor(row.key, plan.anchors[row.key], context));
+        if (refreshed.status !== "weights_missing") {
+          rows[index] = refreshed;
+          continue;
+        }
+        activeRow = refreshed;
+      }
+      const missingReason = activeRow.reason;
       // The CLI is the one the probe above already answered with (sc-22738). Passing it matters now
       // that a multi-glob target is several invocations: without it every one of them would re-walk
       // the candidate list and pay an ENOENT for a spelling this box is already known not to have.
-      const outcome = await fetchAnchorSnapshots(row, models, {
+      const outcome = await fetchAnchorSnapshots(activeRow, models, {
         cacheRoot, dryRun: args.dryRun, ...(cli ? { clis: [cli] } : {}),
         // A test seam only (no CLI flag): the backoff's waits, so a retried fetch is not 15 minutes.
         ...(args.fetchSleep ? { sleep: args.fetchSleep } : {}),
       });
+      if (outcome.fetched.length > 0) fetchedAny = true;
       if (outcome.failed) {
-        row.reason = `${missingReason} (download failed: ${outcome.failed})`;
+        activeRow.reason = `${missingReason} (download failed: ${outcome.failed})`;
+        rows[index] = activeRow;
         continue;
       }
-      for (const note of outcome.unfetchable) process.stdout.write(`download: ${row.key} not fetchable: ${note}\n`);
+      for (const note of outcome.unfetchable) process.stdout.write(`download: ${activeRow.key} not fetchable: ${note}\n`);
       // A dry run states what it WOULD fetch and changes no classification: nothing landed, so
       // re-classifying could only report the same missing root a second time.
       if (args.dryRun) continue;
-      const reclassified = settle(await classifyAnchor(row.key, plan.anchors[row.key], context));
+      const reclassified = settle(await classifyAnchor(activeRow.key, plan.anchors[activeRow.key], context));
       if (reclassified.status === "weights_missing") {
         reclassified.reason = `${reclassified.reason} (after --download-missing fetched ${outcome.fetched.length} snapshot(s))`;
       }

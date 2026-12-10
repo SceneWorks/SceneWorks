@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, open, readdir, writeFile, readFile, stat, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, open, readdir, writeFile, readFile, stat, rm, symlink } from "node:fs/promises";
 import { execFile, spawnSync } from "node:child_process";
 import { promisify } from "node:util";
 import { tmpdir } from "node:os";
@@ -45,6 +45,9 @@ import {
   requiredComponentsFor,
   artifactRootSuffix,
   incompleteTierWeights,
+  validateSafetensorsHeader,
+  corruptSafetensorsInTree,
+  unlinkCorruptSafetensors,
   compiledInferencePin,
   familyFor,
   hubRoots,
@@ -321,7 +324,7 @@ async function stageMinimaxFiles(hub, tier, { omit = [] } = {}) {
     for (const file of files) {
       if (omit.includes(file)) continue;
       await mkdir(path.join(root, path.dirname(file)), { recursive: true });
-      await writeFile(path.join(root, file), "{}\n");
+      await writeFile(path.join(root, file), file.endsWith(".safetensors") ? tinySafetensors() : "{}\n");
     }
   }
 }
@@ -359,7 +362,7 @@ async function fakeHub(layout, { empty = false } = {}) {
   for (const [repo, revision, ...rest] of layout) {
     const root = snapshotPath(hub, repo, revision, ...rest);
     await mkdir(root, { recursive: true });
-    if (!empty) await writeFile(path.join(root, "weights.safetensors"), repo.includes("sensenova") ? tinySafetensors() : "w");
+    if (!empty) await writeFile(path.join(root, "weights.safetensors"), tinySafetensors());
     // SW-6138: a tier root of a family that declares `requiredTensorComponents` is only a staged
     // root with those components in it, so the default fixture stages them; a test that wants a
     // partial mirror builds it with `empty` or by hand.
@@ -369,7 +372,7 @@ async function fakeHub(layout, { empty = false } = {}) {
         .flatMap((family) => family.requiredTensorComponents);
       for (const component of new Set(declared)) {
         await mkdir(path.join(root, component), { recursive: true });
-        await writeFile(path.join(root, component, "weights.safetensors"), "w");
+        await writeFile(path.join(root, component, "weights.safetensors"), tinySafetensors());
       }
     }
   }
@@ -646,7 +649,7 @@ test("an Iris cell is runnable only on the files its own task loads", async () =
   const snapshot = snapshotPath(hub, repo, REVISION);
   const stage = async (dir, files) => {
     await mkdir(dir, { recursive: true });
-    for (const file of files) await writeFile(path.join(dir, file), "w");
+    for (const file of files) await writeFile(path.join(dir, file), file.endsWith(".safetensors") ? tinySafetensors() : "w");
   };
   const classify = (id, backend) => classifyAnchor(`${id}:bf16:${backend}`, { provider: id },
     { models, backend, hubs: [hub], current: new Map(), captured: new Map() });
@@ -687,11 +690,11 @@ test("an Iris cell is runnable only on the files its own task loads", async () =
     path.join(encoderRoot, "model.safetensors.index.json"),
     JSON.stringify({ weight_map: { a: "model-00001-of-00002.safetensors", b: "model-00002-of-00002.safetensors" } }),
   );
-  await writeFile(path.join(encoderRoot, "model-00001-of-00002.safetensors"), "w");
+  await writeFile(path.join(encoderRoot, "model-00001-of-00002.safetensors"), tinySafetensors());
   const halfEncoder = await classify("iris_3b", "candle");
   assert.equal(halfEncoder.status, "weights_missing");
   assert.match(halfEncoder.reason, /is missing model-00002-of-00002\.safetensors/);
-  await writeFile(path.join(encoderRoot, "model-00002-of-00002.safetensors"), "w");
+  await writeFile(path.join(encoderRoot, "model-00002-of-00002.safetensors"), tinySafetensors());
   for (const backend of ["mlx", "candle"]) {
     const generation = await classify("iris_3b", backend);
     assert.equal(generation.status, "runnable", generation.reason);
@@ -706,7 +709,7 @@ test("an Iris cell is runnable only on the files its own task loads", async () =
     assert.deepEqual(generation.inventoryFiles, ["config.yaml", "model.safetensors"]);
     const own = await hashArtifactInventory(generation.tierRoot, { includeFiles: generation.inventoryFiles });
     const whole = await hashArtifactInventory(generation.tierRoot);
-    assert.equal(own.bytes, 2, "two one-byte files");
+    assert.equal(own.bytes, 1 + tinySafetensors().length, "only config.yaml plus model.safetensors");
     assert.ok(whole.bytes > own.bytes, "the whole tree also counts the staged task folders");
   }
 });
@@ -728,7 +731,7 @@ test("FLUX3 native producers bind the pinned original and exact local backend pa
   delete process.env.SCENEWORKS_FLUX3_KLEIN_DERIVED_ROOT;
   const models = [{ id: "flux3_klein", downloads: [{ provider: "huggingface", repo: FLUX3_REPOSITORY, revision: FLUX3_REVISION, variant: "bf16", files: [] }] }];
   const classify = (backend, tier) => classifyAnchor(`flux3_klein:${tier}:${backend}`, { provider: "flux3_klein" }, { models, backend, hubs: [hub], current: new Map(), captured: new Map() });
-  const stage = async (root, files) => { for (const file of files) { await mkdir(path.dirname(path.join(root, file)), { recursive: true }); await writeFile(path.join(root, file), "fixture-not-weights"); } };
+  const stage = async (root, files) => { for (const file of files) { await mkdir(path.dirname(path.join(root, file)), { recursive: true }); await writeFile(path.join(root, file), file.endsWith(".safetensors") ? tinySafetensors() : "fixture-not-weights"); } };
   assert.equal((await classify("mlx", "q4")).status, "weights_missing");
   await stage(original, ["config.json", "model.safetensors", "ae.safetensors", "text_encoder/config.json", "text_encoder/tokenizer.json", "text_encoder/tokenizer_config.json", "text_encoder/model.safetensors"]);
   for (const backend of ["candle", "mlx"]) {
@@ -796,7 +799,7 @@ test("FLUX3 base probes retain base identity and refuse unpinned conversions on 
   const models = [{ id: "flux3_klein_base", downloads: [{ provider: "huggingface", repo: FLUX3_BASE_REPOSITORY, revision: FLUX3_BASE_REVISION, variant: "bf16", files: [] }] }];
   const classify = (backend, tier) => classifyAnchor(`flux3_klein_base:${tier}:${backend}`, { provider: "flux3_klein_base" }, { models, backend, hubs: [hub], current: new Map(), captured: new Map() });
   const original = snapshotPath(hub, FLUX3_BASE_REPOSITORY, FLUX3_BASE_REVISION);
-  const stage = async (root, files) => { for (const file of files) { await mkdir(path.dirname(path.join(root, file)), { recursive: true }); await writeFile(path.join(root, file), "synthetic-not-weights"); } };
+  const stage = async (root, files) => { for (const file of files) { await mkdir(path.dirname(path.join(root, file)), { recursive: true }); await writeFile(path.join(root, file), file.endsWith(".safetensors") ? tinySafetensors() : "synthetic-not-weights"); } };
   for (const backend of ["candle", "mlx"]) {
     const missing = await classify(backend, "bf16");
     assert.equal(missing.status, "weights_missing");
@@ -927,7 +930,7 @@ test("a Supra2 cell binds the upstream checkpoint and both pinned components on 
   const snapshot = snapshotPath(hub, SUPRA2_REPOSITORY, REVISION);
   const stage = async (dir, files) => {
     await mkdir(dir, { recursive: true });
-    for (const file of files) await writeFile(path.join(dir, file), "w");
+    for (const file of files) await writeFile(path.join(dir, file), file.endsWith(".safetensors") ? tinySafetensors() : "w");
   };
   const classify = (backend) => classifyAnchor(`supra2_img:bf16:${backend}`, { provider: "supra2_img" },
     { models, backend, hubs: [hub], current: new Map(), captured: new Map() });
@@ -1052,7 +1055,7 @@ test("classification: a tier root whose safetensors index names an absent shard 
       "model.norm.weight": "model-00002-of-00002.safetensors",
     },
   }));
-  await writeFile(path.join(textEncoder, "model-00002-of-00002.safetensors"), "w");
+  await writeFile(path.join(textEncoder, "model-00002-of-00002.safetensors"), tinySafetensors());
   // Kolors' upstream index spelling is a shard index too; a derived dot-directory is not walked.
   await writeFile(path.join(tierRoot, "model.safetensors.index.fp16.json"), "");
   assert.equal(SAFETENSORS_INDEX_PATTERN.test("model.safetensors.index.fp16.json"), true);
@@ -1074,7 +1077,7 @@ test("classification: a tier root whose safetensors index names an absent shard 
 
   // Complete the mirror and the same root is runnable again: the probe is derived from the
   // artifact's own inventory, not a per-family declaration.
-  await writeFile(path.join(textEncoder, "model-00001-of-00002.safetensors"), "w");
+  await writeFile(path.join(textEncoder, "model-00001-of-00002.safetensors"), tinySafetensors());
   await writeFile(path.join(tierRoot, "model.safetensors.index.fp16.json"), JSON.stringify({ weight_map: {} }));
   assert.deepEqual(await missingIndexedShards(tierRoot), []);
   const complete = await classifyAnchor("qwen_image:q4:mlx", { provider: "qwen_image" }, context);
@@ -1411,7 +1414,7 @@ async function stageSdxlTierMainTensors(hub, repo, revision, tier) {
   for (const file of SDXL_TIER_MAIN_TENSORS[tier]) {
     const target = snapshotPath(hub, repo, revision, tier, ...file.split("/"));
     await mkdir(path.dirname(target), { recursive: true });
-    await writeFile(target, "w");
+    await writeFile(target, tinySafetensors());
   }
 }
 
@@ -7813,9 +7816,10 @@ async function stubHuggingFaceCli({ fail = false, noop = false } = {}) {
       // sc-22738: and a FILE in it. `hf download --include q4/*` materialises weights, and an
       // empty `q4/` is now its own host condition (`EMPTY_SNAPSHOT_PREFIX`) rather than a staged
       // root — a stub that created only the directory was asserting the wrong outcome.
-      '  fs.writeFileSync(path.join(snapshot, directory, "weights.safetensors"), "w");',
+      `  const validSafetensors = Buffer.from(${JSON.stringify(tinySafetensors().toString("base64"))}, "base64");`,
+      '  fs.writeFileSync(path.join(snapshot, directory, "weights.safetensors"), validSafetensors);',
       // SW-6138: a literal (wildcard-free) glob names one file, and the CLI lands exactly that file.
-      '  if (glob !== "." && !/[*?[]/.test(glob)) fs.writeFileSync(path.join(snapshot, glob), "{}");',
+      '  if (glob !== "." && !/[*?[]/.test(glob)) fs.writeFileSync(path.join(snapshot, glob), glob.endsWith(".safetensors") ? validSafetensors : "{}");',
       '}',
       'fs.writeFileSync(path.join(snapshot, "config.json"), "{}");',
       // `refs/` is written exactly as the hub CLI writes it: not at all for a 40-hex revision.
@@ -8422,7 +8426,8 @@ test("--download-missing completes a PARTIAL snapshot whose shard index names a 
     weight_map: { "a.weight": "present-00001-of-00002.safetensors", "b.weight": "weights.safetensors" },
   }));
   const present = path.join(tierRoot, "present-00001-of-00002.safetensors");
-  await writeFile(present, "already here");
+  const validPresent = tinySafetensors();
+  await writeFile(present, validPresent);
   const presentBefore = await stat(present);
   const args = {
     ...parseArgs(["--backend", "mlx", "--list", "--download-missing"]),
@@ -8452,8 +8457,115 @@ test("--download-missing completes a PARTIAL snapshot whose shard index names a 
   assert.equal(fetched.status, "runnable", fetched.reason);
   assert.equal(fetched.tierRoot, tierRoot);
   const presentAfter = await stat(present);
-  assert.equal(await readFile(present, "utf8"), "already here", "a present shard is never rewritten");
+  assert.deepEqual(await readFile(present), validPresent, "a present shard is never rewritten");
   assert.equal(presentAfter.mtimeMs, presentBefore.mtimeMs);
+});
+
+test("corrupt nested safetensors weights classify weights_missing and --download-missing unlinks only the corrupt symlink and blob", async () => {
+  const repo = PROVIDER_FAMILIES.realvisxl.repo;
+  const hub = await fakeHub([[repo, REVISION, "bf16"]], { empty: true });
+  const repoCache = path.join(hub, `models--${repo.replaceAll("/", "--")}`);
+  const blobsDir = path.join(repoCache, "blobs");
+  await mkdir(blobsDir, { recursive: true });
+  const valid = tinySafetensors();
+  const truncated = valid.subarray(0, valid.length - 1);
+  const goodBlob = path.join(blobsDir, "good-blob-sha");
+  const badBlob = path.join(blobsDir, "bad-blob-sha");
+  await writeFile(goodBlob, valid);
+  await writeFile(badBlob, truncated);
+
+  const tierRoot = snapshotPath(hub, repo, REVISION, "bf16");
+  await stageSdxlTierMainTensors(hub, repo, REVISION, "bf16");
+  const unetDir = path.join(tierRoot, "unet");
+  const teDir = path.join(tierRoot, "text_encoder");
+  await mkdir(unetDir, { recursive: true });
+  await mkdir(teDir, { recursive: true });
+  const goodLink = path.join(unetDir, "diffusion_pytorch_model.fp16.safetensors");
+  const badLink = path.join(teDir, "model.fp16.safetensors");
+  await rm(goodLink, { force: true });
+  await rm(badLink, { force: true });
+  await symlink(path.relative(unetDir, goodBlob), goodLink);
+  await symlink(path.relative(teDir, badBlob), badLink);
+
+  const models = [{ id: "realvisxl", downloads: [{ repo, revision: REVISION, variant: "bf16", files: ["bf16/*"] }] }];
+  const classify = (key) => classifyAnchor(key, { provider: "sdxl" }, {
+    models, backend: "mlx", hubs: [hub], current: new Map(), captured: new Map(),
+  });
+
+  assert.equal(await validateSafetensorsHeader(goodLink), null);
+  assert.match(await validateSafetensorsHeader(badLink), /declares .* bytes, found /);
+  const found = await corruptSafetensorsInTree(tierRoot);
+  assert.deepEqual(found.map((entry) => entry.relative), [path.join("text_encoder", "model.fp16.safetensors")]);
+
+  const row = await classify("realvisxl:bf16:mlx");
+  assert.equal(row.status, "weights_missing");
+  assert.match(row.reason, /corrupt safetensors weights:.*model\.fp16\.safetensors/);
+  assert.deepEqual(row.corruptFiles, [badLink]);
+
+  // Outside-cacheRoot path is refused and never deleted.
+  const outsideDir = await mkdtemp(path.join(tmpdir(), "outside-cache-"));
+  const outsideFile = path.join(outsideDir, "untouched.safetensors");
+  await writeFile(outsideFile, truncated);
+  const logs = [];
+  const removed = await unlinkCorruptSafetensors([badLink, outsideFile], hub, {
+    key: row.key, log: (line) => logs.push(line),
+  });
+  assert.deepEqual(removed, [badLink]);
+  assert.equal(await stat(outsideFile).then(() => true).catch(() => false), true, "outside cacheRoot must never be deleted");
+  assert.equal(await stat(goodLink).then(() => true).catch(() => false), true, "valid sibling link must survive");
+  assert.equal(await stat(goodBlob).then(() => true).catch(() => false), true, "valid sibling blob must survive");
+  assert.equal(await stat(badLink).then(() => true).catch(() => false), false, "corrupt snapshot symlink must be unlinked");
+  assert.equal(await stat(badBlob).then(() => true).catch(() => false), false, "corrupt HF blob must be unlinked");
+
+  // Once repaired with valid bytes, a second call (e.g. from `:optimized`) never unlinks the valid file.
+  await writeFile(badBlob, valid);
+  await symlink(path.relative(teDir, badBlob), badLink);
+  const secondRemoved = await unlinkCorruptSafetensors([badLink], hub, { key: "realvisxl:bf16:mlx:optimized", log: () => {} });
+  assert.deepEqual(secondRemoved, [], "already-repaired valid safetensors must never be unlinked");
+  assert.equal((await classify("realvisxl:bf16:mlx")).status, "runnable");
+  assert.equal((await classify("realvisxl:bf16:mlx:optimized")).status, "runnable");
+  await rm(outsideDir, { recursive: true, force: true });
+});
+
+test("shared-root iris_3b validates only its own inventoryFiles safetensors, not sibling task exports", async () => {
+  const repo = PROVIDER_FAMILIES.iris_3b.repo;
+  const encoder = PROVIDER_FAMILIES.iris_3b.components[0].repo;
+  const hub = await fakeHub([[repo, REVISION], [encoder, UPSTREAM]], { empty: true });
+  const snapshot = snapshotPath(hub, repo, REVISION);
+  const encoderRoot = snapshotPath(hub, encoder, UPSTREAM);
+  const valid = tinySafetensors();
+  const truncated = valid.subarray(0, valid.length - 1);
+
+  await writeFile(path.join(snapshot, "config.yaml"), "ok: true\n");
+  await writeFile(path.join(snapshot, "model.safetensors"), truncated);
+  await mkdir(path.join(snapshot, "depth"), { recursive: true });
+  await writeFile(path.join(snapshot, "depth", "model.safetensors"), truncated);
+  await writeFile(path.join(encoderRoot, "config.json"), "{}");
+  await writeFile(path.join(encoderRoot, "tokenizer.json"), "{}");
+  await writeFile(
+    path.join(encoderRoot, "model.safetensors.index.json"),
+    JSON.stringify({ weight_map: { a: "model.safetensors" } }),
+  );
+  await writeFile(path.join(encoderRoot, "model.safetensors"), valid);
+
+  const models = [{
+    id: "iris_3b",
+    downloads: [
+      { provider: "huggingface", repo, revision: REVISION, files: ["config.yaml", "model.safetensors"] },
+      { provider: "huggingface", repo: encoder, revision: UPSTREAM, coRequisite: true, componentId: "text_encoder", files: ["config.json", "tokenizer.json", "model.safetensors"] },
+    ],
+  }];
+  const classify = () => classifyAnchor("iris_3b:bf16:mlx", { provider: "iris_3b" }, {
+    models, backend: "mlx", hubs: [hub], current: new Map(), captured: new Map(),
+  });
+
+  const corrupt = await classify();
+  assert.equal(corrupt.status, "weights_missing");
+  assert.deepEqual(corrupt.corruptFiles, [path.join(snapshot, "model.safetensors")]);
+
+  // Repairing `model.safetensors` makes `iris_3b` runnable even while sibling `depth/model.safetensors` is still corrupt.
+  await writeFile(path.join(snapshot, "model.safetensors"), valid);
+  assert.equal((await classify()).status, "runnable");
 });
 
 test("with no Hugging Face CLI on PATH, --download-missing says so ONCE and on every cell it silenced", { skip: skipWithoutShebang }, async () => {
