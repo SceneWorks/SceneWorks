@@ -32,6 +32,7 @@ import { InteractionLoadError, lazyInteraction, lazyScreen } from "./components/
 import { AccessGate } from "./components/AccessGate.jsx";
 import { useHelpHistory, useHelpNavigation } from "./help/useHelpNavigation.js";
 import { readHelpAddress } from "./help/helpAddress.js";
+import { HelpActionsContext, useHelpActions } from "./help/helpActions.js";
 import { HELP_GATE_PAGES } from "./help/helpPages.js";
 import { Logo } from "./components/Logo.jsx";
 import { StatusDot } from "./components/StatusDot.jsx";
@@ -827,7 +828,7 @@ export function App() {
   const requestPageExit = useCallback((onAccepted) => {
     const guards = [...leaveGuardsRef.current];
     function proceed(index) {
-      if (index === guards.length) { onAccepted(); return true; }
+      if (index === guards.length) return onAccepted() !== false;
       const decision = guards[index]();
       if (decision && typeof decision.then === "function") {
         return decision.then((ok) => ok !== false && proceed(index + 1));
@@ -1678,6 +1679,16 @@ export function App() {
     </>
   );
 
+  // The pending generation's workflow-embedding question, rendered in both shells.
+  const workflowEmbedNotice = workflowEmbedNoticeOpen ? (
+    <WorkflowEmbedDecisionModal
+      error={workflowEmbedDecisionError}
+      onChoose={chooseWorkflowEmbedding}
+      onOpenSettings={openWorkflowSharingSettings}
+      saving={workflowEmbedDecisionSaving}
+    />
+  ) : null;
+
   // The unavailable-model-library prompt and its post-relocation restart disclosure (sc-19709).
   // Built once and rendered in BOTH shells for the same reason the workflow offer is: the handler
   // that opens them is registered at App level and therefore fires in both, so a Simple-UI user
@@ -1768,27 +1779,42 @@ export function App() {
   const helpPageLabel = helpPage === HELP_GATE_PAGES.setup ? "Setup wizard"
     : helpPage === HELP_GATE_PAGES.firstWorkspace ? "Create your first workspace"
       : titleInfo.title;
-  // Both directions pass the page leave guard, like every other navigation.
-  const openContextHelp = useCallback(() => requestPageExit(() => {
-    help.openFor(
-      { mode: ADVANCED_MODE, page: helpPage },
-      onHelp ? help.origin : { mode: ADVANCED_MODE, page: activeView, label: helpPageLabel },
-    );
-    setActiveView("Help");
-  }), [activeView, help, helpPage, helpPageLabel, onHelp, requestPageExit]);
-  const openHelpHome = useCallback(() => requestPageExit(() => {
-    help.openHome();
-    setActiveView("Help");
-  }), [help, requestPageExit]);
+  // Every way into Help (SW-7493): the help icon, HelpLink / InfoTip "Learn more", the sidebar's
+  // Help item, back/forward onto a help address, and the Simple shell's own help actions. After
+  // the page leave guard, App-level overlays close first, since Help replaces the page: the asset
+  // preview, the workflow-embed question (its generation is declined, as its Settings link does),
+  // a dropped workflow's offer, and the model library prompt and its restart note ("Later").
+  // A library relocation in flight cannot be abandoned halfway, so Help does not open during one
+  // (the dialog says so) and this returns false. `open` sets which topic Help shows.
+  const enterHelp = (open) => requestPageExit(() => {
+    if (modelLibraryState?.status === "relocating") return false;
+    closePreview();
+    setWorkflowEmbedNoticeOpen(false);
+    settlePendingWorkflowGeneration(false);
+    workflowDrop.dismiss();
+    modelLibraryGate.cancel();
+    setModelLibraryRelocation(null);
+    open?.();
+    if (showSimpleShell) setSimpleActiveScreen("help");
+    else setActiveView("Help");
+  });
+  // The help icon (no target) and HelpLink / InfoTip "Learn more" (`{ topic, anchor }`) in the
+  // Advanced shell. Help opened from Help keeps the existing way back. The sub-views the page
+  // reported (useHelpSubView) go along for the Help screen to resolve.
+  const helpActions = useHelpActions((target) => enterHelp(() => help.openFor(
+    { mode: ADVANCED_MODE, page: helpPage, reports: [...helpActions.reports], ...target },
+    onHelp ? help.origin : { mode: ADVANCED_MODE, page: activeView, label: helpPageLabel },
+  )));
+  const openHelpHome = () => enterHelp(help.openHome);
   const returnFromHelp = useCallback(() => {
     if (help.origin) navTo(help.origin.page);
   }, [help.origin, navTo]);
   // Back/forward onto a help address opens Help in whichever shell shows it (SW-7492); off one,
-  // returns to the page shown before Help. The Advanced side goes through navTo, so the page
-  // leave guard applies. The Help screen writes the address.
+  // returns to the page shown before Help. The Help screen writes the address; a refused open
+  // clears it.
   useHelpHistory(help.showTopic, {
     open: showSimpleShell ? simpleActiveScreen === "help" : onHelp,
-    onOpen: () => (showSimpleShell ? setSimpleActiveScreen("help") : navTo("Help")),
+    onOpen: enterHelp,
     onLeave: () => (showSimpleShell
       ? setSimpleActiveScreen(pageBeforeHelpRef.current.simple)
       : navTo(pageBeforeHelpRef.current.advanced)),
@@ -1964,16 +1990,11 @@ export function App() {
             onSidebarCollapsedChange={changeSidebarCollapsed}
             simpleDefault={simpleUiDefault}
             workspaceSwitcher={workspaceSwitcher}
+            /* App-level overlays render inside the Simple shell, so a help link in them opens
+               Simple Help; opening Help closes them (SW-7493). */
+            onOpenHelp={enterHelp}
+            overlays={<>{workflowEmbedNotice}{modelLibraryOverlays}</>}
           />
-          {workflowEmbedNoticeOpen ? (
-            <WorkflowEmbedDecisionModal
-              error={workflowEmbedDecisionError}
-              onChoose={chooseWorkflowEmbedding}
-              onOpenSettings={openWorkflowSharingSettings}
-              saving={workflowEmbedDecisionSaving}
-            />
-          ) : null}
-          {modelLibraryOverlays}
         </AppLiveContext.Provider>
       </AppStaticContext.Provider>,
     );
@@ -1982,6 +2003,7 @@ export function App() {
   return withWorkflowDropHost(
     <AppStaticContext.Provider value={appStaticValue}>
     <AppLiveContext.Provider value={appLiveValue}>
+    <HelpActionsContext.Provider value={helpActions}>
     <main className={sidebarCollapsed ? "app sidebar-collapsed" : "app"}>
       <aside className="sidebar" aria-label="Primary">
         <button
@@ -2103,7 +2125,7 @@ export function App() {
           <button
             aria-label={`Help for ${helpPageLabel}`}
             className="icon-btn topbar-help"
-            onClick={openContextHelp}
+            onClick={() => helpActions.open()}
             title={`Help for ${helpPageLabel}`}
             type="button"
           >
@@ -2143,14 +2165,7 @@ export function App() {
           </div>
         ))}
 
-        {workflowEmbedNoticeOpen ? (
-          <WorkflowEmbedDecisionModal
-            error={workflowEmbedDecisionError}
-            onChoose={chooseWorkflowEmbedding}
-            onOpenSettings={openWorkflowSharingSettings}
-            saving={workflowEmbedDecisionSaving}
-          />
-        ) : null}
+        {workflowEmbedNotice}
 
         {onHelp ? <HelpScreen help={help} mode={ADVANCED_MODE} onBack={returnFromHelp} onOpenPage={navTo} /> : null}
         {/* A first-run screen stays mounted (hidden) while Help is open, so its step, typed
@@ -2287,6 +2302,7 @@ export function App() {
           idle, which is every normal run. */}
       {modelLibraryOverlays}
     </main>
+    </HelpActionsContext.Provider>
     </AppLiveContext.Provider>
     </AppStaticContext.Provider>,
   );

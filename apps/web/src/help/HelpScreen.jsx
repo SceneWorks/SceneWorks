@@ -5,6 +5,7 @@ import { Markdown } from "../components/Markdown.jsx";
 import { helpHref, parseAppLink, parseHelpLink, resolveHelpTarget } from "./helpContext.js";
 import { readHelpAddress } from "./helpAddress.js";
 import { HelpSearch } from "./HelpSearch.jsx";
+import { reportedSubViews } from "./useHelpSubView.js";
 import { headingAnchor, helpAnchorId } from "./helpSlug.js";
 import { PromptGuideList } from "./PromptGuideList.jsx";
 import { GETTING_STARTED_TOPIC, HELP_GROUPS } from "./topicFormat.js";
@@ -87,14 +88,17 @@ export function HelpScreen({ help, mode = "advanced", onBack, onOpenPage }) {
   const rootRef = useRef(null);
   const { context, showTopic, settle } = help;
 
-  // A pending help-icon context resolves here, where the topic index is loaded. Fallback:
-  // sub-view -> page -> Help home; never a missing topic or anchor.
+  // A pending context resolves here, where the topic index is loaded (SW-7493): a HelpLink's
+  // `{ topic, anchor }`, or the help icon's page with the sub-views it reported, falling back
+  // sub-view -> page -> Help home. Never a missing topic or anchor.
   const target = useMemo(() => {
-    if (context) return resolveHelpTarget({ contexts, topics: TOPICS }, context);
-    const topic = help.topic && TOPICS.get(help.topic);
+    const wanted = context && !("topic" in context)
+      ? resolveHelpTarget({ contexts, topics: TOPICS }, { ...context, subView: reportedSubViews(context) })
+      : context ?? help;
+    const topic = wanted.topic && TOPICS.get(wanted.topic);
     if (!topic) return { topic: null, anchor: null };
-    return { topic: topic.id, anchor: help.anchor && topic.anchors.includes(help.anchor) ? help.anchor : null };
-  }, [context, help.topic, help.anchor]);
+    return { topic: topic.id, anchor: wanted.anchor && topic.anchors.includes(wanted.anchor) ? wanted.anchor : null };
+  }, [context, help]);
   const topic = target.topic ? TOPICS.get(target.topic) : null;
 
   useEffect(() => {

@@ -7,6 +7,10 @@ keywords: [settings, theme, accent, quality, credentials, storage, remote access
 related: [simple-and-advanced-ui, models, setup-wizard, queue]
 appliesTo:
   - advanced:Settings
+  - advanced:Settings/tab=appearance#appearance
+  - advanced:Settings/tab=settings#settings
+  - advanced:Settings/tab=device#device
+  - advanced:Settings/tab=server#server
   - simple:settings#simple-ui
 order: 200
 ---

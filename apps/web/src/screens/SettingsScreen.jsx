@@ -20,6 +20,8 @@ import { ModeTabs } from "../components/generationStudio.jsx";
 
 import { describeDevice } from "../deviceSummary.js";
 import { useAppContext } from "../context/AppContext.js";
+import { useHelpSubView } from "../help/useHelpSubView.js";
+import { settingsHelp } from "./settings/settings.help.js";
 
 // The data-dir / GPU / worker / wizard / remote-access controls are desktop-only
 // (backed by Tauri commands in the shell) and are gated behind `isDesktop` so a
@@ -664,6 +666,8 @@ export function SettingsScreen({
   // rather than rendering an empty panel.
   const serverTabAvailable = Boolean(isDesktop && remote);
   const activeTab = tab === "server" && !serverTabAvailable ? "appearance" : tab;
+  // The help icon opens the active tab's section of the Settings topic (SW-7493).
+  useHelpSubView(settingsHelp, { tab: activeTab });
   const tabOptions = [
     ["appearance", "Appearance"],
     ["settings", "Settings"],
