@@ -20,28 +20,37 @@
 //   appearance/<entry-id>.webp         a builtin.appearance.json entry, keyed by its existing id
 //                                      whatever step references it (E21)
 //
-// VARIANTS. In a category with `subjectVariants`, the resolver keeps each option as
+// VARIANTS. Every authored Subject, Pose and Clothing category has `subjectVariants` (the resolver
+// reports one that does not, SW-7482), and the resolver keeps each option as
 // `{ id, title, variants: { man|woman|person: { phrase, tag, negative, image } } }` listing only
 // the variants it exists in (SW-7475). Each listed variant renders its own tile from its own
 // phrase on that variant's subject (SUBJECT_NOUNS); the tile is skipped only when that variant's
-// own `image` names another file — never because of an option-level image. Options of other
-// categories render once, on the gender-neutral "person" subject.
+// own `image` names another file — never because of an option-level image. A Person tile also
+// asks for an androgynous face (PERSON_NEUTRAL): "an adult person" alone drew a man nearly every
+// time. Style, Environment and Camera and light options render once, with no variant.
 //
 // SUBJECT PROMPTS. Each tile's prompt leads with the option's own phrase, so the trait it shows
 // dominates, then a fixed setup, so the option is the only thing that changes between tiles of a
 // category (tilePrompt):
 //   - Subject / Pose / Clothing: an adult man, woman or person with the phrase, framed by the
-//     category's entry in CATEGORY_FRAMING (head-and-shoulders for face and head traits, full
-//     length, with the face named, for build, body and hand poses, outfits, bags, scarves and
-//     belts, close-ups of the hands or feet for gloves, watches and footwear), in a plain grey
-//     studio. Every tile says "fully clothed" and wears neutral clothing that fits its framing,
+//     category's entry in CATEGORY_FRAMING, or the option's in OPTION_FRAMING (head-and-shoulders
+//     for face and head traits; close-ups of the mouth, eyes, face, ear, nose, arm, waist or the
+//     bag where a small trait would not show at 256 px; full length, with the face named, for
+//     build, body and hand poses, outfits and scarves; the hands or feet for gloves, watches,
+//     rings, bracelets and footwear), in a plain grey studio. Every tile says "fully clothed" and wears neutral clothing that fits its framing,
 //     except an outfit tile, where the option is the outfit (a modest full-length shot).
 //   - Environment: the setting as an empty scene, or time-of-day / weather on a fixed empty square;
 //   - Camera and light (shot size, angle, camera, film, look, lighting): the option, then one fixed
 //     reference scene with a person facing the camera.
 // Every tile uses the same --seed and z_image_turbo's own defaults (steps, guidance) at --size,
 // except a tile listed in prompt-builder-tile-rerenders.json: one that failed the content or framing
-// check gets its own seed and/or an extra prompt sentence there, with the reason (TILE_RERENDERS).
+// check gets its own seed, an extra prompt sentence and/or its own wording of the phrase there,
+// with the reason (TILE_RERENDERS).
+//
+// A TILE'S LASTING SOURCE is its prompt and seed, not a stored image: rendering the same prompt at
+// the same seed gives a byte-identical tile (SW-7482 re-rendered 60 tiles and compared them), so
+// the lossless masters a CI run keeps (30-day artifact retention) are a convenience, and any tile
+// can be re-made from this file, the catalog and prompt-builder-tile-rerenders.json.
 // No negative prompt is sent: z_image_turbo honours one only with classifier-free guidance on, and
 // at its default guidance 0 the worker refuses a non-empty negative (image_jobs/lane_controls.rs),
 // so content safety rests on the positive wording above.
@@ -64,8 +73,16 @@
 // PROGRESS. Every 60 s while a job runs, and at each tile's start and end, a timestamped line goes
 // to stdout and, with --progress-log <file>, is appended to that file.
 //
-// RESUMABLE. An existing tile is skipped unless --force. Each tile retries 3 times and a failure
-// is recorded and skipped; the run continues and exits 1 at the end if anything failed.
+// RESUMABLE. An existing tile is skipped unless --force. With --previous-report <report.json> (the
+// report of the run whose tiles seeded --out), an existing tile is skipped only when that report
+// rendered or kept it with the same prompt and seed; any other is rendered again (staleTiles). Each
+// tile retries 3 times and a failure is recorded and skipped; the run continues and exits 1 at the
+// end if anything failed.
+//
+// SEED CANDIDATES. --candidates N renders a selected tile at the N seeds after its own, under
+// candidates/ as `<tile path>.s<seed>.webp`, for a person to pick one and record its seed; with
+// --candidate-ids only those tiles get candidates, and every selected tile is rendered as well.
+// --candidates needs an explicit --out, so candidates never land in the bundled tile folder.
 //
 // MEASUREMENT REPORT (--report <file.json>, plus <file>.md beside it). Rewritten after every tile:
 // per-tile KB and seconds (submit to tile written, plus the job's own started→completed time),
@@ -84,7 +101,7 @@
 // http://{--host|SCENEWORKS_API_HOST|127.0.0.1}:{--port|SCENEWORKS_API_PORT|8000}.
 
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { cpus, totalmem } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -124,6 +141,11 @@ export const SUBJECT_NOUNS = Object.freeze({
   woman: "an adult woman",
 });
 export const DEFAULT_VARIANT = "person";
+/**
+ * Said right after the subject on every Person tile of a variant step: "an adult person" alone drew
+ * a man in about 55 of 57 tiles (SW-7482 review), so the Person tiles read as male, not neutral.
+ */
+export const PERSON_NEUTRAL = "The person is androgynous, with a face that reads as neither clearly a man nor a woman.";
 
 /**
  * How a person tile is framed, and what neutral clothing it wears (`outfit`, null where the option
@@ -167,25 +189,61 @@ export const FRAMINGS = Object.freeze({
     text: "Full-length photograph taken from a distance, centred, a relaxed natural standing pose, the whole person in frame from the top of the head to the feet, the face clearly visible, with clear space above the head and below the feet.",
     outfit: null,
   },
+  // Close-ups (SW-7482 review): at 256 px a head-and-shoulders or full-length tile hid small traits
+  // (lip shapes, eye colours, a beauty mark, a nose stud, a chain belt), so these frame the trait.
+  mouth: {
+    text: "Extreme close-up photograph of the lower face, framed from just below the nose to the chin, centred on the mouth, the lips sharp and filling the frame.",
+    outfit: "Fully clothed in a plain grey crew-neck t-shirt.",
+  },
+  eyes: {
+    text: "Extreme close-up photograph of the eyes, framed from the eyebrows to the bridge of the nose, both eyes open, sharp and looking into the camera, the colour of the irises clearly visible.",
+    outfit: "Fully clothed in a plain grey crew-neck t-shirt.",
+  },
+  face: {
+    text: "Close-up photograph of the face, framed from the hairline to the chin, facing the camera, the skin of the cheeks and forehead sharp and clearly visible in fine detail.",
+    outfit: "Fully clothed in a plain grey crew-neck t-shirt.",
+  },
+  arm: {
+    text: "Close-up photograph of one bare arm from the shoulder to the hand, held relaxed at the side, the skin of the arm sharp and clearly visible.",
+    outfit: "Fully clothed in a plain grey short-sleeved t-shirt.",
+  },
+  ear: {
+    text: "Close-up photograph of the side of the head in profile, centred on the ear, the hair tucked back behind the ear, the earlobe sharp and clearly visible.",
+    outfit: "Fully clothed in a plain grey crew-neck t-shirt.",
+  },
+  nose: {
+    text: "Close-up photograph of the face, framed from the eyebrows to the mouth, centred on the nose, the nose sharp and clearly visible.",
+    outfit: "Fully clothed in a plain grey crew-neck t-shirt.",
+  },
+  waist: {
+    text: "Photograph of the body from the chest to the knees, centred on the waist, the belt fully visible at the waistband.",
+    outfit: "Fully clothed in a plain grey t-shirt tucked into dark full-length trousers, so the whole waistband shows.",
+  },
+  bag: {
+    text: "Photograph of the body from the shoulders to the knees, centred, the bag clearly visible against the body.",
+    outfit: "Fully clothed in a plain grey sweater and dark full-length trousers.",
+  },
 });
 
 /**
  * The framing of every person category (Subject, Pose and Clothing), by category id: the trait
- * decides it, so every option of a category shares one framing. Face and head traits are
- * head-and-shoulders; body traits, hand poses, outfits, bags, scarves and belts are full length;
- * gloves and watches are close-ups of the hands and footwear of the feet. A category missing here is refused (personFraming), so a new
- * catalog category has to be given a framing rather than falling back to a guess.
+ * decides it, so every option of a category shares one framing unless OPTION_FRAMING names the
+ * option. Face and head traits are head-and-shoulders; lips, eyes and skin detail are close-ups of
+ * the mouth, eyes and face; belts the waist and bags the body from shoulders to knees; body traits,
+ * hand poses, outfits and scarves are full length; gloves and watches are close-ups of the hands
+ * and footwear of the feet. A category missing here is refused (personFraming), so a new catalog
+ * category has to be given a framing rather than falling back to a guess.
  */
 export const CATEGORY_FRAMING = Object.freeze({
   "subject-age": "portrait",
   "subject-build": "build",
   "subject-skin": "portrait",
-  "subject-skin-detail": "portrait",
+  "subject-skin-detail": "face",
   "subject-hair": "portrait",
   "subject-hair-colour": "portrait",
   "subject-facial-hair": "portrait",
-  "subject-eyes": "portrait",
-  "subject-lips": "portrait",
+  "subject-eyes": "eyes",
+  "subject-lips": "mouth",
   "subject-ethnicity": "portrait",
   "pose-body": "fullBody",
   "pose-expression": "portrait",
@@ -198,18 +256,37 @@ export const CATEGORY_FRAMING = Object.freeze({
   "clothing-headwear": "portrait",
   "clothing-eyewear": "portrait",
   "clothing-jewelry": "jewelry",
-  "clothing-bags": "fullBody",
+  "clothing-bags": "bag",
   "clothing-gloves": "hands",
   "clothing-scarves": "fullBody",
-  "clothing-belts": "fullBody",
+  "clothing-belts": "waist",
   "clothing-watches": "hands",
 });
 
-/** The framing name of a person category; throws for a category with none (see CATEGORY_FRAMING). */
-export function personFraming(categoryId) {
+/**
+ * Options whose trait sits somewhere other than their category's framing shows: a tattoo sleeve on
+ * the arm (skin detail is a face close-up), earrings at the ear, a nose stud at the nose, and rings
+ * and bracelets on the hands (jewellery is otherwise a necklace portrait).
+ */
+export const OPTION_FRAMING = Object.freeze({
+  "subject-skin-tattoos": "arm",
+  "clothing-jewelry-stud-earrings": "ear",
+  "clothing-jewelry-hoop-earrings": "ear",
+  "clothing-jewelry-nose-stud": "nose",
+  "clothing-jewelry-signet-ring": "hands",
+  "clothing-jewelry-stacked-rings": "hands",
+  "clothing-jewelry-bangles": "hands",
+  "clothing-jewelry-beaded-bracelet": "hands",
+});
+
+/**
+ * The framing name of a person tile: the option's own (OPTION_FRAMING), else its category's;
+ * throws for a category with none (see CATEGORY_FRAMING).
+ */
+export function personFraming(categoryId, optionId = null) {
   const name = CATEGORY_FRAMING[categoryId];
   if (!name) throw new Error(`no tile framing for person category "${categoryId}": add it to CATEGORY_FRAMING`);
-  return name;
+  return (optionId && OPTION_FRAMING[optionId]) || name;
 }
 
 const STUDIO = "Plain light-grey studio backdrop, soft even lighting, photorealistic, sharp focus.";
@@ -250,15 +327,16 @@ export function subjectWithPhrase(stepId, noun, text) {
  *     outfit) and the plain grey studio;
  *   - Environment: a setting as an empty scene, or time of day / weather on a fixed empty square;
  *   - Camera and light: the option, then one fixed reference scene with a person facing the camera.
- * Pure; `variant` picks the subject wording.
+ * Pure; `variant` picks the subject wording, and `optionId` an option's own framing (OPTION_FRAMING).
  */
-export function tilePrompt({ stepId, categoryId, phrase, variant }) {
+export function tilePrompt({ stepId, categoryId, optionId = null, phrase, variant }) {
   const noun = SUBJECT_NOUNS[variant ?? DEFAULT_VARIANT] ?? SUBJECT_NOUNS[DEFAULT_VARIANT];
   const text = String(phrase ?? "").trim().replace(/[.!?]+$/, "");
   if (VARIANT_STEPS.has(stepId)) {
-    const framing = FRAMINGS[personFraming(categoryId)];
+    const framing = FRAMINGS[personFraming(categoryId, optionId)];
     const setup = framing.text.replace("{phrase}", text);
-    return [sentence(subjectWithPhrase(stepId, noun, text)), setup, framing.outfit, STUDIO].filter(Boolean).join(" ");
+    const neutral = (variant ?? DEFAULT_VARIANT) === "person" ? PERSON_NEUTRAL : null;
+    return [sentence(subjectWithPhrase(stepId, noun, text)), neutral, setup, framing.outfit, STUDIO].filter(Boolean).join(" ");
   }
   if (stepId === "environment") {
     if (/-(?:time|weather|season)\b/.test(categoryId)) {
@@ -279,8 +357,13 @@ export function tilePrompt({ stepId, categoryId, phrase, variant }) {
  * schema allows none on a variant option, and the resolver drops one) would name a single file for
  * all variants, so falling back to it would suppress the other variants' tiles.
  */
-function optionForms(category, option) {
-  if (!category.subjectVariants) return [{ variant: null, phrase: option.phrase, image: option.image ?? null }];
+function optionForms(stepId, category, option) {
+  if (!category.subjectVariants) {
+    // A variant step's tiles are per variant (SW-7482): a variant-free category there would give
+    // every variant one shared tile, so it is refused rather than rendered once.
+    if (VARIANT_STEPS.has(stepId)) throw new Error(`category ${category.id} in step ${stepId} does not depend on the subject variant`);
+    return [{ variant: null, phrase: option.phrase, image: option.image ?? null }];
+  }
   return SUBJECT_VARIANTS.filter((variant) => option.variants?.[variant]).map((variant) => {
     const form = option.variants[variant];
     return { variant, phrase: form.phrase, image: form.image ?? null };
@@ -289,7 +372,9 @@ function optionForms(category, option) {
 
 /**
  * The per-tile re-renders (prompt-builder-tile-rerenders.json), by tile key:
- * `{ seed?, append?, reason }`. A key that names no catalog tile is refused by the generator test.
+ * `{ seed?, phrase?, append?, reason }` — `phrase` replaces the option's phrase in the tile prompt
+ * only (never the catalog's wording). A key that names no catalog tile is refused by the generator
+ * test.
  */
 export const TILE_RERENDERS = Object.freeze(tileRerenders.tiles ?? {});
 
@@ -314,8 +399,9 @@ export function tilePublicPath(relativePath) {
  * variant it exists in) and one per appearance entry. Style options are excluded (they use the
  * existing style thumbnails), and so is an option whose `image` already names a different file.
  * Each tile is `{ key, stepId, categoryId, optionId, variant, source, phrase, prompt, path, seed }`;
- * `seed` is null unless `rerenders` (TILE_RERENDERS by default) gives the tile its own, and a
- * re-render's `append` sentence ends its prompt.
+ * `seed` is null unless `rerenders` (TILE_RERENDERS by default) gives the tile its own, a
+ * re-render's `phrase` stands in for the option's (and is the tile's `phrase`), and its `append`
+ * sentence ends the prompt.
  */
 export function enumerateTiles(catalog, { rerenders = TILE_RERENDERS } = {}) {
   const tiles = [];
@@ -326,14 +412,15 @@ export function enumerateTiles(catalog, { rerenders = TILE_RERENDERS } = {}) {
         const sourceCatalog = option.source?.catalog ?? "authored";
         if (sourceCatalog === "styles") continue;
         const appearance = sourceCatalog === "appearance";
-        for (const { variant, phrase, image } of optionForms(category, option)) {
+        for (const { variant, phrase: catalogPhrase, image } of optionForms(step.id, category, option)) {
           const path = tileRelativePath({ stepId: step.id, optionId: option.id, variant, appearance });
           if (image && image !== tilePublicPath(path)) continue;
           if (seen.has(path)) continue;
           seen.add(path);
           const key = path.replace(/\.webp$/, "");
           const rerender = rerenders[key];
-          const prompt = tilePrompt({ stepId: step.id, categoryId: category.id, phrase, variant });
+          const phrase = rerender?.phrase ?? catalogPhrase;
+          const prompt = tilePrompt({ stepId: step.id, categoryId: category.id, optionId: option.id, phrase, variant });
           tiles.push({
             key,
             stepId: step.id,
@@ -354,14 +441,18 @@ export function enumerateTiles(catalog, { rerenders = TILE_RERENDERS } = {}) {
 }
 
 /**
- * With `candidates` = N, each selected tile becomes N renders at the N seeds after its own (the
- * re-render seed or --seed, which is the render being replaced), written under candidates/ as `<tile path>.s<seed>.webp` and
- * never over the tile itself; a person then picks one and records its seed in
- * prompt-builder-tile-rerenders.json (SW-7482). Without it the tiles are returned unchanged.
+ * With `candidates` = N, a tile gets N renders at the N seeds after its own (the re-render seed or
+ * --seed), written under candidates/ as `<tile path>.s<seed>.webp` and never over the tile itself;
+ * a person then picks one and records its seed in prompt-builder-tile-rerenders.json (SW-7482).
+ * Without `candidateIds` every selected tile is replaced by its candidates (its own seed is the
+ * render being replaced); with them, only the tiles they match (option id or tile key) get
+ * candidates, after the tile itself, and every other tile is kept as it is. Without `candidates`
+ * the tiles are returned unchanged.
  */
-export function seedCandidates(tiles, { candidates = null, seed = DEFAULTS.seed } = {}) {
+export function seedCandidates(tiles, { candidates = null, candidateIds = null, seed = DEFAULTS.seed } = {}) {
   if (!candidates) return tiles;
-  return tiles.flatMap((tile) =>
+  const wanted = candidateIds?.length ? new Set(candidateIds) : null;
+  const candidatesOf = (tile) =>
     Array.from({ length: candidates }, (_, k) => {
       const candidateSeed = (tile.seed ?? seed) + 1 + k;
       return {
@@ -370,8 +461,28 @@ export function seedCandidates(tiles, { candidates = null, seed = DEFAULTS.seed 
         seed: candidateSeed,
         path: `candidates/${tile.path.replace(/\.webp$/, `.s${candidateSeed}.webp`)}`,
       };
-    }),
+    });
+  if (!wanted) return tiles.flatMap(candidatesOf);
+  return tiles.flatMap((tile) => (wanted.has(tile.optionId) || wanted.has(tile.key) ? [tile, ...candidatesOf(tile)] : [tile]));
+}
+
+/**
+ * The keys of the tiles a resumed run must render again although their file exists: those the
+ * previous run's report (`previous`, the report.json of the run whose tiles seeded --out) did not
+ * render or keep, or kept with another prompt or seed than the tile has now. A record's seed is its
+ * own, else that report's run-wide seed; a tile's is its own, else `seed`.
+ */
+export function staleTiles(tiles, previous, { seed = DEFAULTS.seed } = {}) {
+  const records = new Map(
+    (previous?.tiles ?? []).filter((record) => record.status === "rendered" || record.status === "skipped").map((record) => [record.key, record]),
   );
+  const stale = new Set();
+  for (const tile of tiles) {
+    const record = records.get(tile.key);
+    const recordSeed = record?.seed ?? previous?.seed;
+    if (!record || record.prompt !== tile.prompt || recordSeed !== (tile.seed ?? seed)) stale.add(tile.key);
+  }
+  return stale;
 }
 
 /** `k` items spread evenly over `items`, in order. */
@@ -445,6 +556,8 @@ const DEFAULTS = Object.freeze({
   dryRun: false,
   force: false,
   candidates: null,
+  candidateIds: null,
+  previousReport: null,
 });
 
 const list = (raw) =>
@@ -459,6 +572,7 @@ const list = (raw) =>
  */
 export function parseArgs(argv, env = process.env) {
   const opts = { ...DEFAULTS };
+  let outGiven = false;
   const toInt = (flag, raw, min = 0) => {
     const n = Number.parseInt(raw, 10);
     if (!/^\d+$/.test(String(raw).trim()) || n < min) {
@@ -519,6 +633,7 @@ export function parseArgs(argv, env = process.env) {
         break;
       case "--out":
         opts.out = resolve(next());
+        outGiven = true;
         break;
       case "--report":
         opts.report = resolve(next());
@@ -562,7 +677,13 @@ export function parseArgs(argv, env = process.env) {
         opts.force = true;
         break;
       case "--candidates":
-        opts.candidates = toInt(arg, next());
+        opts.candidates = toInt(arg, next(), 1);
+        break;
+      case "--candidate-ids":
+        opts.candidateIds = list(next());
+        break;
+      case "--previous-report":
+        opts.previousReport = resolve(next());
         break;
       case "--help":
       case "-h":
@@ -572,6 +693,9 @@ export function parseArgs(argv, env = process.env) {
         throw new Error(`Unknown flag: ${arg}`);
     }
   }
+  // Candidates go under <out>/candidates/: never into the bundled tile folder by default.
+  if (opts.candidates && !outGiven) throw new Error("--candidates needs an explicit --out, so candidates stay out of the bundled tiles");
+  if (opts.candidateIds && !opts.candidates) throw new Error("--candidate-ids needs --candidates");
   opts.base = resolveBaseUrl({ base: opts.base, host: opts.host, port: opts.port }, env);
   return opts;
 }
@@ -829,7 +953,8 @@ async function renderTile(opts, encoder, tile, { timeoutMs, onProgress } = {}) {
 }
 
 /**
- * The resumable batch loop. For each tile: skip it when its file exists (unless `force`), else
+ * The resumable batch loop. For each tile: skip it when its file exists (unless `force`, or its
+ * key is in `stale`: a resumed tile whose prompt or seed changed, see staleTiles), else
  * `render(tile, attempt)` it with retries; a tile that still fails is recorded as failed and the
  * loop goes on — except that with `stopIfFirstRenderFails`, a failure before any tile has rendered
  * ends the loop (the model never rendered, so the rest would repeat the same wait).
@@ -841,6 +966,7 @@ export async function runTiles(
   {
     out,
     force = false,
+    stale = new Set(),
     render,
     onRecord = () => {},
     exists = existsSync,
@@ -858,8 +984,9 @@ export async function runTiles(
     const label = `[${i + 1}/${tiles.length}] ${tile.key}`;
     const outPath = join(out, tile.path);
     const base = { key: tile.key, stepId: tile.stepId, path: tile.path, prompt: tile.prompt, ...(tile.seed != null ? { seed: tile.seed } : {}) };
+    // A record without a seed used the run-wide one (the report's top-level `seed`); staleTiles reads it so.
     let record;
-    if (shouldSkip(outPath, force, exists)) {
+    if (shouldSkip(outPath, force || stale.has(tile.key), exists)) {
       record = { ...base, status: "skipped", kb: sizeKB(outPath) };
       log.log(`${label} SKIP (exists)`);
     } else {
@@ -915,6 +1042,10 @@ function printHelp() {
       "  --report <file.json>  write the measurement report (+ .md) after every tile",
       "  --masters <dir>       also write each rendered tile's lossless PNG master (same pixels, same path)",
       "  --candidates <n>      render each selected tile at the n seeds after its own under candidates/, to pick one",
+      "                        (needs an explicit --out)",
+      "  --candidate-ids <a,b> only these option ids or tile keys get candidates; every selected tile renders too",
+      "  --previous-report <f> report.json of the run whose tiles seeded --out: re-render a tile it did not",
+      "                        make with the same prompt and seed",
       "  --projected-tiles-by-step <step=n,...>  project size/time to these per-step tile counts,",
       "                        weighted by each step's measured means (e.g. subject=700,pose=600)",
       "  --projected-tiles <n> also project to n tiles at the unweighted overall means",
@@ -972,6 +1103,8 @@ async function main() {
   }
   mkdirSync(opts.out, { recursive: true });
   for (const rel of removeStaleTemps(opts.out)) console.log(`removed stale temp tile ${rel}`);
+  const stale = opts.previousReport ? staleTiles(tiles, JSON.parse(readFileSync(opts.previousReport, "utf8")), opts) : new Set();
+  if (opts.previousReport) console.log(`previous report: ${stale.size} of ${tiles.length} tile(s) changed prompt or seed (or are new) and render again`);
 
   const report = {
     schemaVersion: 1,
@@ -1022,6 +1155,7 @@ async function main() {
   await runTiles(tiles, {
     out: opts.out,
     force: opts.force,
+    stale,
     stopIfFirstRenderFails: true,
     render: async (tile, attempt) => {
       const timeoutMs = renderTimeoutMs(opts, warm, attempt);

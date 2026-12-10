@@ -6,9 +6,9 @@
 // plus those two sources into one uniform model, step -> category -> option, so the screen and the
 // build state never care where an option came from.
 //
-// Subject variants (E7): a Subject, Pose or Clothing category may set `subjectVariants`, and each of
-// its options then carries its wording per variant (man, woman, person) and exists only in the
-// variants it lists. The resolver precomputes one *view* per variant: the same steps and
+// Subject variants (E7): every authored Subject, Pose or Clothing category sets `subjectVariants`
+// (a resolver problem otherwise, SW-7482), and each of its options carries its wording per variant
+// (man, woman, person) and exists only in the variants it lists. The resolver precomputes one *view* per variant: the same steps and
 // categories, with every option flattened to that variant's wording and the options the variant
 // lacks left out. Option ids are the same in every view, so a selection survives a variant switch
 // whenever the new variant offers it. Every consumer that shows or assembles text reads a view
@@ -318,6 +318,11 @@ export function resolvePromptBuilderCatalog(
       const resolved = { ...resolveCategory(category, step.id, sources, problems), stepId: step.id };
       if (resolved.subjectVariants && !VARIANT_STEP_IDS.includes(step.id)) {
         problems.push(`Category ${category.id} depends on the subject variant, which step ${step.id} does not allow.`);
+      }
+      // SW-7482: in a variant step every authored category is variant-aware, so each variant has its
+      // own wording and preview tile and none falls back to a shared one.
+      if (!resolved.subjectVariants && VARIANT_STEP_IDS.includes(step.id) && Array.isArray(category.options)) {
+        problems.push(`Category ${category.id} in step ${step.id} must depend on the subject variant.`);
       }
       if (!resolved.options.length && Array.isArray(category.options)) {
         problems.push(`Category ${category.id} has no options.`);

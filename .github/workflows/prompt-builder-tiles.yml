@@ -121,9 +121,11 @@ jobs:
           elif [ "$rc" != 0 ]; then
             exit "$rc"
           fi
-      # Resume (options resume_from_run): seed this run's output with the tiles an earlier run of
-      # this workflow kept, so a run that stopped partway continues instead of starting over; the
-      # tile script skips every tile that already exists. Only for the same tile prompts.
+      # Resume (options resume_from_run): seed this run's output with the tiles and lossless masters
+      # an earlier run of this workflow kept, so a run that stopped partway continues instead of
+      # starting over. Its report.json is kept as previous-report.json: the tile script skips an
+      # existing tile only when that report made it with the same prompt and seed, and renders the
+      # rest again (run.mjs passes --previous-report).
       - name: Find the run to resume from
         id: resume
         run: |
@@ -145,10 +147,13 @@ jobs:
           RESUME_RUN: ${{ steps.resume.outputs.run_id }}
         run: |
           [ -d "$PB_TILES_OUTPUT/resume/tiles" ] || { echo "::error::run $RESUME_RUN kept no tiles"; exit 1; }
-          mkdir -p "$PB_TILES_OUTPUT/tiles"
+          [ -f "$PB_TILES_OUTPUT/resume/report.json" ] || { echo "::error::run $RESUME_RUN kept no report.json to check its tiles' prompts and seeds against"; exit 1; }
+          mkdir -p "$PB_TILES_OUTPUT/tiles" "$PB_TILES_OUTPUT/masters"
           cp -R "$PB_TILES_OUTPUT/resume/tiles/." "$PB_TILES_OUTPUT/tiles/"
+          if [ -d "$PB_TILES_OUTPUT/resume/masters" ]; then cp -R "$PB_TILES_OUTPUT/resume/masters/." "$PB_TILES_OUTPUT/masters/"; fi
+          cp "$PB_TILES_OUTPUT/resume/report.json" "$PB_TILES_OUTPUT/previous-report.json"
           rm -rf "$PB_TILES_OUTPUT/resume"
-          echo "seeded $(find "$PB_TILES_OUTPUT/tiles" -name '*.webp' | wc -l | tr -d ' ') tiles from run $RESUME_RUN"
+          echo "seeded $(find "$PB_TILES_OUTPUT/tiles" -name '*.webp' | wc -l | tr -d ' ') tiles and $(find "$PB_TILES_OUTPUT/masters" -name '*.png' | wc -l | tr -d ' ') masters from run $RESUME_RUN"
       - name: Build, start the app and render the selected tiles
         run: node scripts/ci/prompt-builder-tiles/run.mjs
       # A cancel or job timeout never reaches run.mjs (the Metal lease supervisor runs it in its own

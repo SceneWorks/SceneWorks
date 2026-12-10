@@ -46,14 +46,15 @@ export const MODEL_ID = "z_image_turbo";
 export const RUNNER_NAMES = Object.freeze({ secondary: "nax-macos-2" });
 
 const INT_OPTIONS = { sample: "--sample", limit: "--limit", projected_tiles: "--projected-tiles", candidates: "--candidates" };
-const LIST_OPTIONS = { steps: "--steps", ids: "--ids" };
+const LIST_OPTIONS = { steps: "--steps", ids: "--ids", candidate_ids: "--candidate-ids" };
 const ID = /^[a-z0-9][a-z0-9/-]*$/;
 
 /**
  * Translate the dispatch options JSON into tile-script flags. Accepted keys: sample, limit, candidates,
  * projected_tiles (positive integers), projected_tiles_by_step (object of step id → positive
- * integer), steps, ids (comma string or string array), force (boolean), resume_from_run (the run
- * whose tiles artifact seeds this run; handled by the workflow). `{}` selects every catalog tile.
+ * integer), steps, ids, candidate_ids (comma string or string array), force (boolean),
+ * resume_from_run (the run whose tiles artifact seeds this run; handled by the workflow, and its
+ * report reaches the tile script as --previous-report, see main). `{}` selects every catalog tile.
  * Unknown keys and wrong types are refused.
  */
 export function tileArgs(optionsJson) {
@@ -87,14 +88,20 @@ export function tileArgs(optionsJson) {
       if (typeof value !== "boolean") throw new Error("force must be a boolean");
       if (value) args.push("--force");
     } else if (key === "resume_from_run") {
-      // The workflow seeds the output with that run's tiles before this runs, and the tile script
-      // skips every tile that already exists, so it needs no flag here.
+      // The workflow seeds the output with that run's tiles, masters and report before this runs;
+      // main passes the report as --previous-report, so it needs no flag here.
       if (!Number.isInteger(value) || value < 1) throw new Error("resume_from_run must be a run id (positive integer)");
     } else {
       throw new Error(`unknown tile option "${key}"`);
     }
   }
   return args;
+}
+
+/** `--previous-report <file>` when the workflow seeded this run from an earlier one, else nothing. */
+export function previousReportArgs(output, exists = existsSync) {
+  const file = path.join(output, "previous-report.json");
+  return exists(file) ? ["--previous-report", file] : [];
 }
 
 /** Refuse every target but `secondary`, and every runner but the one it names. */
@@ -604,6 +611,9 @@ async function main(env = process.env) {
         sha,
         "--progress-log",
         progressLog,
+        // A resumed run (resume_from_run): the earlier run's report, so a seeded tile whose prompt
+        // or seed has changed since is rendered again instead of skipped.
+        ...previousReportArgs(output),
         ...args,
       ],
       { cwd: path.join(root, "apps/web"), env, stdio: "inherit" },

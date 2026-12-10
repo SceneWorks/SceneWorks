@@ -184,17 +184,25 @@ const forms = (phrase) => ({
 });
 
 describe("Prompt Builder subject variants and exclusions (SW-7475)", () => {
-  it("makes only Subject, Pose and Clothing categories variant-dependent, and not all of them", () => {
+  it("makes every Subject, Pose and Clothing category variant-dependent, and no other", () => {
     for (const step of PROMPT_BUILDER_CATALOG.steps) {
       const variantCategories = step.categories.filter((category) => category.subjectVariants);
       if (VARIANT_STEP_IDS.includes(step.id)) {
-        expect(variantCategories.length).toBeGreaterThan(0);
+        // SW-7482: no variant falls back to a shared wording or preview tile.
+        expect(variantCategories).toEqual(step.categories);
       } else {
         expect(variantCategories).toEqual([]);
       }
     }
-    // Variant-free categories still live in the variant steps (hair colour, gaze, jewelry).
-    expect(PROMPT_BUILDER_CATALOG.categoryById.get("subject-hair-colour").subjectVariants).toBe(false);
+  });
+
+  it("reports an authored Subject, Pose or Clothing category that does not depend on the variant (SW-7482)", () => {
+    const resolved = variantFixture([
+      { id: "pose", title: "Pose", categories: [
+        { id: "gaze", title: "Gaze", selection: "single", options: [{ id: "up", title: "Up", phrase: "looking up", tag: "up" }] },
+      ] },
+    ]);
+    expect(resolved.problems).toEqual(["Category gaze in step pose must depend on the subject variant."]);
   });
 
   it("offers each variant its own wording and leaves out the options a variant lacks", () => {
@@ -275,8 +283,8 @@ describe("Prompt Builder subject variants and exclusions (SW-7475)", () => {
     const resolved = variantFixture(
       [
         { id: "subject", title: "Subject", categories: [
-          { id: "hair", title: "Hair", selection: "single", options: [{ id: "bald", title: "Bald", phrase: "bald", tag: "bald" }, { id: "curly", title: "Curly", phrase: "curly", tag: "curly" }] },
-          { id: "colour", title: "Colour", selection: "single", options: [{ id: "red", title: "Red", phrase: "red", tag: "red" }] },
+          { id: "hair", title: "Hair", selection: "single", subjectVariants: true, options: [{ id: "bald", title: "Bald", variants: forms("bald") }, { id: "curly", title: "Curly", variants: forms("curly") }] },
+          { id: "colour", title: "Colour", selection: "single", subjectVariants: true, options: [{ id: "red", title: "Red", variants: forms("red") }] },
         ] },
       ],
       [
@@ -307,23 +315,36 @@ describe("Prompt Builder preview tiles (SW-7482)", () => {
   // together must stay at or under 50 MB.
   const MAX_TILE_BYTES = 50 * 1024 * 1024;
 
-  it("gives every option of every subject variant an image file that exists", () => {
+  const filesUnder = (dir) =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
+      entry.isDirectory() ? filesUnder(resolve(dir, entry.name)) : [resolve(dir, entry.name)],
+    );
+  // A WebP file: "RIFF", the payload size, then "WEBP" (RIFF container, little-endian size).
+  const isWebp = (bytes) =>
+    bytes.length > 12 && bytes.toString("latin1", 0, 4) === "RIFF" && bytes.toString("latin1", 8, 12) === "WEBP" && bytes.readUInt32LE(4) + 8 === bytes.length;
+
+  it("gives every option of every subject variant a non-empty WebP tile, and bundles no other tile", () => {
     const missing = [];
+    const expected = new Set();
     let checked = 0;
     for (const variant of SUBJECT_VARIANTS) {
       for (const step of catalogView(PROMPT_BUILDER_CATALOG, variant).steps) {
         for (const category of step.categories) {
           for (const option of category.options) {
             checked += 1;
-            if (!option.image || !existsSync(resolve(publicDir, option.image.slice(1)))) {
+            const file = option.image ? resolve(publicDir, option.image.slice(1)) : null;
+            if (!file || !existsSync(file) || (option.image.startsWith("/prompt-builder/") && !isWebp(readFileSync(file)))) {
               missing.push(`${variant} ${category.id}/${option.id}: ${option.image}`);
             }
+            if (file) expected.add(file);
           }
         }
       }
     }
     expect(checked).toBeGreaterThan(0);
     expect(missing).toEqual([]);
+    // Every file under public/prompt-builder is some option's tile: none is left orphaned.
+    expect(filesUnder(tileDir).filter((file) => !expected.has(file))).toEqual([]);
   });
 
   it("derives each authored and appearance option's tile from its step, id and variant", () => {

@@ -20,6 +20,7 @@ import {
   downloadProgressLine,
   hfCacheSource,
   httpFailure,
+  previousReportArgs,
   progressLine,
   requestJson,
   stopChild,
@@ -58,6 +59,13 @@ test("tile options JSON becomes tile-script flags and refuses anything else", ()
   // resume_from_run is the workflow's: no tile-script flag, but a bad value is refused here too.
   assert.deepEqual(tileArgs('{"resume_from_run":48367985202,"sample":24}'), ["--sample", "24"]);
   assert.deepEqual(tileArgs('{"ids":"a","candidates":4}'), ["--ids", "a", "--candidates", "4"]);
+  assert.deepEqual(tileArgs('{"candidates":2,"candidate_ids":["subject-lips-full","appearance/camera-holga"]}'), [
+    "--candidates",
+    "2",
+    "--candidate-ids",
+    "subject-lips-full,appearance/camera-holga",
+  ]);
+  assert.throws(() => tileArgs('{"candidate_ids":"Bad Id"}'), /candidate_ids must be a comma list of ids/);
   assert.throws(() => tileArgs('{"candidates":0}'), /candidates must be a positive integer/);
   assert.throws(() => tileArgs('{"resume_from_run":"48367985202"}'), /resume_from_run/);
   assert.throws(() => tileArgs('{"resume_from_run":0}'), /resume_from_run/);
@@ -81,6 +89,13 @@ test("resume_from_run seeds the output with that run's kept tiles before the run
   assert.match(download, /run-id: \$\{\{ steps\.resume\.outputs\.run_id \}\}\n/);
   assert.match(download, /path: \$\{\{ env\.PB_TILES_OUTPUT \}\}\/resume\n/);
   assert.match(workflow, /cp -R "\$PB_TILES_OUTPUT\/resume\/tiles\/\." "\$PB_TILES_OUTPUT\/tiles\/"/);
+  // The seeded tiles keep their masters, and the earlier report comes along to check them against.
+  assert.match(workflow, /cp -R "\$PB_TILES_OUTPUT\/resume\/masters\/\." "\$PB_TILES_OUTPUT\/masters\/"/);
+  assert.match(workflow, /cp "\$PB_TILES_OUTPUT\/resume\/report\.json" "\$PB_TILES_OUTPUT\/previous-report\.json"/);
+  const script = await read("scripts/ci/prompt-builder-tiles/run.mjs");
+  assert.match(script, /\.\.\.previousReportArgs\(output\),\n\s+\.\.\.args,/);
+  assert.deepEqual(previousReportArgs("/o", () => false), []);
+  assert.deepEqual(previousReportArgs("/o", (file) => file === "/o/previous-report.json"), ["--previous-report", "/o/previous-report.json"]);
   assert.match(workflow, /\npermissions:\n {2}contents: read\n(?: {2}#.*\n)? {2}actions: read\n/);
   const dispatcher = await read(".github/workflows/memory-catalog-campaign.yml");
   const job = dispatcher.slice(dispatcher.indexOf("\n  prompt-builder-tiles:\n"), dispatcher.indexOf("uses: ./.github/workflows/prompt-builder-tiles.yml"));

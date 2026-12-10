@@ -171,29 +171,143 @@
           "id": "subject-skin",
           "title": "Skin tone",
           "selection": "single",
+          "subjectVariants": true,
           "options": [
-            { "id": "subject-skin-very-fair", "title": "Very fair", "phrase": "very fair skin with cool pink undertones", "tag": "pale skin" },
-            { "id": "subject-skin-fair", "title": "Fair", "phrase": "fair skin with warm undertones", "tag": "fair skin" },
-            { "id": "subject-skin-light-olive", "title": "Light olive", "phrase": "light olive skin", "tag": "olive skin" },
-            { "id": "subject-skin-golden", "title": "Warm golden", "phrase": "warm golden-tan skin", "tag": "tan skin" },
-            { "id": "subject-skin-medium-brown", "title": "Medium brown", "phrase": "smooth medium-brown skin", "tag": "brown skin" },
-            { "id": "subject-skin-deep-brown", "title": "Deep brown", "phrase": "rich deep-brown skin with warm undertones", "tag": "dark skin" },
-            { "id": "subject-skin-very-dark", "title": "Very dark", "phrase": "very dark skin with a cool, satiny glow", "tag": "very dark skin" }
+            {
+              "id": "subject-skin-very-fair",
+              "title": "Very fair",
+              "variants": {
+                "man": { "phrase": "very fair skin with cool pink undertones", "tag": "pale skin" },
+                "woman": { "phrase": "very fair skin with cool pink undertones", "tag": "pale skin" },
+                "person": { "phrase": "very fair skin with cool pink undertones", "tag": "pale skin" }
+              }
+            },
+            {
+              "id": "subject-skin-fair",
+              "title": "Fair",
+              "variants": {
+                "man": { "phrase": "fair skin with warm undertones", "tag": "fair skin" },
+                "woman": { "phrase": "fair skin with warm undertones", "tag": "fair skin" },
+                "person": { "phrase": "fair skin with warm undertones", "tag": "fair skin" }
+              }
+            },
+            {
+              "id": "subject-skin-light-olive",
+              "title": "Light olive",
+              "variants": {
+                "man": { "phrase": "light olive skin", "tag": "olive skin" },
+                "woman": { "phrase": "light olive skin", "tag": "olive skin" },
+                "person": { "phrase": "light olive skin", "tag": "olive skin" }
+              }
+            },
+            {
+              "id": "subject-skin-golden",
+              "title": "Warm golden",
+              "variants": {
+                "man": { "phrase": "warm golden-tan skin", "tag": "tan skin" },
+                "woman": { "phrase": "warm golden-tan skin", "tag": "tan skin" },
+                "person": { "phrase": "warm golden-tan skin", "tag": "tan skin" }
+              }
+            },
+            {
+              "id": "subject-skin-medium-brown",
+              "title": "Medium brown",
+              "variants": {
+                "man": { "phrase": "smooth medium-brown skin", "tag": "brown skin" },
+                "woman": { "phrase": "smooth medium-brown skin", "tag": "brown skin" },
+                "person": { "phrase": "smooth medium-brown skin", "tag": "brown skin" }
+              }
+            },
+            {
+              "id": "subject-skin-deep-brown",
+              "title": "Deep brown",
+              "variants": {
+                "man": { "phrase": "rich deep-brown skin with warm undertones", "tag": "dark skin" },
+                "woman": { "phrase": "rich deep-brown skin with warm undertones", "tag": "dark skin" },
+                "person": { "phrase": "rich deep-brown skin with warm undertones", "tag": "dark skin" }
+              }
+            },
+            {
+              "id": "subject-skin-very-dark",
+              "title": "Very dark",
+              "variants": {
+                "man": { "phrase": "very dark skin with a cool, satiny glow", "tag": "very dark skin" },
+                "woman": { "phrase": "very dark skin with a cool, satiny glow", "tag": "very dark skin" },
+                "person": { "phrase": "very dark skin with a cool, satiny glow", "tag": "very dark skin" }
+              }
+            }
           ]
         },
         {
           "id": "subject-skin-detail",
           "title": "Skin detail",
           "selection": "multiple",
+          "subjectVariants": true,
           "rollMax": 1,
           "options": [
-            { "id": "subject-skin-fair-freckled", "title": "Freckles", "phrase": "a light dusting of freckles", "tag": "freckles" },
-            { "id": "subject-skin-weathered", "title": "Sun-weathered", "phrase": "sun-weathered skin creased with fine lines", "tag": "weathered skin" },
-            { "id": "subject-skin-dewy", "title": "Dewy", "phrase": "smooth, dewy skin with a natural glow", "tag": "glowing skin" },
-            { "id": "subject-skin-vitiligo", "title": "Vitiligo", "phrase": "skin marked with soft, pale patches of vitiligo", "tag": "vitiligo" },
-            { "id": "subject-skin-beauty-mark", "title": "Beauty mark", "phrase": "a small beauty mark on one cheek", "tag": "mole" },
-            { "id": "subject-skin-scar", "title": "Faint scar", "phrase": "a faint old scar across one eyebrow", "tag": "scar" },
-            { "id": "subject-skin-tattoos", "title": "Tattoos", "phrase": "a sleeve of fine-line tattoos down one arm", "tag": "tattoo" }
+            {
+              "id": "subject-skin-fair-freckled",
+              "title": "Freckles",
+              "variants": {
+                "man": { "phrase": "a light dusting of freckles", "tag": "freckles" },
+                "woman": { "phrase": "a light dusting of freckles", "tag": "freckles" },
+                "person": { "phrase": "a light dusting of freckles", "tag": "freckles" }
+              }
+            },
+            {
+              "id": "subject-skin-weathered",
+              "title": "Sun-weathered",
+              "variants": {
+                "man": { "phrase": "sun-weathered skin creased with fine lines", "tag": "weathered skin" },
+                "woman": { "phrase": "sun-weathered skin creased with fine lines", "tag": "weathered skin" },
+                "person": { "phrase": "sun-weathered skin creased with fine lines", "tag": "weathered skin" }
+              }
+            },
+            {
+              "id": "subject-skin-dewy",
+              "title": "Dewy",
+              "variants": {
+                "man": { "phrase": "smooth, dewy skin with a natural glow", "tag": "glowing skin" },
+                "woman": { "phrase": "smooth, dewy skin with a natural glow", "tag": "glowing skin" },
+                "person": { "phrase": "smooth, dewy skin with a natural glow", "tag": "glowing skin" }
+              }
+            },
+            {
+              "id": "subject-skin-vitiligo",
+              "title": "Vitiligo",
+              "variants": {
+                "man": { "phrase": "skin marked with soft, pale patches of vitiligo", "tag": "vitiligo" },
+                "woman": { "phrase": "skin marked with soft, pale patches of vitiligo", "tag": "vitiligo" },
+                "person": { "phrase": "skin marked with soft, pale patches of vitiligo", "tag": "vitiligo" }
+              }
+            },
+            {
+              "id": "subject-skin-beauty-mark",
+              "title": "Beauty mark",
+              "variants": {
+                "man": { "phrase": "a small beauty mark on one cheek", "tag": "mole" },
+                "woman": { "phrase": "a small beauty mark on one cheek", "tag": "mole" },
+                "person": { "phrase": "a small beauty mark on one cheek", "tag": "mole" }
+              }
+            },
+            {
+              "id": "subject-skin-scar",
+              "title": "Faint scar",
+              "variants": {
+                "man": { "phrase": "a faint old scar across one eyebrow", "tag": "scar" },
+                "woman": { "phrase": "a faint old scar across one eyebrow", "tag": "scar" },
+                "person": { "phrase": "a faint old scar across one eyebrow", "tag": "scar" }
+              }
+            },
+            {
+              "id": "subject-skin-tattoos",
+              "title": "Tattoos",
+              "variants": {
+                "man": { "phrase": "a sleeve of fine-line tattoos down one arm", "tag": "tattoo" },
+                "woman": { "phrase": "a sleeve of fine-line tattoos down one arm", "tag": "tattoo" },
+                "person": { "phrase": "a sleeve of fine-line tattoos down one arm", "tag": "tattoo" }
+              }
+            }
           ]
         },
         {
@@ -375,19 +489,116 @@
           "id": "subject-hair-colour",
           "title": "Hair colour",
           "selection": "single",
+          "subjectVariants": true,
           "options": [
-            { "id": "subject-hair-colour-black", "title": "Black", "phrase": "glossy jet-black hair", "tag": "black hair" },
-            { "id": "subject-hair-colour-dark-brown", "title": "Espresso brown", "phrase": "deep espresso-brown hair", "tag": "dark brown hair" },
-            { "id": "subject-hair-colour-brown", "title": "Chestnut", "phrase": "warm chestnut-brown hair", "tag": "brown hair" },
-            { "id": "subject-hair-colour-auburn", "title": "Auburn", "phrase": "rich auburn hair with a russet sheen", "tag": "auburn hair" },
-            { "id": "subject-hair-colour-red", "title": "Copper red", "phrase": "bright copper-red hair", "tag": "red hair" },
-            { "id": "subject-hair-colour-blonde", "title": "Blonde", "phrase": "pale golden-blonde hair", "tag": "blonde hair" },
-            { "id": "subject-hair-colour-platinum", "title": "Platinum", "phrase": "icy platinum-blonde hair", "tag": "platinum blonde hair" },
-            { "id": "subject-hair-colour-salt-pepper", "title": "Salt and pepper", "phrase": "salt-and-pepper hair", "tag": "grey hair, streaked hair" },
-            { "id": "subject-hair-colour-grey", "title": "Silver grey", "phrase": "silver-grey hair", "tag": "grey hair" },
-            { "id": "subject-hair-colour-white", "title": "Snow white", "phrase": "soft snow-white hair", "tag": "white hair" },
-            { "id": "subject-hair-colour-pastel-pink", "title": "Pastel pink", "phrase": "dyed pastel-pink hair", "tag": "pink hair" },
-            { "id": "subject-hair-colour-blue", "title": "Dyed blue", "phrase": "vivid dyed cobalt-blue hair", "tag": "blue hair" }
+            {
+              "id": "subject-hair-colour-black",
+              "title": "Black",
+              "variants": {
+                "man": { "phrase": "glossy jet-black hair", "tag": "black hair" },
+                "woman": { "phrase": "glossy jet-black hair", "tag": "black hair" },
+                "person": { "phrase": "glossy jet-black hair", "tag": "black hair" }
+              }
+            },
+            {
+              "id": "subject-hair-colour-dark-brown",
+              "title": "Espresso brown",
+              "variants": {
+                "man": { "phrase": "deep espresso-brown hair", "tag": "dark brown hair" },
+                "woman": { "phrase": "deep espresso-brown hair", "tag": "dark brown hair" },
+                "person": { "phrase": "deep espresso-brown hair", "tag": "dark brown hair" }
+              }
+            },
+            {
+              "id": "subject-hair-colour-brown",
+              "title": "Chestnut",
+              "variants": {
+                "man": { "phrase": "warm chestnut-brown hair", "tag": "brown hair" },
+                "woman": { "phrase": "warm chestnut-brown hair", "tag": "brown hair" },
+                "person": { "phrase": "warm chestnut-brown hair", "tag": "brown hair" }
+              }
+            },
+            {
+              "id": "subject-hair-colour-auburn",
+              "title": "Auburn",
+              "variants": {
+                "man": { "phrase": "rich auburn hair with a russet sheen", "tag": "auburn hair" },
+                "woman": { "phrase": "rich auburn hair with a russet sheen", "tag": "auburn hair" },
+                "person": { "phrase": "rich auburn hair with a russet sheen", "tag": "auburn hair" }
+              }
+            },
+            {
+              "id": "subject-hair-colour-red",
+              "title": "Copper red",
+              "variants": {
+                "man": { "phrase": "bright copper-red hair", "tag": "red hair" },
+                "woman": { "phrase": "bright copper-red hair", "tag": "red hair" },
+                "person": { "phrase": "bright copper-red hair", "tag": "red hair" }
+              }
+            },
+            {
+              "id": "subject-hair-colour-blonde",
+              "title": "Blonde",
+              "variants": {
+                "man": { "phrase": "pale golden-blonde hair", "tag": "blonde hair" },
+                "woman": { "phrase": "pale golden-blonde hair", "tag": "blonde hair" },
+                "person": { "phrase": "pale golden-blonde hair", "tag": "blonde hair" }
+              }
+            },
+            {
+              "id": "subject-hair-colour-platinum",
+              "title": "Platinum",
+              "variants": {
+                "man": { "phrase": "icy platinum-blonde hair", "tag": "platinum blonde hair" },
+                "woman": { "phrase": "icy platinum-blonde hair", "tag": "platinum blonde hair" },
+                "person": { "phrase": "icy platinum-blonde hair", "tag": "platinum blonde hair" }
+              }
+            },
+            {
+              "id": "subject-hair-colour-salt-pepper",
+              "title": "Salt and pepper",
+              "variants": {
+                "man": { "phrase": "salt-and-pepper hair", "tag": "grey hair, streaked hair" },
+                "woman": { "phrase": "salt-and-pepper hair", "tag": "grey hair, streaked hair" },
+                "person": { "phrase": "salt-and-pepper hair", "tag": "grey hair, streaked hair" }
+              }
+            },
+            {
+              "id": "subject-hair-colour-grey",
+              "title": "Silver grey",
+              "variants": {
+                "man": { "phrase": "silver-grey hair", "tag": "grey hair" },
+                "woman": { "phrase": "silver-grey hair", "tag": "grey hair" },
+                "person": { "phrase": "silver-grey hair", "tag": "grey hair" }
+              }
+            },
+            {
+              "id": "subject-hair-colour-white",
+              "title": "Snow white",
+              "variants": {
+                "man": { "phrase": "soft snow-white hair", "tag": "white hair" },
+                "woman": { "phrase": "soft snow-white hair", "tag": "white hair" },
+                "person": { "phrase": "soft snow-white hair", "tag": "white hair" }
+              }
+            },
+            {
+              "id": "subject-hair-colour-pastel-pink",
+              "title": "Pastel pink",
+              "variants": {
+                "man": { "phrase": "dyed pastel-pink hair", "tag": "pink hair" },
+                "woman": { "phrase": "dyed pastel-pink hair", "tag": "pink hair" },
+                "person": { "phrase": "dyed pastel-pink hair", "tag": "pink hair" }
+              }
+            },
+            {
+              "id": "subject-hair-colour-blue",
+              "title": "Dyed blue",
+              "variants": {
+                "man": { "phrase": "vivid dyed cobalt-blue hair", "tag": "blue hair" },
+                "woman": { "phrase": "vivid dyed cobalt-blue hair", "tag": "blue hair" },
+                "person": { "phrase": "vivid dyed cobalt-blue hair", "tag": "blue hair" }
+              }
+            }
           ]
         },
         {
@@ -465,52 +676,303 @@
           "id": "subject-eyes",
           "title": "Eyes",
           "selection": "single",
+          "subjectVariants": true,
           "options": [
-            { "id": "subject-eyes-dark-brown", "title": "Dark brown", "phrase": "deep, dark brown eyes", "tag": "brown eyes" },
-            { "id": "subject-eyes-light-brown", "title": "Light brown", "phrase": "light honey-brown eyes", "tag": "light brown eyes" },
-            { "id": "subject-eyes-hazel", "title": "Hazel", "phrase": "hazel eyes flecked with green and gold", "tag": "hazel eyes" },
-            { "id": "subject-eyes-amber", "title": "Amber", "phrase": "warm amber eyes", "tag": "amber eyes" },
-            { "id": "subject-eyes-green", "title": "Green", "phrase": "clear green eyes", "tag": "green eyes" },
-            { "id": "subject-eyes-blue", "title": "Blue", "phrase": "pale blue eyes", "tag": "blue eyes" },
-            { "id": "subject-eyes-grey", "title": "Grey", "phrase": "storm-grey eyes", "tag": "grey eyes" },
-            { "id": "subject-eyes-two-colours", "title": "Two-coloured", "phrase": "one blue eye and one brown eye", "tag": "heterochromia" }
+            {
+              "id": "subject-eyes-dark-brown",
+              "title": "Dark brown",
+              "variants": {
+                "man": { "phrase": "deep, dark brown eyes", "tag": "brown eyes" },
+                "woman": { "phrase": "deep, dark brown eyes", "tag": "brown eyes" },
+                "person": { "phrase": "deep, dark brown eyes", "tag": "brown eyes" }
+              }
+            },
+            {
+              "id": "subject-eyes-light-brown",
+              "title": "Light brown",
+              "variants": {
+                "man": { "phrase": "light honey-brown eyes", "tag": "light brown eyes" },
+                "woman": { "phrase": "light honey-brown eyes", "tag": "light brown eyes" },
+                "person": { "phrase": "light honey-brown eyes", "tag": "light brown eyes" }
+              }
+            },
+            {
+              "id": "subject-eyes-hazel",
+              "title": "Hazel",
+              "variants": {
+                "man": { "phrase": "hazel eyes flecked with green and gold", "tag": "hazel eyes" },
+                "woman": { "phrase": "hazel eyes flecked with green and gold", "tag": "hazel eyes" },
+                "person": { "phrase": "hazel eyes flecked with green and gold", "tag": "hazel eyes" }
+              }
+            },
+            {
+              "id": "subject-eyes-amber",
+              "title": "Amber",
+              "variants": {
+                "man": { "phrase": "warm amber eyes", "tag": "amber eyes" },
+                "woman": { "phrase": "warm amber eyes", "tag": "amber eyes" },
+                "person": { "phrase": "warm amber eyes", "tag": "amber eyes" }
+              }
+            },
+            {
+              "id": "subject-eyes-green",
+              "title": "Green",
+              "variants": {
+                "man": { "phrase": "clear green eyes", "tag": "green eyes" },
+                "woman": { "phrase": "clear green eyes", "tag": "green eyes" },
+                "person": { "phrase": "clear green eyes", "tag": "green eyes" }
+              }
+            },
+            {
+              "id": "subject-eyes-blue",
+              "title": "Blue",
+              "variants": {
+                "man": { "phrase": "pale blue eyes", "tag": "blue eyes" },
+                "woman": { "phrase": "pale blue eyes", "tag": "blue eyes" },
+                "person": { "phrase": "pale blue eyes", "tag": "blue eyes" }
+              }
+            },
+            {
+              "id": "subject-eyes-grey",
+              "title": "Grey",
+              "variants": {
+                "man": { "phrase": "storm-grey eyes", "tag": "grey eyes" },
+                "woman": { "phrase": "storm-grey eyes", "tag": "grey eyes" },
+                "person": { "phrase": "storm-grey eyes", "tag": "grey eyes" }
+              }
+            },
+            {
+              "id": "subject-eyes-two-colours",
+              "title": "Two-coloured",
+              "variants": {
+                "man": { "phrase": "one blue eye and one brown eye", "tag": "heterochromia" },
+                "woman": { "phrase": "one blue eye and one brown eye", "tag": "heterochromia" },
+                "person": { "phrase": "one blue eye and one brown eye", "tag": "heterochromia" }
+              }
+            }
           ]
         },
         {
           "id": "subject-lips",
           "title": "Lips",
           "selection": "single",
+          "subjectVariants": true,
           "options": [
-            { "id": "subject-lips-full", "title": "Full", "phrase": "full, softly defined lips", "tag": "full lips" },
-            { "id": "subject-lips-thin", "title": "Thin", "phrase": "thin, finely drawn lips", "tag": "thin lips" },
-            { "id": "subject-lips-cupids-bow", "title": "Defined cupid's bow", "phrase": "lips with a sharply defined cupid's bow", "tag": "defined lips" },
-            { "id": "subject-lips-natural", "title": "Natural", "phrase": "bare, natural lips", "tag": "natural lips" },
-            { "id": "subject-lips-glossy", "title": "Glossy", "phrase": "lips with a clear, glossy sheen", "tag": "glossy lips" },
-            { "id": "subject-lips-red-lipstick", "title": "Red lipstick", "phrase": "lips in a classic matte red lipstick", "tag": "red lipstick" },
-            { "id": "subject-lips-berry", "title": "Berry lipstick", "phrase": "lips tinted a deep berry shade", "tag": "dark lipstick" }
+            {
+              "id": "subject-lips-full",
+              "title": "Full",
+              "variants": {
+                "man": { "phrase": "full, softly defined lips", "tag": "full lips" },
+                "woman": { "phrase": "full, softly defined lips", "tag": "full lips" },
+                "person": { "phrase": "full, softly defined lips", "tag": "full lips" }
+              }
+            },
+            {
+              "id": "subject-lips-thin",
+              "title": "Thin",
+              "variants": {
+                "man": { "phrase": "thin, finely drawn lips", "tag": "thin lips" },
+                "woman": { "phrase": "thin, finely drawn lips", "tag": "thin lips" },
+                "person": { "phrase": "thin, finely drawn lips", "tag": "thin lips" }
+              }
+            },
+            {
+              "id": "subject-lips-cupids-bow",
+              "title": "Defined cupid's bow",
+              "variants": {
+                "man": { "phrase": "lips with a sharply defined cupid's bow", "tag": "defined lips" },
+                "woman": { "phrase": "lips with a sharply defined cupid's bow", "tag": "defined lips" },
+                "person": { "phrase": "lips with a sharply defined cupid's bow", "tag": "defined lips" }
+              }
+            },
+            {
+              "id": "subject-lips-natural",
+              "title": "Natural",
+              "variants": {
+                "man": { "phrase": "bare, natural lips", "tag": "natural lips" },
+                "woman": { "phrase": "bare, natural lips", "tag": "natural lips" },
+                "person": { "phrase": "bare, natural lips", "tag": "natural lips" }
+              }
+            },
+            {
+              "id": "subject-lips-glossy",
+              "title": "Glossy",
+              "variants": {
+                "man": { "phrase": "lips with a clear, glossy sheen", "tag": "glossy lips" },
+                "woman": { "phrase": "lips with a clear, glossy sheen", "tag": "glossy lips" },
+                "person": { "phrase": "lips with a clear, glossy sheen", "tag": "glossy lips" }
+              }
+            },
+            {
+              "id": "subject-lips-red-lipstick",
+              "title": "Red lipstick",
+              "variants": {
+                "man": { "phrase": "lips in a classic matte red lipstick", "tag": "red lipstick" },
+                "woman": { "phrase": "lips in a classic matte red lipstick", "tag": "red lipstick" },
+                "person": { "phrase": "lips in a classic matte red lipstick", "tag": "red lipstick" }
+              }
+            },
+            {
+              "id": "subject-lips-berry",
+              "title": "Berry lipstick",
+              "variants": {
+                "man": { "phrase": "lips tinted a deep berry shade", "tag": "dark lipstick" },
+                "woman": { "phrase": "lips tinted a deep berry shade", "tag": "dark lipstick" },
+                "person": { "phrase": "lips tinted a deep berry shade", "tag": "dark lipstick" }
+              }
+            }
           ]
         },
         {
           "id": "subject-ethnicity",
           "title": "Ethnicity",
           "selection": "single",
+          "subjectVariants": true,
           "options": [
-            { "id": "subject-ethnicity-east-asian", "title": "East Asian", "phrase": "of East Asian heritage", "tag": "east asian" },
-            { "id": "subject-ethnicity-southeast-asian", "title": "Southeast Asian", "phrase": "of Southeast Asian heritage", "tag": "southeast asian" },
-            { "id": "subject-ethnicity-south-asian", "title": "South Asian", "phrase": "of South Asian heritage", "tag": "south asian" },
-            { "id": "subject-ethnicity-central-asian", "title": "Central Asian", "phrase": "of Central Asian heritage", "tag": "central asian" },
-            { "id": "subject-ethnicity-middle-eastern", "title": "Middle Eastern", "phrase": "of Middle Eastern heritage", "tag": "middle eastern" },
-            { "id": "subject-ethnicity-north-african", "title": "North African", "phrase": "of North African heritage", "tag": "north african" },
-            { "id": "subject-ethnicity-west-african", "title": "West African", "phrase": "of West African heritage", "tag": "west african" },
-            { "id": "subject-ethnicity-east-african", "title": "East African", "phrase": "of East African heritage", "tag": "east african" },
-            { "id": "subject-ethnicity-caribbean", "title": "Caribbean", "phrase": "of Caribbean heritage", "tag": "caribbean" },
-            { "id": "subject-ethnicity-northern-european", "title": "Northern European", "phrase": "of Northern European heritage", "tag": "northern european" },
-            { "id": "subject-ethnicity-southern-european", "title": "Southern European", "phrase": "of Southern European heritage", "tag": "southern european" },
-            { "id": "subject-ethnicity-eastern-european", "title": "Eastern European", "phrase": "of Eastern European heritage", "tag": "eastern european" },
-            { "id": "subject-ethnicity-latin-american", "title": "Latin American", "phrase": "of Latin American heritage", "tag": "latin american" },
-            { "id": "subject-ethnicity-indigenous-americas", "title": "Indigenous American", "phrase": "of Indigenous heritage from the Americas", "tag": "indigenous american" },
-            { "id": "subject-ethnicity-pacific-islander", "title": "Pacific Islander", "phrase": "of Pacific Islander heritage", "tag": "pacific islander" },
-            { "id": "subject-ethnicity-mixed", "title": "Mixed heritage", "phrase": "of mixed heritage", "tag": "mixed heritage" }
+            {
+              "id": "subject-ethnicity-east-asian",
+              "title": "East Asian",
+              "variants": {
+                "man": { "phrase": "of East Asian heritage", "tag": "east asian" },
+                "woman": { "phrase": "of East Asian heritage", "tag": "east asian" },
+                "person": { "phrase": "of East Asian heritage", "tag": "east asian" }
+              }
+            },
+            {
+              "id": "subject-ethnicity-southeast-asian",
+              "title": "Southeast Asian",
+              "variants": {
+                "man": { "phrase": "of Southeast Asian heritage", "tag": "southeast asian" },
+                "woman": { "phrase": "of Southeast Asian heritage", "tag": "southeast asian" },
+                "person": { "phrase": "of Southeast Asian heritage", "tag": "southeast asian" }
+              }
+            },
+            {
+              "id": "subject-ethnicity-south-asian",
+              "title": "South Asian",
+              "variants": {
+                "man": { "phrase": "of South Asian heritage", "tag": "south asian" },
+                "woman": { "phrase": "of South Asian heritage", "tag": "south asian" },
+                "person": { "phrase": "of South Asian heritage", "tag": "south asian" }
+              }
+            },
+            {
+              "id": "subject-ethnicity-central-asian",
+              "title": "Central Asian",
+              "variants": {
+                "man": { "phrase": "of Central Asian heritage", "tag": "central asian" },
+                "woman": { "phrase": "of Central Asian heritage", "tag": "central asian" },
+                "person": { "phrase": "of Central Asian heritage", "tag": "central asian" }
+              }
+            },
+            {
+              "id": "subject-ethnicity-middle-eastern",
+              "title": "Middle Eastern",
+              "variants": {
+                "man": { "phrase": "of Middle Eastern heritage", "tag": "middle eastern" },
+                "woman": { "phrase": "of Middle Eastern heritage", "tag": "middle eastern" },
+                "person": { "phrase": "of Middle Eastern heritage", "tag": "middle eastern" }
+              }
+            },
+            {
+              "id": "subject-ethnicity-north-african",
+              "title": "North African",
+              "variants": {
+                "man": { "phrase": "of North African heritage", "tag": "north african" },
+                "woman": { "phrase": "of North African heritage", "tag": "north african" },
+                "person": { "phrase": "of North African heritage", "tag": "north african" }
+              }
+            },
+            {
+              "id": "subject-ethnicity-west-african",
+              "title": "West African",
+              "variants": {
+                "man": { "phrase": "of West African heritage", "tag": "west african" },
+                "woman": { "phrase": "of West African heritage", "tag": "west african" },
+                "person": { "phrase": "of West African heritage", "tag": "west african" }
+              }
+            },
+            {
+              "id": "subject-ethnicity-east-african",
+              "title": "East African",
+              "variants": {
+                "man": { "phrase": "of East African heritage", "tag": "east african" },
+                "woman": { "phrase": "of East African heritage", "tag": "east african" },
+                "person": { "phrase": "of East African heritage", "tag": "east african" }
+              }
+            },
+            {
+              "id": "subject-ethnicity-caribbean",
+              "title": "Caribbean",
+              "variants": {
+                "man": { "phrase": "of Caribbean heritage", "tag": "caribbean" },
+                "woman": { "phrase": "of Caribbean heritage", "tag": "caribbean" },
+                "person": { "phrase": "of Caribbean heritage", "tag": "caribbean" }
+              }
+            },
+            {
+              "id": "subject-ethnicity-northern-european",
+              "title": "Northern European",
+              "variants": {
+                "man": { "phrase": "of Northern European heritage", "tag": "northern european" },
+                "woman": { "phrase": "of Northern European heritage", "tag": "northern european" },
+                "person": { "phrase": "of Northern European heritage", "tag": "northern european" }
+              }
+            },
+            {
+              "id": "subject-ethnicity-southern-european",
+              "title": "Southern European",
+              "variants": {
+                "man": { "phrase": "of Southern European heritage", "tag": "southern european" },
+                "woman": { "phrase": "of Southern European heritage", "tag": "southern european" },
+                "person": { "phrase": "of Southern European heritage", "tag": "southern european" }
+              }
+            },
+            {
+              "id": "subject-ethnicity-eastern-european",
+              "title": "Eastern European",
+              "variants": {
+                "man": { "phrase": "of Eastern European heritage", "tag": "eastern european" },
+                "woman": { "phrase": "of Eastern European heritage", "tag": "eastern european" },
+                "person": { "phrase": "of Eastern European heritage", "tag": "eastern european" }
+              }
+            },
+            {
+              "id": "subject-ethnicity-latin-american",
+              "title": "Latin American",
+              "variants": {
+                "man": { "phrase": "of Latin American heritage", "tag": "latin american" },
+                "woman": { "phrase": "of Latin American heritage", "tag": "latin american" },
+                "person": { "phrase": "of Latin American heritage", "tag": "latin american" }
+              }
+            },
+            {
+              "id": "subject-ethnicity-indigenous-americas",
+              "title": "Indigenous American",
+              "variants": {
+                "man": { "phrase": "of Indigenous heritage from the Americas", "tag": "indigenous american" },
+                "woman": { "phrase": "of Indigenous heritage from the Americas", "tag": "indigenous american" },
+                "person": { "phrase": "of Indigenous heritage from the Americas", "tag": "indigenous american" }
+              }
+            },
+            {
+              "id": "subject-ethnicity-pacific-islander",
+              "title": "Pacific Islander",
+              "variants": {
+                "man": { "phrase": "of Pacific Islander heritage", "tag": "pacific islander" },
+                "woman": { "phrase": "of Pacific Islander heritage", "tag": "pacific islander" },
+                "person": { "phrase": "of Pacific Islander heritage", "tag": "pacific islander" }
+              }
+            },
+            {
+              "id": "subject-ethnicity-mixed",
+              "title": "Mixed heritage",
+              "variants": {
+                "man": { "phrase": "of mixed heritage", "tag": "mixed heritage" },
+                "woman": { "phrase": "of mixed heritage", "tag": "mixed heritage" },
+                "person": { "phrase": "of mixed heritage", "tag": "mixed heritage" }
+              }
+            }
           ]
         }
       ]
@@ -639,79 +1101,436 @@
           "id": "pose-expression",
           "title": "Expression",
           "selection": "single",
+          "subjectVariants": true,
           "options": [
-            { "id": "pose-expression-soft-smile", "title": "Soft smile", "phrase": "a soft, closed-lip smile", "tag": "light smile" },
-            { "id": "pose-expression-grin", "title": "Big grin", "phrase": "a wide, delighted grin", "tag": "grin" },
-            { "id": "pose-expression-laughing", "title": "Laughing", "phrase": "laughing openly", "tag": "laughing" },
-            { "id": "pose-expression-shy", "title": "Shy smile", "phrase": "a shy, sidelong smile", "tag": "shy smile" },
-            { "id": "pose-expression-smirk", "title": "Smirk", "phrase": "a sly, lopsided half-smile", "tag": "smirk" },
-            { "id": "pose-expression-serene", "title": "Serene", "phrase": "a serene, untroubled calm", "tag": "calm" },
-            { "id": "pose-expression-serious", "title": "Serious", "phrase": "a calm, serious expression", "tag": "serious" },
-            { "id": "pose-expression-thoughtful", "title": "Thoughtful", "phrase": "a thoughtful, faraway look", "tag": "pensive" },
-            { "id": "pose-expression-focused", "title": "Focused", "phrase": "a brow furrowed in concentration", "tag": "concentrating" },
-            { "id": "pose-expression-determined", "title": "Determined", "phrase": "a determined set to the jaw", "tag": "determined" },
-            { "id": "pose-expression-surprised", "title": "Surprised", "phrase": "eyebrows raised in open surprise", "tag": "surprised" },
-            { "id": "pose-expression-wistful", "title": "Wistful", "phrase": "a wistful, slightly sad look", "tag": "sad" }
+            {
+              "id": "pose-expression-soft-smile",
+              "title": "Soft smile",
+              "variants": {
+                "man": { "phrase": "a soft, closed-lip smile", "tag": "light smile" },
+                "woman": { "phrase": "a soft, closed-lip smile", "tag": "light smile" },
+                "person": { "phrase": "a soft, closed-lip smile", "tag": "light smile" }
+              }
+            },
+            {
+              "id": "pose-expression-grin",
+              "title": "Big grin",
+              "variants": {
+                "man": { "phrase": "a wide, delighted grin", "tag": "grin" },
+                "woman": { "phrase": "a wide, delighted grin", "tag": "grin" },
+                "person": { "phrase": "a wide, delighted grin", "tag": "grin" }
+              }
+            },
+            {
+              "id": "pose-expression-laughing",
+              "title": "Laughing",
+              "variants": {
+                "man": { "phrase": "laughing openly", "tag": "laughing" },
+                "woman": { "phrase": "laughing openly", "tag": "laughing" },
+                "person": { "phrase": "laughing openly", "tag": "laughing" }
+              }
+            },
+            {
+              "id": "pose-expression-shy",
+              "title": "Shy smile",
+              "variants": {
+                "man": { "phrase": "a shy, sidelong smile", "tag": "shy smile" },
+                "woman": { "phrase": "a shy, sidelong smile", "tag": "shy smile" },
+                "person": { "phrase": "a shy, sidelong smile", "tag": "shy smile" }
+              }
+            },
+            {
+              "id": "pose-expression-smirk",
+              "title": "Smirk",
+              "variants": {
+                "man": { "phrase": "a sly, lopsided half-smile", "tag": "smirk" },
+                "woman": { "phrase": "a sly, lopsided half-smile", "tag": "smirk" },
+                "person": { "phrase": "a sly, lopsided half-smile", "tag": "smirk" }
+              }
+            },
+            {
+              "id": "pose-expression-serene",
+              "title": "Serene",
+              "variants": {
+                "man": { "phrase": "a serene, untroubled calm", "tag": "calm" },
+                "woman": { "phrase": "a serene, untroubled calm", "tag": "calm" },
+                "person": { "phrase": "a serene, untroubled calm", "tag": "calm" }
+              }
+            },
+            {
+              "id": "pose-expression-serious",
+              "title": "Serious",
+              "variants": {
+                "man": { "phrase": "a calm, serious expression", "tag": "serious" },
+                "woman": { "phrase": "a calm, serious expression", "tag": "serious" },
+                "person": { "phrase": "a calm, serious expression", "tag": "serious" }
+              }
+            },
+            {
+              "id": "pose-expression-thoughtful",
+              "title": "Thoughtful",
+              "variants": {
+                "man": { "phrase": "a thoughtful, faraway look", "tag": "pensive" },
+                "woman": { "phrase": "a thoughtful, faraway look", "tag": "pensive" },
+                "person": { "phrase": "a thoughtful, faraway look", "tag": "pensive" }
+              }
+            },
+            {
+              "id": "pose-expression-focused",
+              "title": "Focused",
+              "variants": {
+                "man": { "phrase": "a brow furrowed in concentration", "tag": "concentrating" },
+                "woman": { "phrase": "a brow furrowed in concentration", "tag": "concentrating" },
+                "person": { "phrase": "a brow furrowed in concentration", "tag": "concentrating" }
+              }
+            },
+            {
+              "id": "pose-expression-determined",
+              "title": "Determined",
+              "variants": {
+                "man": { "phrase": "a determined set to the jaw", "tag": "determined" },
+                "woman": { "phrase": "a determined set to the jaw", "tag": "determined" },
+                "person": { "phrase": "a determined set to the jaw", "tag": "determined" }
+              }
+            },
+            {
+              "id": "pose-expression-surprised",
+              "title": "Surprised",
+              "variants": {
+                "man": { "phrase": "eyebrows raised in open surprise", "tag": "surprised" },
+                "woman": { "phrase": "eyebrows raised in open surprise", "tag": "surprised" },
+                "person": { "phrase": "eyebrows raised in open surprise", "tag": "surprised" }
+              }
+            },
+            {
+              "id": "pose-expression-wistful",
+              "title": "Wistful",
+              "variants": {
+                "man": { "phrase": "a wistful, slightly sad look", "tag": "sad" },
+                "woman": { "phrase": "a wistful, slightly sad look", "tag": "sad" },
+                "person": { "phrase": "a wistful, slightly sad look", "tag": "sad" }
+              }
+            }
           ]
         },
         {
           "id": "pose-orientation",
           "title": "Orientation",
           "selection": "single",
+          "subjectVariants": true,
           "options": [
-            { "id": "pose-orientation-facing", "title": "Facing the camera", "phrase": "body turned squarely toward the camera", "tag": "facing viewer" },
-            { "id": "pose-orientation-three-quarter", "title": "Three-quarter turn", "phrase": "body angled in a three-quarter turn", "tag": "three-quarter view" },
-            { "id": "pose-orientation-profile", "title": "Profile", "phrase": "seen in side profile", "tag": "from side, profile" },
-            { "id": "pose-orientation-turning", "title": "Mid-turn", "phrase": "caught turning toward the camera", "tag": "turning around" },
-            { "id": "pose-orientation-glance-back", "title": "Looking back", "phrase": "turned away and glancing back over one shoulder", "tag": "looking back" },
-            { "id": "pose-orientation-back", "title": "Back to camera", "phrase": "turned away, seen from behind", "tag": "from behind" }
+            {
+              "id": "pose-orientation-facing",
+              "title": "Facing the camera",
+              "variants": {
+                "man": { "phrase": "body turned squarely toward the camera", "tag": "facing viewer" },
+                "woman": { "phrase": "body turned squarely toward the camera", "tag": "facing viewer" },
+                "person": { "phrase": "body turned squarely toward the camera", "tag": "facing viewer" }
+              }
+            },
+            {
+              "id": "pose-orientation-three-quarter",
+              "title": "Three-quarter turn",
+              "variants": {
+                "man": { "phrase": "body angled in a three-quarter turn", "tag": "three-quarter view" },
+                "woman": { "phrase": "body angled in a three-quarter turn", "tag": "three-quarter view" },
+                "person": { "phrase": "body angled in a three-quarter turn", "tag": "three-quarter view" }
+              }
+            },
+            {
+              "id": "pose-orientation-profile",
+              "title": "Profile",
+              "variants": {
+                "man": { "phrase": "seen in side profile", "tag": "from side, profile" },
+                "woman": { "phrase": "seen in side profile", "tag": "from side, profile" },
+                "person": { "phrase": "seen in side profile", "tag": "from side, profile" }
+              }
+            },
+            {
+              "id": "pose-orientation-turning",
+              "title": "Mid-turn",
+              "variants": {
+                "man": { "phrase": "caught turning toward the camera", "tag": "turning around" },
+                "woman": { "phrase": "caught turning toward the camera", "tag": "turning around" },
+                "person": { "phrase": "caught turning toward the camera", "tag": "turning around" }
+              }
+            },
+            {
+              "id": "pose-orientation-glance-back",
+              "title": "Looking back",
+              "variants": {
+                "man": { "phrase": "turned away and glancing back over one shoulder", "tag": "looking back" },
+                "woman": { "phrase": "turned away and glancing back over one shoulder", "tag": "looking back" },
+                "person": { "phrase": "turned away and glancing back over one shoulder", "tag": "looking back" }
+              }
+            },
+            {
+              "id": "pose-orientation-back",
+              "title": "Back to camera",
+              "variants": {
+                "man": { "phrase": "turned away, seen from behind", "tag": "from behind" },
+                "woman": { "phrase": "turned away, seen from behind", "tag": "from behind" },
+                "person": { "phrase": "turned away, seen from behind", "tag": "from behind" }
+              }
+            }
           ]
         },
         {
           "id": "pose-gaze",
           "title": "Gaze",
           "selection": "single",
+          "subjectVariants": true,
           "options": [
-            { "id": "pose-gaze-camera", "title": "At the camera", "phrase": "looking straight into the lens", "tag": "looking at viewer" },
-            { "id": "pose-gaze-away", "title": "Looking away", "phrase": "glancing off to one side", "tag": "looking away" },
-            { "id": "pose-gaze-up", "title": "Looking up", "phrase": "gazing upward", "tag": "looking up" },
-            { "id": "pose-gaze-down", "title": "Looking down", "phrase": "eyes lowered, looking down", "tag": "looking down" },
-            { "id": "pose-gaze-distance", "title": "Into the distance", "phrase": "gazing far into the distance", "tag": "looking afar" },
-            { "id": "pose-gaze-closed", "title": "Eyes closed", "phrase": "eyes gently closed", "tag": "closed eyes" }
+            {
+              "id": "pose-gaze-camera",
+              "title": "At the camera",
+              "variants": {
+                "man": { "phrase": "looking straight into the lens", "tag": "looking at viewer" },
+                "woman": { "phrase": "looking straight into the lens", "tag": "looking at viewer" },
+                "person": { "phrase": "looking straight into the lens", "tag": "looking at viewer" }
+              }
+            },
+            {
+              "id": "pose-gaze-away",
+              "title": "Looking away",
+              "variants": {
+                "man": { "phrase": "glancing off to one side", "tag": "looking away" },
+                "woman": { "phrase": "glancing off to one side", "tag": "looking away" },
+                "person": { "phrase": "glancing off to one side", "tag": "looking away" }
+              }
+            },
+            {
+              "id": "pose-gaze-up",
+              "title": "Looking up",
+              "variants": {
+                "man": { "phrase": "gazing upward", "tag": "looking up" },
+                "woman": { "phrase": "gazing upward", "tag": "looking up" },
+                "person": { "phrase": "gazing upward", "tag": "looking up" }
+              }
+            },
+            {
+              "id": "pose-gaze-down",
+              "title": "Looking down",
+              "variants": {
+                "man": { "phrase": "eyes lowered, looking down", "tag": "looking down" },
+                "woman": { "phrase": "eyes lowered, looking down", "tag": "looking down" },
+                "person": { "phrase": "eyes lowered, looking down", "tag": "looking down" }
+              }
+            },
+            {
+              "id": "pose-gaze-distance",
+              "title": "Into the distance",
+              "variants": {
+                "man": { "phrase": "gazing far into the distance", "tag": "looking afar" },
+                "woman": { "phrase": "gazing far into the distance", "tag": "looking afar" },
+                "person": { "phrase": "gazing far into the distance", "tag": "looking afar" }
+              }
+            },
+            {
+              "id": "pose-gaze-closed",
+              "title": "Eyes closed",
+              "variants": {
+                "man": { "phrase": "eyes gently closed", "tag": "closed eyes" },
+                "woman": { "phrase": "eyes gently closed", "tag": "closed eyes" },
+                "person": { "phrase": "eyes gently closed", "tag": "closed eyes" }
+              }
+            }
           ]
         },
         {
           "id": "pose-hands",
           "title": "Hands",
           "selection": "single",
+          "subjectVariants": true,
           "options": [
-            { "id": "pose-hands-at-sides", "title": "Arms at sides", "phrase": "arms resting loosely at the sides", "tag": "arms at sides" },
-            { "id": "pose-hands-folded", "title": "Arms folded", "phrase": "arms folded across the chest", "tag": "crossed arms" },
-            { "id": "pose-hands-on-hips", "title": "Hands on hips", "phrase": "hands planted on the hips", "tag": "hands on hips" },
-            { "id": "pose-hands-pockets", "title": "Hands in pockets", "phrase": "hands tucked into pockets", "tag": "hands in pockets" },
-            { "id": "pose-hands-behind-back", "title": "Hands behind back", "phrase": "hands clasped behind the back", "tag": "arms behind back" },
-            { "id": "pose-hands-chin", "title": "Chin in hand", "phrase": "chin resting on one hand", "tag": "hand on own chin" },
-            { "id": "pose-hands-wave", "title": "Waving", "phrase": "one hand raised in a friendly wave", "tag": "waving" },
-            { "id": "pose-hands-hair", "title": "Hand in hair", "phrase": "one hand running through the hair", "tag": "hand in own hair" },
-            { "id": "pose-hands-mug", "title": "Holding a mug", "phrase": "both hands wrapped around a warm mug", "tag": "holding cup" },
-            { "id": "pose-hands-book", "title": "Holding a book", "phrase": "holding an open book", "tag": "holding book" },
-            { "id": "pose-hands-phone", "title": "Holding a phone", "phrase": "holding a phone and glancing at its screen", "tag": "holding phone" },
-            { "id": "pose-hands-pointing", "title": "Pointing", "phrase": "pointing toward something out of frame", "tag": "pointing" }
+            {
+              "id": "pose-hands-at-sides",
+              "title": "Arms at sides",
+              "variants": {
+                "man": { "phrase": "arms resting loosely at the sides", "tag": "arms at sides" },
+                "woman": { "phrase": "arms resting loosely at the sides", "tag": "arms at sides" },
+                "person": { "phrase": "arms resting loosely at the sides", "tag": "arms at sides" }
+              }
+            },
+            {
+              "id": "pose-hands-folded",
+              "title": "Arms folded",
+              "variants": {
+                "man": { "phrase": "arms folded across the chest", "tag": "crossed arms" },
+                "woman": { "phrase": "arms folded across the chest", "tag": "crossed arms" },
+                "person": { "phrase": "arms folded across the chest", "tag": "crossed arms" }
+              }
+            },
+            {
+              "id": "pose-hands-on-hips",
+              "title": "Hands on hips",
+              "variants": {
+                "man": { "phrase": "hands planted on the hips", "tag": "hands on hips" },
+                "woman": { "phrase": "hands planted on the hips", "tag": "hands on hips" },
+                "person": { "phrase": "hands planted on the hips", "tag": "hands on hips" }
+              }
+            },
+            {
+              "id": "pose-hands-pockets",
+              "title": "Hands in pockets",
+              "variants": {
+                "man": { "phrase": "hands tucked into pockets", "tag": "hands in pockets" },
+                "woman": { "phrase": "hands tucked into pockets", "tag": "hands in pockets" },
+                "person": { "phrase": "hands tucked into pockets", "tag": "hands in pockets" }
+              }
+            },
+            {
+              "id": "pose-hands-behind-back",
+              "title": "Hands behind back",
+              "variants": {
+                "man": { "phrase": "hands clasped behind the back", "tag": "arms behind back" },
+                "woman": { "phrase": "hands clasped behind the back", "tag": "arms behind back" },
+                "person": { "phrase": "hands clasped behind the back", "tag": "arms behind back" }
+              }
+            },
+            {
+              "id": "pose-hands-chin",
+              "title": "Chin in hand",
+              "variants": {
+                "man": { "phrase": "chin resting on one hand", "tag": "hand on own chin" },
+                "woman": { "phrase": "chin resting on one hand", "tag": "hand on own chin" },
+                "person": { "phrase": "chin resting on one hand", "tag": "hand on own chin" }
+              }
+            },
+            {
+              "id": "pose-hands-wave",
+              "title": "Waving",
+              "variants": {
+                "man": { "phrase": "one hand raised in a friendly wave", "tag": "waving" },
+                "woman": { "phrase": "one hand raised in a friendly wave", "tag": "waving" },
+                "person": { "phrase": "one hand raised in a friendly wave", "tag": "waving" }
+              }
+            },
+            {
+              "id": "pose-hands-hair",
+              "title": "Hand in hair",
+              "variants": {
+                "man": { "phrase": "one hand running through the hair", "tag": "hand in own hair" },
+                "woman": { "phrase": "one hand running through the hair", "tag": "hand in own hair" },
+                "person": { "phrase": "one hand running through the hair", "tag": "hand in own hair" }
+              }
+            },
+            {
+              "id": "pose-hands-mug",
+              "title": "Holding a mug",
+              "variants": {
+                "man": { "phrase": "both hands wrapped around a warm mug", "tag": "holding cup" },
+                "woman": { "phrase": "both hands wrapped around a warm mug", "tag": "holding cup" },
+                "person": { "phrase": "both hands wrapped around a warm mug", "tag": "holding cup" }
+              }
+            },
+            {
+              "id": "pose-hands-book",
+              "title": "Holding a book",
+              "variants": {
+                "man": { "phrase": "holding an open book", "tag": "holding book" },
+                "woman": { "phrase": "holding an open book", "tag": "holding book" },
+                "person": { "phrase": "holding an open book", "tag": "holding book" }
+              }
+            },
+            {
+              "id": "pose-hands-phone",
+              "title": "Holding a phone",
+              "variants": {
+                "man": { "phrase": "holding a phone and glancing at its screen", "tag": "holding phone" },
+                "woman": { "phrase": "holding a phone and glancing at its screen", "tag": "holding phone" },
+                "person": { "phrase": "holding a phone and glancing at its screen", "tag": "holding phone" }
+              }
+            },
+            {
+              "id": "pose-hands-pointing",
+              "title": "Pointing",
+              "variants": {
+                "man": { "phrase": "pointing toward something out of frame", "tag": "pointing" },
+                "woman": { "phrase": "pointing toward something out of frame", "tag": "pointing" },
+                "person": { "phrase": "pointing toward something out of frame", "tag": "pointing" }
+              }
+            }
           ]
         },
         {
           "id": "pose-legs",
           "title": "Legs",
           "selection": "single",
+          "subjectVariants": true,
           "options": [
-            { "id": "pose-legs-planted", "title": "Feet apart", "phrase": "feet planted shoulder-width apart", "tag": "legs apart" },
-            { "id": "pose-legs-weight-shift", "title": "Weight on one leg", "phrase": "weight shifted onto one leg, the other knee softly bent", "tag": "contrapposto" },
-            { "id": "pose-legs-crossed", "title": "Legs crossed", "phrase": "legs crossed at the knee", "tag": "crossed legs" },
-            { "id": "pose-legs-ankles-crossed", "title": "Ankles crossed", "phrase": "ankles loosely crossed", "tag": "crossed ankles" },
-            { "id": "pose-legs-knee-up", "title": "One knee drawn up", "phrase": "one knee drawn up toward the chest", "tag": "knee up" },
-            { "id": "pose-legs-stretched", "title": "Legs stretched out", "phrase": "legs stretched out in front", "tag": "legs outstretched" },
-            { "id": "pose-legs-mid-step", "title": "Mid-step", "phrase": "one foot lifted mid-step", "tag": "mid-step" },
-            { "id": "pose-legs-tiptoe", "title": "On tiptoe", "phrase": "rising up onto tiptoe", "tag": "tiptoes" }
+            {
+              "id": "pose-legs-planted",
+              "title": "Feet apart",
+              "variants": {
+                "man": { "phrase": "feet planted shoulder-width apart", "tag": "legs apart" },
+                "woman": { "phrase": "feet planted shoulder-width apart", "tag": "legs apart" },
+                "person": { "phrase": "feet planted shoulder-width apart", "tag": "legs apart" }
+              }
+            },
+            {
+              "id": "pose-legs-weight-shift",
+              "title": "Weight on one leg",
+              "variants": {
+                "man": { "phrase": "weight shifted onto one leg, the other knee softly bent", "tag": "contrapposto" },
+                "woman": { "phrase": "weight shifted onto one leg, the other knee softly bent", "tag": "contrapposto" },
+                "person": { "phrase": "weight shifted onto one leg, the other knee softly bent", "tag": "contrapposto" }
+              }
+            },
+            {
+              "id": "pose-legs-crossed",
+              "title": "Legs crossed",
+              "variants": {
+                "man": { "phrase": "legs crossed at the knee", "tag": "crossed legs" },
+                "woman": { "phrase": "legs crossed at the knee", "tag": "crossed legs" },
+                "person": { "phrase": "legs crossed at the knee", "tag": "crossed legs" }
+              }
+            },
+            {
+              "id": "pose-legs-ankles-crossed",
+              "title": "Ankles crossed",
+              "variants": {
+                "man": { "phrase": "ankles loosely crossed", "tag": "crossed ankles" },
+                "woman": { "phrase": "ankles loosely crossed", "tag": "crossed ankles" },
+                "person": { "phrase": "ankles loosely crossed", "tag": "crossed ankles" }
+              }
+            },
+            {
+              "id": "pose-legs-knee-up",
+              "title": "One knee drawn up",
+              "variants": {
+                "man": { "phrase": "one knee drawn up toward the chest", "tag": "knee up" },
+                "woman": { "phrase": "one knee drawn up toward the chest", "tag": "knee up" },
+                "person": { "phrase": "one knee drawn up toward the chest", "tag": "knee up" }
+              }
+            },
+            {
+              "id": "pose-legs-stretched",
+              "title": "Legs stretched out",
+              "variants": {
+                "man": { "phrase": "legs stretched out in front", "tag": "legs outstretched" },
+                "woman": { "phrase": "legs stretched out in front", "tag": "legs outstretched" },
+                "person": { "phrase": "legs stretched out in front", "tag": "legs outstretched" }
+              }
+            },
+            {
+              "id": "pose-legs-mid-step",
+              "title": "Mid-step",
+              "variants": {
+                "man": { "phrase": "one foot lifted mid-step", "tag": "mid-step" },
+                "woman": { "phrase": "one foot lifted mid-step", "tag": "mid-step" },
+                "person": { "phrase": "one foot lifted mid-step", "tag": "mid-step" }
+              }
+            },
+            {
+              "id": "pose-legs-tiptoe",
+              "title": "On tiptoe",
+              "variants": {
+                "man": { "phrase": "rising up onto tiptoe", "tag": "tiptoes" },
+                "woman": { "phrase": "rising up onto tiptoe", "tag": "tiptoes" },
+                "person": { "phrase": "rising up onto tiptoe", "tag": "tiptoes" }
+              }
+            }
           ]
         }
       ]
@@ -1356,96 +2175,471 @@
           "id": "clothing-eyewear",
           "title": "Eyewear",
           "selection": "single",
+          "subjectVariants": true,
           "options": [
-            { "id": "clothing-accessory-glasses", "title": "Round glasses", "phrase": "thin round wire-rimmed glasses", "tag": "glasses" },
-            { "id": "clothing-eyewear-thick-frames", "title": "Thick black frames", "phrase": "thick black rectangular glasses", "tag": "black-framed eyewear" },
-            { "id": "clothing-eyewear-cat-eye", "title": "Cat-eye glasses", "phrase": "tortoiseshell cat-eye glasses", "tag": "cat-eye glasses" },
-            { "id": "clothing-eyewear-rimless", "title": "Rimless glasses", "phrase": "light rimless glasses", "tag": "rimless eyewear" },
-            { "id": "clothing-eyewear-aviators", "title": "Aviator sunglasses", "phrase": "gold-rimmed aviator sunglasses", "tag": "aviator sunglasses" },
-            { "id": "clothing-eyewear-round-sunglasses", "title": "Round sunglasses", "phrase": "small round tinted sunglasses", "tag": "round sunglasses" },
-            { "id": "clothing-eyewear-sport", "title": "Sport sunglasses", "phrase": "wraparound sport sunglasses", "tag": "sunglasses" }
+            {
+              "id": "clothing-accessory-glasses",
+              "title": "Round glasses",
+              "variants": {
+                "man": { "phrase": "thin round wire-rimmed glasses", "tag": "glasses" },
+                "woman": { "phrase": "thin round wire-rimmed glasses", "tag": "glasses" },
+                "person": { "phrase": "thin round wire-rimmed glasses", "tag": "glasses" }
+              }
+            },
+            {
+              "id": "clothing-eyewear-thick-frames",
+              "title": "Thick black frames",
+              "variants": {
+                "man": { "phrase": "thick black rectangular glasses", "tag": "black-framed eyewear" },
+                "woman": { "phrase": "thick black rectangular glasses", "tag": "black-framed eyewear" },
+                "person": { "phrase": "thick black rectangular glasses", "tag": "black-framed eyewear" }
+              }
+            },
+            {
+              "id": "clothing-eyewear-cat-eye",
+              "title": "Cat-eye glasses",
+              "variants": {
+                "man": { "phrase": "tortoiseshell cat-eye glasses", "tag": "cat-eye glasses" },
+                "woman": { "phrase": "tortoiseshell cat-eye glasses", "tag": "cat-eye glasses" },
+                "person": { "phrase": "tortoiseshell cat-eye glasses", "tag": "cat-eye glasses" }
+              }
+            },
+            {
+              "id": "clothing-eyewear-rimless",
+              "title": "Rimless glasses",
+              "variants": {
+                "man": { "phrase": "light rimless glasses", "tag": "rimless eyewear" },
+                "woman": { "phrase": "light rimless glasses", "tag": "rimless eyewear" },
+                "person": { "phrase": "light rimless glasses", "tag": "rimless eyewear" }
+              }
+            },
+            {
+              "id": "clothing-eyewear-aviators",
+              "title": "Aviator sunglasses",
+              "variants": {
+                "man": { "phrase": "gold-rimmed aviator sunglasses", "tag": "aviator sunglasses" },
+                "woman": { "phrase": "gold-rimmed aviator sunglasses", "tag": "aviator sunglasses" },
+                "person": { "phrase": "gold-rimmed aviator sunglasses", "tag": "aviator sunglasses" }
+              }
+            },
+            {
+              "id": "clothing-eyewear-round-sunglasses",
+              "title": "Round sunglasses",
+              "variants": {
+                "man": { "phrase": "small round tinted sunglasses", "tag": "round sunglasses" },
+                "woman": { "phrase": "small round tinted sunglasses", "tag": "round sunglasses" },
+                "person": { "phrase": "small round tinted sunglasses", "tag": "round sunglasses" }
+              }
+            },
+            {
+              "id": "clothing-eyewear-sport",
+              "title": "Sport sunglasses",
+              "variants": {
+                "man": { "phrase": "wraparound sport sunglasses", "tag": "sunglasses" },
+                "woman": { "phrase": "wraparound sport sunglasses", "tag": "sunglasses" },
+                "person": { "phrase": "wraparound sport sunglasses", "tag": "sunglasses" }
+              }
+            }
           ]
         },
         {
           "id": "clothing-jewelry",
           "title": "Jewelry",
           "selection": "multiple",
+          "subjectVariants": true,
           "rollMax": 3,
           "options": [
-            { "id": "clothing-accessory-necklace", "title": "Pendant necklace", "phrase": "a small silver pendant necklace", "tag": "necklace" },
-            { "id": "clothing-jewelry-chain", "title": "Chain necklace", "phrase": "a chunky gold chain necklace", "tag": "chain necklace" },
-            { "id": "clothing-jewelry-pearls", "title": "Pearl strand", "phrase": "a single strand of pearls", "tag": "pearl necklace" },
-            { "id": "clothing-jewelry-stud-earrings", "title": "Stud earrings", "phrase": "small gold stud earrings", "tag": "stud earrings" },
-            { "id": "clothing-jewelry-hoop-earrings", "title": "Hoop earrings", "phrase": "large gold hoop earrings", "tag": "hoop earrings" },
-            { "id": "clothing-jewelry-nose-stud", "title": "Nose stud", "phrase": "a tiny silver nose stud", "tag": "nose piercing" },
-            { "id": "clothing-jewelry-signet-ring", "title": "Signet ring", "phrase": "a heavy silver signet ring", "tag": "ring" },
-            { "id": "clothing-jewelry-stacked-rings", "title": "Stacked rings", "phrase": "several thin stacked rings", "tag": "multiple rings" },
-            { "id": "clothing-jewelry-bangles", "title": "Bangles", "phrase": "a stack of thin gold bangles", "tag": "bangle" },
-            { "id": "clothing-jewelry-beaded-bracelet", "title": "Beaded bracelet", "phrase": "a wooden beaded bracelet", "tag": "bracelet" }
+            {
+              "id": "clothing-accessory-necklace",
+              "title": "Pendant necklace",
+              "variants": {
+                "man": { "phrase": "a small silver pendant necklace", "tag": "necklace" },
+                "woman": { "phrase": "a small silver pendant necklace", "tag": "necklace" },
+                "person": { "phrase": "a small silver pendant necklace", "tag": "necklace" }
+              }
+            },
+            {
+              "id": "clothing-jewelry-chain",
+              "title": "Chain necklace",
+              "variants": {
+                "man": { "phrase": "a chunky gold chain necklace", "tag": "chain necklace" },
+                "woman": { "phrase": "a chunky gold chain necklace", "tag": "chain necklace" },
+                "person": { "phrase": "a chunky gold chain necklace", "tag": "chain necklace" }
+              }
+            },
+            {
+              "id": "clothing-jewelry-pearls",
+              "title": "Pearl strand",
+              "variants": {
+                "man": { "phrase": "a single strand of pearls", "tag": "pearl necklace" },
+                "woman": { "phrase": "a single strand of pearls", "tag": "pearl necklace" },
+                "person": { "phrase": "a single strand of pearls", "tag": "pearl necklace" }
+              }
+            },
+            {
+              "id": "clothing-jewelry-stud-earrings",
+              "title": "Stud earrings",
+              "variants": {
+                "man": { "phrase": "small gold stud earrings", "tag": "stud earrings" },
+                "woman": { "phrase": "small gold stud earrings", "tag": "stud earrings" },
+                "person": { "phrase": "small gold stud earrings", "tag": "stud earrings" }
+              }
+            },
+            {
+              "id": "clothing-jewelry-hoop-earrings",
+              "title": "Hoop earrings",
+              "variants": {
+                "man": { "phrase": "large gold hoop earrings", "tag": "hoop earrings" },
+                "woman": { "phrase": "large gold hoop earrings", "tag": "hoop earrings" },
+                "person": { "phrase": "large gold hoop earrings", "tag": "hoop earrings" }
+              }
+            },
+            {
+              "id": "clothing-jewelry-nose-stud",
+              "title": "Nose stud",
+              "variants": {
+                "man": { "phrase": "a tiny silver nose stud", "tag": "nose piercing" },
+                "woman": { "phrase": "a tiny silver nose stud", "tag": "nose piercing" },
+                "person": { "phrase": "a tiny silver nose stud", "tag": "nose piercing" }
+              }
+            },
+            {
+              "id": "clothing-jewelry-signet-ring",
+              "title": "Signet ring",
+              "variants": {
+                "man": { "phrase": "a heavy silver signet ring", "tag": "ring" },
+                "woman": { "phrase": "a heavy silver signet ring", "tag": "ring" },
+                "person": { "phrase": "a heavy silver signet ring", "tag": "ring" }
+              }
+            },
+            {
+              "id": "clothing-jewelry-stacked-rings",
+              "title": "Stacked rings",
+              "variants": {
+                "man": { "phrase": "several thin stacked rings", "tag": "multiple rings" },
+                "woman": { "phrase": "several thin stacked rings", "tag": "multiple rings" },
+                "person": { "phrase": "several thin stacked rings", "tag": "multiple rings" }
+              }
+            },
+            {
+              "id": "clothing-jewelry-bangles",
+              "title": "Bangles",
+              "variants": {
+                "man": { "phrase": "a stack of thin gold bangles", "tag": "bangle" },
+                "woman": { "phrase": "a stack of thin gold bangles", "tag": "bangle" },
+                "person": { "phrase": "a stack of thin gold bangles", "tag": "bangle" }
+              }
+            },
+            {
+              "id": "clothing-jewelry-beaded-bracelet",
+              "title": "Beaded bracelet",
+              "variants": {
+                "man": { "phrase": "a wooden beaded bracelet", "tag": "bracelet" },
+                "woman": { "phrase": "a wooden beaded bracelet", "tag": "bracelet" },
+                "person": { "phrase": "a wooden beaded bracelet", "tag": "bracelet" }
+              }
+            }
           ]
         },
         {
           "id": "clothing-bags",
           "title": "Bags",
           "selection": "single",
+          "subjectVariants": true,
           "options": [
-            { "id": "clothing-bag-satchel", "title": "Leather satchel", "phrase": "a worn leather satchel slung across the body", "tag": "satchel" },
-            { "id": "clothing-bag-backpack", "title": "Backpack", "phrase": "a canvas backpack over one shoulder", "tag": "backpack" },
-            { "id": "clothing-bag-tote", "title": "Tote bag", "phrase": "a sturdy canvas tote bag", "tag": "tote bag" },
-            { "id": "clothing-bag-crossbody", "title": "Crossbody bag", "phrase": "a small leather crossbody bag", "tag": "shoulder bag" },
-            { "id": "clothing-bag-clutch", "title": "Clutch", "phrase": "a beaded evening clutch held in one hand", "tag": "clutch bag" },
-            { "id": "clothing-bag-briefcase", "title": "Briefcase", "phrase": "a slim leather briefcase", "tag": "briefcase" },
-            { "id": "clothing-bag-duffel", "title": "Duffel bag", "phrase": "a weathered canvas duffel bag", "tag": "duffel bag" }
+            {
+              "id": "clothing-bag-satchel",
+              "title": "Leather satchel",
+              "variants": {
+                "man": { "phrase": "a worn leather satchel slung across the body", "tag": "satchel" },
+                "woman": { "phrase": "a worn leather satchel slung across the body", "tag": "satchel" },
+                "person": { "phrase": "a worn leather satchel slung across the body", "tag": "satchel" }
+              }
+            },
+            {
+              "id": "clothing-bag-backpack",
+              "title": "Backpack",
+              "variants": {
+                "man": { "phrase": "a canvas backpack over one shoulder", "tag": "backpack" },
+                "woman": { "phrase": "a canvas backpack over one shoulder", "tag": "backpack" },
+                "person": { "phrase": "a canvas backpack over one shoulder", "tag": "backpack" }
+              }
+            },
+            {
+              "id": "clothing-bag-tote",
+              "title": "Tote bag",
+              "variants": {
+                "man": { "phrase": "a sturdy canvas tote bag", "tag": "tote bag" },
+                "woman": { "phrase": "a sturdy canvas tote bag", "tag": "tote bag" },
+                "person": { "phrase": "a sturdy canvas tote bag", "tag": "tote bag" }
+              }
+            },
+            {
+              "id": "clothing-bag-crossbody",
+              "title": "Crossbody bag",
+              "variants": {
+                "man": { "phrase": "a small leather crossbody bag", "tag": "shoulder bag" },
+                "woman": { "phrase": "a small leather crossbody bag", "tag": "shoulder bag" },
+                "person": { "phrase": "a small leather crossbody bag", "tag": "shoulder bag" }
+              }
+            },
+            {
+              "id": "clothing-bag-clutch",
+              "title": "Clutch",
+              "variants": {
+                "man": { "phrase": "a beaded evening clutch held in one hand", "tag": "clutch bag" },
+                "woman": { "phrase": "a beaded evening clutch held in one hand", "tag": "clutch bag" },
+                "person": { "phrase": "a beaded evening clutch held in one hand", "tag": "clutch bag" }
+              }
+            },
+            {
+              "id": "clothing-bag-briefcase",
+              "title": "Briefcase",
+              "variants": {
+                "man": { "phrase": "a slim leather briefcase", "tag": "briefcase" },
+                "woman": { "phrase": "a slim leather briefcase", "tag": "briefcase" },
+                "person": { "phrase": "a slim leather briefcase", "tag": "briefcase" }
+              }
+            },
+            {
+              "id": "clothing-bag-duffel",
+              "title": "Duffel bag",
+              "variants": {
+                "man": { "phrase": "a weathered canvas duffel bag", "tag": "duffel bag" },
+                "woman": { "phrase": "a weathered canvas duffel bag", "tag": "duffel bag" },
+                "person": { "phrase": "a weathered canvas duffel bag", "tag": "duffel bag" }
+              }
+            }
           ]
         },
         {
           "id": "clothing-gloves",
           "title": "Gloves",
           "selection": "single",
+          "subjectVariants": true,
           "options": [
-            { "id": "clothing-glove-leather", "title": "Leather gloves", "phrase": "fitted black leather gloves", "tag": "black gloves" },
-            { "id": "clothing-glove-knit", "title": "Knit gloves", "phrase": "chunky knit wool gloves", "tag": "knit gloves" },
-            { "id": "clothing-glove-fingerless", "title": "Fingerless gloves", "phrase": "fingerless knit gloves", "tag": "fingerless gloves" },
-            { "id": "clothing-glove-evening", "title": "Evening gloves", "phrase": "long satin evening gloves", "tag": "elbow gloves" },
-            { "id": "clothing-glove-work", "title": "Work gloves", "phrase": "worn canvas work gloves", "tag": "work gloves" }
+            {
+              "id": "clothing-glove-leather",
+              "title": "Leather gloves",
+              "variants": {
+                "man": { "phrase": "fitted black leather gloves", "tag": "black gloves" },
+                "woman": { "phrase": "fitted black leather gloves", "tag": "black gloves" },
+                "person": { "phrase": "fitted black leather gloves", "tag": "black gloves" }
+              }
+            },
+            {
+              "id": "clothing-glove-knit",
+              "title": "Knit gloves",
+              "variants": {
+                "man": { "phrase": "chunky knit wool gloves", "tag": "knit gloves" },
+                "woman": { "phrase": "chunky knit wool gloves", "tag": "knit gloves" },
+                "person": { "phrase": "chunky knit wool gloves", "tag": "knit gloves" }
+              }
+            },
+            {
+              "id": "clothing-glove-fingerless",
+              "title": "Fingerless gloves",
+              "variants": {
+                "man": { "phrase": "fingerless knit gloves", "tag": "fingerless gloves" },
+                "woman": { "phrase": "fingerless knit gloves", "tag": "fingerless gloves" },
+                "person": { "phrase": "fingerless knit gloves", "tag": "fingerless gloves" }
+              }
+            },
+            {
+              "id": "clothing-glove-evening",
+              "title": "Evening gloves",
+              "variants": {
+                "man": { "phrase": "long satin evening gloves", "tag": "elbow gloves" },
+                "woman": { "phrase": "long satin evening gloves", "tag": "elbow gloves" },
+                "person": { "phrase": "long satin evening gloves", "tag": "elbow gloves" }
+              }
+            },
+            {
+              "id": "clothing-glove-work",
+              "title": "Work gloves",
+              "variants": {
+                "man": { "phrase": "worn canvas work gloves", "tag": "work gloves" },
+                "woman": { "phrase": "worn canvas work gloves", "tag": "work gloves" },
+                "person": { "phrase": "worn canvas work gloves", "tag": "work gloves" }
+              }
+            }
           ]
         },
         {
           "id": "clothing-scarves",
           "title": "Scarves",
           "selection": "single",
+          "subjectVariants": true,
           "options": [
-            { "id": "clothing-accessory-scarf", "title": "Wool scarf", "phrase": "a loosely wrapped wool scarf", "tag": "scarf" },
-            { "id": "clothing-scarf-chunky", "title": "Chunky knit scarf", "phrase": "an oversized chunky knit scarf", "tag": "knit scarf" },
-            { "id": "clothing-scarf-tartan", "title": "Tartan scarf", "phrase": "a soft tartan blanket scarf", "tag": "plaid scarf" },
-            { "id": "clothing-scarf-silk", "title": "Silk neckerchief", "phrase": "a small silk scarf knotted at the throat", "tag": "neckerchief" },
-            { "id": "clothing-scarf-linen", "title": "Linen scarf", "phrase": "a light linen scarf draped loosely", "tag": "light scarf" },
-            { "id": "clothing-scarf-bandana", "title": "Bandana", "phrase": "a red bandana tied at the neck", "tag": "bandana" }
+            {
+              "id": "clothing-accessory-scarf",
+              "title": "Wool scarf",
+              "variants": {
+                "man": { "phrase": "a loosely wrapped wool scarf", "tag": "scarf" },
+                "woman": { "phrase": "a loosely wrapped wool scarf", "tag": "scarf" },
+                "person": { "phrase": "a loosely wrapped wool scarf", "tag": "scarf" }
+              }
+            },
+            {
+              "id": "clothing-scarf-chunky",
+              "title": "Chunky knit scarf",
+              "variants": {
+                "man": { "phrase": "an oversized chunky knit scarf", "tag": "knit scarf" },
+                "woman": { "phrase": "an oversized chunky knit scarf", "tag": "knit scarf" },
+                "person": { "phrase": "an oversized chunky knit scarf", "tag": "knit scarf" }
+              }
+            },
+            {
+              "id": "clothing-scarf-tartan",
+              "title": "Tartan scarf",
+              "variants": {
+                "man": { "phrase": "a soft tartan blanket scarf", "tag": "plaid scarf" },
+                "woman": { "phrase": "a soft tartan blanket scarf", "tag": "plaid scarf" },
+                "person": { "phrase": "a soft tartan blanket scarf", "tag": "plaid scarf" }
+              }
+            },
+            {
+              "id": "clothing-scarf-silk",
+              "title": "Silk neckerchief",
+              "variants": {
+                "man": { "phrase": "a small silk scarf knotted at the throat", "tag": "neckerchief" },
+                "woman": { "phrase": "a small silk scarf knotted at the throat", "tag": "neckerchief" },
+                "person": { "phrase": "a small silk scarf knotted at the throat", "tag": "neckerchief" }
+              }
+            },
+            {
+              "id": "clothing-scarf-linen",
+              "title": "Linen scarf",
+              "variants": {
+                "man": { "phrase": "a light linen scarf draped loosely", "tag": "light scarf" },
+                "woman": { "phrase": "a light linen scarf draped loosely", "tag": "light scarf" },
+                "person": { "phrase": "a light linen scarf draped loosely", "tag": "light scarf" }
+              }
+            },
+            {
+              "id": "clothing-scarf-bandana",
+              "title": "Bandana",
+              "variants": {
+                "man": { "phrase": "a red bandana tied at the neck", "tag": "bandana" },
+                "woman": { "phrase": "a red bandana tied at the neck", "tag": "bandana" },
+                "person": { "phrase": "a red bandana tied at the neck", "tag": "bandana" }
+              }
+            }
           ]
         },
         {
           "id": "clothing-belts",
           "title": "Belts",
           "selection": "single",
+          "subjectVariants": true,
           "options": [
-            { "id": "clothing-belt-leather", "title": "Leather belt", "phrase": "a brown leather belt with a brass buckle", "tag": "belt" },
-            { "id": "clothing-belt-woven", "title": "Woven belt", "phrase": "a braided woven belt", "tag": "woven belt" },
-            { "id": "clothing-belt-wide", "title": "Wide waist belt", "phrase": "a wide belt cinched at the waist", "tag": "waist belt" },
-            { "id": "clothing-belt-chain", "title": "Chain belt", "phrase": "a slim gold chain belt", "tag": "chain belt" },
-            { "id": "clothing-belt-canvas", "title": "Canvas belt", "phrase": "a canvas webbing belt with a metal slide buckle", "tag": "canvas belt" }
+            {
+              "id": "clothing-belt-leather",
+              "title": "Leather belt",
+              "variants": {
+                "man": { "phrase": "a brown leather belt with a brass buckle", "tag": "belt" },
+                "woman": { "phrase": "a brown leather belt with a brass buckle", "tag": "belt" },
+                "person": { "phrase": "a brown leather belt with a brass buckle", "tag": "belt" }
+              }
+            },
+            {
+              "id": "clothing-belt-woven",
+              "title": "Woven belt",
+              "variants": {
+                "man": { "phrase": "a braided woven belt", "tag": "woven belt" },
+                "woman": { "phrase": "a braided woven belt", "tag": "woven belt" },
+                "person": { "phrase": "a braided woven belt", "tag": "woven belt" }
+              }
+            },
+            {
+              "id": "clothing-belt-wide",
+              "title": "Wide waist belt",
+              "variants": {
+                "man": { "phrase": "a wide belt cinched at the waist", "tag": "waist belt" },
+                "woman": { "phrase": "a wide belt cinched at the waist", "tag": "waist belt" },
+                "person": { "phrase": "a wide belt cinched at the waist", "tag": "waist belt" }
+              }
+            },
+            {
+              "id": "clothing-belt-chain",
+              "title": "Chain belt",
+              "variants": {
+                "man": { "phrase": "a slim gold chain belt", "tag": "chain belt" },
+                "woman": { "phrase": "a slim gold chain belt", "tag": "chain belt" },
+                "person": { "phrase": "a slim gold chain belt", "tag": "chain belt" }
+              }
+            },
+            {
+              "id": "clothing-belt-canvas",
+              "title": "Canvas belt",
+              "variants": {
+                "man": { "phrase": "a canvas webbing belt with a metal slide buckle", "tag": "canvas belt" },
+                "woman": { "phrase": "a canvas webbing belt with a metal slide buckle", "tag": "canvas belt" },
+                "person": { "phrase": "a canvas webbing belt with a metal slide buckle", "tag": "canvas belt" }
+              }
+            }
           ]
         },
         {
           "id": "clothing-watches",
           "title": "Watches",
           "selection": "single",
+          "subjectVariants": true,
           "options": [
-            { "id": "clothing-accessory-watch", "title": "Slim wristwatch", "phrase": "a slim analog wristwatch", "tag": "wristwatch" },
-            { "id": "clothing-watch-dive", "title": "Dive watch", "phrase": "a chunky steel dive watch", "tag": "dive watch" },
-            { "id": "clothing-watch-gold", "title": "Gold dress watch", "phrase": "a thin gold dress watch", "tag": "gold watch" },
-            { "id": "clothing-watch-field", "title": "Field watch", "phrase": "a vintage field watch on a worn leather strap", "tag": "leather watch" },
-            { "id": "clothing-watch-smartwatch", "title": "Smartwatch", "phrase": "a sleek black smartwatch", "tag": "smartwatch" },
-            { "id": "clothing-watch-pocket", "title": "Pocket watch", "phrase": "a brass pocket watch on a chain", "tag": "pocket watch" }
+            {
+              "id": "clothing-accessory-watch",
+              "title": "Slim wristwatch",
+              "variants": {
+                "man": { "phrase": "a slim analog wristwatch", "tag": "wristwatch" },
+                "woman": { "phrase": "a slim analog wristwatch", "tag": "wristwatch" },
+                "person": { "phrase": "a slim analog wristwatch", "tag": "wristwatch" }
+              }
+            },
+            {
+              "id": "clothing-watch-dive",
+              "title": "Dive watch",
+              "variants": {
+                "man": { "phrase": "a chunky steel dive watch", "tag": "dive watch" },
+                "woman": { "phrase": "a chunky steel dive watch", "tag": "dive watch" },
+                "person": { "phrase": "a chunky steel dive watch", "tag": "dive watch" }
+              }
+            },
+            {
+              "id": "clothing-watch-gold",
+              "title": "Gold dress watch",
+              "variants": {
+                "man": { "phrase": "a thin gold dress watch", "tag": "gold watch" },
+                "woman": { "phrase": "a thin gold dress watch", "tag": "gold watch" },
+                "person": { "phrase": "a thin gold dress watch", "tag": "gold watch" }
+              }
+            },
+            {
+              "id": "clothing-watch-field",
+              "title": "Field watch",
+              "variants": {
+                "man": { "phrase": "a vintage field watch on a worn leather strap", "tag": "leather watch" },
+                "woman": { "phrase": "a vintage field watch on a worn leather strap", "tag": "leather watch" },
+                "person": { "phrase": "a vintage field watch on a worn leather strap", "tag": "leather watch" }
+              }
+            },
+            {
+              "id": "clothing-watch-smartwatch",
+              "title": "Smartwatch",
+              "variants": {
+                "man": { "phrase": "a sleek black smartwatch", "tag": "smartwatch" },
+                "woman": { "phrase": "a sleek black smartwatch", "tag": "smartwatch" },
+                "person": { "phrase": "a sleek black smartwatch", "tag": "smartwatch" }
+              }
+            },
+            {
+              "id": "clothing-watch-pocket",
+              "title": "Pocket watch",
+              "variants": {
+                "man": { "phrase": "a brass pocket watch on a chain", "tag": "pocket watch" },
+                "woman": { "phrase": "a brass pocket watch on a chain", "tag": "pocket watch" },
+                "person": { "phrase": "a brass pocket watch on a chain", "tag": "pocket watch" }
+              }
+            }
           ]
         }
       ]
