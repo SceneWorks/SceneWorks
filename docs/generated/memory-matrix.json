@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:f67a73817e85e8b1b834b7cdb69253458e00546e02068f9ed18077b84160c29c",
+    "sceneWorksRevision": "source-tree:60508b6f0fa9539705187fbfe9b69cfb1bbc5f0134789bcb051fb0a282c0240d",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "e9adae08e249a0f752fe49c1de4fb2911c4d158bb2de2adbd8c54237e62ba35e"
+        "sha256": "dc8af610594e42cbb2e516866e35a080b543ba7838f9dda35c10e33e828d1909"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "64058898b42d7952845a918f356c04796288aa3d9311946281d9f4081ed831c9"
+        "sha256": "79d6d46ac8c499b3e77a7c30f594451e39fa0c715f998e9c77b58c7ff8d6559f"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -193,7 +193,7 @@
     "anchors": 240,
     "analyticOnlyCells": 91,
     "anchoredCells": 4224,
-    "staleAnchors": 61,
+    "staleAnchors": 60,
     "attestedAnchors": 0,
     "fullModels": 0
   },
@@ -7456,7 +7456,7 @@
       "cells": 4
     },
     {
-      "id": "sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-9698813bd1b3ac3dff77",
+      "id": "sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-d1def6a39738319b5fd4",
       "modelId": "sd3_5_large_turbo",
       "backend": "mlx",
       "tier": "bf16",
@@ -7468,8 +7468,8 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/sd3-5-large-turbo-bf16-mlx-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/sd3-5-large-turbo-bf16-mlx-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 4
     },
@@ -184842,10 +184842,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-9698813bd1b3ac3dff77",
+        "id": "sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-d1def6a39738319b5fd4",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-9698813bd1b3ac3dff77",
-        "current": false,
+        "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-d1def6a39738319b5fd4",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -184862,7 +184862,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-9698813bd1b3ac3dff77"
+            "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-d1def6a39738319b5fd4"
           }
         ]
       }
@@ -184898,10 +184898,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-9698813bd1b3ac3dff77",
+        "id": "sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-d1def6a39738319b5fd4",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-9698813bd1b3ac3dff77",
-        "current": false,
+        "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-d1def6a39738319b5fd4",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -184918,7 +184918,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-9698813bd1b3ac3dff77"
+            "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-d1def6a39738319b5fd4"
           }
         ]
       }
@@ -184948,10 +184948,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-9698813bd1b3ac3dff77",
+        "id": "sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-d1def6a39738319b5fd4",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-9698813bd1b3ac3dff77",
-        "current": false,
+        "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-d1def6a39738319b5fd4",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -184968,7 +184968,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-9698813bd1b3ac3dff77"
+            "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-d1def6a39738319b5fd4"
           }
         ]
       }
@@ -185004,10 +185004,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-9698813bd1b3ac3dff77",
+        "id": "sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-d1def6a39738319b5fd4",
         "tier": "bf16",
-        "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-9698813bd1b3ac3dff77",
-        "current": false,
+        "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-d1def6a39738319b5fd4",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -185024,7 +185024,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-9698813bd1b3ac3dff77"
+            "source": "config/memory-anchors.json#sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-d1def6a39738319b5fd4"
           }
         ]
       }
@@ -267137,13 +267137,13 @@
       "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": "sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-9698813bd1b3ac3dff77",
-      "residentPeakBytes": 44543581664,
+      "residentAnchorId": "sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-d1def6a39738319b5fd4",
+      "residentPeakBytes": 44607062594,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
-      "minimumBytes": 30927442676,
+      "minimumBytes": 31035216850,
       "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-9698813bd1b3ac3dff77",
+      "minimumSource": "config/memory-anchors.json#sd3_5_large_turbo:mlx:bf16:base:base:sd3-5-large-turbo-bf16-mlx-shared-ladder-v1:imc-d1def6a39738319b5fd4",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
