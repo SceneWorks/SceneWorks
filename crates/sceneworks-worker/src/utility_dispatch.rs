@@ -1353,8 +1353,10 @@ async fn handle_job_failure_with(
                 "worker abandoned job after 409 attempt conflict without posting Failed"
             );
         }
+        // A typed refusal posts only its own key: the store adds it to the job's stored result,
+        // so every key the worker reported during the run stays (SW-7505).
         WorkerError::Validation(error) => {
-            let mut result = job.result.clone();
+            let mut result = JsonObject::new();
             result.insert(
                 "validationRefusal".to_owned(),
                 serde_json::to_value(&error).expect("serializable refusal"),
@@ -1371,8 +1373,14 @@ async fn handle_job_failure_with(
             let _ = update_job(api, &job.id, payload).await;
         }
         WorkerError::AdmissionRefused(refusal) => {
-            let mut result = job.result.clone();
+            let mut result = JsonObject::new();
             crate::error::record_admission_refusal(&mut result, &refusal);
+            tracing::error!(
+                event = "utility_job_failed",
+                jobId = %job.id,
+                error = %refusal.message,
+                "{message}"
+            );
             let payload = progress_payload(
                 JobStatus::Failed,
                 ProgressStage::Failed,
@@ -2227,7 +2235,10 @@ async fn memory_admission_refusal_records_admission_refusal_and_other_errors_do_
     assert_eq!(posts.len(), 2, "one terminal write per failure: {posts:?}");
     assert_eq!(posts[0]["status"], "failed");
     assert_eq!(posts[0]["error"], message);
-    assert_eq!(posts[0]["result"]["seed"], 7, "the earlier result is kept");
+    assert!(
+        posts[0]["result"].get("seed").is_none(),
+        "the claim-time result is not re-posted; the store keeps the stored keys"
+    );
     assert_eq!(
         posts[0]["result"]["admissionRefusal"],
         json!({

@@ -277,16 +277,17 @@ pub(crate) fn classify_engine_error(context: &str, error: gen_core::Error) -> Wo
             WorkerError::InvalidPayload(format!("{context}: {error}"))
         }
         other => {
-            // A registered LLM route (StarVector) wraps its text engine's error in `Backend`.
+            let detail = other.to_string();
+            // A registered LLM route (StarVector) wraps its text engine's error in `Backend`; the
+            // refusal keeps the job's error text byte-identical (`backend op failed: …`).
             if let gen_core::Error::Backend(inner) = &other {
                 if let Some(refused) = inner
                     .downcast_ref::<gen_core::core_llm::Error>()
-                    .and_then(|llm| llm_admission_refusal(context, llm))
+                    .and_then(|llm| llm_refusal(llm, format!("{context}: {detail}")))
                 {
                     return refused;
                 }
             }
-            let detail = other.to_string();
             match crate::preflight::cuda_driver_error_guidance(&detail) {
                 Some(guidance) => WorkerError::Engine(format!(
                     "{context}: {guidance}\n\nUnderlying CUDA error: {detail}"
@@ -303,27 +304,39 @@ pub(crate) fn record_admission_refusal(
     result: &mut serde_json::Map<String, serde_json::Value>,
     refusal: &sceneworks_core::admission::AdmissionRefusal,
 ) {
-    result.insert(
-        "admissionRefusal".to_owned(),
-        serde_json::json!({
-            "reasonCode": refusal.reason_code,
-            "domain": refusal.domain,
-            "neededBytes": refusal.needed_bytes,
-            "availableBytes": refusal.available_bytes,
-        }),
-    );
+    let mut recorded = serde_json::json!({
+        "reasonCode": refusal.reason_code,
+        "domain": refusal.domain,
+        "availableBytes": refusal.available_bytes,
+    });
+    // A refusal that fits nothing needs at least one byte; zero means the need is unknown (an
+    // unpriced recipe, or a selector with no rung to name), so the field is left out.
+    if refusal.needed_bytes > 0 {
+        recorded["neededBytes"] = refusal.needed_bytes.into();
+    }
+    result.insert("admissionRefusal".to_owned(), recorded);
 }
 
 /// The memory refusal a text LLM ended with, as [`WorkerError::AdmissionRefused`] (SW-7505), or
 /// `None` for any other LLM error. A request refusal arrives typed (`RequestResourceExhausted`). A
 /// load refusal arrives only as `InvalidRequest` text — the pinned inference crate types nothing
 /// else — so it is matched here, at the worker boundary, on the exact wording
-/// `core_llm::admit_load_memory` (and the older untyped `admit_request_memory`) produce. The
-/// message is `"{context}: {error}"`, or the error alone for an empty `context`.
+/// `core_llm::admit_load_memory`, `core_llm::admit_working_room` (and the older untyped
+/// `admit_request_memory`) produce. The message is `"{context}: {error}"`, or the error alone for
+/// an empty `context`.
 pub(crate) fn llm_admission_refusal(
     context: &str,
     error: &gen_core::core_llm::Error,
 ) -> Option<WorkerError> {
+    let message = if context.is_empty() {
+        error.to_string()
+    } else {
+        format!("{context}: {error}")
+    };
+    llm_refusal(error, message)
+}
+
+fn llm_refusal(error: &gen_core::core_llm::Error, message: String) -> Option<WorkerError> {
     let (binding_phase, needed_bytes, available_bytes) = match error {
         gen_core::core_llm::Error::RequestResourceExhausted(refusal) => (
             "llm_request",
@@ -333,18 +346,12 @@ pub(crate) fn llm_admission_refusal(
         gen_core::core_llm::Error::InvalidRequest(detail) => parse_llm_memory_refusal(detail)?,
         _ => return None,
     };
-    let domain = if cfg!(target_os = "macos") {
-        crate::admission::BudgetDomain::UnifiedMemory
-    } else {
-        crate::admission::BudgetDomain::DeviceVram
-    };
-    let message = if context.is_empty() {
-        error.to_string()
-    } else {
-        format!("{context}: {error}")
-    };
     Some(crate::admission::memory_refusal(
-        domain,
+        llm_budget_domain(
+            cfg!(target_os = "macos"),
+            cfg!(feature = "backend-candle"),
+            std::env::var("CANDLE_LLM_DEVICE").ok().as_deref(),
+        ),
         binding_phase,
         needed_bytes,
         available_bytes,
@@ -352,17 +359,44 @@ pub(crate) fn llm_admission_refusal(
     ))
 }
 
+/// The memory a text LLM is admitted against on this worker: unified memory on a Mac; on Candle,
+/// the CUDA device unless `CANDLE_LLM_DEVICE=cpu` forces the host (as candle-llm's own device
+/// selection does); host RAM in a build without the Candle bundle.
+fn llm_budget_domain(
+    macos: bool,
+    candle: bool,
+    device_override: Option<&str>,
+) -> crate::admission::BudgetDomain {
+    use crate::admission::BudgetDomain;
+    if macos {
+        BudgetDomain::UnifiedMemory
+    } else if candle && !device_override.is_some_and(|device| device.eq_ignore_ascii_case("cpu")) {
+        BudgetDomain::DeviceVram
+    } else {
+        BudgetDomain::HostRam
+    }
+}
+
 /// `(binding phase, needed bytes, available bytes)` of an untyped LLM memory refusal.
 fn parse_llm_memory_refusal(detail: &str) -> Option<(&'static str, u64, u64)> {
     const LOAD: &str = "load admission: loading this model requires an estimated ";
+    const WORKING_ROOM: &str = "load admission: it leaves ";
     const REQUEST: &str = "request requires an estimated ";
-    let (binding_phase, rest) = match detail.strip_prefix(LOAD) {
-        Some(rest) => ("llm_load", rest),
-        None => ("llm_request", detail.strip_prefix(REQUEST)?),
-    };
     let leading_number = |text: &str| {
         let digits = text.len() - text.trim_start_matches(|c: char| c.is_ascii_digit()).len();
         text[..digits].parse::<u64>().ok()
+    };
+    // `admit_working_room`: "…it leaves {spare} bytes for requests, and a request that describes a
+    // picture needs {needed}".
+    if let Some(rest) = detail.strip_prefix(WORKING_ROOM) {
+        let spare = leading_number(rest)?;
+        let (_, needed) =
+            rest.split_once(" bytes for requests, and a request that describes a picture needs ")?;
+        return Some(("llm_working_room", leading_number(needed)?, spare));
+    }
+    let (binding_phase, rest) = match detail.strip_prefix(LOAD) {
+        Some(rest) => ("llm_load", rest),
+        None => ("llm_request", detail.strip_prefix(REQUEST)?),
     };
     let needed = leading_number(rest)?;
     let (_, after) = rest.split_once(" but only ")?;
@@ -557,6 +591,23 @@ mod tests {
         );
         let refusal = typed(&load);
         assert_eq!((refusal.needed_bytes, refusal.available_bytes), (70, 50));
+        // The exact `core_llm::admit_working_room` wording: needed is the request's, available the
+        // spare the load leaves.
+        let working_room = LlmError::InvalidRequest(
+            "load admission: it leaves 1200 bytes for requests, and a request that describes a \
+             picture needs 3400"
+                .to_owned(),
+        );
+        let refusal = typed(&working_room);
+        assert_eq!(
+            (
+                refusal.binding_phase.as_str(),
+                refusal.needed_bytes,
+                refusal.available_bytes
+            ),
+            ("llm_working_room", 3400, 1200)
+        );
+        assert_eq!(refusal.message, format!("refine failed: {working_room}"));
         for other in [
             LlmError::InvalidRequest("max_new_tokens must be positive".to_owned()),
             LlmError::Canceled,
@@ -566,6 +617,75 @@ mod tests {
                 "{other}"
             );
         }
+    }
+
+    /// SW-7505: the LLM refusal's domain follows the device candle-llm actually runs on.
+    #[test]
+    fn the_llm_refusal_domain_follows_the_device() {
+        use crate::admission::BudgetDomain;
+        assert_eq!(
+            llm_budget_domain(true, false, None),
+            BudgetDomain::UnifiedMemory
+        );
+        assert_eq!(
+            llm_budget_domain(false, true, None),
+            BudgetDomain::DeviceVram
+        );
+        assert_eq!(
+            llm_budget_domain(false, true, Some("auto")),
+            BudgetDomain::DeviceVram
+        );
+        assert_eq!(
+            llm_budget_domain(false, true, Some("CPU")),
+            BudgetDomain::HostRam
+        );
+        assert_eq!(llm_budget_domain(false, false, None), BudgetDomain::HostRam);
+    }
+
+    /// SW-7505: a StarVector refusal wrapped in `Backend` keeps the job's error text byte-identical.
+    #[test]
+    fn a_wrapped_llm_refusal_keeps_its_backend_error_text() {
+        let llm = gen_core::core_llm::Error::RequestResourceExhausted(
+            gen_core::core_llm::RequestResourceExhausted {
+                prompt_tokens: 1,
+                max_new_tokens: 1,
+                max_context_tokens: 2,
+                required_bytes: 9,
+                available_bytes: 4,
+            },
+        );
+        let wrapped = gen_core::Error::Backend(Box::new(llm));
+        let expected = format!("native StarVector generation failed: {wrapped}");
+        let WorkerError::AdmissionRefused(refusal) =
+            classify_engine_error("native StarVector generation failed", wrapped)
+        else {
+            panic!("expected a typed refusal");
+        };
+        assert_eq!(refusal.message, expected);
+    }
+
+    /// SW-7505: a refusal with no known need records no `neededBytes`.
+    #[test]
+    fn an_unknown_need_is_left_out_of_the_recorded_refusal() {
+        let WorkerError::AdmissionRefused(refusal) = crate::admission::memory_refusal(
+            crate::admission::BudgetDomain::DeviceVram,
+            "memory_strategy",
+            0,
+            8,
+            "no strategy fits",
+        ) else {
+            panic!("expected a typed refusal");
+        };
+        let mut result = serde_json::Map::new();
+        record_admission_refusal(&mut result, &refusal);
+        assert_eq!(
+            result["admissionRefusal"],
+            serde_json::json!({
+                "reasonCode": "insufficient_memory",
+                "domain": "device_vram",
+                "availableBytes": 8,
+            })
+        );
     }
 
     /// The one precedence rule: poison on either side wins over every other outcome; otherwise the

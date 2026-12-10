@@ -46,12 +46,23 @@ pub(crate) fn gib_pair_to_exact_bytes(needed_gb: f64, available_gb: f64) -> (u64
     (need, avail)
 }
 
-/// Convert a typed [`AdmissionRefusal`] into `WorkerError::AdmissionRefused` (or
-/// `ReplayUnavailable` when an exact-replay pin caused the refusal).
+/// The refusals that are about memory: only these record `admissionRefusal` and link the
+/// memory-admission help (SW-7505). An invalid pricing plan or an out-of-envelope geometry is not.
+const MEMORY_REASON_CODES: [&str; 3] = [
+    "insufficient_memory",
+    "budget_probe_unavailable",
+    "unpriced_recipe",
+];
+
+/// Convert a typed [`AdmissionRefusal`] into `WorkerError::AdmissionRefused` for a memory refusal,
+/// `ReplayUnavailable` when an exact-replay pin caused it, and `InvalidPayload` otherwise.
 pub(crate) fn refusal_to_worker_error(refusal: AdmissionRefusal) -> WorkerError {
     match refusal.replay_unavailable {
         Some(replay) => WorkerError::ReplayUnavailable(replay),
-        None => WorkerError::AdmissionRefused(Box::new(refusal)),
+        None if MEMORY_REASON_CODES.contains(&refusal.reason_code.as_str()) => {
+            WorkerError::AdmissionRefused(Box::new(refusal))
+        }
+        None => WorkerError::InvalidPayload(refusal.message),
     }
 }
 

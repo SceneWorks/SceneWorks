@@ -5912,6 +5912,7 @@ impl JobsStore {
         if let Some(result) = result.as_mut() {
             merge_training_sample_history(Some(&current.result), result);
             merge_progress_result_accumulations(Some(&current.result), result);
+            merge_terminal_refusal(&update.status, &current.result, result);
             result.remove(crate::model_artifacts::provenance::MODEL_PROVENANCE_KEY);
             if current.job_type == JobType::ImageAiAnalysis {
                 if update.status == JobStatus::Completed {
@@ -7612,6 +7613,28 @@ const PROGRESS_RESULT_ACCUMULATION_KEYS: [&str; 5] = [
 /// image; `generationSet` is fixed per job), so the stored value is always at
 /// least as current as anything a slim tick would carry — and the full posts
 /// that DO carry them land after every append, keeping the row in step.
+/// The typed refusals a worker's failure records on the result (SW-7505).
+const TERMINAL_REFUSAL_KEYS: [&str; 2] = ["validationRefusal", "admissionRefusal"];
+
+/// A failure that records a typed refusal adds it to the stored result instead of replacing it:
+/// the worker posts only the refusal, and every key it reported during the run stays.
+fn merge_terminal_refusal(
+    status: &JobStatus,
+    existing_result: &Map<String, Value>,
+    incoming: &mut Map<String, Value>,
+) {
+    if *status != JobStatus::Failed
+        || !TERMINAL_REFUSAL_KEYS
+            .iter()
+            .any(|key| incoming.contains_key(*key))
+    {
+        return;
+    }
+    for (key, value) in existing_result {
+        incoming.entry(key.clone()).or_insert_with(|| value.clone());
+    }
+}
+
 fn merge_progress_result_accumulations(
     existing_result: Option<&Map<String, Value>>,
     incoming: &mut Map<String, Value>,
