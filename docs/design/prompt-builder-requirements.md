@@ -255,15 +255,12 @@ Simple-shell launch covers those two; Character Studio exists only in Advanced.
 | SW-7482 | task | Render and bundle every preview image | Every option and variant resolves to a bundled tile and the total is at most 50 MB, or work stops for Michael's E24 choice | E23 E24 | SW-7480 SW-7481 |
 | SW-7483 | task | Feature acceptance and final PR to main | Feature acceptance tests 1–9 pass on the integrated branch; final PR merged | all | SW-7473 SW-7474 SW-7477 SW-7479 SW-7482 |
 
-Item 11 needs a loan of the dev Mac GPU (state the duration, get Michael's go).
+Item 11 rendered the tiles on nax-macos-2 through the dispatch-only workflow
+`prompt-builder-tiles.yml`, and later on a dev Mac GPU loan that Michael approved on
+2026-12-10 (roughly 03:20–10:16Z).
 
-## Size estimate (unmeasured, to be replaced by E24's measurement)
+## Image size (measured)
 
-- I converted 40 existing style thumbnails to 256 px WebP: 8 KB each. Those sources
-  are 128 px, so real 256 px renders will be larger; I estimate 10–20 KB per tile
-  (confidence: medium).
-- I estimate about 2,500 images: roughly 700 options per variant across Subject, Pose
-  and Clothing times three variants, about 300 environments, and about 150 camera,
-  light and appearance tiles (confidence: low; the catalog is not written yet).
-- That gives 25–50 MB, against a 181 MB macOS installer for v0.11.1.
-- I have not measured render time per image on `z_image_turbo`.
+The bundle holds 908 tiles in `apps/web/public/prompt-builder/`: 256 px WebP at
+quality 80, 5.21 MB in total (5,211,506 bytes). That is about 10% of E24's 50 MB
+limit, so the tiles ship inside the app and no download pack is needed.
