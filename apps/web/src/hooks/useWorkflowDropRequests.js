@@ -42,6 +42,10 @@ export function useWorkflowDropRequests({ enabled = true, projectId = null } = {
   );
   const handleDroppedFile = useCallback((file) => send("file", file), [send]);
   const offerAssetWorkflow = useCallback((asset) => send("asset", asset), [send]);
+  // Close an open offer (opening Help does, SW-7493), as the panel's own Close does. Before the
+  // host has loaded there is no offer yet: the pending request goes instead (and with it a
+  // failed-load notice, which is shown only for a request), and nothing loads.
+  const dismiss = useCallback(() => setRequest((current) => current && Host && { ...current, id: current.id + 1, kind: "dismiss" }), [Host]);
   const retryLoad = useCallback(() => setLoad((current) => ({ attempt: current.attempt + 1, failed: false })), []);
 
   useEffect(() => {
@@ -60,5 +64,5 @@ export function useWorkflowDropRequests({ enabled = true, projectId = null } = {
     };
   }, [request, Host, load.attempt]);
 
-  return { Host, request, loadFailed: load.failed, retryLoad, handleDroppedFile, offerAssetWorkflow };
+  return { Host, request, loadFailed: load.failed && !!request, retryLoad, handleDroppedFile, offerAssetWorkflow, dismiss };
 }

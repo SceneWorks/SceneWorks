@@ -23,16 +23,42 @@ This reference lists the settings Training Studio draws from each model's option
 - **Targets:** all 26 training targets.
 - **Setting key:** `training.datasetId`
 
+## presetId
+
+- **Targets:** all 26 training targets.
+- **Setting key:** `training.presetId`
+
+## outputName
+
+- **Default:** required (no default)
+- **Targets:** all 26 training targets.
+- **Setting key:** `training.outputName`
+
+## outputScope
+
+- **Targets:** 24 of 26, all except Iris 3B Depth, Iris 3B Restoration.
+- **Setting key:** `training.outputScope`
+
+## requestedGpu
+
+- **Targets:** all 26 training targets.
+- **Setting key:** `training.requestedGpu`
+
+## qualityPreset
+
+- **Targets:** all 26 training targets.
+- **Setting key:** `training.qualityPreset`
+
 ## rank
 
 - **Default:** the training target's default (`defaults.rank`)
-- **Targets:** all 26 training targets.
+- **Targets:** 25 of 26, all except Iris 3B Depth.
 - **Setting key:** `training.config.rank`
 
 ## alpha
 
 - **Default:** the training target's default (`defaults.alpha`)
-- **Targets:** all 26 training targets.
+- **Targets:** 25 of 26, all except Iris 3B Depth.
 - **Setting key:** `training.config.alpha`
 
 ## learningRate
@@ -59,16 +85,22 @@ This reference lists the settings Training Studio draws from each model's option
 - **Targets:** all 26 training targets.
 - **Setting key:** `training.config.gradientAccumulation`
 
-## resolution (training.config.resolution)
+## resolution
 
 - **Default:** the training target's default (`defaults.resolution`)
-- **Targets:** all 26 training targets.
+- **Targets:** 25 of 26, all except Iris 3B Depth.
 - **Setting key:** `training.config.resolution`
+
+## saveEvery
+
+- **Default:** the training target's default (`defaults.saveEvery`)
+- **Targets:** all 26 training targets.
+- **Setting key:** `training.config.saveEvery`
 
 ## seed
 
 - **Default:** the training target's default (`defaults.seed`)
-- **Targets:** all 26 training targets.
+- **Targets:** 2 of 26: MOSS-Image Base LoRA / LoKr, MOSS-Image SFT LoRA / LoKr.
 - **Setting key:** `training.config.seed`
 
 ## optimizer
@@ -80,7 +112,7 @@ This reference lists the settings Training Studio draws from each model's option
 ## triggerWord
 
 - **Default:** the training target's default (`defaults.triggerWord`)
-- **Targets:** all 26 training targets.
+- **Targets:** 24 of 26, all except Iris 3B Depth, Iris 3B Restoration.
 - **Setting key:** `training.config.triggerWord`
 
 ## baseTier
@@ -95,7 +127,7 @@ This reference lists the settings Training Studio draws from each model's option
 - **Targets:** all 26 training targets.
 - **Setting key:** `training.advanced.weightDecay`
 
-## lrScheduler (training.advanced.lrScheduler)
+## lrScheduler
 
 - **Default:** the training target's default (`defaults.advanced.lrScheduler`)
 - **Targets:** all 26 training targets.
@@ -110,31 +142,31 @@ This reference lists the settings Training Studio draws from each model's option
 ## networkType
 
 - **Default:** the training target's default (`defaults.advanced.networkType`)
-- **Targets:** all 26 training targets.
+- **Targets:** 18 of 26, all except FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA, Iris 3B Depth, Krea 2 ControlNet, LTX-2.3 Video LoRA, LTX-2.5 Video LoRA, Wan2.2 14B I2V Video LoRA, Wan2.2 Video LoRA.
 - **Setting key:** `training.advanced.networkType`
 
 ## decomposeFactor
 
 - **Default:** the training target's default (`defaults.advanced.decomposeFactor`)
-- **Targets:** all 26 training targets.
+- **Targets:** 18 of 26, all except FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA, Iris 3B Depth, Krea 2 ControlNet, LTX-2.3 Video LoRA, LTX-2.5 Video LoRA, Wan2.2 14B I2V Video LoRA, Wan2.2 Video LoRA.
 - **Setting key:** `training.advanced.decomposeFactor`
 
 ## loraTargetModules
 
 - **Default:** the training target's default (`defaults.advanced.loraTargetModules`)
-- **Targets:** all 26 training targets.
+- **Targets:** 2 of 26: MOSS-Image Base LoRA / LoKr, MOSS-Image SFT LoRA / LoKr.
 - **Setting key:** `training.advanced.loraTargetModules`
 
 ## timestepType
 
 - **Default:** the training target's default (`defaults.advanced.timestepType`)
-- **Targets:** all 26 training targets.
+- **Targets:** 24 of 26, all except Iris 3B Depth, Iris 3B Restoration.
 - **Setting key:** `training.advanced.timestepType`
 
 ## timestepBias
 
 - **Default:** the training target's default (`defaults.advanced.timestepBias`)
-- **Targets:** all 26 training targets.
+- **Targets:** 24 of 26, all except Iris 3B Depth, Iris 3B Restoration.
 - **Setting key:** `training.advanced.timestepBias`
 
 ## lossType
@@ -152,177 +184,62 @@ This reference lists the settings Training Studio draws from each model's option
 ## gradientCheckpointing
 
 - **Default:** the training target's default (`defaults.advanced.gradientCheckpointing`)
-- **Targets:** all 26 training targets.
+- **Targets:** 22 of 26, all except FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA, Iris 3B, LTX-2.5 Video LoRA.
 - **Setting key:** `training.advanced.gradientCheckpointing`
 
 ## cacheLatents
 
 - **Default:** the training target's default (`defaults.advanced.cacheLatents`)
-- **Targets:** all 26 training targets.
+- **Targets:** 2 of 26: MOSS-Image Base LoRA / LoKr, MOSS-Image SFT LoRA / LoKr.
 - **Setting key:** `training.advanced.cacheLatents`
 
 ## cacheTextEmbeddings
 
 - **Default:** the training target's default (`defaults.advanced.cacheTextEmbeddings`)
-- **Targets:** all 26 training targets.
+- **Targets:** 2 of 26: MOSS-Image Base LoRA / LoKr, MOSS-Image SFT LoRA / LoKr.
 - **Setting key:** `training.advanced.cacheTextEmbeddings`
 
-## controlType
+## sampleEvery
 
-- **Default:** the training target's default (`defaults.advanced.controlType`)
-- **Targets:** 1 of 26: Krea 2 ControlNet.
-- **Setting key:** `training.advanced.controlType`
-
-## memoryLimitBytes
-
+- **Default:** the training target's default (`defaults.advanced.sampleEvery`)
 - **Targets:** all 26 training targets.
-- **Setting key:** `training.advanced.memoryLimitBytes`
+- **Setting key:** `training.advanced.sampleEvery`
 
-## memoryLimitFraction
+## sampleSteps
 
-- **Targets:** all 26 training targets.
-- **Setting key:** `training.advanced.memoryLimitFraction`
+- **Default:** the training target's default (`defaults.advanced.sampleSteps`)
+- **Targets:** 24 of 26, all except Iris 3B Depth, Iris 3B Restoration.
+- **Setting key:** `training.advanced.sampleSteps`
 
-## requestedGpu
+## sampleGuidanceScale
 
-- **Default:** the training target's default (`defaults.advanced.requestedGpu`)
-- **Targets:** all 26 training targets.
-- **Setting key:** `training.advanced.requestedGpu`
+- **Default:** the training target's default (`defaults.advanced.sampleGuidanceScale`)
+- **Targets:** 24 of 26, all except Iris 3B Depth, Iris 3B Restoration.
+- **Setting key:** `training.advanced.sampleGuidanceScale`
 
-## personGate
+## sampleCount
 
-- **Default:** off
-- **Targets:** 1 of 26: Krea 2 ControlNet.
-- **Setting key:** `training.advanced.personGate`
+- **Default:** the training target's default (`defaults.advanced.sampleCount`)
+- **Targets:** 24 of 26, all except Iris 3B Depth, Iris 3B Restoration.
+- **Setting key:** `training.advanced.sampleCount`
 
-## optimizerDCoef
+## samplePrompts
 
-- **Targets:** all 26 training targets.
-- **Setting key:** `training.advanced.optimizerDCoef`
+- **Default:** the training target's default (`defaults.advanced.samplePrompts`)
+- **Targets:** 24 of 26, all except Iris 3B Depth, Iris 3B Restoration.
+- **Setting key:** `training.advanced.samplePrompts`
 
-## numFrames
+## modelOptions
 
-- **Default:** the training target's default (`defaults.advanced.numFrames`)
-- **Targets:** 5 of 26: LTX-2.3 Video LoRA, LTX-2.5 Video LoRA, Wan2.2 14B I2V Video LoRA, Wan2.2 14B T2V Video LoRA, Wan2.2 Video LoRA.
-- **Setting key:** `training.advanced.numFrames`
-
-## `vae_posterior`
-
-- **Default:** `posterior_mean_v1`
+- **Default:** the training target's default (`defaults.advanced.modelOptions`)
 - **Targets:** 2 of 26: MOSS-Image Base LoRA / LoKr, MOSS-Image SFT LoRA / LoKr.
-- **Setting key:** `training.advanced.modelOptions.vae_posterior`
+- **Setting key:** `training.advanced.modelOptions`
 
-## mode
+## flux3
 
-- **Default:** the training target's default (`defaults.advanced.flux3.mode`)
+- **Default:** the training target's default (`defaults.advanced.flux3`)
 - **Targets:** 2 of 26: FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA.
-- **Setting key:** `training.advanced.flux3.mode`
-
-## `caption_dropout`
-
-- **Default:** `0`
-- **Targets:** 2 of 26: FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA.
-- **Setting key:** `training.advanced.flux3.caption_dropout`
-
-## `max_sequence_length`
-
-- **Default:** `512`
-- **Targets:** 2 of 26: FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA.
-- **Setting key:** `training.advanced.flux3.max_sequence_length`
-
-## `center_crop`
-
-- **Default:** off
-- **Targets:** 2 of 26: FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA.
-- **Setting key:** `training.advanced.flux3.center_crop`
-
-## `random_flip`
-
-- **Default:** off
-- **Targets:** 2 of 26: FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA.
-- **Setting key:** `training.advanced.flux3.random_flip`
-
-## `weighting_scheme`
-
-- **Default:** inherits the training.advanced.timestepType
-- **Targets:** 2 of 26: FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA.
-- **Setting key:** `training.advanced.flux3.weighting_scheme`
-
-## `logit_mean`
-
-- **Default:** `0`
-- **Targets:** 2 of 26: FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA.
-- **Setting key:** `training.advanced.flux3.logit_mean`
-
-## `logit_std`
-
-- **Default:** `1`
-- **Targets:** 2 of 26: FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA.
-- **Setting key:** `training.advanced.flux3.logit_std`
-
-## `mode_scale`
-
-- **Default:** `1.29`
-- **Targets:** 2 of 26: FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA.
-- **Setting key:** `training.advanced.flux3.mode_scale`
-
-## `max_grad_norm`
-
-- **Default:** `1`
-- **Targets:** 2 of 26: FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA.
-- **Setting key:** `training.advanced.flux3.max_grad_norm`
-
-## `lr_scheduler (training.advanced.flux3.lr_scheduler)`
-
-- **Default:** inherits the training.advanced.lrScheduler
-- **Targets:** 2 of 26: FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA.
-- **Setting key:** `training.advanced.flux3.lr_scheduler`
-
-## `lr_num_cycles`
-
-- **Default:** `1`
-- **Targets:** 2 of 26: FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA.
-- **Setting key:** `training.advanced.flux3.lr_num_cycles`
-
-## `lr_power`
-
-- **Default:** `1`
-- **Targets:** 2 of 26: FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA.
-- **Setting key:** `training.advanced.flux3.lr_power`
-
-## `with_prior_preservation`
-
-- **Default:** off
-- **Targets:** 2 of 26: FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA.
-- **Setting key:** `training.advanced.flux3.with_prior_preservation`
-
-## `use_rslora`
-
-- **Default:** off
-- **Targets:** 2 of 26: FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA.
-- **Setting key:** `training.advanced.flux3.use_rslora`
-
-## `use_dora`
-
-- **Default:** off
-- **Targets:** 2 of 26: FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA.
-- **Setting key:** `training.advanced.flux3.use_dora`
-
-## `lora_dropout`
-
-- **Default:** `0`
-- **Targets:** 2 of 26: FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA.
-- **Setting key:** `training.advanced.flux3.lora_dropout`
-
-## `rank_pattern`
-
-- **Targets:** 2 of 26: FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA.
-- **Setting key:** `training.advanced.flux3.rank_pattern`
-
-## `alpha_pattern`
-
-- **Targets:** 2 of 26: FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA.
-- **Setting key:** `training.advanced.flux3.alpha_pattern`
+- **Setting key:** `training.advanced.flux3`
 
 ## weightNoiseSigma
 
@@ -567,7 +484,7 @@ This reference lists the settings Training Studio draws from each model's option
 ## normalRestrictToSubject
 
 - **Default:** the training target's default (`defaults.advanced.normalRestrictToSubject`)
-- **Targets:** 16 of 26, all except FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA, Iris 3B, Iris 3B Depth, Iris 3B Restoration, Krea 2 ControlNet, MiniMax-H3-Image Edit LoRA, MiniMax-H3-Image LoRA, MOSS-Image Base LoRA / LoKr, MOSS-Image SFT LoRA / LoKr.
+- **Targets:** 15 of 26, all except FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA, Iris 3B, Iris 3B Depth, Iris 3B Restoration, Krea 2 ControlNet, LTX-2.5 Video LoRA, MiniMax-H3-Image Edit LoRA, MiniMax-H3-Image LoRA, MOSS-Image Base LoRA / LoKr, MOSS-Image SFT LoRA / LoKr.
 - **Setting key:** `training.advanced.normalRestrictToSubject`
 
 ## identityLossMinCos
@@ -588,52 +505,10 @@ This reference lists the settings Training Studio draws from each model's option
 - **Targets:** 16 of 26, all except FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA, Iris 3B, Iris 3B Depth, Iris 3B Restoration, Krea 2 ControlNet, MiniMax-H3-Image Edit LoRA, MiniMax-H3-Image LoRA, MOSS-Image Base LoRA / LoKr, MOSS-Image SFT LoRA / LoKr.
 - **Setting key:** `training.advanced.depthAnchoringModel`
 
-## resolution (training.advanced.resolutionBuckets[].resolution)
+## resolutionBuckets
 
-- **Default:** required (no default)
 - **Targets:** 20 of 26, all except FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA, Iris 3B, Iris 3B Depth, Iris 3B Restoration, LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.resolutionBuckets[].resolution`
-
-## width (training.advanced.resolutionBuckets[].width)
-
-- **Default:** required (no default)
-- **Targets:** 20 of 26, all except FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA, Iris 3B, Iris 3B Depth, Iris 3B Restoration, LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.resolutionBuckets[].width`
-
-## height (training.advanced.resolutionBuckets[].height)
-
-- **Default:** required (no default)
-- **Targets:** 20 of 26, all except FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA, Iris 3B, Iris 3B Depth, Iris 3B Restoration, LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.resolutionBuckets[].height`
-
-## repeats (training.advanced.resolutionBuckets[].repeats)
-
-- **Default:** required (no default)
-- **Targets:** 20 of 26, all except FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA, Iris 3B, Iris 3B Depth, Iris 3B Restoration, LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.resolutionBuckets[].repeats`
-
-## width (training.advanced.aspectRatioBuckets[].width)
-
-- **Default:** required (no default)
-- **Targets:** 20 of 26, all except FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA, Iris 3B, Iris 3B Depth, Iris 3B Restoration, LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.aspectRatioBuckets[].width`
-
-## height (training.advanced.aspectRatioBuckets[].height)
-
-- **Default:** required (no default)
-- **Targets:** 20 of 26, all except FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA, Iris 3B, Iris 3B Depth, Iris 3B Restoration, LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.aspectRatioBuckets[].height`
-
-## repeats (training.advanced.aspectRatioBuckets[].repeats)
-
-- **Default:** required (no default)
-- **Targets:** 20 of 26, all except FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA, Iris 3B, Iris 3B Depth, Iris 3B Restoration, LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.aspectRatioBuckets[].repeats`
-
-## trainingAdapterRepo
-
-- **Targets:** 3 of 26: MiniMax-H3-Image Edit LoRA, MiniMax-H3-Image LoRA, Z-Image-Turbo LoRA.
-- **Setting key:** `training.advanced.trainingAdapterRepo`
+- **Setting key:** `training.advanced.resolutionBuckets`
 
 ## trainingAdapterVersion
 
@@ -647,97 +522,34 @@ This reference lists the settings Training Studio draws from each model's option
 - **Targets:** 1 of 26: LTX-2.5 Video LoRA.
 - **Setting key:** `training.advanced.ltxWorkflow`
 
-## isGenerated (training.advanced.ltxVideo.isGenerated)
+## ltxVideo
 
-- **Default:** inherits the target.ui.ltxWorkflowPlans[ltxWorkflow].video.isGenerated
+- **Default:** inherits the target.ui.ltxWorkflowPlans[ltxWorkflow].video
 - **Targets:** 1 of 26: LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.ltxVideo.isGenerated`
+- **Setting key:** `training.advanced.ltxVideo`
 
-## type (training.advanced.ltxVideo.conditions[].type)
+## ltxAudio
 
-- **Default:** required (no default)
+- **Default:** inherits the target.ui.ltxWorkflowPlans[ltxWorkflow].audio
 - **Targets:** 1 of 26: LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.ltxVideo.conditions[].type`
+- **Setting key:** `training.advanced.ltxAudio`
 
-## probability (training.advanced.ltxVideo.conditions[].probability)
+## ltxValidation
 
-- **Default:** required (no default)
+- **Default:** the training target's default (`defaults.advanced.ltxValidation`)
 - **Targets:** 1 of 26: LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.ltxVideo.conditions[].probability`
-
-## tensorKey (training.advanced.ltxVideo.conditions[].tensorKey)
-
-- **Targets:** 1 of 26: LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.ltxVideo.conditions[].tensorKey`
-
-## temporalBoundary (training.advanced.ltxVideo.conditions[].temporalBoundary)
-
-- **Targets:** 1 of 26: LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.ltxVideo.conditions[].temporalBoundary`
-
-## spatialRegion (training.advanced.ltxVideo.conditions[].spatialRegion)
-
-- **Targets:** 1 of 26: LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.ltxVideo.conditions[].spatialRegion`
-
-## spatialScaleFactor (training.advanced.ltxVideo.conditions[].spatialScaleFactor)
-
-- **Targets:** 1 of 26: LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.ltxVideo.conditions[].spatialScaleFactor`
-
-## temporalScaleFactor (training.advanced.ltxVideo.conditions[].temporalScaleFactor)
-
-- **Targets:** 1 of 26: LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.ltxVideo.conditions[].temporalScaleFactor`
-
-## isGenerated (training.advanced.ltxAudio.isGenerated)
-
-- **Default:** inherits the target.ui.ltxWorkflowPlans[ltxWorkflow].audio.isGenerated
-- **Targets:** 1 of 26: LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.ltxAudio.isGenerated`
-
-## type (training.advanced.ltxAudio.conditions[].type)
-
-- **Default:** required (no default)
-- **Targets:** 1 of 26: LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.ltxAudio.conditions[].type`
-
-## probability (training.advanced.ltxAudio.conditions[].probability)
-
-- **Default:** required (no default)
-- **Targets:** 1 of 26: LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.ltxAudio.conditions[].probability`
-
-## tensorKey (training.advanced.ltxAudio.conditions[].tensorKey)
-
-- **Targets:** 1 of 26: LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.ltxAudio.conditions[].tensorKey`
-
-## temporalBoundary (training.advanced.ltxAudio.conditions[].temporalBoundary)
-
-- **Targets:** 1 of 26: LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.ltxAudio.conditions[].temporalBoundary`
-
-## spatialRegion (training.advanced.ltxAudio.conditions[].spatialRegion)
-
-- **Targets:** 1 of 26: LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.ltxAudio.conditions[].spatialRegion`
-
-## spatialScaleFactor (training.advanced.ltxAudio.conditions[].spatialScaleFactor)
-
-- **Targets:** 1 of 26: LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.ltxAudio.conditions[].spatialScaleFactor`
-
-## temporalScaleFactor (training.advanced.ltxAudio.conditions[].temporalScaleFactor)
-
-- **Targets:** 1 of 26: LTX-2.5 Video LoRA.
-- **Setting key:** `training.advanced.ltxAudio.conditions[].temporalScaleFactor`
+- **Setting key:** `training.advanced.ltxValidation`
 
 ## depthInit
 
 - **Default:** the training target's default (`defaults.advanced.depthInit`)
 - **Targets:** 1 of 26: Iris 3B Depth.
 - **Setting key:** `training.advanced.depthInit`
+
+## resumeFromJobId
+
+- **Targets:** 3 of 26: Iris 3B, Iris 3B Depth, Iris 3B Restoration.
+- **Setting key:** `training.advanced.resumeFromJobId`
 
 ## loadFromJobId
 
@@ -857,6 +669,12 @@ This reference lists the settings Training Studio draws from each model's option
 - **Targets:** 2 of 26: Iris 3B, Iris 3B Depth.
 - **Setting key:** `training.advanced.iris.num_epochs`
 
+## `NaN-loss tolerance (training.advanced.iris.nan_loss_tolerance)`
+
+- **Default:** the training target's default (`defaults.advanced.iris.nan_loss_tolerance`)
+- **Targets:** 2 of 26: Iris 3B, Iris 3B Depth.
+- **Setting key:** `training.advanced.iris.nan_loss_tolerance`
+
 ## Caption field
 
 - **Default:** the training target's default (`defaults.advanced.iris.caption_field`)
@@ -881,11 +699,41 @@ This reference lists the settings Training Studio draws from each model's option
 - **Targets:** 1 of 26: Iris 3B.
 - **Setting key:** `training.advanced.iris.text_conditioning`
 
+## `Keep last checkpoints (training.advanced.iris.keep_last_checkpoints)`
+
+- **Default:** the training target's default (`defaults.advanced.iris.keep_last_checkpoints`)
+- **Targets:** 2 of 26: Iris 3B, Iris 3B Depth.
+- **Setting key:** `training.advanced.iris.keep_last_checkpoints`
+
+## `Milestone steps (training.advanced.iris.milestone_steps)`
+
+- **Default:** the training target's default (`defaults.advanced.iris.milestone_steps`)
+- **Targets:** 2 of 26: Iris 3B, Iris 3B Depth.
+- **Setting key:** `training.advanced.iris.milestone_steps`
+
+## `Resume data policy (training.advanced.iris.resume_data_policy)`
+
+- **Default:** `exact`
+- **Targets:** 2 of 26: Iris 3B, Iris 3B Depth.
+- **Setting key:** `training.advanced.iris.resume_data_policy`
+
 ## Override LR on resume
 
 - **Default:** off
 - **Targets:** 2 of 26: Iris 3B, Iris 3B Depth.
 - **Setting key:** `training.advanced.iris.override_lr_on_resume`
+
+## `Preview weights (training.advanced.iris.preview_weights)`
+
+- **Default:** chosen by the model runtime (`gen_core_iris::IrisTrainPlan::resolve / DepthTrainPlan::resolve: artifact and EMA selection`)
+- **Targets:** 2 of 26: Iris 3B, Iris 3B Depth.
+- **Setting key:** `training.advanced.iris.preview_weights`
+
+## Preview negative prompt
+
+- **Default:** the training target's default (`defaults.advanced.iris.preview_negative_prompt`)
+- **Targets:** 1 of 26: Iris 3B.
+- **Setting key:** `training.advanced.iris.preview_negative_prompt`
 
 ## `Export weights (training.advanced.iris.export_weights)`
 
@@ -898,6 +746,13 @@ This reference lists the settings Training Studio draws from each model's option
 - **Default:** the training target's default (`defaults.advanced.iris.export_dtype`)
 - **Targets:** 1 of 26: Iris 3B.
 - **Setting key:** `training.advanced.iris.export_dtype`
+
+## `upstream_validation_prompts`
+
+- **Default:** the training target's default (`defaults.advanced.iris.upstream_validation_prompts`)
+- **Choices:** `boolean or string list`
+- **Targets:** 1 of 26: Iris 3B.
+- **Setting key:** `training.advanced.iris.upstream_validation_prompts`
 
 ## Training size
 
@@ -971,6 +826,12 @@ This reference lists the settings Training Studio draws from each model's option
 - **Targets:** 1 of 26: Iris 3B Depth.
 - **Setting key:** `training.advanced.iris.reducer_init`
 
+## Preview items
+
+- **Default:** the training target's default (`defaults.advanced.iris.preview_items`)
+- **Targets:** 1 of 26: Iris 3B Depth.
+- **Setting key:** `training.advanced.iris.preview_items`
+
 ## Curriculum stage
 
 - **Targets:** 1 of 26: Iris 3B.
@@ -981,6 +842,11 @@ This reference lists the settings Training Studio draws from each model's option
 - **Default:** inherits the `gen_core_iris::train::upstream::stage_preset(stage).parent`
 - **Targets:** 1 of 26: Iris 3B.
 - **Setting key:** `training.advanced.iris.parent_stage`
+
+## Run name
+
+- **Targets:** 1 of 26: Iris 3B.
+- **Setting key:** `training.advanced.iris.run_name`
 
 ## Shape policy
 
@@ -1040,6 +906,48 @@ This reference lists the settings Training Studio draws from each model's option
 - **Default:** `full`
 - **Targets:** 1 of 26: Iris 3B.
 - **Setting key:** `training.advanced.iris.resume_optimizer`
+
+## Save every N epochs
+
+- **Default:** `0`
+- **Targets:** 1 of 26: Iris 3B.
+- **Setting key:** `training.advanced.iris.save_every_epochs`
+
+## Log every (optimizer steps)
+
+- **Default:** `20`
+- **Targets:** 1 of 26: Iris 3B.
+- **Setting key:** `training.advanced.iris.log_every`
+
+## Log per-block gradient norms
+
+- **Default:** off
+- **Targets:** 1 of 26: Iris 3B.
+- **Setting key:** `training.advanced.iris.log_block_grad_norms`
+
+## Validate every (optimizer steps)
+
+- **Default:** `0`
+- **Targets:** 1 of 26: Iris 3B.
+- **Setting key:** `training.advanced.iris.val_every_steps`
+
+## Holdout samples per validation
+
+- **Default:** `8192`
+- **Targets:** 1 of 26: Iris 3B.
+- **Setting key:** `training.advanced.iris.val_samples`
+
+## Also preview at step 1
+
+- **Default:** off
+- **Targets:** 1 of 26: Iris 3B.
+- **Setting key:** `training.advanced.iris.preview_at_step_one`
+
+## Preview solver order
+
+- **Default:** `2`
+- **Targets:** 1 of 26: Iris 3B.
+- **Setting key:** `training.advanced.iris.preview_order`
 
 ## Pixel (L2) loss weight
 
@@ -1119,6 +1027,12 @@ This reference lists the settings Training Studio draws from each model's option
 - **Targets:** 1 of 26: Iris 3B Restoration.
 - **Setting key:** `training.advanced.iris_restore.crop`
 
+## degradation
+
+- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default`)
+- **Targets:** 1 of 26: Iris 3B Restoration.
+- **Setting key:** `training.advanced.iris_restore.degradation`
+
 ## Critic precision
 
 - **Default:** the training target's default (`defaults.advanced.iris_restore.critic_dtype`)
@@ -1136,6 +1050,30 @@ This reference lists the settings Training Studio draws from each model's option
 - **Targets:** 1 of 26: Iris 3B Restoration.
 - **Setting key:** `training.advanced.iris_restore.num_epochs`
 
+## `NaN-loss tolerance (training.advanced.iris_restore.nan_loss_tolerance)`
+
+- **Default:** the training target's default (`defaults.advanced.iris_restore.nan_loss_tolerance`)
+- **Targets:** 1 of 26: Iris 3B Restoration.
+- **Setting key:** `training.advanced.iris_restore.nan_loss_tolerance`
+
+## `Keep last checkpoints (training.advanced.iris_restore.keep_last_checkpoints)`
+
+- **Default:** the training target's default (`defaults.advanced.iris_restore.keep_last_checkpoints`)
+- **Targets:** 1 of 26: Iris 3B Restoration.
+- **Setting key:** `training.advanced.iris_restore.keep_last_checkpoints`
+
+## `Milestone steps (training.advanced.iris_restore.milestone_steps)`
+
+- **Default:** the training target's default (`defaults.advanced.iris_restore.milestone_steps`)
+- **Targets:** 1 of 26: Iris 3B Restoration.
+- **Setting key:** `training.advanced.iris_restore.milestone_steps`
+
+## `Resume data policy (training.advanced.iris_restore.resume_data_policy)`
+
+- **Default:** `exact`
+- **Targets:** 1 of 26: Iris 3B Restoration.
+- **Setting key:** `training.advanced.iris_restore.resume_data_policy`
+
 ## `Export weights (training.advanced.iris_restore.export_weights)`
 
 - **Default:** chosen by the model runtime (`gen_core_iris::restoration_train::RestoreTrainPlan::resolve.export_weights`)
@@ -1148,11 +1086,27 @@ This reference lists the settings Training Studio draws from each model's option
 - **Targets:** 1 of 26: Iris 3B Restoration.
 - **Setting key:** `training.advanced.iris_restore.export_dtype`
 
+## `Preview weights (training.advanced.iris_restore.preview_weights)`
+
+- **Default:** chosen by the model runtime (`gen_core_iris::restoration_train::RestoreTrainPlan::resolve.preview_weights`)
+- **Targets:** 1 of 26: Iris 3B Restoration.
+- **Setting key:** `training.advanced.iris_restore.preview_weights`
+
 ## Adapter init
 
 - **Default:** chosen by the model runtime (`gen_core_iris::restoration_train::RestoreTrainPlan::resolve.lora_init`)
 - **Targets:** 1 of 26: Iris 3B Restoration.
 - **Setting key:** `training.advanced.iris_restore.lora_init`
+
+## Tracking project
+
+- **Targets:** 1 of 26: Iris 3B.
+- **Setting key:** `training.advanced.iris.tracking.project`
+
+## Tracking tags
+
+- **Targets:** 1 of 26: Iris 3B.
+- **Setting key:** `training.advanced.iris.tracking.tags`
 
 ## REPA weight
 
@@ -1279,201 +1233,3 @@ This reference lists the settings Training Studio draws from each model's option
 - **Default:** `0`
 - **Targets:** 1 of 26: Iris 3B.
 - **Setting key:** `training.advanced.iris.dist.mesh.dp_replicate`
-
-## `final_sinc_prob`
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.final_sinc_prob`
-
-## `use_hflip`
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.use_hflip`
-
-## `use_rot`
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.use_rot`
-
-## `use_sharpener`
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.use_sharpener`
-
-## `second_blur_prob`
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.second_blur_prob`
-
-## `stage2_scale`
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.stage2_scale`
-
-## `resize_back`
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.resize_back`
-
-## `kernel_list`
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.kernel_list`
-
-## `kernel_prob`
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.kernel_prob`
-
-## `sinc_prob`
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.sinc_prob`
-
-## `blur_sigma`
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.blur_sigma`
-
-## `betag_range`
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.betag_range`
-
-## `betap_range`
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.betap_range`
-
-## `resize_prob`
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.resize_prob`
-
-## `resize_range`
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.resize_range`
-
-## `gaussian_noise_prob`
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.gaussian_noise_prob`
-
-## `noise_range`
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.noise_range`
-
-## `poisson_scale_range`
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.poisson_scale_range`
-
-## `gray_noise_prob`
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.gray_noise_prob`
-
-## `jpeg_range`
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.jpeg_range`
-
-## `kernel_list2`
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.kernel_list2`
-
-## `kernel_prob2`
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.kernel_prob2`
-
-## `sinc_prob2`
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.sinc_prob2`
-
-## `blur_sigma2`
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.blur_sigma2`
-
-## `betag_range2`
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.betag_range2`
-
-## `betap_range2`
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.betap_range2`
-
-## `resize_prob2`
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.resize_prob2`
-
-## `resize_range2`
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.resize_range2`
-
-## `gaussian_noise_prob2`
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.gaussian_noise_prob2`
-
-## `noise_range2`
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.noise_range2`
-
-## `poisson_scale_range2`
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.poisson_scale_range2`
-
-## `gray_noise_prob2`
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.gray_noise_prob2`
-
-## `jpeg_range2`
-
-- **Default:** chosen by the model runtime (`gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)`)
-- **Targets:** 1 of 26: Iris 3B Restoration.
-- **Setting key:** `training.advanced.iris_restore.degradation.jpeg_range2`

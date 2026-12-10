@@ -27,6 +27,18 @@
       "text": "Turns classifier-free guidance on or off for a YuE song. It is on by default and then uses **Guidance scale** or the default schedule. Turning it off sends a guidance of 0, which the model reads as no guidance, and disables **Guidance scale**."
     },
     "audio.outputLimiter": "How YuE keeps the finished vocal and instrumental tracks from clipping. **Clamp — hard-clip peaks** (the default) cuts off any sample above the limit; **Rescale — normalize the whole stem** turns each whole track down so its loudest peak just fits.",
-    "audio.seed": "The starting value for the model's randomness. Leave it empty for a random seed each run; enter the seed of a take you liked, with the same model and settings, to make it again."
+    "audio.seed": "The starting value for the model's randomness. Leave it empty for a random seed each run; enter the seed of a take you liked, with the same model and settings, to make it again.",
+    "audio.iclStartSecs": {
+      "heading": "Reference start (s)",
+      "text": "For a YuE ICL model (the checkpoints that learn from a reference song), where the part of the reference recording to learn from begins, in seconds. It sits in the **Reference** band; leave it empty to start at 0."
+    },
+    "audio.iclEndSecs": {
+      "heading": "Reference end (s)",
+      "text": "For a YuE ICL model, where the part of the reference recording to learn from ends, in seconds; it must be later than **Reference start (s)**. Leave it empty for 30 seconds: the model's default window ends there, not at the end of the clip."
+    },
+    "yue2.kind": {
+      "heading": "Song Lab job kind",
+      "text": "Which kind of job a **Song Lab** action starts. You set it by the button you choose, not with a field: **Generate song** makes a song, **Plan the score** stops after the score plan, **Render from the saved plan** uses a restored plan, a **Cover** run makes a new version of a recording, rendering a score version regenerates a whole recording from it, **Decode again** decodes an earlier run's saved output with another decoder, and **Transcribe the recording** turns a recording into a score you can review."
+    }
   }
 }

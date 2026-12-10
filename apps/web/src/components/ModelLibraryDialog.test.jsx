@@ -124,6 +124,11 @@ describe("ModelLibraryDialog", () => {
     expect(onRetry).not.toHaveBeenCalled();
   });
 
+  it("says Help waits while a relocation is in flight (SW-7493)", async () => {
+    const dialog = await render({ state: { ...blocked(), status: "relocating" } });
+    expect(dialog.querySelector('[role="status"]').textContent).toBe("Checking that library… Help opens when this check finishes.");
+  });
+
   it("announces the seam's guidance for a still-missing library or a rejected folder", async () => {
     let dialog = await render({
       state: blocked({ hint: "That library is still not connected." }),

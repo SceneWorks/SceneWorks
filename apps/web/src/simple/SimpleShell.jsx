@@ -10,6 +10,7 @@ import { terminalStatuses } from "../constants.js";
 import { breakpointFor, contentMaxWidth } from "./breakpoint.js";
 import { ADVANCED_MODE, SIMPLE_MODE } from "./uiMode.js";
 import { useHelpNavigation } from "../help/useHelpNavigation.js";
+import { HelpActionsContext, useHelpActions } from "../help/helpActions.js";
 import { useContainerWidth } from "./useContainerWidth.js";
 import { SimpleUiContext } from "./SimpleUiContext.js";
 import {
@@ -86,6 +87,19 @@ export const SIMPLE_SCREENS = [
 
 const SCREEN_BY_ID = new Map(SIMPLE_SCREENS.flatMap((group) => group.items).map((item) => [item.id, item]));
 
+// Advanced page id -> the Simple screen that does the same job (help `app:` links, SW-7492).
+const SIMPLE_SCREEN_FOR_PAGE = Object.freeze({
+  Image: "image",
+  Video: "video",
+  Audio: "audio",
+  Library: "assets",
+  Models: "models",
+  Queue: "queue",
+  Settings: "settings",
+  Help: "help",
+  Licenses: "licenses",
+});
+
 const TOAST_MS = 1900;
 // How long the studios go quiet before their settings are written through to the durable
 // store. Long enough that typing a prompt is one write, short enough that a hard quit a
@@ -110,6 +124,8 @@ export function SimpleShell({
   onSidebarCollapsedChange,
   workspaceSwitcher,
   help: helpProp,
+  onOpenHelp,
+  overlays = null,
 }) {
   const {
     jobs = [],
@@ -338,18 +354,31 @@ export function SimpleShell({
   // goTo like every other Simple screen. The help icon opens the current screen's topic at
   // its "Simple UI" section; Back returns to that screen.
   const openHelpHome = () => {
+    if (onOpenHelp?.() === false) return;
     help.openHome();
     goTo("help");
   };
-  const openContextHelp = () => {
+  // The help icon (no target) and HelpLink / InfoTip "Learn more" (`{ topic, anchor }`, SW-7493),
+  // from this shell or from the App-level overlays it renders (`overlays`), which
+  // `onOpenHelp` closes first. The sub-views the screen reported go along for Help to resolve.
+  const helpActions = useHelpActions((target) => {
+    // App's way into Help: closes its overlays, or returns false while it cannot (a library
+    // relocation in flight).
+    if (onOpenHelp?.() === false) return;
     help.openFor(
-      { mode: SIMPLE_MODE, page: active.id },
+      { mode: SIMPLE_MODE, page: active.id, reports: [...helpActions.reports], ...target },
       active.id === "help" ? help.origin : { mode: SIMPLE_MODE, page: active.id, label: active.title },
     );
     goTo("help");
-  };
+  });
   const returnFromHelp = () => {
     if (help.origin && SCREEN_BY_ID.has(help.origin.page)) goTo(help.origin.page);
+  };
+  // An `app:<page>` link in a topic (SW-7492) names an Advanced page: open the Simple screen
+  // for it, or hand the page to the Advanced workspace like any other Simple control does.
+  const openPageFromHelp = (page) => {
+    if (Object.hasOwn(SIMPLE_SCREEN_FOR_PAGE, page)) goTo(SIMPLE_SCREEN_FOR_PAGE[page]);
+    else openInAdvanced(page);
   };
   const queueCount = useMemo(
     () => jobs.filter((job) => !terminalStatuses.has(job.status)).length,
@@ -391,6 +420,7 @@ export function SimpleShell({
 
   return (
     <SimpleUiContext.Provider value={ui}>
+      <HelpActionsContext.Provider value={helpActions}>
       <div
         className={compactSidebar ? "su-root su-sidebar-collapsed" : "su-root"}
         data-bp={breakpoint}
@@ -496,7 +526,7 @@ export function SimpleShell({
             <button
               aria-label={`Help for ${active.title}`}
               className="icon-btn su-topbar-help"
-              onClick={openContextHelp}
+              onClick={() => helpActions.open()}
               title={`Help for ${active.title}`}
               type="button"
             >
@@ -532,7 +562,7 @@ export function SimpleShell({
               {screen === "licenses" ? <SimpleLicenses /> : null}
               {screen === "help" ? (
                 <div className="su-screen">
-                  <HelpScreen help={help} mode={SIMPLE_MODE} onBack={returnFromHelp} />
+                  <HelpScreen help={help} mode={SIMPLE_MODE} onBack={returnFromHelp} onOpenPage={openPageFromHelp} />
                 </div>
               ) : null}
             </div>
@@ -609,6 +639,8 @@ export function SimpleShell({
             so a Simple-side action that awaits a confirm still works. */}
         <ConfirmHost />
       </div>
+      {overlays}
+      </HelpActionsContext.Provider>
     </SimpleUiContext.Provider>
   );
 }

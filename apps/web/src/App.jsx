@@ -30,7 +30,9 @@ import { AccentPicker } from "./components/AccentPicker.jsx";
 import { Icon } from "./components/Icons.jsx";
 import { InteractionLoadError, lazyInteraction, lazyScreen } from "./components/LazyScreen.jsx";
 import { AccessGate } from "./components/AccessGate.jsx";
-import { useHelpNavigation } from "./help/useHelpNavigation.js";
+import { useHelpHistory, useHelpNavigation } from "./help/useHelpNavigation.js";
+import { readHelpAddress } from "./help/helpAddress.js";
+import { HelpActionsContext, useHelpActions } from "./help/helpActions.js";
 import { HELP_GATE_PAGES } from "./help/helpPages.js";
 import { Logo } from "./components/Logo.jsx";
 import { StatusDot } from "./components/StatusDot.jsx";
@@ -264,15 +266,19 @@ export function App() {
   // true = no wizard needed (web, or already completed), false = show the wizard.
   const [setupCompleted, setSetupCompleted] = useState(isDesktopShell ? null : true);
   const [activeProject, setActiveProject] = useState(null);
-  const [activeView, setActiveView] = useState("Library");
+  // A help address (`#help/<topic>/<anchor>`, SW-7492) opens Help at load, in either UI.
+  const [helpAddressAtLoad] = useState(() => readHelpAddress(window.location.hash));
+  const [activeView, setActiveView] = useState(helpAddressAtLoad ? "Help" : "Library");
   const [navigationHydrated, setNavigationHydrated] = useState(false);
   // Bumped when the durable studio snapshot is seeded into the localStorage cache (sc-15425).
   // Part of the studios' React key, so a studio that mounted before the seed landed
   // remounts and re-reads it. See the seed call in the ui-preferences effect.
   const [studioRestoreEpoch, setStudioRestoreEpoch] = useState(0);
-  const [simpleActiveScreen, setSimpleActiveScreen] = useState("image");
+  const [simpleActiveScreen, setSimpleActiveScreen] = useState(helpAddressAtLoad ? "help" : "image");
   // Help's open topic, section and return-to page (SW-7491), shared by both shells.
-  const help = useHelpNavigation();
+  const help = useHelpNavigation(helpAddressAtLoad);
+  // The page each UI showed before Help, where the browser's Back out of Help returns (SW-7492).
+  const pageBeforeHelpRef = useRef({ advanced: "Library", simple: "image" });
   const [jobs, setStoredJobs] = useState([]);
   const jobsRef = useRef([]);
   const pageJobPolicyRef = useRef({ route: "Library", simple: false, projectId: null });
@@ -822,7 +828,7 @@ export function App() {
   const requestPageExit = useCallback((onAccepted) => {
     const guards = [...leaveGuardsRef.current];
     function proceed(index) {
-      if (index === guards.length) { onAccepted(); return true; }
+      if (index === guards.length) return onAccepted() !== false;
       const decision = guards[index]();
       if (decision && typeof decision.then === "function") {
         return decision.then((ok) => ok !== false && proceed(index + 1));
@@ -1222,7 +1228,14 @@ export function App() {
   }, [activeView]);
 
   useEffect(() => {
-    if (!navigationHydrated) return;
+    if (activeView !== "Help") pageBeforeHelpRef.current.advanced = activeView;
+    if (simpleActiveScreen !== "help") pageBeforeHelpRef.current.simple = simpleActiveScreen;
+  }, [activeView, simpleActiveScreen]);
+
+  useEffect(() => {
+    // Help is never the page a launch returns to (SW-7491): it would open with no way back and
+    // ahead of a first-run screen. The page Help was opened from stays the persisted one.
+    if (!navigationHydrated || activeView === "Help") return;
     persistNavigationPreferences({ activeView });
   }, [activeView, navigationHydrated]);
 
@@ -1339,7 +1352,12 @@ export function App() {
           }
         }
         const persistedView = prefs?.activeView;
-        if (navSections.some((section) => section.items.some((item) => item.id === persistedView))) {
+        // A help address in the bar (SW-7492) wins over the remembered page.
+        if (
+          persistedView !== "Help" &&
+          !readHelpAddress(window.location.hash) &&
+          navSections.some((section) => section.items.some((item) => item.id === persistedView))
+        ) {
           setActiveView(persistedView);
         }
       })
@@ -1661,6 +1679,16 @@ export function App() {
     </>
   );
 
+  // The pending generation's workflow-embedding question, rendered in both shells.
+  const workflowEmbedNotice = workflowEmbedNoticeOpen ? (
+    <WorkflowEmbedDecisionModal
+      error={workflowEmbedDecisionError}
+      onChoose={chooseWorkflowEmbedding}
+      onOpenSettings={openWorkflowSharingSettings}
+      saving={workflowEmbedDecisionSaving}
+    />
+  ) : null;
+
   // The unavailable-model-library prompt and its post-relocation restart disclosure (sc-19709).
   // Built once and rendered in BOTH shells for the same reason the workflow offer is: the handler
   // that opens them is registered at App level and therefore fires in both, so a Simple-UI user
@@ -1751,21 +1779,46 @@ export function App() {
   const helpPageLabel = helpPage === HELP_GATE_PAGES.setup ? "Setup wizard"
     : helpPage === HELP_GATE_PAGES.firstWorkspace ? "Create your first workspace"
       : titleInfo.title;
-  // Both directions pass the page leave guard, like every other navigation.
-  const openContextHelp = useCallback(() => requestPageExit(() => {
-    help.openFor(
-      { mode: ADVANCED_MODE, page: helpPage },
-      onHelp ? help.origin : { mode: ADVANCED_MODE, page: activeView, label: helpPageLabel },
-    );
-    setActiveView("Help");
-  }), [activeView, help, helpPage, helpPageLabel, onHelp, requestPageExit]);
-  const openHelpHome = useCallback(() => requestPageExit(() => {
-    help.openHome();
-    setActiveView("Help");
-  }), [help, requestPageExit]);
+  // Every way into Help (SW-7493): the help icon, HelpLink / InfoTip "Learn more", the sidebar's
+  // Help item, back/forward onto a help address, and the Simple shell's own help actions. After
+  // the page leave guard, App-level overlays close first, since Help replaces the page: the asset
+  // preview, the workflow-embed question (its generation is declined, as its Settings link does),
+  // a dropped workflow's offer, and the model library prompt and its restart note ("Later").
+  // A library relocation in flight cannot be abandoned halfway, so Help does not open during one
+  // (the dialog says so) and this returns false. `open` sets which topic Help shows.
+  const enterHelp = (open) => requestPageExit(() => {
+    if (modelLibraryState?.status === "relocating") return false;
+    closePreview();
+    setWorkflowEmbedNoticeOpen(false);
+    settlePendingWorkflowGeneration(false);
+    workflowDrop.dismiss();
+    modelLibraryGate.cancel();
+    setModelLibraryRelocation(null);
+    open?.();
+    if (showSimpleShell) setSimpleActiveScreen("help");
+    else setActiveView("Help");
+  });
+  // The help icon (no target) and HelpLink / InfoTip "Learn more" (`{ topic, anchor }`) in the
+  // Advanced shell. Help opened from Help keeps the existing way back. The sub-views the page
+  // reported (useHelpSubView) go along for the Help screen to resolve.
+  const helpActions = useHelpActions((target) => enterHelp(() => help.openFor(
+    { mode: ADVANCED_MODE, page: helpPage, reports: [...helpActions.reports], ...target },
+    onHelp ? help.origin : { mode: ADVANCED_MODE, page: activeView, label: helpPageLabel },
+  )));
+  const openHelpHome = () => enterHelp(help.openHome);
   const returnFromHelp = useCallback(() => {
     if (help.origin) navTo(help.origin.page);
   }, [help.origin, navTo]);
+  // Back/forward onto a help address opens Help in whichever shell shows it (SW-7492); off one,
+  // returns to the page shown before Help. The Help screen writes the address; a refused open
+  // clears it.
+  useHelpHistory(help.showTopic, {
+    open: showSimpleShell ? simpleActiveScreen === "help" : onHelp,
+    onOpen: enterHelp,
+    onLeave: () => (showSimpleShell
+      ? setSimpleActiveScreen(pageBeforeHelpRef.current.simple)
+      : navTo(pageBeforeHelpRef.current.advanced)),
+  });
 
   // sc-1651 Phase B: shared primitives screens read via useAppContext() instead of
   // drilled props. Screens build any screen-specific wrappers from these (e.g. a
@@ -1937,16 +1990,11 @@ export function App() {
             onSidebarCollapsedChange={changeSidebarCollapsed}
             simpleDefault={simpleUiDefault}
             workspaceSwitcher={workspaceSwitcher}
+            /* App-level overlays render inside the Simple shell, so a help link in them opens
+               Simple Help; opening Help closes them (SW-7493). */
+            onOpenHelp={enterHelp}
+            overlays={<>{workflowEmbedNotice}{modelLibraryOverlays}</>}
           />
-          {workflowEmbedNoticeOpen ? (
-            <WorkflowEmbedDecisionModal
-              error={workflowEmbedDecisionError}
-              onChoose={chooseWorkflowEmbedding}
-              onOpenSettings={openWorkflowSharingSettings}
-              saving={workflowEmbedDecisionSaving}
-            />
-          ) : null}
-          {modelLibraryOverlays}
         </AppLiveContext.Provider>
       </AppStaticContext.Provider>,
     );
@@ -1955,6 +2003,7 @@ export function App() {
   return withWorkflowDropHost(
     <AppStaticContext.Provider value={appStaticValue}>
     <AppLiveContext.Provider value={appLiveValue}>
+    <HelpActionsContext.Provider value={helpActions}>
     <main className={sidebarCollapsed ? "app sidebar-collapsed" : "app"}>
       <aside className="sidebar" aria-label="Primary">
         <button
@@ -2076,7 +2125,7 @@ export function App() {
           <button
             aria-label={`Help for ${helpPageLabel}`}
             className="icon-btn topbar-help"
-            onClick={openContextHelp}
+            onClick={() => helpActions.open()}
             title={`Help for ${helpPageLabel}`}
             type="button"
           >
@@ -2116,30 +2165,28 @@ export function App() {
           </div>
         ))}
 
-        {workflowEmbedNoticeOpen ? (
-          <WorkflowEmbedDecisionModal
-            error={workflowEmbedDecisionError}
-            onChoose={chooseWorkflowEmbedding}
-            onOpenSettings={openWorkflowSharingSettings}
-            saving={workflowEmbedDecisionSaving}
-          />
-        ) : null}
+        {workflowEmbedNotice}
 
-        {onHelp ? (
-          <HelpScreen help={help} mode={ADVANCED_MODE} onBack={returnFromHelp} />
-        ) : showSetupWizard ? (
-          <SetupWizard
-            token={token}
-            jobs={jobs}
-            macCapabilities={macCapabilities}
-            models={models}
-            onComplete={completeSetupWizard}
-            onCreateProject={createProject}
-            onDownloadModel={createModelDownloadJob}
-            onOpenQueue={() => navTo("Queue")}
-          />
+        {onHelp ? <HelpScreen help={help} mode={ADVANCED_MODE} onBack={returnFromHelp} onOpenPage={navTo} /> : null}
+        {/* A first-run screen stays mounted (hidden) while Help is open, so its step, typed
+            name and started downloads survive Help -> Back (SW-7491). */}
+        {showSetupWizard ? (
+          <div className="first-run-host" hidden={onHelp}>
+            <SetupWizard
+              token={token}
+              jobs={jobs}
+              macCapabilities={macCapabilities}
+              models={models}
+              onComplete={completeSetupWizard}
+              onCreateProject={createProject}
+              onDownloadModel={createModelDownloadJob}
+              onOpenQueue={() => navTo("Queue")}
+            />
+          </div>
         ) : setupGateLoading ? null : needsFirstProject ? (
-          <FirstRunProjectGate disabled={!authenticated} onCreate={createProject} />
+          <div className="first-run-host" hidden={onHelp}>
+            <FirstRunProjectGate disabled={!authenticated} onCreate={createProject} />
+          </div>
         ) : (
           <>
         {/* Only the foreground top-level page is mounted. */}
@@ -2255,6 +2302,7 @@ export function App() {
           idle, which is every normal run. */}
       {modelLibraryOverlays}
     </main>
+    </HelpActionsContext.Provider>
     </AppLiveContext.Provider>
     </AppStaticContext.Provider>,
   );

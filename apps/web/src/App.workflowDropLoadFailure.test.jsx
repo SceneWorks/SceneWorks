@@ -91,6 +91,23 @@ describe("useWorkflowDropRequests", () => {
     expect(latest.request).toBeNull();
     expect(hostLoad.imports).toBe(0);
   });
+
+  // SW-7493: opening Help dismisses the offer. Before the host has loaded there is no offer, so
+  // the pending request and the failed-load notice go instead, and nothing loads afterwards.
+  it("drops a pending request and a failed-load notice on dismiss before the host loads", async () => {
+    hostLoad.fail = true;
+    await act(async () => root.render(<Probe enabled projectId="project" />));
+    await act(async () => latest.offerAssetWorkflow({ id: "asset-1" }));
+    await settle();
+    expect(latest.loadFailed).toBe(true);
+    const imports = hostLoad.imports;
+    await act(async () => latest.dismiss());
+    await settle();
+    expect(latest.request).toBeNull();
+    expect(latest.loadFailed).toBe(false);
+    expect(latest.Host).toBeNull();
+    expect(hostLoad.imports).toBe(imports);
+  });
 });
 
 describe("App — the dropped-workflow offer's code fails to load or render", () => {

@@ -18,7 +18,7 @@ This reference explains the settings Audio Studio shows in its settings bar, its
 The audio model that makes the clip. The list shows the installed models for the current tab, and the other settings change with the model you pick. Kokoro 82M, a speech model, is the default.
 
 - **Default:** Kokoro 82M (`kokoro_82m`)
-- **Models:** all 15 Audio Studio models.
+- **Models:** 13 of 15, all except Chatterbox Voice Encoder, YuE2 (Experimental).
 - **Setting key:** `audio.model`
 
 ### Voice
@@ -34,7 +34,7 @@ The speaker, for **Speech** models that ship a voice bank (today Kokoro 82M). Vo
 Shown as **Length (s)**: how long the clip should be, in whole seconds, up to the model's maximum (for example 30 seconds for Kokoro 82M and 600 for ACE-Step v1.5 XL Turbo). Kokoro fits the speech to the length by speaking faster or slower, within half to double its natural pace. For an ACE-Step **extend** edit it is the new total length. **Voice Clone** follows the reference recording instead, and YuE songs hide it because their length follows the lyrics and **Sections**.
 
 - **Default:** chosen by the model runtime (selected audio provider default; omission remains absent)
-- **Models:** 6 of 15: ACE-Step v1.5 XL Turbo, Chatterbox Clone-TTS, Kokoro 82M, MOSS SoundEffect v2, MOSS-TTS-Realtime (Streaming), MOSS-TTSD v0.5 (Multi-Speaker).
+- **Models:** 5 of 15: ACE-Step v1.5 XL Turbo, Kokoro 82M, MOSS SoundEffect v2, MOSS-TTS-Realtime (Streaming), MOSS-TTSD v0.5 (Multi-Speaker).
 - **Setting key:** `audio.targetDurationSecs`
 
 ## Music and edit
@@ -44,7 +44,7 @@ Shown as **Length (s)**: how long the clip should be, in whole seconds, up to th
 The language of your text: the script, the sound description or the lyrics. It appears on the **Speech**, **Sound FX** and **Music** tabs when the model lists languages, and starts on the model's first listed language. For ACE-Step it tells the model which language the lyrics are in.
 
 - **Default:** chosen by the model runtime (selected audio provider default; omission remains absent)
-- **Models:** 12 of 15, all except Chatterbox Voice Encoder, OpenVoice V2, YuE2 (Experimental).
+- **Models:** 11 of 15, all except Chatterbox Clone-TTS, Chatterbox Voice Encoder, OpenVoice V2, YuE2 (Experimental).
 - **Setting key:** `audio.language`
 
 ### BPM
@@ -53,7 +53,7 @@ An optional tempo in beats per minute for ACE-Step music on the **Music** tab. L
 
 - **Default:** chosen by the model runtime (selected audio provider default; omission remains absent)
 - **Range:** 1 or more, in steps of 1
-- **Models:** all 15 Audio Studio models.
+- **Models:** 1 of 15: ACE-Step v1.5 XL Turbo.
 - **Setting key:** `audio.bpm`
 
 ### Key
@@ -61,7 +61,7 @@ An optional tempo in beats per minute for ACE-Step music on the **Music** tab. L
 An optional musical key for ACE-Step music on the **Music** tab, typed as text such as `C minor`. Leave it empty and the model picks its own key. YuE songs hide it.
 
 - **Default:** chosen by the model runtime (selected audio provider default; omission remains absent)
-- **Models:** all 15 Audio Studio models.
+- **Models:** 1 of 15: ACE-Step v1.5 XL Turbo.
 - **Setting key:** `audio.musicalKey`
 
 ### Lyrics
@@ -69,7 +69,7 @@ An optional musical key for ACE-Step music on the **Music** tab, typed as text s
 Words for ACE-Step to sing. Mark the parts with tags such as `[verse]` and `[chorus]`, or leave the box empty for an instrumental. YuE songs replace this box with their own editor of labelled sections (intro, verse, chorus, bridge, outro), which fills the lyrics the same way.
 
 - **Default:** chosen by the model runtime (selected audio provider default; omission remains absent)
-- **Models:** all 15 Audio Studio models.
+- **Models:** 1 of 15: ACE-Step v1.5 XL Turbo.
 - **Setting key:** `audio.lyrics`
 
 ### Region start (s)
@@ -115,7 +115,7 @@ How many of your lyric sections a YuE song sings, starting from the first: 1 to 
 How strongly the sound follows your prompt (classifier-free guidance). For MOSS SoundEffect v2 it shows as **Guidance (CFG)**: leave it blank for the model default of 4, or set 1 to turn guidance off, which also disables **Negative prompt**. For YuE songs it shows as **Guidance scale**: leave it blank for the default schedule (1.5 for the first section, 1.2 after), enter 1 or less to turn guidance off, or enter a higher value to use it for every section. ACE-Step has guidance built in and hides it.
 
 - **Default:** chosen by the model runtime (selected audio provider default; omission remains absent)
-- **Models:** 8 of 15, all except ACE-Step v1.5 XL Turbo, Chatterbox Clone-TTS, Chatterbox Voice Encoder, Kokoro 82M, MOSS-TTS-Realtime (Streaming), MOSS-TTSD v0.5 (Multi-Speaker), OpenVoice V2.
+- **Models:** 7 of 15: MOSS SoundEffect v2, YuE Chinese CoT, YuE Chinese ICL, YuE English CoT, YuE English ICL, YuE Japanese / Korean CoT, YuE Japanese / Korean ICL.
 - **Setting key:** `audio.guidance`
 
 ### Schedule shift
@@ -133,7 +133,7 @@ How many denoising steps the model takes, on the **Sound FX** and **Music** tabs
 
 - **Default:** chosen by the model runtime (selected audio provider default; omission remains absent)
 - **Range:** 1 or more, in steps of 1
-- **Models:** all 15 Audio Studio models.
+- **Models:** 2 of 15: ACE-Step v1.5 XL Turbo, MOSS SoundEffect v2.
 - **Setting key:** `audio.steps`
 
 ### Negative prompt
@@ -182,5 +182,32 @@ How YuE keeps the finished vocal and instrumental tracks from clipping. **Clamp 
 
 The starting value for the model's randomness. Leave it empty for a random seed each run; enter the seed of a take you liked, with the same model and settings, to make it again.
 
-- **Models:** all 15 Audio Studio models.
+- **Models:** 13 of 15, all except Chatterbox Voice Encoder, YuE2 (Experimental).
 - **Setting key:** `audio.seed`
+
+## Model-specific editors
+
+### Reference start (s)
+
+For a YuE ICL model (the checkpoints that learn from a reference song), where the part of the reference recording to learn from begins, in seconds. It sits in the **Reference** band; leave it empty to start at 0.
+
+- **Default:** chosen by the model runtime (reference window; absent start 0, absent end uses provider window/clip end)
+- **Models:** 3 of 15: YuE Chinese ICL, YuE English ICL, YuE Japanese / Korean ICL.
+- **Setting key:** `audio.iclStartSecs`
+
+### Reference end (s)
+
+For a YuE ICL model, where the part of the reference recording to learn from ends, in seconds; it must be later than **Reference start (s)**. Leave it empty for 30 seconds: the model's default window ends there, not at the end of the clip.
+
+- **Default:** chosen by the model runtime (reference window; absent start 0, absent end uses provider window/clip end)
+- **Models:** 3 of 15: YuE Chinese ICL, YuE English ICL, YuE Japanese / Korean ICL.
+- **Setting key:** `audio.iclEndSecs`
+
+### Song Lab job kind
+
+Which kind of job a **Song Lab** action starts. You set it by the button you choose, not with a field: **Generate song** makes a song, **Plan the score** stops after the score plan, **Render from the saved plan** uses a restored plan, a **Cover** run makes a new version of a recording, rendering a score version regenerates a whole recording from it, **Decode again** decodes an earlier run's saved output with another decoder, and **Transcribe the recording** turns a recording into a score you can review.
+
+- **Default:** required (no default)
+- **Choices:** `create`, `plan`, `fromPlan`, `cover`, `renderVersion`, `decode`, `transcribe`
+- **Models:** 1 of 15: YuE2 (Experimental).
+- **Setting key:** `yue2.kind`

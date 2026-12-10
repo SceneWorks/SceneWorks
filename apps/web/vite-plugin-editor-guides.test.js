@@ -105,3 +105,14 @@ describe("virtual:help-topics (SW-7491)", () => {
     expect(plugin.load("\0virtual:other")).toBeNull();
   });
 });
+
+describe("virtual:prompt-guides (SW-7494)", () => {
+  it("lists the guide files and watches the guide files and manifests, never a directory", () => {
+    const { resolved, code, watched } = load(editorGuidesPlugin(), "virtual:prompt-guides");
+    expect(resolved).toBe("\0virtual:prompt-guides");
+    expect(code).toContain("/prompt-guides/generic-image.md");
+    expect(watched.some((file) => file.endsWith("config/manifests/builtin.models.jsonc"))).toBe(true);
+    expect(watched.some((file) => file.endsWith("public/prompt-guides/generic-image.md"))).toBe(true);
+    expect(watched.every((file) => /\.(md|jsonc?)$/.test(file))).toBe(true);
+  });
+});

@@ -505,7 +505,7 @@ export function CharacterTest({
         />
         <div className="guidance-strip">
           <strong>Preset-only test</strong>
-          <span>Outputs use the prompt and record this character in metadata; image-reference conditioning and LoRA loading are not active yet.</span>
+          <span>Outputs use the prompt and the character's attached LoRAs, and record this character in metadata; image-reference conditioning is not active yet.</span>
         </div>
         {portableFeedbackStatus(testFeedback) ? <p role="status">{portableFeedbackStatus(testFeedback)}</p> : null}
         <ValidationSummary issues={testRefusal ? [issue.error(testRefusal.field, testRefusal.detail)] : []} label="Character test errors" />

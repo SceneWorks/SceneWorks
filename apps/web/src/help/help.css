@@ -12,6 +12,132 @@
   display: none;
 }
 
+/* Search (SW-7492): a combobox whose results drop over the page below it. */
+.help-search-box {
+  position: relative;
+  max-width: 640px;
+}
+
+.help-search-icon {
+  position: absolute;
+  top: 50%;
+  left: 12px;
+  color: var(--text-faint);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.help-search-input {
+  width: 100%;
+  height: var(--control-h);
+  padding: 0 12px 0 36px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
+
+.help-search-input::placeholder {
+  color: var(--text-faint);
+}
+
+.help-search-input:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: var(--shadow-glow);
+}
+
+.help-search-results {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 4px);
+  right: 0;
+  left: 0;
+  max-height: min(60vh, 460px);
+  margin: 0;
+  padding: 4px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+  list-style: none;
+}
+
+.help-search-results[hidden] {
+  display: none;
+}
+
+.help-search-result {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+
+.help-search-result.active {
+  background: var(--accent-soft);
+}
+
+@media (forced-colors: active) {
+  .help-search-result.active {
+    outline: 2px solid Highlight;
+  }
+}
+
+.help-search-result-title {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 6px;
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.help-search-result-section {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.help-search-result-section::before {
+  content: "›";
+  margin-right: 6px;
+  color: var(--text-faint);
+}
+
+.help-search-result-snippet {
+  color: var(--text-muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.help-search-result-snippet mark {
+  border-radius: 3px;
+  background: color-mix(in oklch, var(--accent) 28%, transparent);
+  color: var(--text);
+}
+
+.help-search-empty {
+  margin: 6px 2px 0;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.help-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .help-layout {
   display: grid;
   grid-template-columns: minmax(190px, 250px) minmax(0, 1fr);
@@ -19,9 +145,11 @@
   align-items: start;
 }
 
+/* Sticks just below the Advanced sticky top bar, whose height HelpScreen measures into
+   --help-pinned-top (0 in the Simple UI, whose top bar is outside the scroller). */
 .help-rail {
   position: sticky;
-  top: 0;
+  top: var(--help-pinned-top, 0px);
   max-height: calc(100vh - 140px);
   overflow-y: auto;
 }
@@ -257,4 +385,11 @@
   .help-tree--home {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+.help-guide-list {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 16px;
+  padding-left: 20px;
 }

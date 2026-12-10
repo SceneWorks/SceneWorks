@@ -102,7 +102,8 @@ panel adds new ones.
 ### RefMods
 
 Appears when the selected model supports RefMods. It chooses the RefMods that condition the
-clip and shows how they combine with your reference images.
+clip and shows how they combine with your reference images. The
+[RefMods guide](help:refmods-guide) explains every control.
 
 ### Style & look
 
