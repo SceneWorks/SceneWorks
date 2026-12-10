@@ -75,6 +75,10 @@
       "candle": true,
       "mlx": true
     },
+    "ideogram_4_6_dev": {
+      "candle": true,
+      "mlx": false
+    },
     "ideogram_4_turbo": {
       "candle": true,
       "mlx": true
