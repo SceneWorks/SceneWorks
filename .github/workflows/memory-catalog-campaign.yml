@@ -26,9 +26,10 @@
 # the existing native CUDA build. Normal CI adds only a small pure metadata test.
 #
 # The SW-7481 prompt-builder-tiles profile calls prompt-builder-tiles.yml at this dispatch's exact
-# commit (`ref` = that 40-hex SHA): it renders and measures Prompt Builder preview tiles on
-# nax-macos-2 only (flux3_app_runner_target must stay `secondary`; the preflight refuses
-# `primary`, which would be the dev Mac), with the tile selection as JSON in moss_options_json,
+# commit (`ref` = that 40-hex SHA): it renders and measures Prompt Builder preview tiles with
+# `backend` mlx on nax-macos-2 only (flux3_app_runner_target must stay `secondary`; the preflight
+# refuses `primary`, which would be the dev Mac) or with `backend` candle on the Windows
+# real-weights CUDA listeners (the tile workflow's cuda backend), with the tile selection as JSON in moss_options_json,
 # e.g. {"sample":20,"projected_tiles_by_step":{"subject":700}}. No catalog job, branch, commit or
 # PR; artifact only.
 #
@@ -644,13 +645,15 @@ jobs:
       contents: read
       # resume_from_run downloads an earlier run's tiles artifact.
       actions: read
-    # SW-7481: Prompt Builder preview tiles + size/time measurement on one Mac; artifact only.
-    # moss_options_json carries the tile selection for this profile (see the header). The runner
-    # target is fixed: the preflight has already refused any flux3_app_runner_target but secondary.
+    # SW-7481: Prompt Builder preview tiles + size/time measurement on one host; artifact only.
+    # moss_options_json carries the tile selection for this profile (see the header). backend
+    # candle renders on the Windows CUDA listeners, mlx on nax-macos-2: the preflight has already
+    # refused any flux3_app_runner_target but secondary.
     uses: ./.github/workflows/prompt-builder-tiles.yml
     with:
       source_sha: ${{ inputs.ref }}
       runner_target: secondary
+      backend: ${{ inputs.backend == 'candle' && 'cuda' || 'mlx' }}
       options_json: ${{ inputs.moss_options_json }}
   mlx:
     if: ${{ needs.moss-selector-preflight.outputs.enabled != 'true' && (inputs.profile == '' || inputs.profile == 'catalog') && inputs.backend == 'mlx' }}

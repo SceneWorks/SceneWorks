@@ -12,23 +12,30 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
+  CUDA_PHYSICAL_GPU,
   apiEnv,
   appAlive,
+  assertHost,
   assertRunnerTarget,
   boundApiUrl,
   catalogTimeoutSeconds,
   downloadProgressLine,
   hfCacheSource,
   httpFailure,
+  planRun,
   previousReportArgs,
   progressLine,
   requestJson,
+  startWorkingSetGuard,
   stopChild,
+  stopWindowsApp,
   stopWorker,
   tileArgs,
+  tileBackend,
   waitForExit,
   watchTileRun,
   withHeartbeat,
+  workerEnv,
   writePids,
 } from "./run.mjs";
 
@@ -521,4 +528,202 @@ test("the tile workflow is manual-only, pinned to nax-macos-2, per-run and uploa
     preflight,
     /^if \(i\.profile === 'prompt-builder-tiles'\) \{\n.*\n.*\(i\.flux3_app_runner_target \|\| 'secondary'\) !== 'secondary'\) \{ console\.error\([^)]*\); process\.exit\(1\); \}\n\s*emit\('enabled','false'\); process\.exit\(0\);/,
   );
+});
+
+// --- The CUDA route (backend cuda: Windows real-weights listener, Candle worker, GPU1 lease) ---
+
+const winEnv = (extra = {}) => ({
+  PB_TILES_BACKEND: "cuda",
+  RUNNER_NAME: "cuda-windows",
+  RUNNER_TEMP: "D:\\a\\_temp",
+  PB_TILES_OUTPUT: "D:\\a\\_temp\\prompt-builder-tiles-1-1",
+  CARGO_TARGET_DIR: "D:\\a\\_temp\\pb-tiles-target-1-1",
+  PB_TILES_OPTIONS: '{"ids":["subject-age-adult"],"candidates":2,"candidate_ids":"subject-age-adult","force":true}',
+  ...extra,
+});
+const onWindows = { platform: "win32", arch: "x64", root: "D:\\a\\SceneWorks\\SceneWorks", home: "C:\\Users\\runner" };
+
+test("the backend is mlx unless PB_TILES_BACKEND says cuda; anything else is refused", () => {
+  assert.equal(tileBackend({}), "mlx");
+  assert.equal(tileBackend({ PB_TILES_BACKEND: "cuda" }), "cuda");
+  for (const bad of ["candle", "metal", "CUDA"]) assert.throws(() => tileBackend({ PB_TILES_BACKEND: bad }), /must be mlx or cuda/);
+});
+
+test("the cuda route plans a backend-candle build, Windows paths under RUNNER_TEMP, GPU1 and the tile flags", () => {
+  const plan = planRun(winEnv(), onWindows);
+  assert.equal(plan.backend, "cuda");
+  assert.deepEqual(plan.build, [
+    "build", "--release", "--locked", "-p", "sceneworks-rust-api", "--features", "backend-candle", "--bin", "sceneworks-rust-api",
+  ]);
+  assert.equal(plan.binary, "D:\\a\\_temp\\pb-tiles-target-1-1\\release\\sceneworks-rust-api.exe");
+  assert.equal(plan.tiles, "D:\\a\\_temp\\prompt-builder-tiles-1-1\\tiles");
+  assert.equal(plan.masters, "D:\\a\\_temp\\prompt-builder-tiles-1-1\\masters");
+  assert.equal(plan.report, "D:\\a\\_temp\\prompt-builder-tiles-1-1\\report.json");
+  assert.equal(plan.tileScript, "D:\\a\\SceneWorks\\SceneWorks\\apps\\web\\scripts\\generate-prompt-builder-tiles.mjs");
+  assert.equal(plan.gpu, CUDA_PHYSICAL_GPU);
+  assert.equal(plan.capGiB, 64);
+  assert.deepEqual(plan.tileArgs, ["--ids", "subject-age-adult", "--candidates", "2", "--candidate-ids", "subject-age-adult", "--force"]);
+  assert.equal(planRun(winEnv({ RUNNER_NAME: "cuda-windows-2", PB_TILES_WORKER_CAP_GIB: "48" }), onWindows).capGiB, 48);
+});
+
+test("the cuda route runs only on the two real-weights Windows listeners, never the interactive one or a Mac", () => {
+  for (const name of ["devworks-windows-cuda-interactive", "cuda-windows-3", "cuda-windows-4", "nax-macos-2", "nax-macos", undefined]) {
+    assert.throws(() => planRun(winEnv({ RUNNER_NAME: name }), onWindows), /runs only on cuda-windows or cuda-windows-2/);
+  }
+  assert.throws(() => planRun(winEnv(), { ...onWindows, platform: "darwin", arch: "arm64" }), /Windows x64 required/);
+  assert.throws(() => planRun(winEnv(), { ...onWindows, arch: "arm64" }), /Windows x64 required/);
+  assert.throws(() => planRun(winEnv({ PB_TILES_OUTPUT: "D:\\elsewhere\\tiles" }), onWindows), /must be set and lie under RUNNER_TEMP/);
+  assert.throws(() => planRun(winEnv({ PB_TILES_OPTIONS: '{"bogus":1}' }), onWindows), /unknown tile option/);
+});
+
+test("the mlx route keeps its Mac, its plain build and its 80 GiB cap", () => {
+  const env = { RUNNER_NAME: "nax-macos-2", RUNNER_TEMP: "/r/t", PB_TILES_OUTPUT: "/r/t/o", CARGO_TARGET_DIR: "/c/t" };
+  const onMac = { platform: "darwin", arch: "arm64", root: "/src" };
+  const plan = planRun(env, onMac);
+  assert.equal(plan.backend, "mlx");
+  assert.deepEqual(plan.build, ["build", "--release", "--locked", "-p", "sceneworks-rust-api", "--bin", "sceneworks-rust-api"]);
+  assert.equal(plan.binary, "/c/t/release/sceneworks-rust-api");
+  assert.equal(plan.capGiB, 80);
+  assert.equal(plan.gpu, "mlx");
+  assert.throws(() => planRun({ ...env, RUNNER_NAME: "nax-macos" }, onMac), /requires nax-macos-2/);
+  assert.throws(() => planRun({ ...env, RUNNER_NAME: "cuda-windows" }, onWindows), /Apple-silicon macOS required/);
+  assert.doesNotThrow(() => assertHost({ backend: "mlx", target: "secondary", runnerName: "nax-macos-2", ...onMac }));
+});
+
+test("on cuda the API and the worker run Candle, not MLX; the worker binds GPU1 and both watch the sentinel", () => {
+  const base = apiEnv({ PATH: "C:\\bin", SCENEWORKS_GPU_ID: "0", CUDA_VISIBLE_DEVICES: "1" }, { state: "D:\\s", backend: "cuda", parentPid: 77 });
+  assert.equal(base.SCENEWORKS_BACKEND_CANDLE_ENABLED, "true");
+  assert.equal(base.SCENEWORKS_BACKEND_MLX_ENABLED, "false");
+  assert.equal(base.SCENEWORKS_PARENT_PID, "77");
+  assert.equal(base.CUDA_VISIBLE_DEVICES, "1", "the GPU1 binding the lease checked reaches the app");
+  assert.equal(base.SCENEWORKS_RUST_WORKER_GPU_ID, "cpu", "the API's in-process utility worker stays on the CPU");
+  const worker = workerEnv(base, { backend: "cuda", url: "http://127.0.0.1:9", workerId: "w", parentPid: 77 });
+  assert.equal(worker.SCENEWORKS_GPU_ID, CUDA_PHYSICAL_GPU);
+  assert.equal(worker.SCENEWORKS_WORKER_ONLY, "1");
+  assert.equal(worker.SCENEWORKS_RUN_UTILITY_INPROCESS, "0");
+  assert.equal(worker.SCENEWORKS_PARENT_PID, "77");
+  const mac = workerEnv(apiEnv({}, { state: "/s" }), { backend: "mlx", url: "u", workerId: "w" });
+  assert.equal(mac.SCENEWORKS_GPU_ID, "mlx");
+  assert.equal(mac.SCENEWORKS_PARENT_PID, undefined);
+  assert.equal(mac.SCENEWORKS_BACKEND_CANDLE_ENABLED, undefined, "the MLX route's environment is unchanged");
+});
+
+test("the Windows memory guard keeps the peak, trips once above the cap and records both", async () => {
+  const lines = [];
+  const samples = [
+    { workingSet: 10 * 2 ** 30, peak: 12 * 2 ** 30 },
+    { workingSet: 70 * 2 ** 30, peak: 70 * 2 ** 30 },
+    { workingSet: 71 * 2 ** 30, peak: 71 * 2 ** 30 },
+  ];
+  let trips = 0;
+  const guard = startWorkingSetGuard(1, {
+    capBytes: 64 * 2 ** 30,
+    file: "guard.txt",
+    everyMs: 3_600_000,
+    onExceed: () => trips++,
+    sample: async () => {
+      if (!samples.length) throw new Error("gone");
+      return samples.shift();
+    },
+    append: (_file, line) => lines.push(line),
+  });
+  for (let i = 0; i < 4; i++) await guard.tick();
+  const result = guard.stop();
+  assert.equal(trips, 1);
+  assert.deepEqual(result, { peakBytes: 71 * 2 ** 30, tripped: true, errors: 1 });
+  assert.match(lines[0], /^worker working set 70\.0 GiB exceeded the cap 64\.0 GiB; stopping the app\n$/);
+  assert.match(lines.at(-1), /^peak working set 71\.0 GiB \(cap 64\.0 GiB\), 1 failed samples\n$/);
+});
+
+test("the Windows stop ends the sentinel first and force-stops only a process that outlives its grace", async () => {
+  const forced = [];
+  const worker = new FakeChild(2);
+  const api = new FakeChild(3);
+  const sentinel = new FakeChild(1);
+  sentinel.stdin = {
+    end: () =>
+      setImmediate(() => {
+        worker.exit(0);
+        api.exit(0);
+      }),
+  };
+  const graceful = await stopWindowsApp(
+    { sentinel, worker, api },
+    { waitMs: 1000, apiWaitMs: 1000, log: () => {}, forceStop: async (pid) => forced.push(pid) },
+  );
+  assert.deepEqual(forced, []);
+  assert.equal(graceful.worker.forced, false);
+  assert.equal(graceful.api.forced, false);
+
+  const stuck = new FakeChild(5);
+  const api2 = new FakeChild(6);
+  const sentinel2 = new FakeChild(4);
+  sentinel2.stdin = { end: () => setImmediate(() => api2.exit(0)) };
+  const result = await stopWindowsApp(
+    { sentinel: sentinel2, worker: stuck, api: api2 },
+    {
+      waitMs: 20,
+      apiWaitMs: 1000,
+      log: () => {},
+      forceStop: async (pid) => {
+        forced.push(pid);
+        stuck.exit(1);
+      },
+    },
+  );
+  assert.deepEqual(forced, [5]);
+  assert.equal(result.worker.forced, true);
+  assert.equal(result.api.forced, false);
+});
+
+test("a cuda render refuses to start without the GPU lease, and the metadata check returns before any build or app", async () => {
+  const script = await read("scripts/ci/prompt-builder-tiles/run.mjs");
+  assert.match(
+    script,
+    /if \(!env\.SW_CI_CUDA_EXECUTION_ACTIVE\) \{\n\s+throw new Error\("the cuda backend renders only under scripts\/ci\/windows_cuda_execution\.py/,
+  );
+  // The dry run names the run's --out, so options with candidates pass it as they pass the render.
+  assert.match(script, /\[tileScript, "--dry-run", "--out", plan\.tiles, \.\.\.args, "--limit", "1"\]/);
+  const at = (text) => script.indexOf(text);
+  assert.ok(at('argv.includes("--build-only")') > 0 && at('argv.includes("--check")') > 0);
+  assert.ok(at('argv.includes("--check")') < at('if (backend === "mlx") cargoBuild(plan, root, env);'));
+  assert.ok(at('argv.includes("--check")') < at("const api = spawn(binary"));
+});
+
+test("the cuda tile job: manual-only, real-weights Windows listener, check before build before the leased render", async () => {
+  const workflow = await read(".github/workflows/prompt-builder-tiles.yml");
+  const triggers = workflow.slice(workflow.indexOf("\non:"), workflow.indexOf("\npermissions:"));
+  assert.match(triggers, /options: \[mlx, cuda\]\n {8}default: mlx\n/);
+  assert.match(workflow, /\n {2}tiles:\n {4}if: \$\{\{ inputs\.backend != 'cuda' \}\}\n/);
+  const job = workflow.slice(workflow.indexOf("\n  tiles-cuda:\n"));
+  assert.ok(job.length > 100);
+  assert.match(job, /if: \$\{\{ inputs\.backend == 'cuda' \}\}\n(?: {4}#.*\n)* {4}runs-on: \[self-hosted, Windows, X64, cuda, real-weights\]\n/);
+  assert.match(job, /group: prompt-builder-tiles-cuda-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}\n/);
+  assert.match(job, /PB_TILES_BACKEND: cuda\n/);
+  assert.match(job, /CUDA_VISIBLE_DEVICES: "1"\n/);
+  assert.match(job, /PYTHONUTF8: "1"\n/);
+  assert.match(job, /\[Text\.UTF8Encoding\]::new\(\$false\)/);
+  const at = (text) => job.indexOf(text);
+  const check = at("node scripts/ci/prompt-builder-tiles/run.mjs --check");
+  const build = at("node scripts\\ci\\prompt-builder-tiles\\run.mjs --build-only");
+  const render = at("python -I scripts/ci/windows_cuda_execution.py");
+  assert.ok(check > 0 && check < at("- name: Prepare the Rust toolchain") && build > check && render > build);
+  assert.ok(at("- name: Seed this run's tiles from them") < build);
+  assert.match(job, /call "C:\\Program Files \(x86\)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Auxiliary\\Build\\vcvars64\.bat"/);
+  // The wrapper's default admission (no --min-free-mib, no idle-GPU flag), physical GPU1 only.
+  const leased = job.slice(render, job.indexOf("\n", render));
+  assert.match(
+    leased,
+    /--actor prompt-builder-tiles-cuda --budget-minutes \d+ --cuda-ordinals 0 --require-physical-index 1 -- node scripts\/ci\/prompt-builder-tiles\/run\.mjs$/,
+  );
+  assert.doesNotMatch(leased, /--min-free-mib|idle/);
+  assert.doesNotMatch(job, /stop\.sh|tree_guard|node -e/);
+  for (const kept of ["tiles/", "masters/", "report.json", "report.md", "host.json", "worker-guard.txt", "progress.log", "logs/"]) {
+    assert.ok(job.includes(`\${{ env.PB_TILES_OUTPUT }}/${kept}\n`), kept);
+  }
+  assert.match(job, /name: prompt-builder-tiles-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}\n/);
+
+  const dispatcher = await read(".github/workflows/memory-catalog-campaign.yml");
+  const call = dispatcher.slice(dispatcher.indexOf("\n  prompt-builder-tiles:\n"), dispatcher.indexOf("\n  mlx:\n"));
+  assert.match(call, /backend: \$\{\{ inputs\.backend == 'candle' && 'cuda' \|\| 'mlx' \}\}\n/);
 });
