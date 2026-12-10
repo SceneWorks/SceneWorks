@@ -828,7 +828,7 @@ export function App() {
   const requestPageExit = useCallback((onAccepted) => {
     const guards = [...leaveGuardsRef.current];
     function proceed(index) {
-      if (index === guards.length) { onAccepted(); return true; }
+      if (index === guards.length) return onAccepted() !== false;
       const decision = guards[index]();
       if (decision && typeof decision.then === "function") {
         return decision.then((ok) => ok !== false && proceed(index + 1));
@@ -1779,41 +1779,42 @@ export function App() {
   const helpPageLabel = helpPage === HELP_GATE_PAGES.setup ? "Setup wizard"
     : helpPage === HELP_GATE_PAGES.firstWorkspace ? "Create your first workspace"
       : titleInfo.title;
-  // Help replaces the page, so App-level overlays close first (SW-7493): the asset preview, the
-  // workflow-embed question (its generation is declined, as its Settings link does), the model
-  // library prompt (cancelled unless a relocation is writing) and its restart note ("Later").
-  const closeOverlaysForHelp = () => {
+  // Every way into Help (SW-7493): the help icon, HelpLink / InfoTip "Learn more", the sidebar's
+  // Help item, back/forward onto a help address, and the Simple shell's own help actions. After
+  // the page leave guard, App-level overlays close first, since Help replaces the page: the asset
+  // preview, the workflow-embed question (its generation is declined, as its Settings link does),
+  // a dropped workflow's offer, and the model library prompt and its restart note ("Later").
+  // A library relocation in flight cannot be abandoned halfway, so Help does not open during one
+  // (the dialog says so) and this returns false. `open` sets which topic Help shows.
+  const enterHelp = (open) => requestPageExit(() => {
+    if (modelLibraryState?.status === "relocating") return false;
     closePreview();
     setWorkflowEmbedNoticeOpen(false);
     settlePendingWorkflowGeneration(false);
-    if (["blocked", "retrying", "confirmingReplacement"].includes(modelLibraryState?.status)) modelLibraryGate.cancel();
+    workflowDrop.dismiss();
+    modelLibraryGate.cancel();
     setModelLibraryRelocation(null);
-  };
-  // The help icon (no target) and HelpLink / InfoTip "Learn more" (`{ topic, anchor }`, SW-7493).
-  // Both directions pass the page leave guard, like every other navigation; Help opened from
-  // Help keeps the existing way back. The sub-views the page reported (useHelpSubView) go along
-  // for the Help screen to resolve.
-  const helpActions = useHelpActions((target) => requestPageExit(() => {
-    closeOverlaysForHelp();
-    help.openFor(
-      { mode: ADVANCED_MODE, page: helpPage, reports: [...helpActions.reports], ...target },
-      onHelp ? help.origin : { mode: ADVANCED_MODE, page: activeView, label: helpPageLabel },
-    );
-    setActiveView("Help");
-  }));
-  const openHelpHome = useCallback(() => requestPageExit(() => {
-    help.openHome();
-    setActiveView("Help");
-  }), [help, requestPageExit]);
+    open?.();
+    if (showSimpleShell) setSimpleActiveScreen("help");
+    else setActiveView("Help");
+  });
+  // The help icon (no target) and HelpLink / InfoTip "Learn more" (`{ topic, anchor }`) in the
+  // Advanced shell. Help opened from Help keeps the existing way back. The sub-views the page
+  // reported (useHelpSubView) go along for the Help screen to resolve.
+  const helpActions = useHelpActions((target) => enterHelp(() => help.openFor(
+    { mode: ADVANCED_MODE, page: helpPage, reports: [...helpActions.reports], ...target },
+    onHelp ? help.origin : { mode: ADVANCED_MODE, page: activeView, label: helpPageLabel },
+  )));
+  const openHelpHome = () => enterHelp(help.openHome);
   const returnFromHelp = useCallback(() => {
     if (help.origin) navTo(help.origin.page);
   }, [help.origin, navTo]);
   // Back/forward onto a help address opens Help in whichever shell shows it (SW-7492); off one,
-  // returns to the page shown before Help. The Advanced side goes through navTo, so the page
-  // leave guard applies. The Help screen writes the address.
+  // returns to the page shown before Help. The Help screen writes the address; a refused open
+  // clears it.
   useHelpHistory(help.showTopic, {
     open: showSimpleShell ? simpleActiveScreen === "help" : onHelp,
-    onOpen: () => (showSimpleShell ? setSimpleActiveScreen("help") : navTo("Help")),
+    onOpen: enterHelp,
     onLeave: () => (showSimpleShell
       ? setSimpleActiveScreen(pageBeforeHelpRef.current.simple)
       : navTo(pageBeforeHelpRef.current.advanced)),
@@ -1991,7 +1992,7 @@ export function App() {
             workspaceSwitcher={workspaceSwitcher}
             /* App-level overlays render inside the Simple shell, so a help link in them opens
                Simple Help; opening Help closes them (SW-7493). */
-            onOpenHelp={closeOverlaysForHelp}
+            onOpenHelp={enterHelp}
             overlays={<>{workflowEmbedNotice}{modelLibraryOverlays}</>}
           />
         </AppLiveContext.Provider>

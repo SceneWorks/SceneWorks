@@ -96,7 +96,8 @@ export function ModelLibraryDialog({
         {state.status === "retrying"
           ? "Checking for the library…"
           : state.status === "relocating"
-            ? "Checking that library…"
+            ? // Help does not open over a relocation in flight (SW-7493); this says why.
+              "Checking that library… Help opens when this check finishes."
             : state.error || state.hint || ""}
       </p>
       {/* The same exits either way — only which one leads changes. A mismatched library is not

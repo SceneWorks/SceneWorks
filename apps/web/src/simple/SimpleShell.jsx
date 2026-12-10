@@ -354,6 +354,7 @@ export function SimpleShell({
   // goTo like every other Simple screen. The help icon opens the current screen's topic at
   // its "Simple UI" section; Back returns to that screen.
   const openHelpHome = () => {
+    if (onOpenHelp?.() === false) return;
     help.openHome();
     goTo("help");
   };
@@ -361,7 +362,9 @@ export function SimpleShell({
   // from this shell or from the App-level overlays it renders (`overlays`), which
   // `onOpenHelp` closes first. The sub-views the screen reported go along for Help to resolve.
   const helpActions = useHelpActions((target) => {
-    onOpenHelp?.();
+    // App's way into Help: closes its overlays, or returns false while it cannot (a library
+    // relocation in flight).
+    if (onOpenHelp?.() === false) return;
     help.openFor(
       { mode: SIMPLE_MODE, page: active.id, reports: [...helpActions.reports], ...target },
       active.id === "help" ? help.origin : { mode: SIMPLE_MODE, page: active.id, label: active.title },

@@ -160,12 +160,22 @@ appear) or the Simple screen switch, and it records the current page for "Back t
 
 It also works inside the App-level overlays: the model library prompt and its restart notice,
 the workflow sharing choice and (Advanced only) the fullscreen preview. Opening Help from
-anywhere (help icon, `HelpLink`, InfoTip "Learn more") closes those overlays first, after the
-leave guard agrees. Closing them abandons the blocked model-library action and cancels the
-held generation, the same as their own Cancel and Settings buttons do. In the Simple UI these
-overlays render through `SimpleShell`'s `overlays` prop so that they sit inside its help
-provider; an App-level overlay added later belongs there too, and in `closeOverlaysForHelp`
-in `App.jsx`.
+anywhere (help icon, `HelpLink`, InfoTip "Learn more", the Help item in the sidebar, or
+back/forward onto a `#help` address) closes those overlays first, after the leave guard
+agrees, and closes a dropped workflow's offer too. Closing them abandons the blocked
+model-library action, cancels the held generation and dismisses the offer, the same as their
+own Cancel, Settings and Close buttons do.
+
+One state is not closed: while a model library relocation is being checked and written,
+stopping halfway could leave the library half moved. Help does not open then, and a `#help`
+address is cleared. The dialog's status line says "Checking that library… Help opens when this
+check finishes." for the whole check, and the next attempt after it settles opens Help.
+
+In the Simple UI these overlays render through `SimpleShell`'s `overlays` prop so that they
+sit inside its help provider. The dropped-workflow offer renders outside both shells, so a
+`HelpLink` placed in its panel falls back to its `#help` address. An App-level overlay added
+later belongs in the `overlays` prop too, and in `enterHelp` in `App.jsx`, the one way into
+Help that every entry above goes through.
 
 ```jsx
 import { HelpLink } from "../help/HelpLink.jsx";
