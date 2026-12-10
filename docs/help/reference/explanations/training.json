@@ -72,7 +72,7 @@
     },
     "training.advanced.decomposeFactor": {
       "heading": "LoKr factor",
-      "text": "How a LoKr adapter splits each layer into its two Kronecker factors. `-1` lets the trainer pick the largest factor automatically; per the Studio's guidance, larger values trade adapter size for capacity. Plain LoRA ignores it."
+      "text": "How a LoKr adapter splits each layer's size into its two Kronecker factors. `-1` (auto) picks the most balanced pair of divisors, so a size of 320 splits into 16 × 20. A positive value asks for blocks of that size when it divides the layer's size, and otherwise caps the balanced split at that value. Plain LoRA ignores it."
     },
     "training.advanced.loraTargetModules": {
       "heading": "MOSS target modules",
@@ -88,7 +88,7 @@
     },
     "training.advanced.lossType": {
       "heading": "Loss type",
-      "text": "How the difference between the model's prediction and the target is scored. `mse` (mean squared error) squares each difference, so large mistakes count much more; `mae` (mean absolute error) counts every difference in proportion to its size."
+      "text": "How the difference between the model's prediction and the target is scored. `mse` (mean squared error) squares each difference, so large mistakes count much more; `mae` (mean absolute error) counts every difference in proportion to its size. Iris 3B Depth offers only `l1`, which the trainer treats as `mae`."
     },
     "training.advanced.mixedPrecision": {
       "heading": "Precision",
@@ -372,7 +372,7 @@
     },
     "training.advanced.iris.keep_last_checkpoints": {
       "heading": "Keep last checkpoints",
-      "text": "How many of the newest checkpoints to keep; older ones are deleted as new ones are saved. 0 (the default) keeps every checkpoint. A full-model checkpoint is large, about 48 GB on Iris 3B."
+      "text": "How many of the newest checkpoints to keep; older ones are deleted as new ones are saved. The Studio starts both Iris 3B and Iris 3B Depth at 2, which keeps the two newest. 0 keeps every checkpoint, and a full-model checkpoint is about 48 GB on Iris 3B."
     },
     "training.advanced.iris.milestone_steps": {
       "heading": "Milestone optimizer steps",
@@ -420,7 +420,7 @@
     },
     "training.advanced.iris.log_block_grad_norms": {
       "heading": "Log per-block gradient norms",
-      "text": "Also logs the gradient size of each block of the model before clipping. Off by default."
+      "text": "Also logs the gradient size of each block of the model before clipping. Off by default. It requires the `ddp` **Strategy**: a run with `fsdp2` is refused while it is on, because each rank holds only part of each gradient."
     },
     "training.advanced.iris.val_every_steps": {
       "heading": "Validate every (optimizer steps)",
@@ -444,7 +444,7 @@
     },
     "training.advanced.iris_restore.keep_last_checkpoints": {
       "heading": "Keep last checkpoints (restoration)",
-      "text": "How many of the newest restoration checkpoints to keep; older ones are deleted as new ones are saved. 0 keeps every checkpoint."
+      "text": "How many of the newest restoration checkpoints to keep; older ones are deleted as new ones are saved. The Studio starts it at 2, which keeps the two newest; 0 keeps every checkpoint."
     },
     "training.advanced.iris_restore.milestone_steps": {
       "heading": "Milestone steps (restoration)",

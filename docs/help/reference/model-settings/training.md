@@ -195,7 +195,7 @@ What the run trains. `lora` learns a small low-rank add-on, `lokr` learns a LoKr
 
 ## LoKr factor
 
-How a LoKr adapter splits each layer into its two Kronecker factors. `-1` lets the trainer pick the largest factor automatically; per the Studio's guidance, larger values trade adapter size for capacity. Plain LoRA ignores it.
+How a LoKr adapter splits each layer's size into its two Kronecker factors. `-1` (auto) picks the most balanced pair of divisors, so a size of 320 splits into 16 × 20. A positive value asks for blocks of that size when it divides the layer's size, and otherwise caps the balanced split at that value. Plain LoRA ignores it.
 
 - **Default:** the training target's default (`defaults.advanced.decomposeFactor`)
 - **Targets:** 18 of 26, all except FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA, Iris 3B Depth, Krea 2 ControlNet, LTX-2.3 Video LoRA, LTX-2.5 Video LoRA, Wan2.2 14B I2V Video LoRA, Wan2.2 Video LoRA.
@@ -227,7 +227,7 @@ Tilts the chosen noise levels after **Timestep type**. `high_noise` trains more 
 
 ## Loss type
 
-How the difference between the model's prediction and the target is scored. `mse` (mean squared error) squares each difference, so large mistakes count much more; `mae` (mean absolute error) counts every difference in proportion to its size.
+How the difference between the model's prediction and the target is scored. `mse` (mean squared error) squares each difference, so large mistakes count much more; `mae` (mean absolute error) counts every difference in proportion to its size. Iris 3B Depth offers only `l1`, which the trainer treats as `mae`.
 
 - **Default:** the training target's default (`defaults.advanced.lossType`)
 - **Targets:** all 26 training targets.
@@ -935,7 +935,7 @@ What happens when a caption is longer than the text encoder can read: **Warn and
 
 ## Keep last checkpoints
 
-How many of the newest checkpoints to keep; older ones are deleted as new ones are saved. 0 (the default) keeps every checkpoint. A full-model checkpoint is large, about 48 GB on Iris 3B.
+How many of the newest checkpoints to keep; older ones are deleted as new ones are saved. The Studio starts both Iris 3B and Iris 3B Depth at 2, which keeps the two newest. 0 keeps every checkpoint, and a full-model checkpoint is about 48 GB on Iris 3B.
 
 - **Default:** the training target's default (`defaults.advanced.iris.keep_last_checkpoints`)
 - **Targets:** 2 of 26: Iris 3B, Iris 3B Depth.
@@ -1229,7 +1229,7 @@ How often, in optimizer steps, the run writes its average loss, gradient size an
 
 ## Log per-block gradient norms
 
-Also logs the gradient size of each block of the model before clipping. Off by default.
+Also logs the gradient size of each block of the model before clipping. Off by default. It requires the `ddp` **Strategy**: a run with `fsdp2` is refused while it is on, because each rank holds only part of each gradient.
 
 - **Default:** off
 - **Targets:** 1 of 26: Iris 3B.
@@ -1412,7 +1412,7 @@ How many steps with a broken loss (NaN or infinite) an Iris 3B Restoration run s
 
 ## Keep last checkpoints (restoration)
 
-How many of the newest restoration checkpoints to keep; older ones are deleted as new ones are saved. 0 keeps every checkpoint.
+How many of the newest restoration checkpoints to keep; older ones are deleted as new ones are saved. The Studio starts it at 2, which keeps the two newest; 0 keeps every checkpoint.
 
 - **Default:** the training target's default (`defaults.advanced.iris_restore.keep_last_checkpoints`)
 - **Targets:** 1 of 26: Iris 3B Restoration.
