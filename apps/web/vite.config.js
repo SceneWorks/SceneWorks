@@ -71,6 +71,10 @@ export default defineConfig(() => ({
   },
   test: {
     setupFiles: ["./test/setup-options-server.js"],
+    // Unset, the client falls back to http://localhost:8000, where a developer's
+    // running SceneWorks API answers requests a test left unstubbed. The .invalid
+    // TLD (RFC 6761) never resolves, so no test can reach a real local server.
+    env: { VITE_API_BASE_URL: "http://sceneworks-api.invalid" },
   },
   server: {
     headers: {
