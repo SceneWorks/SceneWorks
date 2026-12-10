@@ -107,7 +107,7 @@ import { useLatestHandlers } from "../training/useLatestHandlers.js";
 import { useDatasetDraft } from "../training/useDatasetDraft.js";
 import { DatasetEditorPanel } from "./training/DatasetEditorPanel.jsx";
 import { HelpLink } from "../help/HelpLink.jsx";
-import { useHelpSubView } from "../help/useHelpSubView.js";
+import { useHelpSubView, useRestoredSubView } from "../help/useHelpSubView.js";
 import { trainingStudioHelp } from "./training/trainingStudio.help.js";
 import { dataSetsHelp } from "./training/dataSets.help.js";
 
@@ -423,7 +423,9 @@ export function TrainingDataSetsLibrary() {
 
 export function TrainingStudio({ mode = "training" } = {}) {
   const datasetLibraryMode = mode === "datasets";
-  const [trainingAction, setTrainingAction] = useState("new");
+  // Back from Help returns to this action (new, continue or RefMod) (E4).
+  const restoredAction = useRestoredSubView(trainingStudioHelp, "action");
+  const [trainingAction, setTrainingAction] = useState(restoredAction ?? "new");
   // A stopped Iris run picked from Continue training, waiting for its target (and dataset) to be
   // selected before it becomes the draft's `resumeFromJobId`. The picked runs also join the
   // resume picker's choices: a queue-cleared run is no longer in the live `jobs`.

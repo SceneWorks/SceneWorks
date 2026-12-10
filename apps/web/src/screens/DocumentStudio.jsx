@@ -29,7 +29,7 @@ import { DEFAULT_CAPABILITIES, documentModelUsable, downloadOffersFor } from "..
 import { selectStackedJobs } from "../components/generationStudio.jsx";
 import { issue, summarize } from "../validation/issues.js";
 import { HelpLink } from "../help/HelpLink.jsx";
-import { useHelpSubView } from "../help/useHelpSubView.js";
+import { useHelpSubView, useRestoredSubView } from "../help/useHelpSubView.js";
 import { documentStudioHelp } from "./documentStudio.help.js";
 
 const MAX_IMAGES_DEFAULT = 6;
@@ -202,7 +202,9 @@ export function DocumentStudio() {
   const [maxImages, setMaxImages] = useState(saved.maxImages ?? MAX_IMAGES_DEFAULT);
   const [resolution, setResolution] = useState(saved.resolution ?? DEFAULT_INTERLEAVE_RESOLUTION);
   const [systemMessage, setSystemMessage] = useState(saved.systemMessage ?? DEFAULT_INTERLEAVE_SYSTEM_MESSAGE);
-  const [advancedOpen, setAdvancedOpen] = useState(false);
+  // Back from Help returns with the Advanced section as it was (E4).
+  const restoredAdvancedSection = useRestoredSubView(documentStudioHelp, "advancedSection");
+  const [advancedOpen, setAdvancedOpen] = useState(restoredAdvancedSection === "open");
   // The help icon opens the Advanced section while it is open (SW-7501).
   useHelpSubView(documentStudioHelp, { advancedSection: modelReady && advancedOpen ? "open" : null });
   const [pickerFrameId, setPickerFrameId] = useState(null);

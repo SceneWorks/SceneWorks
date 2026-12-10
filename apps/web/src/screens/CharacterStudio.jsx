@@ -36,7 +36,7 @@ import {
   createStructuredRendererRegistry,
 } from "../optionPanels/structuredRenderers.jsx";
 import { HelpLink } from "../help/HelpLink.jsx";
-import { useHelpSubView } from "../help/useHelpSubView.js";
+import { useHelpSubView, useRestoredSubView } from "../help/useHelpSubView.js";
 import { characterStudioHelp } from "./characterStudio.help.js";
 import { applyBuiltPrompt } from "./promptBuilder/returnPrompt.js";
 import { usePromptBuilderLaunch, usePromptBuilderStudioLaunch } from "./promptBuilder/usePromptBuilderLaunch.js";
@@ -335,7 +335,9 @@ export function CharacterStudio() {
   // `characters` roster (it's fetched without them), so this view lazily fetches
   // them on open and offers a Restore action. Lives here so an archive/restore can
   // refresh it.
-  const [archivedOpen, setArchivedOpen] = useState(false);
+  // Back from Help returns with the archived list as it was (E4).
+  const restoredArchived = useRestoredSubView(characterStudioHelp, "archived");
+  const [archivedOpen, setArchivedOpen] = useState(restoredArchived === "open");
   const [archivedCharacters, setArchivedCharacters] = useState([]);
   const [archivedLoading, setArchivedLoading] = useState(false);
   const [archivedError, setArchivedError] = useState("");

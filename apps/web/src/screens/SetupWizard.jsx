@@ -14,7 +14,7 @@ import {
 import { audioModelUsable } from "../modelEligibility.js";
 import { isDesktop, tauriInvoke } from "../runtime.js";
 import { HelpLink } from "../help/HelpLink.jsx";
-import { useHelpSubView } from "../help/useHelpSubView.js";
+import { useHelpSubView, useRestoredSubView } from "../help/useHelpSubView.js";
 import { setupWizardHelp } from "./setupWizard.help.js";
 
 // The curated "getting started" set is catalog-driven: a model is recommended when
@@ -106,7 +106,9 @@ export function SetupWizard({
   onComplete,
   onOpenQueue,
 }) {
-  const [step, setStep] = useState("models");
+  // Back from Help returns to this step (E4).
+  const restoredStep = useRestoredSubView(setupWizardHelp, "step");
+  const [step, setStep] = useState(restoredStep ?? "models");
   useHelpSubView(setupWizardHelp, { step });
   const captureConsentOwner = useConsentRequestOwner(token, models, undefined, step);
   const [selected, setSelected] = useState(() => defaultSelection(models, macCapabilities));

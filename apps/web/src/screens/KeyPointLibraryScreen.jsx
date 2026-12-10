@@ -10,7 +10,7 @@ import { assetUrl } from "../components/assetMedia.jsx";
 import { WorkPanel } from "../components/WorkPanel.jsx";
 import { appConfirm } from "../appConfirm.jsx";
 import { HelpLink } from "../help/HelpLink.jsx";
-import { useHelpSubView } from "../help/useHelpSubView.js";
+import { useHelpSubView, useRestoredSubView } from "../help/useHelpSubView.js";
 import { keyPointLibraryHelp } from "./keyPointLibrary.help.js";
 import {
   BUILTIN_DEFAULT_COLLECTION_ID,
@@ -633,7 +633,9 @@ function stripExtension(filename) {
 
 export function KeyPointLibraryScreen() {
   React.useSyncExternalStore(subscribeMediaTicket, getMediaTicket, getMediaTicket);
-  const [activeTab, setActiveTab] = useState("library");
+  // Back from Help returns to this tab (E4).
+  const restoredTab = useRestoredSubView(keyPointLibraryHelp, "tab");
+  const [activeTab, setActiveTab] = useState(restoredTab ?? "library");
   useHelpSubView(keyPointLibraryHelp, { tab: activeTab });
   const [deleteError, setDeleteError] = useState("");
   const [deletingPresetId, setDeletingPresetId] = useState(null);

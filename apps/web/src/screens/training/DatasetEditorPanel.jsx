@@ -16,7 +16,7 @@ import { WorkPanel } from "../../components/WorkPanel.jsx";
 import { ValidationSummary } from "../../validation/Validation.jsx";
 import { DatasetTrainingExtras } from "./DatasetTrainingExtras.jsx";
 import { HelpLink } from "../../help/HelpLink.jsx";
-import { useHelpSubView } from "../../help/useHelpSubView.js";
+import { useHelpSubView, useRestoredSubView } from "../../help/useHelpSubView.js";
 import { dataSetsHelp } from "./dataSets.help.js";
 import {
   DatasetDoctorDistributions,
@@ -169,7 +169,10 @@ export function DatasetEditorPanel({
   const nameInputRef = React.useRef(null);
   const [captionFocus, setCaptionFocus] = React.useState(null);
   const focusedCaptionId = captionFocus?.datasetId === activeDataset?.id ? captionFocus?.assetId : null;
-  const [captionFilter, setCaptionFilter] = React.useState("all");
+  // Back from Help returns to this filter and results tab (E4).
+  const restoredFilter = useRestoredSubView(dataSetsHelp, "filter");
+  const restoredResultsTab = useRestoredSubView(dataSetsHelp, "tab");
+  const [captionFilter, setCaptionFilter] = React.useState(restoredFilter ?? "all");
   const [parquetDialogOpen, setParquetDialogOpen] = React.useState(false);
   const [promptBatchDialogOpen, setPromptBatchDialogOpen] = React.useState(false);
   const [parquetImporting, setParquetImporting] = React.useState(false);
@@ -177,7 +180,7 @@ export function DatasetEditorPanel({
   // SW-7468: the results zone shows either the image grid or the Training extras table. The table
   // mounts on its first visit and then stays mounted (hidden) for that dataset, so a bulk attach keeps
   // running and the turned-on columns stay on while the user looks at the grid.
-  const [resultsTab, setResultsTab] = React.useState("grid");
+  const [resultsTab, setResultsTab] = React.useState(restoredResultsTab ?? "grid");
   const [extrasVisitedFor, setExtrasVisitedFor] = React.useState(null);
   const resultsTabRefs = React.useRef({});
   // Subject masks (sc-2126): the overlay toggle. Replacement uploads live in the Training extras tab.

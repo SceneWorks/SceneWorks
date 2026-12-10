@@ -20,7 +20,7 @@ import { ModeTabs } from "../components/generationStudio.jsx";
 
 import { describeDevice } from "../deviceSummary.js";
 import { useAppContext } from "../context/AppContext.js";
-import { useHelpSubView } from "../help/useHelpSubView.js";
+import { useHelpSubView, useRestoredSubView } from "../help/useHelpSubView.js";
 import { settingsHelp } from "./settings/settings.help.js";
 
 // The data-dir / GPU / worker / wizard / remote-access controls are desktop-only
@@ -215,8 +215,10 @@ export function SettingsScreen({
   const [newScheme, setNewScheme] = useState("bearer");
   const [newToken, setNewToken] = useState("");
   const [status, setStatus] = useState("");
-  // Which tab is showing. Not persisted — the screen is short-lived.
-  const [tab, setTab] = useState("appearance");
+  // Which tab is showing. Not persisted — the screen is short-lived — but Back from Help returns
+  // to it (E4).
+  const restoredTab = useRestoredSubView(settingsHelp, "tab");
+  const [tab, setTab] = useState(restoredTab ?? "appearance");
   const sharingHeadingRef = useRef(null);
   useEffect(() => {
     if (!sharingFocusRequest) return undefined;

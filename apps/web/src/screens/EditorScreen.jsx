@@ -29,7 +29,7 @@ import { timelineAudioPlan } from "../timelineAudio.js";
 import { TimelineAudio } from "../components/editor/TimelineAudio.jsx";
 import { videoEditorHelp } from "../components/editor/videoEditor.help.js";
 import { HelpLink } from "../help/HelpLink.jsx";
-import { useHelpSubView } from "../help/useHelpSubView.js";
+import { useHelpSubView, useRestoredSubView } from "../help/useHelpSubView.js";
 
 export function EditorScreen() {
   const app = useAppStatic();
@@ -73,7 +73,9 @@ export function EditorScreen() {
   const [timelineNotice, setTimelineNotice] = useState("");
   // Film plans and renders shots; Timeline is the manual cut. A project with no timeline
   // opens on Film so the script path is the first thing an operator sees.
-  const [mode, setMode] = useState(activeTimeline ? "timeline" : "film");
+  // Back from Help returns to this mode (film or timeline) (E4).
+  const restoredMode = useRestoredSubView(videoEditorHelp, "mode");
+  const [mode, setMode] = useState(restoredMode ?? (activeTimeline ? "timeline" : "film"));
   // The help icon opens the Film or Timeline section; FilmWorkspace reports the Film step (SW-7500).
   // Without a project neither mode shows, so nothing is reported.
   useHelpSubView(videoEditorHelp, { mode: activeProject ? mode : null });

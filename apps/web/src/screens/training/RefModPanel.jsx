@@ -18,7 +18,7 @@ import { RefModBatchItems } from "./RefModBatchItems.jsx";
 import { RefModBatchDatasets, RefModSources } from "./RefModSources.jsx";
 import { REFMOD_HELP_TARGETS } from "./refModHelpTargets.js";
 import { trainingStudioHelp } from "./trainingStudio.help.js";
-import { useHelpSubView } from "../../help/useHelpSubView.js";
+import { useHelpSubView, useRestoredSubView } from "../../help/useHelpSubView.js";
 import {
   REFMOD_BATCH_MAX_ITEMS,
   batchBody,
@@ -257,7 +257,9 @@ export function RefModPanel() {
   const [presetError, setPresetError] = useState("");
   // SW-6061: "single" builds one RefMod from ordered sources; "batch" builds one per selected
   // training dataset with the shared recipe, each named after its dataset unless renamed.
-  const [mode, setMode] = useState("single");
+  // Back from Help returns to this mode (single or batch) (E4).
+  const restoredMode = useRestoredSubView(trainingStudioHelp, "refmod");
+  const [mode, setMode] = useState(restoredMode ?? "single");
   useHelpSubView(trainingStudioHelp, { refmod: mode });
   const [batchItems, setBatchItems] = useState([]);
   const [batchPreview, setBatchPreview] = useState(null);

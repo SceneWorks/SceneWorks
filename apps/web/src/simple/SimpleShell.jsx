@@ -125,6 +125,7 @@ export function SimpleShell({
   workspaceSwitcher,
   help: helpProp,
   onOpenHelp,
+  helpSubViews = null,
   overlays = null,
 }) {
   const {
@@ -374,7 +375,7 @@ export function SimpleShell({
     const reports = [...helpActions.reports];
     const origin = active.id === "help" ? help.origin : { mode: SIMPLE_MODE, page: active.id, label: active.title };
     enterHelp(() => help.openFor({ mode: SIMPLE_MODE, page: active.id, reports, ...target }, origin));
-  });
+  }, helpSubViews);
   // Where "Back to ..." returns. Help opened in the Advanced shell and carried here by a width
   // change (App) returns to the Simple screen for the page it was opened from, or to Image Studio
   // when Simple has no such screen.

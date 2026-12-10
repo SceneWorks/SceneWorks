@@ -17,7 +17,7 @@ import { useCaptureLifecycle } from "../useCaptureLifecycle.js";
 import { WorkPanel } from "../components/WorkPanel.jsx";
 import { appConfirm } from "../appConfirm.jsx";
 import { HelpLink } from "../help/HelpLink.jsx";
-import { useHelpSubView } from "../help/useHelpSubView.js";
+import { useHelpSubView, useRestoredSubView } from "../help/useHelpSubView.js";
 import { poseLibraryHelp } from "./poseLibrary.help.js";
 
 // The Pose Library screen (epic 2282). Two tabs:
@@ -491,13 +491,16 @@ export function PoseLibraryScreen() {
   const { token, macCapabilities = DEFAULT_CAPABILITIES } = useAppStatic();
   // Photo→skeleton pose detection surface gating from served capabilities.
   const macPoseDetectBlock = featureBlock(macCapabilities, "poseFromPhoto");
-  const [activeTab, setActiveTab] = useState("poses");
+  // Back from Help returns to this tab and the trashcan view (E4).
+  const restoredTab = useRestoredSubView(poseLibraryHelp, "tab");
+  const restoredCollection = useRestoredSubView(poseLibraryHelp, "collection");
+  const [activeTab, setActiveTab] = useState(restoredTab ?? "poses");
   const [poses, setPoses] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [selectedId, setSelectedId] = useState(null);
   const [previewId, setPreviewId] = useState(null);
-  const [assetMode, setAssetMode] = useState("assets");
+  const [assetMode, setAssetMode] = useState(restoredCollection ?? "assets");
   const [categoryFilter, setCategoryFilter] = useState("all");
   useHelpSubView(poseLibraryHelp, {
     collection: activeTab === "poses" && assetMode === "trashcan" ? "trashcan" : null,

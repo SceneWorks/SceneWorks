@@ -28,7 +28,7 @@ import {
 } from "../quantTier.js";
 import { useSimpleUi } from "./SimpleUiContext.js";
 import { HelpLink } from "../help/HelpLink.jsx";
-import { useHelpSubView } from "../help/useHelpSubView.js";
+import { useHelpSubView, useRestoredSubView } from "../help/useHelpSubView.js";
 import { simpleModelsHelp } from "./simpleModels.help.js";
 
 // Simple Model Manager (design handoff): a tabbed catalog (Image / Video / Utility /
@@ -73,7 +73,9 @@ export function SimpleModelManager() {
   } = useAppContext();
   const { toast, openInAdvanced } = useSimpleUi();
   const hostMemory = useHostMemory();
-  const [tab, setTab] = useState("image");
+  // Back from Help returns to this tab (E4).
+  const restoredTab = useRestoredSubView(simpleModelsHelp, "tab");
+  const [tab, setTab] = useState(restoredTab ?? "image");
   useHelpSubView(simpleModelsHelp, { tab });
   const captureConsentOwner = useConsentRequestOwner(token, models, loras, tab);
   // Which lane's memory evidence the rows quote. Same derivation as ImageStudio / SimpleImageStudio —

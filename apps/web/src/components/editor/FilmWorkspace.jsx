@@ -26,7 +26,7 @@ import { FilmReview, normalizedPlan } from "./FilmReview.jsx";
 import { FilmShots } from "./FilmShots.jsx";
 import { filmRunSummary } from "./filmShotState.js";
 import { HelpLink } from "../../help/HelpLink.jsx";
-import { useHelpSubView } from "../../help/useHelpSubView.js";
+import { useHelpSubView, useRestoredSubView } from "../../help/useHelpSubView.js";
 import { videoEditorHelp } from "./videoEditor.help.js";
 
 const FilmSound = lazy(() => trackedLazyImport(() => import("./FilmSound.jsx")).then((module) => ({ default: module.FilmSound })));
@@ -109,7 +109,9 @@ export function FilmWorkspace({ screenActive = true, blankTimelineLabel = "New t
   const [preflight, setPreflight] = useState(null);
   const [lastRun, setLastRun] = useState(null);
   const [pendingRunOperation, setPendingRunOperation] = useState(null);
-  const [activeView, setActiveView] = useState("script");
+  // Back from Help returns to this step (E4); "start" is the screen before any step.
+  const restoredStep = useRestoredSubView(videoEditorHelp, "step");
+  const [activeView, setActiveView] = useState(restoredStep && restoredStep !== "start" ? restoredStep : "script");
   const [pageVisible, setPageVisible] = useState(() => !document.hidden);
   useEffect(() => {
     const changed = () => setPageVisible(!document.hidden);

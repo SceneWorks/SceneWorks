@@ -63,7 +63,7 @@ import { endpointEstimate, memoryLane, suggestTier, tierFits, tierLabel } from "
 import { RETIRED_MODEL_CAPABILITIES, capabilityLabel } from "../modelCapabilities.js";
 import { CheckpointImportPanel } from "../components/CheckpointImportPanel.jsx";
 import { HelpLink } from "../help/HelpLink.jsx";
-import { useHelpSubView } from "../help/useHelpSubView.js";
+import { useHelpSubView, useRestoredSubView } from "../help/useHelpSubView.js";
 import { modelsHelp } from "./modelManager/models.help.js";
 import {
   describeRefusal,
@@ -703,7 +703,10 @@ export function ModelManagerScreen() {
   // clears, and the persistent search query. Every model now renders as an always-open
   // card, so the old per-row expand state is gone. Tabs: image | video | utility | lora | refmod,
   // plus a transient "search" tab that only exists while `search` is non-empty.
-  const [activeTab, setActiveTab] = useState("image");
+  // Back from Help returns to this tab (E4); the search tab exists only with its query, so not
+  // to that one.
+  const restoredTab = useRestoredSubView(modelsHelp, "tab");
+  const [activeTab, setActiveTab] = useState(restoredTab && restoredTab !== "search" ? restoredTab : "image");
   const [checkpointRepairRequest, setCheckpointRepairRequest] = useState(null);
   const [prevTab, setPrevTab] = useState("image");
   const [search, setSearch] = useState("");

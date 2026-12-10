@@ -8,7 +8,7 @@ import { isLibraryAsset, terminalStatuses } from "../constants.js";
 import { useAppStatic, useAppLive } from "../context/AppContext.js";
 import { WorkPanel } from "../components/WorkPanel.jsx";
 import { HelpLink } from "../help/HelpLink.jsx";
-import { useHelpSubView } from "../help/useHelpSubView.js";
+import { useHelpSubView, useRestoredSubView } from "../help/useHelpSubView.js";
 import { libraryHelp } from "./library.help.js";
 import { recordStartupMark } from "../startupTiming.js";
 
@@ -63,7 +63,9 @@ export function LibraryScreen() {
   const [tagFilter, setTagFilter] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [showRejected, setShowRejected] = useState(false);
-  const [assetMode, setAssetMode] = useState("assets");
+  // Back from Help returns to this collection (assets or the trashcan) (E4).
+  const restoredCollection = useRestoredSubView(libraryHelp, "collection");
+  const [assetMode, setAssetMode] = useState(restoredCollection ?? "assets");
   const [isImporting, setIsImporting] = useState(false);
   useHelpSubView(libraryHelp, {
     dialog: batch.batchOpen ? "batch" : null,

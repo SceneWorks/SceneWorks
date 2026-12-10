@@ -1862,6 +1862,14 @@ export function App() {
   const showSimpleShell = uiMode === SIMPLE_MODE && !shellGated;
   // Help is the page on screen in the shell being rendered.
   const helpShown = showSimpleShell ? simpleActiveScreen === "help" : activeView === "Help";
+  // The sub-view reports of both shells, and the sub-views of the page Help opened over (enterHelp).
+  // They stay while Help and then that page show, since parts of a page may mount after it does;
+  // each is used once (useRestoredSubView), and all are dropped when another page shows.
+  const helpSubViews = useMemo(() => ({ reports: new Set(), returning: { current: null } }), []);
+  const shownScreen = `${showSimpleShell ? SIMPLE_MODE : ADVANCED_MODE}:${showSimpleShell ? simpleActiveScreen : activeView}`;
+  useEffect(() => {
+    if (!helpShown && helpSubViews.returning.current?.screen !== shownScreen) helpSubViews.returning.current = null;
+  }, [helpShown, shownScreen, helpSubViews]);
   // Help stays open when the window crosses the phone width and the other shell takes over (E15),
   // however Help was opened. Each shell keeps its own page, so the shell taking over shows Help
   // instead of its last page, at the same topic and section (the help state is App's). This is
@@ -1960,8 +1968,11 @@ export function App() {
   // library restart note stays and is hidden while Help is shown (`helpShown`).
   // A library relocation in flight cannot be abandoned halfway, so Help does not open during one
   // (the dialog says so) and this returns false. `open` sets which topic Help shows.
+  // Opened over a page (not over Help), the page's reported sub-views are kept for the way back
+  // (E4): the page remounts after Help and reads its tab or mode from them (useRestoredSubView).
   const enterHelp = (open) => requestPageExit(() => {
     if (modelLibraryState?.status === "relocating") return false;
+    if (!helpShown) helpSubViews.returning.current = { screen: shownScreen, reports: [...helpSubViews.reports], used: new Set() };
     closePreview();
     setWorkflowEmbedNoticeOpen(false);
     settlePendingWorkflowGeneration(false);
@@ -1978,7 +1989,7 @@ export function App() {
   const helpActions = useHelpActions((target) => enterHelp(() => help.openFor(
     { mode: ADVANCED_MODE, page: helpPage, reports: [...helpActions.reports], ...target },
     onHelp ? help.origin : { mode: ADVANCED_MODE, page: activeView, label: helpPageLabel },
-  )));
+  )), helpSubViews);
   const openHelpHome = () => enterHelp(help.openHome);
   // Where "Back to ..." returns. Help opened in the Simple shell and carried here by a width change
   // returns to the Advanced page for the Simple screen it was opened from, or to the Library when
@@ -2187,6 +2198,7 @@ export function App() {
                from this shell (a Simple studio or its navigation entry); the page exit that opens
                Help closes it, and the Simple shell's own confirm host answers its discard question. */
             onOpenHelp={enterHelp}
+            helpSubViews={helpSubViews}
             overlays={(
               <>
                 {workflowEmbedNotice}

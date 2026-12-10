@@ -1,4 +1,4 @@
-import { useContext, useEffect } from "react";
+import { useContext, useEffect, useState } from "react";
 import { HelpActionsContext } from "./helpActions.js";
 
 // A page reports its active sub-view to the help icon (SW-7493).
@@ -47,6 +47,35 @@ export function useHelpSubView(declaration, facets) {
     reports.add(entry);
     return () => { reports.delete(entry); };
   }, [actions, declaration, key]);
+}
+
+// The value `facet` had when Help opened over this page, or null (E4). Help replaces the page, so
+// a page whose tab or mode is component state starts over when Back returns to it; it reads this
+// as that state's initial value instead:
+//
+//   const restoredTab = useRestoredSubView(settingsHelp, "tab");
+//   const [tab, setTab] = useState(restoredTab ?? "appearance");
+//
+// Only for lasting view state (tabs, modes). A dialog, sheet or open panel stays closed: Back
+// returns to the page, not to an overlay the user was in when they asked for help. A value is used
+// once, so a part of the page that mounts again later starts as usual.
+export function useRestoredSubView(declaration, facet) {
+  const actions = useContext(HelpActionsContext);
+  const { mode, page } = declaration;
+  const id = `${mode}:${page}:${facet}`;
+  const [restored] = useState(() => {
+    const returning = actions?.returning?.current;
+    if (!returning || returning.used.has(id)) return null;
+    // For one facet, the most recent report wins, as for the help icon (reportedSubViews).
+    const value = returning.reports
+      .findLast((entry) => entry.declaration.mode === mode && entry.declaration.page === page && entry.facets[facet] != null)
+      ?.facets[facet];
+    return value != null && declaration.facets?.[facet]?.includes(value) ? value : null;
+  });
+  useEffect(() => {
+    if (restored != null) actions?.returning?.current?.used.add(id);
+  }, [actions, id, restored]);
+  return restored;
 }
 
 function warnOnConflict(reports, entry) {
