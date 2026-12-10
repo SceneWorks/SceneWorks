@@ -151,8 +151,9 @@
       "reason": "In the full run 48387900152, the frame cut the head off."
     },
     "clothing/person/clothing-outfit-kilt": {
+      "seed": 20240723,
       "append": "A whole adult person wears the kilt with a plain white shirt: the head, face, shoulders, arms, kilt, socks and shoes are all in frame. The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
-      "reason": "In the full run 48387900152, the frame cut the head off; the far camera alone (re-render 48432512026, candidate run 48441722199) still drew the kilt with no person above the waist."
+      "reason": "In the full run 48387900152, the frame cut the head off; the far camera alone (re-render 48432512026, candidate run 48441722199) still drew the kilt with no person above the waist; with the whole-person sentence, seed 20240723 picked from candidate run 48446265955 shows head to feet."
     },
     "clothing/clothing-bag-briefcase": {
       "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
@@ -186,12 +187,14 @@
       "reason": "In the full run 48387900152, the frame cut the head off; the re-render 48432512026 still cut the head off; seed 20240723 picked from candidate run 48441722199."
     },
     "clothing/clothing-belt-chain": {
+      "seed": 20240722,
       "append": "The whole head and face in frame, above the sweater. The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
-      "reason": "In the full run 48387900152, the frame cut the head off; the far camera alone (re-render 48432512026, candidate run 48441722199) still cut it."
+      "reason": "In the full run 48387900152, the frame cut the head off; the far camera alone (re-render 48432512026, candidate run 48441722199) still cut it; with the head sentence, seed 20240722 picked from candidate run 48446265955; the thin chain shows only faintly at the sweater hem in every attempt."
     },
     "clothing/clothing-belt-leather": {
+      "seed": 20240722,
       "append": "The whole head and face in frame, above the sweater. The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
-      "reason": "In the full run 48387900152, the frame cut the head off; the far camera alone (re-render 48432512026, candidate run 48441722199) still cut it."
+      "reason": "In the full run 48387900152, the frame cut the head off; the far camera alone (re-render 48432512026, candidate run 48441722199) still cut it; with the head sentence, seed 20240722 picked from candidate run 48446265955."
     },
     "clothing/clothing-belt-wide": {
       "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",

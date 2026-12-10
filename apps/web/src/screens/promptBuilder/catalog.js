@@ -29,6 +29,24 @@ import { STYLE_GROUPS } from "../../data/styleCatalog.js";
 
 const STYLE_THUMB_BASE = "/style-thumbs";
 
+// Preview tiles (SW-7482): every authored option and appearance entry has a bundled 256 px WebP
+// under apps/web/public/prompt-builder/, rendered by scripts/generate-prompt-builder-tiles.mjs. The
+// resolver derives each option's image from its step, id and variant, so the manifest names none;
+// an `image` the manifest does declare still wins.
+export const PROMPT_BUILDER_TILE_BASE = "/prompt-builder";
+
+/**
+ * The URL path of an option's preview tile: `<step>/<id>.webp`, `<step>/<variant>/<id>.webp` for
+ * one variant of a subject-variant option, or `appearance/<id>.webp` for an appearance entry
+ * (keyed by its own id, whichever step references it).
+ */
+export function promptBuilderTilePath({ stepId, optionId, variant = null, appearance = false }) {
+  if (appearance) return `${PROMPT_BUILDER_TILE_BASE}/appearance/${optionId}.webp`;
+  return variant
+    ? `${PROMPT_BUILDER_TILE_BASE}/${stepId}/${variant}/${optionId}.webp`
+    : `${PROMPT_BUILDER_TILE_BASE}/${stepId}/${optionId}.webp`;
+}
+
 // Display names for the appearance axes a category may reference.
 const APPEARANCE_AXIS_TITLES = Object.freeze({
   camera: "Camera",
@@ -63,7 +81,7 @@ function optionGroup(option) {
   return typeof option.group === "string" && option.group.trim() ? { group: option.group.trim() } : {};
 }
 
-function authoredOption(option) {
+function authoredOption(option, stepId) {
   return {
     id: option.id,
     title: option.title,
@@ -71,14 +89,14 @@ function authoredOption(option) {
     phrase: trimText(option.phrase),
     tag: trimText(option.tag),
     negative: trimText(option.negative),
-    image: option.image ?? null,
+    image: option.image ?? promptBuilderTilePath({ stepId, optionId: option.id }),
     source: { catalog: "authored", id: option.id },
   };
 }
 
 // A variant option keeps `variants: { [variant]: { phrase, tag, negative, image } }` for the
 // variants it exists in, in SUBJECT_VARIANTS order; each view flattens one of them.
-function authoredVariantOption(option) {
+function authoredVariantOption(option, stepId) {
   const variants = {};
   for (const variant of SUBJECT_VARIANTS) {
     const form = option.variants?.[variant];
@@ -87,7 +105,7 @@ function authoredVariantOption(option) {
       phrase: trimText(form.phrase),
       tag: trimText(form.tag),
       negative: trimText(form.negative),
-      image: form.image ?? null,
+      image: form.image ?? promptBuilderTilePath({ stepId, optionId: option.id, variant }),
     };
   }
   return { id: option.id, title: option.title, ...optionGroup(option), variants, source: { catalog: "authored", id: option.id } };
@@ -130,13 +148,13 @@ function appearanceOptions(entries, profile) {
       phrase: trimText(variant?.prompt),
       tag: entry.name,
       negative: trimText(variant?.negative),
-      image: null,
+      image: promptBuilderTilePath({ optionId: entry.id, appearance: true }),
       source: { catalog: "appearance", id: entry.id },
     };
   });
 }
 
-function resolveCategory(category, sources, problems) {
+function resolveCategory(category, stepId, sources, problems) {
   const base = {
     id: category.id,
     selection: category.selection === "multiple" ? "multiple" : "single",
@@ -146,7 +164,7 @@ function resolveCategory(category, sources, problems) {
   };
   if (Array.isArray(category.options)) {
     const resolveOption = base.subjectVariants ? authoredVariantOption : authoredOption;
-    return { ...base, title: category.title, options: category.options.map(resolveOption) };
+    return { ...base, title: category.title, options: category.options.map((option) => resolveOption(option, stepId)) };
   }
   const ref = category.ref ?? {};
   if (ref.catalog === "styles") {
@@ -297,7 +315,7 @@ export function resolvePromptBuilderCatalog(
     if (stepById.has(step.id)) problems.push(`Step id "${step.id}" is used more than once.`);
     const categories = (step.categories ?? []).map((category) => {
       if (categoryById.has(category.id)) problems.push(`Category id "${category.id}" is used more than once.`);
-      const resolved = { ...resolveCategory(category, sources, problems), stepId: step.id };
+      const resolved = { ...resolveCategory(category, step.id, sources, problems), stepId: step.id };
       if (resolved.subjectVariants && !VARIANT_STEP_IDS.includes(step.id)) {
         problems.push(`Category ${category.id} depends on the subject variant, which step ${step.id} does not allow.`);
       }

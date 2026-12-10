@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -12,6 +12,7 @@ import {
   isOptionAvailable,
   optionVariants,
   PROMPT_BUILDER_CATALOG,
+  promptBuilderTilePath,
   resolvePromptBuilderCatalog,
   SUBJECT_VARIANTS,
   VARIANT_STEP_IDS,
@@ -297,5 +298,58 @@ describe("Prompt Builder subject variants and exclusions (SW-7475)", () => {
       { type: "category", option: "bald", category: "colour" },
       { type: "options", options: ["curly", "red"] },
     ]);
+  });
+});
+
+describe("Prompt Builder preview tiles (SW-7482)", () => {
+  const tileDir = resolve(publicDir, "prompt-builder");
+  // The tiles ship in the app (E24): static files under public/, outside the JS bundle, which
+  // together must stay at or under 50 MB.
+  const MAX_TILE_BYTES = 50 * 1024 * 1024;
+
+  it("gives every option of every subject variant an image file that exists", () => {
+    const missing = [];
+    let checked = 0;
+    for (const variant of SUBJECT_VARIANTS) {
+      for (const step of catalogView(PROMPT_BUILDER_CATALOG, variant).steps) {
+        for (const category of step.categories) {
+          for (const option of category.options) {
+            checked += 1;
+            if (!option.image || !existsSync(resolve(publicDir, option.image.slice(1)))) {
+              missing.push(`${variant} ${category.id}/${option.id}: ${option.image}`);
+            }
+          }
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(0);
+    expect(missing).toEqual([]);
+  });
+
+  it("derives each authored and appearance option's tile from its step, id and variant", () => {
+    const view = catalogView(PROMPT_BUILDER_CATALOG, "woman");
+    const build = view.categoryById.get("subject-build").options[0];
+    expect(build.image).toBe(`/prompt-builder/subject/woman/${build.id}.webp`);
+    const setting = view.categoryById.get("environment-setting").options[0];
+    expect(setting.image).toBe(`/prompt-builder/environment/${setting.id}.webp`);
+    const film = view.categoryById.get("camera-film").options[0];
+    expect(film.image).toBe(`/prompt-builder/appearance/${film.id}.webp`);
+    expect(promptBuilderTilePath({ stepId: "pose", optionId: "x", variant: "man" })).toBe("/prompt-builder/pose/man/x.webp");
+    // A manifest that names an image keeps it.
+    const resolved = resolvePromptBuilderCatalog(fixture([
+      { id: "style-own", title: "Own", selection: "single", options: [{ id: "own", title: "Own", phrase: "own", image: "/prompt-builder/custom/own.webp" }] },
+    ]));
+    expect(resolved.categoryById.get("style-own").options[0].image).toBe("/prompt-builder/custom/own.webp");
+  });
+
+  it("keeps the bundled tiles at or under 50 MB", () => {
+    const sizeOf = (dir) =>
+      readdirSync(dir, { withFileTypes: true }).reduce(
+        (total, entry) => total + (entry.isDirectory() ? sizeOf(resolve(dir, entry.name)) : statSync(resolve(dir, entry.name)).size),
+        0,
+      );
+    const bytes = sizeOf(tileDir);
+    expect(bytes).toBeGreaterThan(0);
+    expect(bytes).toBeLessThanOrEqual(MAX_TILE_BYTES);
   });
 });
