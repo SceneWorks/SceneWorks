@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:ec68b1f8e7a9b7f31b6db8fd8ecfe9a8c9f2617f3e40c916e2e5f01aaca56ac7",
+    "sceneWorksRevision": "source-tree:7643eef6dc551e3e23113a71736aa3243406e66a0ca2f93b19b2a3227c74ba2b",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "dbcc9bf41e491f283e84e55c5e4973aae9d1e88eb81695dad343624b83352d36"
+        "sha256": "7c69e92e230600976553a6c688e8b862c0d634b66ff52f0903b4eb56af42231d"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "39ad18ce4e2d396ea64093cf6979ddfb45b8c0c4902756c3fff6d2746035bc1b"
+        "sha256": "bc7d33e9e0dbe97db86d45bf2341e20490e1d70bfe77ccd33e386599d76dd959"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -266167,13 +266167,13 @@
       "decoder": null,
       "residentAnchorId": "qwen_image_2_1_turbo:mlx:q8:base:base:qwen-image-2-1-turbo-mlx-derived-2026-10-13-v1:imc-4fb5f5cdc010db7a08ae",
       "residentPeakBytes": 23675778284,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 18043127592,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#qwen_image_2_1_turbo:mlx:q8:base:base:qwen-image-2-1-turbo-mlx-derived-2026-10-13-v1:imc-4fb5f5cdc010db7a08ae",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "optimizedAnchorId": "regime:qwen_image_2_1_turbo:mlx:q8:base:base:optimized:qwen-image-2-1-turbo-mlx-derived-2026-10-13-v1:imc-08c5c7eac3499eb96c17",
+      "optimizedPeakBytes": 13896570956,
+      "minimumBytes": 13896570956,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:qwen_image_2_1_turbo:mlx:q8:base:base:optimized:qwen-image-2-1-turbo-mlx-derived-2026-10-13-v1:imc-08c5c7eac3499eb96c17",
+      "residentDerivedOptimizedBytes": 18043127592,
+      "residentDerivedGapBytes": 4146556636
     },
     {
       "modelQuantId": "qwen_image_2_1:candle:bf16",
