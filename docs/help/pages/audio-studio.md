@@ -357,6 +357,10 @@ A preset keeps controls only, never your style, lyrics or scores.
 When you restore a saved plan, both fields show the plan's own words and cannot be edited. A note
 "Kept for this session only" means a text is too large to restore after a relaunch.
 
+A pasted ABC score that is too large shows the same note with **Import it as a score version**.
+That button opens [Scores](#scores) with the score loaded in **Import ABC**, so you can save it
+as a version that is kept.
+
 A tab row switches between **Compose**, **Cover**, **Scores** and **Compare**.
 
 ### Compose

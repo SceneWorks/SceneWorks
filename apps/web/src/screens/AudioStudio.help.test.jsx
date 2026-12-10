@@ -7,11 +7,12 @@ import { click, mountRoot, settle, unmountRoot } from "../testUtils/dom.js";
 import { HelpShell, helpTargetFor } from "../testUtils/helpTarget.jsx";
 
 vi.mock("../hooks/usePortableFeedback.js", () => ({ usePortableFeedback: () => ({ state: "valid" }) }));
-const { ack } = vi.hoisted(() => ({ ack: { value: false } }));
+const { ack } = vi.hoisted(() => ({ ack: { value: false, pending: false } }));
 vi.mock("../api.js", async (importOriginal) => ({
   ...(await importOriginal()),
   apiFetch: vi.fn(async (path, _token, options = {}) => {
     if (path === "/api/v1/models/yue2/license-acknowledgment") {
+      if (ack.pending) return new Promise(() => {});
       if (options.method === "PUT") ack.value = true;
       return { modelId: "yue2", required: true, termsSha256: "t", acknowledged: ack.value };
     }
@@ -26,6 +27,7 @@ vi.mock("../uiPreferences.js", async (importOriginal) => ({
 
 import { AppContext } from "../context/AppContext.js";
 import { AudioStudio } from "./AudioStudio.jsx";
+import { seedStudioSettingsFromServer } from "../hooks/useStudioSettings.js";
 
 const KOKORO = {
   id: "kokoro_82m",
@@ -87,6 +89,7 @@ describe("Audio Studio help sub-views (SW-7501)", () => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     window.localStorage.clear();
     ack.value = false;
+    ack.pending = false;
     ({ container, root } = mountRoot());
   });
   afterEach(async () => {
@@ -119,6 +122,15 @@ describe("Audio Studio help sub-views (SW-7501)", () => {
     await render([]);
     expect(container.textContent).toContain("Audio Studio needs an audio model");
     expect(target()).toEqual({ topic: "audio-studio", anchor: null });
+  });
+
+  it("opens the Song Lab section for a saved Song Lab while the licence check is pending", async () => {
+    ack.pending = true;
+    seedStudioSettingsFromServer({ project_1: { audio: { songLab: true } } });
+    await render([KOKORO, YUE2]);
+    expect(container.textContent).toContain("Checking your licence acceptance");
+    expect(container.querySelector('[data-testid="yue2-gate"]')).toBeNull();
+    expect(target()).toEqual({ topic: "audio-studio", anchor: "song-lab" });
   });
 
   it("follows the Song Lab from its licence screen to its tabs, and back to the mode", async () => {

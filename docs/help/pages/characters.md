@@ -69,7 +69,8 @@ The **Approved set** section lists the character's reference images. To add some
 
 - **Approve** (shown as **Approved** once set). Only approved references are used by the
   Angles, Poses and Test tabs and by looks.
-- **Generate variations**, which opens Image Studio with that reference.
+- **Generate variations**, on an approved reference, which opens Image Studio with that
+  reference.
 - **Remove**.
 
 ### Saved presets
@@ -89,6 +90,8 @@ workspace, shown as **Project copy**, so the character keeps working if the libr
 removed. Each linked LoRA has **Name**, **Families** (the model families it works with),
 **Triggers** (words to add to the prompt) and **Weight** fields, and a **Compatibility** line;
 choose **Save** to keep edits and **Detach** to unlink it. The **Test** tab loads these LoRAs.
+When a newer version of a LoRA is available, the picker and the linked LoRA show an **Update**
+badge and a notice; choose **Update LoRA** to download it, or keep using the installed version.
 See [Models](help:models) for importing LoRAs.
 
 ## Assets
@@ -132,7 +135,9 @@ This tab needs an angle-capable model such as InstantID (RealVisXL). If none is 
 tab shows **Angle Set needs an angle-capable model** with a download offer.
 
 1. If more than one model is installed, **Backbone** picks which one to use. **Source
-   precision** picks the weight tier.
+   precision** picks the weight tier. When the model has an update, an **Update** badge and a
+   notice appear; choose **Update model** to download it, or keep generating with the installed
+   version.
 2. Choose an approved reference thumbnail, or **Upload reference** to add and approve a new
    one. With none, the tab reads "No approved reference yet".
 3. Adjust the **Prompt**. It starts from the character's notes.
@@ -178,7 +183,10 @@ model offers them: **Reference strength**, **Variation**, **Identity structure**
 **Test** makes sample images to check how well the character holds up. Enter a **Prompt**,
 choose a **Look** (**Character defaults** uses none), a **Model**, a **Count** and a
 **Resolution**, then choose **Test Character**. See
-[Characters model settings](help:character-model-settings#test-tab) for each field. The note
+[Characters model settings](help:character-model-settings#test-tab) for each field. When the
+chosen model has an update, **Model** shows an **Update** badge and a notice with **Update
+model**. **Style LoRAs (optional)** on **Angles** and **Poses** marks LoRAs that have an update
+the same way. The note
 **Preset-only test** states that the outputs use the prompt and the LoRAs attached under
 **Character adapters**, and record this character in their metadata, but image-reference
 conditioning is not active in this test.
