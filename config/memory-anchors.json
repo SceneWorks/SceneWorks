@@ -8865,7 +8865,7 @@
       }
     },
     {
-      "id": "qwen_image_2_1:mlx:q4:base:base:qwen-image-2-1-mlx-derived-2026-09-22-v1:imc-e0fa226b85943407caf2",
+      "id": "qwen_image_2_1:mlx:q4:base:base:qwen-image-2-1-mlx-derived-2026-09-22-v1:imc-05048a9e32d019fcdad9",
       "modelQuantId": "qwen_image_2_1:mlx:q4",
       "modelId": "qwen_image_2_1",
       "modelFamily": "qwen-image-2-1",
@@ -8893,11 +8893,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-24114/qwen-image-2-1-q4-mlx-evidence.json",
-        "sha256": "64147a65f05137b07f622d9c35ffff3abed46cf23591ea7bd3ebd7eb0328bd03",
-        "recordId": "imc-e0fa226b85943407caf2",
+        "path": "docs/calibration/sw-f398/qwen-image-2-1-q4-mlx-evidence.json",
+        "sha256": "ce90e14a54851d26c03c86c18d299e803d99a3ca63676bb0e7edb19f3bdaa974",
+        "recordId": "imc-05048a9e32d019fcdad9",
         "calibrationFingerprint": "qwen-image-2-1-mlx-derived-2026-09-22-v1",
-        "loaderClosureDigest": "f7322afaef2c4ac06ed49b932e706ead37aeee0d683ec3294fcc488855b138f6"
+        "loaderClosureDigest": "d40891548b7114d8467b16b6ad7967d94392d5251ee20a001eef65b4248a06c1"
       },
       "geometry": {
         "width": 2048,
@@ -8906,16 +8906,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 12087828308,
-        "denoise": 17304495396,
-        "decode": 17185460052
+        "conditioning": 11674703472,
+        "denoise": 17307354164,
+        "decode": 17110703960
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 12546015888,
-        "denoise": 24862009684,
-        "decode": 17190244180
+        "conditioning": 11716242232,
+        "denoise": 23575786864,
+        "decode": 17115488088
       },
-      "overallAllocatorEnvelopeBytes": 24862009684,
+      "overallAllocatorEnvelopeBytes": 23575786864,
       "componentBytes": {
         "conditioning": 4524884409,
         "transformer": 8044238950,
