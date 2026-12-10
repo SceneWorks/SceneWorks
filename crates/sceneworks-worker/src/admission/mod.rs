@@ -435,6 +435,7 @@ pub(crate) const fn classify_candle_image_route_admission(
     match route {
         R::CandleTxt2Img
         | R::QwenImage21Edit
+        | R::Ideogram46Reference
         | R::MinimaxH3ImageEdit
         | R::Flux3Reference
         | R::ZimageEdit
