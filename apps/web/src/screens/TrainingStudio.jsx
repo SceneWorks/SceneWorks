@@ -109,6 +109,7 @@ import { DatasetEditorPanel } from "./training/DatasetEditorPanel.jsx";
 import { HelpLink } from "../help/HelpLink.jsx";
 import { useHelpSubView } from "../help/useHelpSubView.js";
 import { trainingStudioHelp } from "./training/trainingStudio.help.js";
+import { dataSetsHelp } from "./training/dataSets.help.js";
 
 // Re-exported for callers/tests that import the pure config builders from the
 // screen; the implementations now live in ../training/trainingConfig.js (sc-4199).
@@ -2628,8 +2629,15 @@ export function TrainingStudio({ mode = "training" } = {}) {
     onUploadMask: sessionHandlers.uploadSubjectMask,
     onRemoveMask: sessionHandlers.removeSubjectMask,
   }), [activeProject, subjectMasks, sessionHandlers]);
-  // The help icon follows the action row, which only shows on the Train page with a workspace open.
-  useHelpSubView(trainingStudioHelp, { action: !datasetLibraryMode && authenticated && activeProject ? trainingAction : null });
+  // The help icon follows the action row, or opens "Before you start" while a message covers the
+  // page: locked, no workspace, or the base-model gate (which New training and Data Sets sit behind).
+  const pageGated = !authenticated || !activeProject
+    || (!trainingReady && (datasetLibraryMode || trainingAction === "new"));
+  useHelpSubView(trainingStudioHelp, {
+    gate: !datasetLibraryMode && pageGated ? "setup" : null,
+    action: !datasetLibraryMode && !pageGated ? trainingAction : null,
+  });
+  useHelpSubView(dataSetsHelp, { gate: datasetLibraryMode && pageGated ? "setup" : null });
 
   return (
     <section className="page-frame training-studio">

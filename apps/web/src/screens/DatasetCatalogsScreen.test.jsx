@@ -1108,6 +1108,26 @@ describe("DatasetCatalogsScreen", () => {
   });
 
   // SW-7502: the top-bar help icon follows the curation panel and the record inspector.
+  it("opens the help section for an inspected Parquet record", async () => {
+    const helpActions = testHelpActions();
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <HelpActionsContext.Provider value={helpActions}>
+          <AppContext.Provider value={{ token: "token" }}>
+            <DatasetCatalogsScreen />
+          </AppContext.Provider>
+        </HelpActionsContext.Provider>,
+      );
+    });
+    await flush();
+    await act(async () => [...container.querySelectorAll("button")].find((button) => button.textContent.includes("Browse catalog")).click());
+    await flush();
+    await act(async () => container.querySelector(".catalog-thumbnail-card").click());
+    expect(helpIconTarget(helpActions, "advanced", "DatasetCatalogs")).toEqual({ topic: "dataset-catalogs", anchor: "inspect-record" });
+  });
+
   it("opens the help section for curation, then for an inspected video shot", async () => {
     catalogs[0] = catalog({
       sourceConfig: { kind: "local_videos", paths: ["/clips"], options: {} },

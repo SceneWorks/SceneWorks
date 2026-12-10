@@ -1537,7 +1537,7 @@ export function DatasetCatalogsScreen() {
                     <div><dt>Paths</dt><dd>{selected.sourceConfig.paths?.map((path) => <code key={path}>{path}</code>)}</dd></div>
                     <div><dt>Options</dt><dd><code>{JSON.stringify(selected.sourceConfig.options ?? {})}</code></dd></div>
                   </dl>
-                ) : <p className="muted">No source has been configured yet.</p>}
+                ) : <p className="muted">No source has been configured yet. <HelpLink topic="dataset-catalogs" anchor="source-configuration" /></p>}
               </section>
 
               {!selectedIsLocal ? <section className="catalog-detail-section" aria-labelledby="catalog-analyzers-title">
@@ -1653,7 +1653,7 @@ export function DatasetCatalogsScreen() {
                   <dl className="catalog-definition-list">
                     {analyzerEntries.map(([name, version]) => <div key={name}><dt>{name}</dt><dd><code>{version}</code></dd></div>)}
                   </dl>
-                ) : <p className="muted">No analyzers have recorded a version yet.</p>}
+                ) : <p className="muted">No analyzers have recorded a version yet. <HelpLink topic="dataset-catalogs" anchor="analyzer-configuration" /></p>}
               </section> : null}
 
               <section className="catalog-detail-section">

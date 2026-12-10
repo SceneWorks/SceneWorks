@@ -569,6 +569,16 @@ describe("DatasetEditorPanel edit-pair references (sc-24161)", () => {
     expect(container.textContent).toContain("0 / 10");
     expect((await openMenu(container, "Tools")).get("Edit pairs").getAttribute("aria-checked")).toBe("true");
   });
+
+  // SW-7502: the reference picker reports itself to the help icon (Edit pairs).
+  it("reports the reference picker to the help icon", async () => {
+    const helpActions = testHelpActions();
+    await act(async () => root.render(
+      <HelpActionsContext.Provider value={helpActions}><Harness initial={{}} referenceCap={10} editPairsMode /></HelpActionsContext.Provider>,
+    ));
+    await act(async () => button("Add references to target.png").click());
+    expect(helpIconTarget(helpActions, "advanced", "LibraryDataSets").anchor).toBe("edit-pairs");
+  });
 });
 
 // SW-7467: the one-row header, the grouped toolbar, the health tiles that filter the grid, and the
@@ -1059,6 +1069,42 @@ describe("DatasetEditorPanel header, toolbar and health tiles (SW-7467)", () => 
     expect((await menuItem("Dataset options", "Delete dataset…")).title).toBe("Permanently delete this dataset and all its clips and captions");
     expect(container.querySelector('[aria-label="Dataset Doctor summary"]')).toBeNull();
   });
+
+  // SW-7502: the help icon follows the Doctor readout, the tile filter and each dialog.
+  it("reports the Doctor readout, the tile filter and each dialog to the help icon", async () => {
+    const helpActions = testHelpActions();
+    const target = () => helpIconTarget(helpActions, "advanced", "LibraryDataSets").anchor;
+    const props = populated();
+    await act(async () => root.render(
+      <HelpActionsContext.Provider value={helpActions}><DatasetEditorPanel {...props} /></HelpActionsContext.Provider>,
+    ));
+    const doctorToggle = () => [...container.querySelector('[aria-label="Dataset Doctor summary"]').querySelectorAll("button")]
+      .find((node) => node.textContent === "Review findings");
+    await click(doctorToggle());
+    expect(target()).toBe("dataset-doctor");
+    await click(doctorToggle());
+    expect(target()).toBe("images--captions");
+
+    await click(tile("Missing caption"));
+    expect(target()).toBe("caption-filters");
+    await click(tile("All"));
+    expect(target()).toBe("images--captions");
+
+    const cancel = (title) => [...document.body.querySelector(`[aria-labelledby="${title}"]`).querySelectorAll("button")]
+      .find((node) => node.textContent === "Cancel");
+    await chooseMenuItem(container, "Tools", "Rename files in order\u2026");
+    expect(target()).toBe("rename-files-in-order");
+    await click(cancel("dataset-rename-files-title"));
+    expect(target()).toBe("images--captions");
+
+    await chooseMenuItem(container, "Dataset options", "Move to workspace\u2026");
+    expect(target()).toBe("move-to-workspace");
+    await click(cancel("dataset-move-title"));
+    expect(target()).toBe("images--captions");
+
+    await chooseMenuItem(container, "Tools", "Create prompt batch from dataset\u2026");
+    expect(target()).toBe("create-prompt-batch-from-dataset");
+  });
 });
 
 // SW-7468: the simplified card and the Training extras tab that took over its file controls.
@@ -1300,6 +1346,18 @@ describe("DatasetEditorPanel help sub-views", () => {
 
     await chooseMenuItem(container, "Add images", "Import Parquet shards…");
     expect(target()).toEqual({ topic: "data-sets", anchor: "import-parquet-dataset" });
+  });
+
+  it("opens Help at the dialog's section from the dialog's own help button", async () => {
+    const opened = [];
+    helpActions.open = (...args) => opened.push({ args, target: target() });
+    const { props } = makeSessions();
+    props.captionSession.captionDialog = { type: "all" };
+    await render(props);
+    const button = document.body.querySelector('[role="dialog"] button[aria-label="Help for this dialog"]');
+    expect(button.textContent).toBe("");
+    await click(button);
+    expect(opened).toEqual([{ args: [], target: { topic: "data-sets", anchor: "captioner" } }]);
   });
 
   it("opens the Add images dialog's tab and the Captioner", async () => {

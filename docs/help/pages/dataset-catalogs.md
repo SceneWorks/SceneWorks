@@ -165,7 +165,9 @@ depends on the catalog.
 - **Local image catalogs** use **Build a dataset from kept images**. Choose **Preview kept
   images** to list the kept images and any that will be left out (**Source missing**,
   **Source changed since review**, **Duplicate image** and so on); **Refresh preview** checks
-  again. Pick a **Workspace** and a **Dataset name**, then **Create training dataset**.
+  again. When the preview lists omissions, tick **Copy the available images and leave out the
+  listed omissions**; **Create training dataset** stays disabled until you do. Pick a
+  **Workspace** and a **Dataset name**, then **Create training dataset**.
 - **Local video catalogs** use **Build a video training dataset**. Choose a **Target**
   (**LTX‑2.5 video LoRA (source audio required)** or **MP4 and captions (audio optional)**),
   the clip **Width**, **Height**, **Frames** and **FPS**, an optional **Clips per source** limit,
@@ -182,7 +184,7 @@ If a copy is interrupted, the same section offers a retry button, **Retry datase
 ## Source configuration
 
 **Source configuration** lists the source **Kind**, its **Paths** and its **Options**. It is
-read-only.
+read-only. A catalog made without a source folder says **No source has been configured yet.**
 
 ## Analyzer configuration
 
@@ -200,7 +202,8 @@ This section appears for Parquet catalogs only.
   as `gpu-0`. **Run
   analysis** starts the job. It fetches images, applies the structured filters, and sends
   only the survivors to the other analyzers you enabled.
-- **Recorded analyzer versions** lists the version each analyzer last recorded.
+- **Recorded analyzer versions** lists the version each analyzer last recorded, or **No
+  analyzers have recorded a version yet.** before the first analysis.
 
 ## Storage
 

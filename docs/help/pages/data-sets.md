@@ -7,6 +7,7 @@ keywords: [data set, dataset, captions, caption, training images, doctor, duplic
 related: [training-studio, characters, assets, dataset-catalogs, models]
 appliesTo:
   - advanced:LibraryDataSets
+  - advanced:LibraryDataSets/gate=setup#before-you-start
   - advanced:LibraryDataSets/add=file#file
   - advanced:LibraryDataSets/add=library#asset-library
   - advanced:LibraryDataSets/add=character#character
@@ -22,7 +23,6 @@ appliesTo:
   - advanced:LibraryDataSets/filter=missing#caption-filters
   - advanced:LibraryDataSets/filter=flagged#caption-filters
   - advanced:LibraryDataSets/filter=duplicates#caption-filters
-  - advanced:LibraryDataSets/filter=holdout#caption-filters
   - advanced:LibraryDataSets/tab=grid#images--captions
   - advanced:LibraryDataSets/tab=extras#training-extras
 order: 110
@@ -47,6 +47,9 @@ page shows their clips and captions but does not add clips.
 
 ## Before you start
 
+The help icon opens this section while one of these messages covers the page.
+
+- **Pairing required** appears while SceneWorks is locked. Unlock it to load your data sets.
 - **No workspace open** appears when no workspace is selected. Data sets belong to a workspace;
   see [Workspaces](help:workspaces).
 - **Training needs a trainable base model** appears when none of the training targets' base
@@ -104,14 +107,16 @@ because characters belong to a workspace. Choose **Move dataset**, or **Cancel**
 
 ## Add images dialog
 
-The **Add images to dataset** dialog has four tabs. Nothing is added until you confirm; the
-footer counts your selection. Choose **Add** to add the selection, or **Done** to close.
+The **Add images to dataset** dialog has four tabs. On the [File](#file) tab, files are added
+to the data set as soon as they upload. On the other tabs nothing is added until you confirm:
+the footer counts your selection, and **Add** adds it. **Done** closes the dialog.
 
 ### File
 
 Drag image files onto the drop area, or choose files. A .txt or .json file with the same name
-as an image is read in as its caption. The images upload at once; **Cancel import** stops a
-long upload.
+as an image is read in as its caption. The images upload and join the data set at once, with no
+confirm step; **Cancel import** stops a long upload. Images the data set cannot take stay
+selected on the [Asset Library](#asset-library) tab.
 
 ### Asset Library
 
@@ -164,14 +169,17 @@ The **Captioner** dialog writes captions with a vision model.
 
 - **Method**: **Joy Caption**; **SenseNova-Loop-9B**, offered when the catalog has a tier of
   it for this machine (a tier that is not installed shows **not installed** and a download
-  offer); or **Metadata fallback**, which writes captions from each image's metadata without a
-  model.
+  offer); or **Metadata fallback**. Despite its name, **Metadata fallback** does not read image
+  metadata: it hides the options below, and the job it queues runs Joy Caption with the settings
+  last chosen for it.
 - **Mode**: **Full description**; **Subject only (clothing, expression, pose)**, which
   describes only what changes between images and leaves out the background and fixed identity
   traits; or **Trigger words only**, which makes each caption exactly its trigger words and runs
   no model.
 - **Trigger words** (comma-separated) are added to every image that has none of its own.
 - **Tier** (SenseNova-Loop-9B) or **Model** (Joy Caption) picks the model; **GPU** picks the GPU.
+  A tier this platform cannot run shows **Unavailable**, with the note "This tier is unavailable
+  on this platform.", and the run stays disabled.
 - **Type**, **Length**, **Character name** and **Caption prompt** shape the full description.
   **Character name** replaces the person in captions when **Use character name** is ticked.
 - **Temperature**, **Top P** and **Max tokens** control how the model writes. Lower temperature
@@ -183,10 +191,11 @@ The **Captioner** dialog writes captions with a vision model.
   lighting**, **Include camera angle**, **Keep it PG** and so on) add instructions to the
   caption prompt.
 
-On a Mac, if the Joy Caption model is not installed, the dialog says so and offers **Download
-captioning model**; the run stays disabled until it is installed. The run button reads
-**Caption missing**, **Re-caption all**, **Re-caption mismatched** or **Re-caption image**,
-depending on what you started from.
+On a Mac, if the default Joy Caption model is not installed, the dialog says so and offers
+**Download captioning model**; the run stays disabled until it is installed. The notice does not
+appear when **Model** names a custom model path. The run button reads **Caption missing**,
+**Re-caption all**, **Re-caption mismatched** or **Re-caption image**, depending on what you
+started from. **Cancel** and **Close** close the dialog without captioning.
 
 ## Subject masks
 
@@ -246,10 +255,11 @@ image has references.
 ## Caption filters
 
 Tiles above the grid show counts and filter it: **All**, **Missing caption**, **Flagged** (an
-unresolved Dataset Doctor finding), **Duplicate names** and **Holdout**. Choose a tile to show
-only those items; the count line then says how many are shown. **Holdout** appears only while
-the Iris 3B training target is the selected one. This page uses the first training target your
-machine can run, so the Holdout tile and extra normally do not appear here. Beside the tiles a
+unresolved Dataset Doctor finding; image data sets only), and **Duplicate names**. Choose a tile
+to show only those items; the count line then says how many are shown. If no item matches the
+tile, the grid says so. Holdout (marking an image as validation-only for Iris 3B training) is
+not offered: it needs Iris 3B as the selected training target, and this page always uses the
+first training target, which is never Iris. No other page marks holdout images. Beside the tiles a
 line reads **Ready for downstream steps** once the data set has images and none of them is
 trashed or rejected.
 
@@ -271,7 +281,9 @@ Choose **Review findings** to open the full readout:
   metadata from** *N* **images**, **Re-caption** *N* **mismatched images**, and the analysis
   runs **Analyze photos** (variety, caption match, aesthetics) and **Check faces** (person sets).
 - **Near-duplicate groups** show photos that look alike. **Remove** *N* **extras (keeps the
-  sharpest)** removes exact copies; tick photos and choose **Delete selected** to remove others.
+  sharpest)** removes exact copies and near-identical photos (matched by a perceptual hash);
+  photos that only look similar are kept for variety. Tick photos and choose **Delete selected**
+  to remove others.
   Library originals are kept.
 - **Metric distributions (advanced)** shows how sharpness and clipping spread across the set.
 
@@ -287,8 +299,7 @@ and how many are captioned.
 Each card shows the image, its name, where its caption came from (**Manual**, **Imported** or
 **Auto**), and the caption to edit. The icons on a card re-caption it (**Re-caption**) or
 remove it (**Remove from dataset**). Select the image to open the large viewer, which shows the
-caption, the Doctor's findings, **Holdout (validation only)** when available, and **Re-caption**
-and **Remove from dataset**. Edits in the viewer join the data set's unsaved changes.
+caption, the Doctor's findings, **Re-caption** and **Remove from dataset**. Edits in the viewer join the data set's unsaved changes.
 
 When the grid is empty it says **No images yet**; use **Add images**. Items whose file has gone
 missing are listed as **Asset is no longer available**, each with **Remove**.
@@ -296,10 +307,12 @@ missing are listed as **Asset is no longer available**, each with **Remove**.
 ## Training extras
 
 The **Training extras** tab attaches extra per-image files and flags that some trainers read.
-Turn on the extras you need under **Show**: **Holdout · Iris**, **Subject mask**, **Depth map ·
-Iris depth**, **Valid mask · Iris depth**, **Degraded input · Iris restoration** and **LTX
-prepared bundle**. A column stays on while any item has that extra. Until you turn one on, the
-table says **Turn on an extra above to attach it.**
+Turn on the extras you need under **Show**: **Subject mask**, **Depth map · Iris depth**,
+**Valid mask · Iris depth**, **Degraded input · Iris restoration** and **LTX prepared bundle**.
+Video data sets offer only the LTX prepared bundle. The Holdout extra does not appear, for the
+reason given under [Caption filters](#caption-filters). A column stays on while any item has that extra. Until you
+turn one on, the table says **Turn on an extra above to attach it.** An empty data set shows
+**No images yet.**
 
 - **Attach by filename** (**Depth maps…**, **Valid masks…**, **Degraded inputs…**) attaches a
   whole folder of files at once, matching each file to an image by name: photo.npy,

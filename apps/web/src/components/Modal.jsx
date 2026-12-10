@@ -1,5 +1,7 @@
-import React, { useEffect, useRef } from "react";
+import React, { useContext, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
+import { HelpActionsContext } from "../help/helpActions.js";
+import { Icon } from "./Icons.jsx";
 
 const FOCUSABLE_SELECTOR = [
   "a[href]",
@@ -85,8 +87,15 @@ export function useDialogFocus(dialogRef, onClose) {
 // a direct child of `body`, immune to any such ancestor. React portals preserve
 // synthetic event bubbling, so the Escape / backdrop-click / focus handlers
 // below keep working exactly as before.
-export function Modal({ children, onClose, className, describedBy, labelledBy, label }) {
+//
+// The backdrop covers the top bar, so a dialog carries its own help button (SW-7502), last in the
+// Tab order and fixed at the window's top right. Like the top-bar icon it opens Help with no
+// target, so the sub-views the page reported, the open dialog included, pick the section. Help
+// replaces the page, which unmounts it and its dialog. `help={false}` leaves it out: confirmations and required choices,
+// and dialogs Help itself shows or that stay up across pages. Outside a shell there is none.
+export function Modal({ children, onClose, className, describedBy, labelledBy, label, help = true }) {
   const dialogRef = useRef(null);
+  const helpActions = useContext(HelpActionsContext);
 
   const onKeyDown = useDialogFocus(dialogRef, onClose);
 
@@ -108,6 +117,12 @@ export function Modal({ children, onClose, className, describedBy, labelledBy, l
         tabIndex={-1}
       >
         {children}
+        {help && helpActions ? (
+          // Outside any <form>, so no `type`; styled by `.modal-help` alone to keep the initial bundle small.
+          <button aria-label="Help for this dialog" className="modal-help" onClick={() => helpActions.open()}>
+            <Icon.Help />
+          </button>
+        ) : null}
       </div>
     </div>
   );

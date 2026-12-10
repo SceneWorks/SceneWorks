@@ -71,10 +71,28 @@ it("opens the section for the selected action and RefMod mode", async () => {
   expect(target()).toEqual({ topic: "training-studio", anchor: "new-training" });
 });
 
-it("opens the page's top while no workspace is open, and reports nothing for Train on Data Sets", async () => {
+it("opens Before you start while no workspace is open, and reports nothing for Train on Data Sets", async () => {
   await render(<AppContext.Provider value={context({ activeProject: null })}><TrainingStudio /></AppContext.Provider>);
-  expect(target()).toEqual({ topic: "training-studio", anchor: null });
+  expect(target()).toEqual({ topic: "training-studio", anchor: "before-you-start" });
 
   await render(<AppContext.Provider value={context()}><TrainingStudio mode="datasets" /></AppContext.Provider>);
   expect([...helpActions.reports].some(({ declaration, facets }) => declaration.page === "Train" && Object.keys(facets).length)).toBe(false);
+});
+
+// The base-model gate covers New training and Data Sets; Continue training and RefMod stay open.
+it("opens Before you start while the trainable-base-model gate covers the page", async () => {
+  const gated = context({
+    models: [{ id: "sdxl", name: "SDXL", installState: "missing" }],
+    trainingTargets: { targets: [{ id: "sdxl_lora", label: "SDXL LoRA", baseModel: "sdxl" }] },
+  });
+  await render(<AppContext.Provider value={gated}><TrainingStudio /></AppContext.Provider>);
+  expect(container.textContent).toContain("Training needs a trainable base model");
+  expect(target()).toEqual({ topic: "training-studio", anchor: "before-you-start" });
+  await click("Continue training");
+  expect(target()).toEqual({ topic: "training-studio", anchor: "continue-training" });
+  await click("RefMod");
+  expect(target()).toEqual({ topic: "training-studio", anchor: "one-refmod" });
+
+  await render(<AppContext.Provider value={gated}><TrainingStudio mode="datasets" /></AppContext.Provider>);
+  expect(helpIconTarget(helpActions, "advanced", "LibraryDataSets")).toEqual({ topic: "data-sets", anchor: "before-you-start" });
 });

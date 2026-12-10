@@ -20,7 +20,7 @@ export function PromptGuideList() {
           </li>
         ))}
       </ul>
-      {open ? <PromptGuideModal guide={open} onClose={() => setOpen(null)} /> : null}
+      {open ? <PromptGuideModal guide={open} help={false} onClose={() => setOpen(null)} /> : null}
     </>
   );
 }

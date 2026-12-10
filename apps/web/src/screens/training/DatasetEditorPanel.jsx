@@ -783,7 +783,8 @@ export function DatasetEditorPanel({
                   flagged: "No images carry an unresolved quality finding.",
                   duplicates: `No two ${unit}s share a filename.`,
                   holdout: `No ${unit}s are held out.`,
-                }[visibleFilter]}
+                }[visibleFilter]}{" "}
+                <HelpLink topic="data-sets" anchor="caption-filters" />
               </div>
             ) : (
               <DatasetCaptionWindow key={activeDataset?.id ?? "draft"} assets={visibleAssets} renderItem={(asset) => {

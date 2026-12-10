@@ -7,6 +7,7 @@ keywords: [training, LoRA, train, fine-tune, preset, target, steps, rank, RefMod
 related: [data-sets, training-model-settings, refmods-guide, characters, models, queue, image-studio, video-studio]
 appliesTo:
   - advanced:Train
+  - advanced:Train/gate=setup#before-you-start
   - advanced:Train/action=new#new-training
   - advanced:Train/action=continue#continue-training
   - advanced:Train/action=refmod#refmod
@@ -41,8 +42,9 @@ The page shows a message instead of its controls in these cases:
   targets use is downloaded. Choose **Download** beside a model to install it, **Browse all
   models** to open [Models](app:Models), and follow the download on the card that appears. The
   page opens once a base model is installed. While the model list is still loading, the page
-  shows **Initializing models…** instead. **Continue training** stays available without a base
-  model, so you can still see your saved runs.
+  shows **Initializing models…** instead. **Continue training** and **RefMod** stay available
+  without a base model, so you can still see your saved runs and build RefMods. The help icon
+  opens this section while the message covers the page.
 
 ## Choose an action
 
@@ -135,8 +137,12 @@ Depending on the target, notes and extra controls appear under the main settings
   [Training extras](help:data-sets#training-extras) tab.
 - **LTX-2.5 prepared workflow** appears for LTX-2.5 video targets. **Workflow** picks the
   training recipe and fills in the **Video** and **Audio** condition fields below it.
-  **Validation recipe** holds the size, frames and guidance of the validation video, and
-  **Generate validation audio**. The condition fields (each condition's probability, **Tensor
+  **Validation recipe** holds the validation video's **Width**, **Height**, **Frames**, **FPS**
+  and **Steps**, its guidance (**Video CFG scale**, **Audio CFG scale**, **Video STG scale**,
+  **Audio STG scale**, **Guidance rescale**, **Video modality guidance**, **Audio modality
+  guidance**), **STG block** (the transformer block, 0 to 47, that spatiotemporal guidance
+  perturbs) and **Generate validation audio**
+  ([reference](help:training-model-settings#validation-recipe)). The condition fields (each condition's probability, **Tensor
   key**, **Temporal boundary**, **Spatial region (y1,x1,y2,x2)**, **Spatial scale factor** and
   **Temporal scale factor**) can be edited, but the trainer refuses any value other than the one
   the workflow filled in. Leave them as **Workflow** sets them.
@@ -220,16 +226,38 @@ unless the preset turns it on, and only the ones the target supports appear:
   cannot use it, a note says so instead.
   ([reference](help:training-model-settings#gradient-checkpointing))
 - **Weight noise** and **Gradient noise** add small random noise during training to reduce
-  overfitting on a small data set.
-  ([Weight noise](help:training-model-settings#weight-noise-sigma),
-  [Gradient noise](help:training-model-settings#gradient-noise-eta))
+  overfitting on a small data set. **Weight noise sigma** sets how strong the noise added to the
+  weights after each update is, relative to each weight tensor's size (0.0125 is suggested).
+  **Gradient noise eta** sets the starting strength of the noise added to each gradient (0.01
+  is suggested), and **Gradient noise gamma** how fast it fades over the run (larger fades
+  faster; 0.55 is the default).
+  ([Weight noise sigma](help:training-model-settings#weight-noise-sigma),
+  [Gradient noise eta](help:training-model-settings#gradient-noise-eta),
+  [Gradient noise gamma](help:training-model-settings#gradient-noise-gamma))
 - **Multi-resolution buckets** opens [Resolution buckets](#resolution-buckets).
   ([reference](help:training-model-settings#multi-resolution-buckets))
 - **Depth anchoring**, **Body proportion loss**, **Body shape loss**, **Surface normals loss**,
   **Identity loss**, **Face landmark loss**, **VAE anchor loss** and **E-LatentLPIPS loss** add
   an extra check of each prediction against the training image, such as its depth or face.
   Turning one on shows its weight, its noise window (**window min**, **window max**) and **every
-  N steps**. Most need extra models installed.
+  N steps**. Most need extra models installed. Some add their own fields:
+  - **Depth model** (Depth anchoring) picks the Depth Anything V2 model that judges depth.
+    ([reference](help:training-model-settings#depth-model))
+  - **Include head proportions** (Body proportion loss) also compares nose-to-shoulders height
+    and ear-to-ear width. ([reference](help:training-model-settings#include-head-proportions))
+  - **Body shape cosine gate** (Body shape loss) counts the loss only once the predicted body
+    shape is already this similar to the reference.
+    ([reference](help:training-model-settings#body-shape-cosine-gate))
+  - **Normals on the subject only** (Surface normals loss) averages the loss over each image's
+    subject mask; missing masks are made with SAM3 when training starts.
+    ([reference](help:training-model-settings#normals-on-the-subject-only))
+  - **Identity gate (min similarity)** (Identity loss) skips steps whose predicted face is not
+    yet this similar to the reference, so shapes that are not faces are never pushed.
+    **Identity reference** chooses what each face is pulled toward: **Average of all images**
+    (steadier) or **Each image's own face**.
+    ([gate](help:training-model-settings#identity-gate-min-similarity),
+    [reference](help:training-model-settings#identity-reference))
+
   ([Depth anchoring](help:training-model-settings#depth-anchoring-weight),
   [Body proportion](help:training-model-settings#body-proportion-weight),
   [Body shape](help:training-model-settings#body-shape-weight),
