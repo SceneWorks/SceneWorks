@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { readAccessToken } from "../../accessToken.js";
-import { promptBuildsApi } from "../../api/promptBuildsResources.js";
+import { promptBuildsApi, subscribePromptBuildChanges } from "../../api/promptBuildsResources.js";
 import { appConfirm } from "../../appConfirm.jsx";
 import { Icon } from "../../components/Icons.jsx";
 import { errorMessage } from "../../errorMessage.js";
@@ -136,6 +136,8 @@ function SavedBuildCard({ entry, busy, onRename, onDelete }) {
 // the presets section that normally holds it.
 export function SavedBuildsSection({ search = "", scopeFilter = "all", typeFilter = "all", sort = "updated", sortControl = null }) {
   const [list, setList] = useState({ status: "loading", builds: [], error: "" });
+  // Bumped to fetch the list again, for a save whose answer carried no entry to place in it.
+  const [listRequest, setListRequest] = useState(0);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState({ tone: "neutral", text: "" });
   const shown = (typeFilter === "all" || typeFilter === SAVED_BUILDS_TYPE) && scopeFilter !== "project";
@@ -149,7 +151,28 @@ export function SavedBuildsSection({ search = "", scopeFilter = "all", typeFilte
         setList({ status: "error", builds: [], error: errorMessage(err, "Could not load saved builds.") });
       });
     return () => controller.abort();
-  }, []);
+  }, [listRequest]);
+
+  // Saves, renames and deletes, made here or in the Prompt Builder (which App renders over this
+  // page, so this section stays mounted), reach the list as the server accepts them.
+  useEffect(() => subscribePromptBuildChanges((change) => {
+    if (change.type === "saved" && change.entry?.id == null) {
+      setListRequest((request) => request + 1);
+      return;
+    }
+    setList((current) => {
+      if (change.type === "saved") {
+        return { ...current, builds: [...current.builds.filter((entry) => entry.id !== change.entry.id), change.entry] };
+      }
+      if (change.type === "removed") {
+        return { ...current, builds: current.builds.filter((entry) => entry.id !== change.id) };
+      }
+      return {
+        ...current,
+        builds: current.builds.map((entry) => (entry.id === change.id ? change.entry ?? { ...entry, name: change.name } : entry)),
+      };
+    });
+  }), []);
 
   const visible = useMemo(() => {
     const needle = search.trim().toLowerCase();
@@ -158,11 +181,6 @@ export function SavedBuildsSection({ search = "", scopeFilter = "all", typeFilte
       : list.builds;
     return sortBuilds(matching, sort);
   }, [list.builds, search, sort]);
-
-  const replaceEntry = (updated) => setList((current) => ({
-    ...current,
-    builds: current.builds.map((entry) => (entry.id === updated.id ? updated : entry)),
-  }));
 
   // Resolves true when the rename stuck, so the card can leave its rename field, or the reason it
   // was refused, which the card shows in its form.
@@ -173,8 +191,7 @@ export function SavedBuildsSection({ search = "", scopeFilter = "all", typeFilte
     setBusy(true);
     setMessage({ tone: "neutral", text: "" });
     try {
-      const updated = await promptBuildsApi.rename(entry.id, trimmed, readAccessToken());
-      replaceEntry(updated ?? { ...entry, name: trimmed });
+      await promptBuildsApi.rename(entry.id, trimmed, readAccessToken());
       setMessage({ tone: "success", text: `Renamed to "${trimmed}".` });
       return true;
     } catch (err) {
@@ -194,7 +211,6 @@ export function SavedBuildsSection({ search = "", scopeFilter = "all", typeFilte
     setMessage({ tone: "neutral", text: "" });
     try {
       await promptBuildsApi.remove(entry.id, readAccessToken());
-      setList((current) => ({ ...current, builds: current.builds.filter((item) => item.id !== entry.id) }));
       setMessage({ tone: "success", text: `Deleted "${entry.name}".` });
     } catch (err) {
       setMessage({ tone: "error", text: errorMessage(err, "Could not delete this saved build.") });

@@ -353,6 +353,39 @@ describe("Prompt Builder session restore (SW-7477, E19)", () => {
     expect(variantPressed()).toBe("Woman");
   });
 
+  it("the launch seed sends every cached session when the server has none (the GET leaves the field out)", async () => {
+    const session = (variant, updatedAt) => ({ version: 1, variant, selections: {}, edits: {}, updatedAt });
+    const cached = { "advanced-image": session("woman", 200), "simple-video": session("man", 50) };
+    localStorage.setItem(PROMPT_BUILDER_SESSIONS_STORAGE_KEY, JSON.stringify(cached));
+    seedPromptBuilderSessionsFromServer(undefined);
+    expect(storedSessions()).toEqual(cached);
+    await resetNavigationPreferenceQueueForTests();
+    expect(server.preferencePuts).toEqual([{ promptBuilderSessions: cached }]);
+
+    await open(IMAGE);
+    expect(variantPressed()).toBe("Woman");
+  });
+
+  it("the launch seed sends nothing when neither the cache nor the server has a session", async () => {
+    seedPromptBuilderSessionsFromServer(undefined);
+    expect(storedSessions()).toEqual({});
+    await resetNavigationPreferenceQueueForTests();
+    expect(server.preferenceRequests).toEqual([]);
+  });
+
+  it("the launch seed lets a present server map that is newer everywhere win, and sends nothing back", async () => {
+    const session = (variant, updatedAt) => ({ version: 1, variant, selections: {}, edits: {}, updatedAt });
+    localStorage.setItem(PROMPT_BUILDER_SESSIONS_STORAGE_KEY, JSON.stringify({ "advanced-image": session("woman", 100) }));
+    const serverSessions = { "advanced-image": session("man", 200), "advanced-video": session("man", 10) };
+    seedPromptBuilderSessionsFromServer(serverSessions);
+    expect(storedSessions()).toEqual(serverSessions);
+    await resetNavigationPreferenceQueueForTests();
+    expect(server.preferenceRequests).toEqual([]);
+
+    await open(IMAGE);
+    expect(variantPressed()).toBe("Man");
+  });
+
   it("sends each change at once, coalesces changes made while a PUT is in flight into one pending PUT, and the final state reaches the server", async () => {
     server.state.holdPreferences = true;
     await open(IMAGE);

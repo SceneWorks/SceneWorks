@@ -31,8 +31,13 @@ export function promptBuilderSessionStamp(session) {
 // last change never reached the server (closed before the write went out) keeps that change instead
 // of having the older server copy restored over it. Those newer cached sessions are sent to the
 // server now, so other clients see them too.
-export function seedPromptBuilderSessionsFromServer(serverSessions) {
-  if (!isPlainObject(serverSessions)) return;
+//
+// An absent server value means the server holds no session yet (the GET leaves the field out when
+// it is empty), not that it is unknown: every cached session is then unconfirmed and is sent. This
+// covers a browser whose first session writes never reached the server; the writer's own record of
+// unconfirmed sessions does not outlive a reload. App calls this only after a successful GET.
+export function seedPromptBuilderSessionsFromServer(serverValue) {
+  const serverSessions = isPlainObject(serverValue) ? serverValue : {};
   const cached = readPromptBuilderSessionCache();
   const merged = { ...cached };
   const newerHere = {};
