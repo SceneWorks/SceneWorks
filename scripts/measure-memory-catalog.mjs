@@ -5606,11 +5606,21 @@ export function captureRequirement(row, { store, models }) {
   const matching = parts.regime
     ? allAnchors.filter((anchor) => matchesRegime(anchor, parts.regime))
     : allAnchors.filter((anchor) => !anchor.regime && anchor.anchorRole !== "resident");
+  // A second resident size has no anchor of its own until measured; its nearest measurement is the
+  // cell's resident anchor (the same composition at a smaller size), not the cell's other regimes.
+  const residentForLarge = parts.regime === "resident_large" && matching.length === 0
+    ? allAnchors.filter((anchor) => matchesRegime(anchor, "resident"))
+    : [];
   // Never block an `:optimized` capture with a much larger resident/interim envelope when no
   // optimized anchor has been measured yet; fall through to the manifest minimum instead.
-  const anchors = matching.length > 0 ? matching : (parts.regime === "optimized" ? [] : allAnchors);
+  const anchors = matching.length > 0
+    ? matching
+    : residentForLarge.length > 0 ? residentForLarge : (parts.regime === "optimized" ? [] : allAnchors);
   const envelope = Math.max(0, ...anchors.map((anchor) => anchor.overallAllocatorEnvelopeBytes ?? 0));
-  if (envelope > 0) return { bytes: envelope, source: `packaged ${row.key} anchor envelope` };
+  // `remeasure`: the figure is this cell's own earlier measurement of the composition being
+  // captured, so an implausible value must not block the capture that replaces it.
+  const remeasure = matching.length > 0 || residentForLarge.length > 0;
+  if (envelope > 0) return { bytes: envelope, source: `packaged ${row.key} anchor envelope`, remeasure };
   const lane = (models ?? []).find((entry) => entry.id === parts.modelId)?.[parts.backend];
   const tierGb = parts.regime === "optimized" ? null : lane?.vramGbByTier?.[parts.tier];
   if (Number.isFinite(tierGb) && tierGb > 0) return { bytes: Math.round(tierGb * 1e9), source: `manifest ${parts.backend}.vramGbByTier.${parts.tier}` };
@@ -5628,13 +5638,22 @@ export function coTenantAdmission(census, requirement, { reserveMiB = CO_TENANT_
     reasons.push(`card busy: utilization ${census.utilizationPercent}% > ${CO_TENANT_MAX_UTILIZATION_PERCENT}%`);
   }
   let requiredMiB = null;
-  if (requirement?.bytes) {
-    requiredMiB = Math.ceil(requirement.bytes / 2 ** 20) + reserveMiB;
+  const estimateMiB = requirement?.bytes ? Math.ceil(requirement.bytes / 2 ** 20) + reserveMiB : null;
+  // A cell's OWN earlier measurement that exceeds the whole card cannot be met by waiting for
+  // co-tenants, and it is the very figure this capture replaces: fit is then unknown, so it is
+  // admitted exactly as a cell with no estimate is, only on a near-empty card. Any other estimate
+  // above the card still refuses (a cell that can never fit is not attempted).
+  const unattainable = requirement?.remeasure === true && estimateMiB !== null && Number.isFinite(census.totalMiB) && estimateMiB > census.totalMiB;
+  if (estimateMiB !== null && !unattainable) {
+    requiredMiB = estimateMiB;
     if (census.freeMiB < requiredMiB) {
       reasons.push(`does not fit: free ${census.freeMiB} MiB < required ${requiredMiB} MiB (${requirement.source} + ${reserveMiB} MiB reserve)`);
     }
   } else if (census.usedMiB > CO_TENANT_UNKNOWN_REQUIREMENT_MAX_USED_MIB) {
-    reasons.push(`no requirement estimate (${requirement?.source ?? "none"}), so the card must be near empty: ${census.usedMiB} MiB used > ${CO_TENANT_UNKNOWN_REQUIREMENT_MAX_USED_MIB} MiB`);
+    const why = unattainable
+      ? `the ${estimateMiB} MiB estimate (${requirement.source} + ${reserveMiB} MiB reserve) exceeds the ${census.totalMiB} MiB card`
+      : `no requirement estimate (${requirement?.source ?? "none"})`;
+    reasons.push(`${why}, so the card must be near empty: ${census.usedMiB} MiB used > ${CO_TENANT_UNKNOWN_REQUIREMENT_MAX_USED_MIB} MiB`);
   }
   return { admitted: reasons.length === 0, reasons, requiredMiB };
 }
