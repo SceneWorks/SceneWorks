@@ -5775,6 +5775,83 @@ fn derive_between_anchors_brackets_krea_2_turbo_candle_q4_five_rung_batch() {
     }
 }
 
+/// Codex PR #3665 P1 regression: an untiled `resident_and_optimized` anchor (`decodeTiled: false`)
+/// must scale its untiled decoder activation workspace with request area × batch (matching
+/// `derive_phase_peaks`'s untiled activation-residue scaling) rather than holding the decoder
+/// workspace constant as if decoding were tiled.
+#[test]
+fn untiled_packaged_anchor_scales_decoder_activation_workspace_at_larger_geometry() {
+    let packaged = store();
+    let key = ModelQuantKey::image("realvisxl", AnchorBackend::Candle, "bf16");
+    let pair = packaged.anchors_for_model_quant(&key);
+    let anchor = pair
+        .optimized
+        .expect("packaged realvisxl:candle:bf16 resident_and_optimized anchor");
+    assert!(
+        !anchor.measured_regime.decode_tiled,
+        "realvisxl:candle:bf16 must remain untiled for this regression test"
+    );
+    let facts = anchor
+        .resolved_architecture_facts()
+        .expect("realvisxl architecture facts");
+    let components = anchor.component_bytes.expect("realvisxl component bytes");
+
+    // Anchor geometry (1024x1024, batch 1): returns the exact measured decode peak.
+    let at_anchor = anchor
+        .scale_optimized_image_peak(&OptimizedImageScaleRequest::new(1024, 1024), facts)
+        .expect("1024x1024 scale");
+    assert_eq!(at_anchor.decode, anchor.phase_active_peak_bytes.decode);
+
+    // Larger geometry (2048x2048 = 4x pixels): untiled decode residue must scale 4x,
+    // matching `derive_phase_peaks`'s untiled activation-residue formula byte-for-byte.
+    let at_2048 = anchor
+        .scale_optimized_image_peak(&OptimizedImageScaleRequest::new(2048, 2048), facts)
+        .expect("2048x2048 scale");
+    let resident_dec = i128::from(components.total());
+    let dec_residue = i128::from(anchor.phase_active_peak_bytes.decode) - resident_dec;
+    let expected_decode = u64::try_from(resident_dec + dec_residue * 4).unwrap();
+    assert_eq!(
+        at_2048.decode, expected_decode,
+        "untiled 2048x2048 decode must scale activation workspace 4x (expected {expected_decode}, got {})",
+        at_2048.decode
+    );
+    assert!(
+        at_2048.decode > 11_000_000_000,
+        "untiled 2048x2048 decode must reflect full decoder workspace (> 11 GB), got {}",
+        at_2048.decode
+    );
+
+    // End-to-end through `compute_image_cell_minimum`: a 2048x2048 render must report a minimum
+    // that covers the scaled untiled decoder workspace rather than ~8.14 GB.
+    let min_res = crate::admission::compute_image_cell_minimum(
+        &crate::admission::ImageCellMinimumRequest {
+            model_id: "realvisxl",
+            imported_family: None,
+            imported_weight_bytes: None,
+            imported_transformer_only: false,
+            backend: "candle",
+            tier: "bf16",
+            width: 2048,
+            height: 2048,
+            batch: 1,
+            reference_count: 0,
+            overlay_bytes: 0,
+            mode: "text_to_image",
+            exact_replay_pinned: false,
+            unpriced_overlay: false,
+        },
+        packaged,
+    );
+    let min_bytes = min_res
+        .resolved()
+        .expect("realvisxl 2048x2048 minimum must resolve")
+        .minimum_bytes;
+    assert!(
+        min_bytes >= expected_decode,
+        "compute_image_cell_minimum at 2048x2048 ({min_bytes}) must cover scaled untiled decode ({expected_decode})"
+    );
+}
+
 /// SW-7418 (MMA-2) invariant: across the entire packaged anchor store, NO model quant's derived
 /// anchor-geometry minimum may ever exceed its own measured resident (or base) peak.
 #[test]

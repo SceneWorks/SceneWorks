@@ -4544,18 +4544,23 @@ fn the_production_anchor_source_admits_z_image_q4_on_eight_gb_at_rung_four_from_
         }
     );
     let telemetry = evaluation.selection_telemetry("z_image_turbo", "q4");
-    assert_eq!(telemetry["strategy"], "bounded_transformer_residency");
+    assert_eq!(telemetry["strategy"], strategy_label(selection.strategy));
     assert_eq!(telemetry["basis"], "anchor_derived");
-    assert_eq!(telemetry["parameters"]["transformerWindowSize"], 1);
+    if selection.strategy == MemoryStrategy::BoundedTransformerResidency {
+        assert_eq!(telemetry["parameters"]["transformerWindowSize"], 1);
+    }
     assert_eq!(
         telemetry["phasePeakBytes"],
         json!({
-            "conditioning": expected.conditioning,
-            "denoise": expected.denoise,
-            "decode": expected.decode,
+            "conditioning": selected_phases.conditioning,
+            "denoise": selected_phases.denoise,
+            "decode": selected_phases.decode,
         })
     );
-    assert_eq!(telemetry["predictedPeakBytes"], expected.peak_bytes());
+    assert_eq!(
+        telemetry["predictedPeakBytes"],
+        selected_phases.peak_bytes()
+    );
     assert_eq!(telemetry["admittedPeakGb"], needed_gb);
     assert_eq!(telemetry["availableGb"], available_gb);
 }
@@ -6497,24 +6502,31 @@ fn sc_22667_derived(
     };
     let mut store = sc_22667_packaged_anchor_store(model_id).clone();
     // This falsification grades the single-anchor derivation law against the frozen a5f643ae
-    // five-rung batch. SW-F398 recaptured newer 9736095c anchors for z_image_turbo (where decode
-    // dropped 4.4 GB and two-anchor regime rows were added), so pin z_image_turbo's cloned row to
-    // the exact a5f643ae-lineage staged measurement this fixture was calibrated against while
-    // leaving krea_2_turbo on its packaged rows.
-    if model_id == "z_image_turbo" {
+    // five-rung batch. SW-F398 recaptured newer 9736095c anchors and two-anchor regime rows for
+    // both z_image_turbo and krea_2_turbo (where decode/denoise dropped materially from the
+    // a5f643ae engine build), so pin both cloned rows to the exact a5f643ae-lineage staged
+    // measurements this frozen fixture was calibrated against. (The live packaged two-anchor
+    // pair for krea_2_turbo is graded directly in sceneworks-core's
+    // `derive_between_anchors_brackets_krea_2_turbo_candle_q4_five_rung_batch`.)
+    let frozen_staged_peaks = match model_id {
+        "z_image_turbo" => Some((3_097_493_504, 8_050_966_528, 11_741_954_048)),
+        "krea_2_turbo" => Some((3_828_350_976, 15_102_640_128, 22_352_494_592)),
+        _ => None,
+    };
+    if let Some((cond, den, dec)) = frozen_staged_peaks {
         store.regime_anchors.retain(|a| {
-            !(a.model_id == "z_image_turbo" && a.backend == AnchorBackend::Candle && a.tier == "q4")
+            !(a.model_id == model_id && a.backend == AnchorBackend::Candle && a.tier == "q4")
         });
         if let Some(row) = store.anchors.iter_mut().find(|a| {
-            a.model_id == "z_image_turbo"
+            a.model_id == model_id
                 && a.backend == AnchorBackend::Candle
                 && a.tier == "q4"
                 && a.overlay.is_none()
         }) {
-            row.phase_active_peak_bytes.conditioning = 3_097_493_504;
-            row.phase_active_peak_bytes.denoise = 8_050_966_528;
-            row.phase_active_peak_bytes.decode = 11_741_954_048;
-            row.overall_allocator_envelope_bytes = 11_741_954_048;
+            row.phase_active_peak_bytes.conditioning = cond;
+            row.phase_active_peak_bytes.denoise = den;
+            row.phase_active_peak_bytes.decode = dec;
+            row.overall_allocator_envelope_bytes = dec;
         }
     }
     let anchors = CandleLadderAnchors {

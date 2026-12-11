@@ -7441,11 +7441,50 @@ impl MemoryAnchor {
         }
     }
 
+    /// The [`RequestRegime`] that preserves this anchor's exact [`Self::measured_regime`] when
+    /// invoking the existing phase estimator [`Self::derive_phase_peaks`].
+    fn measured_request_regime(&self) -> RequestRegime {
+        RequestRegime {
+            staged: self.measured_regime.staged,
+            decode_tile: self.measured_regime.decode_tiled.then_some(DecodeTile {
+                edge: 256,
+                overlap: 64,
+            }),
+            attention_chunk_scores: self
+                .measured_regime
+                .attention_chunked
+                .then_some(64 * 1024 * 1024),
+            transformer_window: self.measured_regime.transformer_windowed.then_some(1),
+        }
+    }
+
+    /// Scale an untiled decode phase peak from `anchor_pixels` to `request_pixels * batch`,
+    /// holding `resident_dec` fixed and scaling the activation residue `anchor_decode - resident_dec`
+    /// proportionally to output pixel area × batch — the exact same scaling law used by
+    /// [`Self::derive_image_phase_split`].
+    fn scale_untiled_decode_phase(
+        anchor_decode: u64,
+        resident_dec: i128,
+        request_pixels: i128,
+        anchor_pixels: i128,
+        batch: i128,
+    ) -> Option<u64> {
+        let dec_residue = i128::from(anchor_decode) - resident_dec;
+        if dec_residue < 0 || anchor_pixels <= 0 || request_pixels <= 0 || batch <= 0 {
+            return None;
+        }
+        let dec_scaled = scale_up(dec_residue, request_pixels * batch, anchor_pixels);
+        positive(resident_dec + dec_scaled)
+    }
+
     /// Scale a measured optimized image anchor to the request geometry and mode (`SW-7417`,
     /// `SW-7418`, `E2`).
     ///
-    /// Per phase, the bounded terms (transformer residency window, decode tile, attention score
-    /// chunk) do not depend on request geometry and stay fixed at the anchor's measured level.
+    /// Per phase, bounded terms (transformer residency window, decode tile, attention score chunk)
+    /// stay fixed at the anchor's measured level when engaged, while unbounded terms preserve
+    /// [`Self::measured_regime`] and reuse [`Self::derive_phase_peaks`] / untiled activation-residue
+    /// scaling so untiled decoders (such as `resident_and_optimized` anchors with
+    /// `decode_tiled == false`) and unchunked attention scale with request geometry × batch.
     /// Geometry-dependent terms (latents, token hidden states, output decode buffer, conditioning
     /// embeddings, reference image latents/tokens) are scaled from the anchor canvas to the
     /// request canvas × batch. When `request.mode` differs from `self.mode`, mode-only component
@@ -7551,8 +7590,11 @@ impl MemoryAnchor {
                 .map(|px| latent_bytes(px) + token_state_bytes(px))
                 .sum::<u128>();
 
-        // Decode phase: decode tile activations are bounded (constant), while full latent tensor
-        // and assembled output RGBA buffer scale linearly with output area x batch.
+        // Decode phase: when `decode_tiled` is engaged, decode tile activations stay bounded and
+        // only the full latent tensor and assembled output RGBA buffer scale with area × batch.
+        // When `decode_tiled` is false (e.g. a `resident_and_optimized` or resident anchor), the
+        // untiled decoder activation workspace also scales with output area × batch via the
+        // existing phase estimator (`derive_phase_peaks` / `scale_untiled_decode_phase`).
         let req_decode_geo = batch * (latent_bytes(req_pixels) + req_pixels * 4 * dtype_bytes);
         let anc_decode_geo = latent_bytes(anc_pixels) + anc_pixels * 4 * dtype_bytes;
 
@@ -7568,6 +7610,22 @@ impl MemoryAnchor {
             u64::try_from(adjusted).unwrap_or(u64::MAX)
         };
 
+        let measured_derived =
+            if !self.measured_regime.decode_tiled || !self.measured_regime.attention_chunked {
+                self.component_bytes.and_then(|components| {
+                    let mut derive_req = ImageDeriveRequest::new(
+                        request.width,
+                        request.height,
+                        self.measured_request_regime(),
+                    );
+                    derive_req.batch = request.batch.max(1);
+                    derive_req.conditioning_tokens = request.conditioning_tokens;
+                    self.derive_phase_peaks(&derive_req, components, facts)
+                })
+            } else {
+                None
+            };
+
         let conditioning = apply_delta(
             self.phase_active_peak_bytes.conditioning,
             req_cond_geo,
@@ -7575,17 +7633,58 @@ impl MemoryAnchor {
         )
         .saturating_add(mode_extra_bytes)
         .saturating_add(mode_activation_bytes);
-        let denoise = apply_delta(
+        let bounded_denoise = apply_delta(
             self.phase_active_peak_bytes.denoise,
             req_denoise_geo,
             anc_denoise_geo,
-        )
+        );
+        let denoise = if !self.measured_regime.attention_chunked {
+            if let Some(derived) = measured_derived {
+                let req_ref_den = req_refs
+                    .iter()
+                    .copied()
+                    .map(|px| latent_bytes(px) + token_state_bytes(px))
+                    .sum::<u128>();
+                let anc_ref_den = anc_refs
+                    .iter()
+                    .copied()
+                    .map(|px| latent_bytes(px) + token_state_bytes(px))
+                    .sum::<u128>();
+                apply_delta(derived.denoise, req_ref_den, anc_ref_den)
+            } else {
+                bounded_denoise
+            }
+        } else {
+            bounded_denoise
+        }
         .saturating_add(request.overlay_bytes);
-        let decode = apply_delta(
+
+        let bounded_decode = apply_delta(
             self.phase_active_peak_bytes.decode,
             req_decode_geo,
             anc_decode_geo,
         );
+        let decode = if self.measured_regime.decode_tiled {
+            bounded_decode
+        } else if let Some(derived) = measured_derived {
+            derived.decode
+        } else if let Some(components) = self.component_bytes {
+            let resident_dec = if self.measured_regime.staged {
+                i128::from(components.decoder)
+            } else {
+                i128::from(components.total())
+            };
+            Self::scale_untiled_decode_phase(
+                self.phase_active_peak_bytes.decode,
+                resident_dec,
+                i128::try_from(req_pixels).ok()?,
+                i128::try_from(anc_pixels).ok()?,
+                i128::try_from(batch).ok()?,
+            )
+            .unwrap_or(bounded_decode)
+        } else {
+            bounded_decode
+        };
 
         Some(AnchorDerivedPhases {
             conditioning,
@@ -7700,7 +7799,31 @@ impl MemoryAnchor {
             .saturating_add(mode_activation_bytes);
         let denoise = apply_delta(self.phase_active_peak_bytes.denoise, req_den, anc_den)
             .saturating_add(request.overlay_bytes);
-        let decode = apply_delta(self.phase_active_peak_bytes.decode, req_dec, anc_dec);
+        let bounded_decode = apply_delta(self.phase_active_peak_bytes.decode, req_dec, anc_dec);
+        let decode = if self.measured_regime.decode_tiled {
+            bounded_decode
+        } else if let Some(components) = self.component_bytes {
+            let resident_dec = if self.measured_regime.staged {
+                i128::from(components.decoder)
+            } else {
+                i128::from(components.total())
+            };
+            let req_vol =
+                i128::from(request.width) * i128::from(request.height) * i128::from(request.frames);
+            let anc_vol = i128::from(self.geometry.width)
+                * i128::from(self.geometry.height)
+                * i128::from(self.geometry.frames);
+            Self::scale_untiled_decode_phase(
+                self.phase_active_peak_bytes.decode,
+                resident_dec,
+                req_vol,
+                anc_vol,
+                1,
+            )
+            .unwrap_or(bounded_decode)
+        } else {
+            bounded_decode
+        };
 
         Some(AnchorDerivedPhases {
             conditioning,
