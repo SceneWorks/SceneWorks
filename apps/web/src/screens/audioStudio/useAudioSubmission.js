@@ -54,7 +54,6 @@ export function useAudioSubmission({
   editMode,
   editRegionStartSecs,
   editRegionEndSecs,
-  editStrength,
   referenceAudioAssetId,
   selectedIsNativeClone,
   matchStrength
@@ -185,7 +184,6 @@ export function useAudioSubmission({
         }
         // Cover (sc-13821) is a whole-clip restyle — no region (the worker's audio_edit_region
         // returns None for Cover); the source track + prompt are the whole input.
-        payload.editStrength = editStrength === "" ? undefined : Number(editStrength);
       }
     } else if (mode === "voiceclone") {
       // Voice Clone (sc-13411 C4 → sc-13412). The prompt is the SCRIPT to speak in the cloned voice;

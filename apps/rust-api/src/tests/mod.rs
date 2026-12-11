@@ -67,6 +67,7 @@ mod moss_training_acceptance_contracts;
 mod moss_training_native;
 mod projects;
 mod prompt_batches;
+mod prompt_builds;
 mod provenance;
 mod queue_publisher;
 mod recipe_presets;

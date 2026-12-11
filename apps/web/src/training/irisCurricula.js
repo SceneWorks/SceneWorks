@@ -9,7 +9,8 @@ const between = (min) => ({ check: (x) => x >= min, expect: `at least ${min}` })
 const text = (label, maxLength = 64) => ({ kind: "text", maxLength, label });
 const int = (label, min = 1) => ({ kind: "int", min, label });
 const choice = (label, values) => ({ kind: "choice", values, label });
-const bool = (label) => ({ kind: "bool", label });
+// `engineDefault`: what the trainer does when the key is not sent (see irisOptions.js).
+const bool = (label, engineDefault = false) => ({ kind: "bool", engineDefault, label });
 
 export const IRIS_CURRICULA_SPECS = Object.freeze({
   stage: text("Curriculum stage"),
@@ -19,7 +20,8 @@ export const IRIS_CURRICULA_SPECS = Object.freeze({
   "tracking.tags": { kind: "strings", label: "Tracking tags" },
   shape_policy: choice("Shape policy", ["fixed", "bucket", "area"]),
   aspect_ratio_bucket: choice("Aspect buckets", ["shared21-512", "shared21-1024"]),
-  shape_align: int("Shape alignment"),
+  // The trainer needs a multiple of the 16 px Iris 3B patch (SW-7507).
+  shape_align: { ...int("Shape alignment"), multipleOf: 16 },
   shape_max_ratio: { kind: "number", ...between(1), label: "Max aspect ratio" },
   rope_aspect: choice("RoPE law", ["square", "isotropic"]),
   "repa.weight": { kind: "number", ...between(0), label: "REPA weight" },
@@ -38,7 +40,7 @@ export const IRIS_CURRICULA_SPECS = Object.freeze({
   save_every_epochs: int("Save every N epochs", 0),
   resume_optimizer: choice("Resume optimizer state", ["full", "core"]),
   expected_global_batch: int("Expected global batch"),
-  scale_warmup_by_world: bool("Scale warmup by rank count"),
+  scale_warmup_by_world: bool("Scale warmup by rank count", true),
   "perf.lazy_sync": bool("Lazy sync (non-finite guard on the clipped norm)"),
   preview_at_step_one: bool("Also preview at step 1"),
   preview_order: int("Preview solver order"),
@@ -48,7 +50,7 @@ export const IRIS_CURRICULA_SPECS = Object.freeze({
   "dist.mesh.dp_replicate": int("Replicated copies", 0),
   "dist.param_dtype": choice("Gathered parameter precision", ["bf16", "fp16", "fp32"]),
   "dist.reduce_dtype": choice("Reduction precision", ["fp32", "bf16"]),
-  "dist.reshard_after_forward": bool("Reshard after forward"),
+  "dist.reshard_after_forward": bool("Reshard after forward", true),
   "dist.checkpoint_io": choice("Checkpoint writing", ["auto", "rank0", "dcp"]),
   "dist.world.world_size": int("Ranks"),
   "dist.world.share_device": bool("Share one device between ranks"),

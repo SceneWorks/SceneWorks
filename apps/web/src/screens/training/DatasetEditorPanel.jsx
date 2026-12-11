@@ -15,6 +15,9 @@ import { OverflowMenu } from "../../components/OverflowMenu.jsx";
 import { WorkPanel } from "../../components/WorkPanel.jsx";
 import { ValidationSummary } from "../../validation/Validation.jsx";
 import { DatasetTrainingExtras } from "./DatasetTrainingExtras.jsx";
+import { HelpLink } from "../../help/HelpLink.jsx";
+import { useHelpSubView, useRestoredSubView } from "../../help/useHelpSubView.js";
+import { dataSetsHelp } from "./dataSets.help.js";
 import {
   DatasetDoctorDistributions,
   DatasetDoctorReadout,
@@ -166,7 +169,10 @@ export function DatasetEditorPanel({
   const nameInputRef = React.useRef(null);
   const [captionFocus, setCaptionFocus] = React.useState(null);
   const focusedCaptionId = captionFocus?.datasetId === activeDataset?.id ? captionFocus?.assetId : null;
-  const [captionFilter, setCaptionFilter] = React.useState("all");
+  // Back from Help returns to this filter and results tab (E4).
+  const restoredFilter = useRestoredSubView(dataSetsHelp, "filter");
+  const restoredResultsTab = useRestoredSubView(dataSetsHelp, "tab");
+  const [captionFilter, setCaptionFilter] = React.useState(restoredFilter ?? "all");
   const [parquetDialogOpen, setParquetDialogOpen] = React.useState(false);
   const [promptBatchDialogOpen, setPromptBatchDialogOpen] = React.useState(false);
   const [parquetImporting, setParquetImporting] = React.useState(false);
@@ -174,7 +180,7 @@ export function DatasetEditorPanel({
   // SW-7468: the results zone shows either the image grid or the Training extras table. The table
   // mounts on its first visit and then stays mounted (hidden) for that dataset, so a bulk attach keeps
   // running and the turned-on columns stay on while the user looks at the grid.
-  const [resultsTab, setResultsTab] = React.useState("grid");
+  const [resultsTab, setResultsTab] = React.useState(restoredResultsTab ?? "grid");
   const [extrasVisitedFor, setExtrasVisitedFor] = React.useState(null);
   const resultsTabRefs = React.useRef({});
   // Subject masks (sc-2126): the overlay toggle. Replacement uploads live in the Training extras tab.
@@ -234,8 +240,9 @@ export function DatasetEditorPanel({
     () => new Map((activeDataset?.items ?? []).map((item, index) => [datasetItemSelectionKey(activeDataset, item, index), item])),
     [activeDataset],
   );
-  // Holdout is an Iris split, so its tile (like the per-card toggle) exists only while Iris is
-  // selected; Flagged reads the Doctor, which only assesses image datasets.
+  // Holdout is an Iris generation split, so its tile (like the Training extras column) exists only
+  // while an Iris generation target is usable; Flagged reads the Doctor, which only assesses image
+  // datasets.
   const canToggleHoldout = !video && typeof onToggleHoldout === "function";
   const duplicateNameIds = React.useMemo(() => duplicateFilenameAssetIds(memberAssets), [memberAssets]);
   // One predicate per tile: the tile's count and the grid it filters both come from it.
@@ -257,7 +264,7 @@ export function DatasetEditorPanel({
   }, [memberAssets, filterPredicates, video, canToggleHoldout]);
   // Header count reads the Missing tile (always second) itself, so the two always agree.
   const captionedCount = memberAssets.length - healthTiles[1].count;
-  // A tile that went away (Flagged on a clip set, Holdout once Iris is deselected) falls back to All.
+  // A tile that went away (Flagged on a clip set, Holdout once no Iris target is usable) falls back to All.
   const visibleFilter = healthTiles.some((tile) => tile.id === captionFilter) ? captionFilter : "all";
   const visibleAssets = React.useMemo(() => visibleFilter === "all" ? memberAssets : memberAssets.filter((asset) => {
     // Keep the active editor mounted until focus leaves, even when its first
@@ -284,6 +291,26 @@ export function DatasetEditorPanel({
   // in the Tab order, arrows wrap, Home/End jump to the ends, and selection follows focus. A tab
   // names its panel only while that panel is mounted.
   const resultsPanelMounted = { grid: resultsTab === "grid", extras: resultsTab === "extras" || extrasVisitedFor === doctorKey };
+  // The help icon follows the open dialog (and the Add images tab), the expanded Doctor readout,
+  // the health-tile filter and the results tab, most specific first (dataSets.help.js).
+  const [addTab, setAddTab] = React.useState(null);
+  const moveDialogOpen = Boolean(moveDialogFor && moveDialogFor === activeDataset?.id && onMoveDataset);
+  const renameFilesDialogOpen = Boolean(renameFilesDialogFor && renameFilesDialogFor === activeDataset?.id);
+  const promptBatchOpen = Boolean(promptBatchDialogOpen && activeDataset?.id);
+  const openDialog = addDialogOpen ? "add"
+    : referencePickerFor ? "references"
+      : captionDialog ? "caption"
+        : promptBatchOpen ? "prompt-batch"
+          : parquetDialogOpen ? "parquet"
+            : moveDialogOpen ? "move"
+              : renameFilesDialogOpen ? "rename-files" : null;
+  useHelpSubView(dataSetsHelp, {
+    add: addDialogOpen ? addTab : null,
+    dialog: openDialog,
+    doctor: doctorExpanded ? "findings" : null,
+    filter: resultsTab === "grid" && visibleFilter !== "all" ? visibleFilter : null,
+    tab: resultsTab,
+  });
   function selectResultsTab(id) {
     setResultsTab(id);
     if (id === "extras") setExtrasVisitedFor(doctorKey);
@@ -638,7 +665,8 @@ export function DatasetEditorPanel({
       {loadingDatasets ? <div className="empty-panel compact-panel">Loading training datasets</div> : null}
       {!loadingDatasets && datasets.length === 0 ? (
         <div className="empty-panel compact-panel">
-          No training datasets yet — open the dataset selector and pick “New dataset” to start one.
+          No training datasets yet — open the dataset selector and pick “New dataset” to start one.{" "}
+          <HelpLink topic="data-sets" anchor="choosing-and-naming-a-data-set" />
         </div>
       ) : null}
 
@@ -749,7 +777,8 @@ export function DatasetEditorPanel({
           >
             {!memberAssets.length ? (
               <div className="empty-panel compact-panel">
-                {video ? "No clips in this dataset." : "No images yet — use “Add images” to add them from the library or files, or import Parquet shards."}
+                {video ? "No clips in this dataset." : "No images yet — use “Add images” to add them from the library or files, or import Parquet shards."}{" "}
+                {video ? <HelpLink topic="data-sets" anchor="images--captions" /> : <HelpLink topic="data-sets" anchor="add-images" />}
               </div>
             ) : !visibleAssets.length ? (
               <div className="empty-panel compact-panel">
@@ -758,7 +787,8 @@ export function DatasetEditorPanel({
                   flagged: "No images carry an unresolved quality finding.",
                   duplicates: `No two ${unit}s share a filename.`,
                   holdout: `No ${unit}s are held out.`,
-                }[visibleFilter]}
+                }[visibleFilter]}{" "}
+                <HelpLink topic="data-sets" anchor="caption-filters" />
               </div>
             ) : (
               <DatasetCaptionWindow key={activeDataset?.id ?? "draft"} assets={visibleAssets} renderItem={(asset) => {
@@ -801,9 +831,10 @@ export function DatasetEditorPanel({
           fileAccept="image/*,.txt,text/plain,.json,application/json"
           fileHint="Drag images with caption .txt or .json sidecars here, or"
           initialTab={addDialogTab}
+          onTabChange={setAddTab}
         />
       ) : null}
-      {moveDialogFor && moveDialogFor === activeDataset?.id && onMoveDataset ? (
+      {moveDialogOpen ? (
         <DatasetMoveDialog
           busy={savingDataset || deletingDataset}
           dataset={activeDataset}
@@ -814,7 +845,7 @@ export function DatasetEditorPanel({
           onMove={onMoveDataset}
         />
       ) : null}
-      {renameFilesDialogFor && renameFilesDialogFor === activeDataset?.id ? (
+      {renameFilesDialogOpen ? (
         <DatasetRenameFilesDialog
           disabled={renameFilesDisabled}
           onApply={applyOrderedNames}
@@ -890,7 +921,7 @@ export function DatasetEditorPanel({
           settings={captionSettings}
         />
       ) : null}
-      {promptBatchDialogOpen && activeDataset?.id ? (
+      {promptBatchOpen ? (
         <DatasetPromptBatchDialog
           dataset={activeDataset}
           dirty={dirty}

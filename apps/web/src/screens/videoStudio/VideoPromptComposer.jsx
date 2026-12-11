@@ -1,11 +1,11 @@
-import { MOTIONS } from "./videoTierHelpers.js";
 import React, { useState } from "react";
 import { Icon } from "../../components/Icons.jsx";
 import { RefinePromptControl } from "../../components/RefinePromptControl.jsx";
 import { onPromptKeyDown } from "../../components/generationStudio.jsx";
 import { SUBMIT_SHORTCUT_ARIA, SUBMIT_SHORTCUT_LABEL } from "../../components/submitShortcut.js";
-
-const motionLabel = (value) => value.charAt(0).toUpperCase() + value.slice(1);
+import { useHelpSubView } from "../../help/useHelpSubView.js";
+import { videoStudioHelp } from "./videoStudio.help.js";
+import { PromptBuilderButton } from "../promptBuilder/PromptBuilderButton.jsx";
 
 // The prompt box (studio layout simplification): the textarea, then a footer bar with the prompt
 // tools on the left (Refine, Motion) and the submit action on the right. `status` — Generate
@@ -24,11 +24,13 @@ export function VideoPromptComposer({
   refineModel,
   loopModel,
   createModelDownloadJob,
-  motion,
-  setMotion,
   status = null,
+  // SW-7473: opens the full-window Prompt Builder, which returns its prompt into this box.
+  onOpenPromptBuilder = null,
 }) {
   const [refineOpen, setRefineOpen] = useState(false);
+  // While the Refine card is open, the help icon opens its section (SW-7500).
+  useHelpSubView(videoStudioHelp, { panel: refineOpen && !promptless ? "refine" : null });
   return (
     <>
       <div className="studio-prompt-box">
@@ -47,6 +49,12 @@ export function VideoPromptComposer({
         <div className="studio-prompt-box-foot">
           {promptless ? null : (
             <>
+              {typeof onOpenPromptBuilder === "function" ? (
+                <>
+                  <PromptBuilderButton onClick={onOpenPromptBuilder} />
+                  <span aria-hidden="true" className="studio-prompt-box-divider" />
+                </>
+              ) : null}
               <button
                 aria-controls="video-refine-card"
                 aria-pressed={refineOpen}
@@ -60,18 +68,6 @@ export function VideoPromptComposer({
               <span aria-hidden="true" className="studio-prompt-box-divider" />
             </>
           )}
-          {/* Motion writes the same `motion` state the chip row did; the submit folds it into the
-              request exactly as before. */}
-          <label className="video-motion-field">
-            Motion
-            <select aria-label="Motion" onChange={(event) => setMotion(event.target.value)} value={motion}>
-              {MOTIONS.map((option) => (
-                <option key={option} value={option}>
-                  {motionLabel(option)}
-                </option>
-              ))}
-            </select>
-          </label>
           <span aria-hidden="true" className="studio-prompt-box-spacer" />
           <button
             aria-keyshortcuts={SUBMIT_SHORTCUT_ARIA}

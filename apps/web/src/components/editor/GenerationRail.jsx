@@ -2,7 +2,6 @@ import { SamplerSchedulerFields, SamplingSeedField, SamplingStepsField } from ".
 import React, { useState } from "react";
 import { Icon } from "../Icons.jsx";
 import { LoraPickerSection, SourcePrecisionField } from "../generationStudio.jsx";
-import { MOTIONS } from "./editorUtils.js";
 import { StudioUpdateBadge, StudioUpdateNotice, updateOptionLabel } from "../StudioUpdateNotice.jsx";
 import { errorMessage } from "../../errorMessage.js";
 
@@ -79,20 +78,22 @@ export function GenerationRail({ gen, header, contextActions = [], onGenerate, g
             </select>
             <StudioUpdateNotice item={gen.selectedModel} onUpdate={gen.createModelDownloadJob} />
           </label>
-          <div className="ve-seg" role="radiogroup" aria-label="Quality">
-            {gen.qualityChoices.map(([value, label]) => (
-              <button
-                aria-checked={gen.quality === value}
-                className={`ve-seg-btn${gen.quality === value ? " active" : ""}`}
-                key={value}
-                onClick={() => gen.setQuality(value)}
-                role="radio"
-                type="button"
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+          {gen.showQualitySegment ? (
+            <div className="ve-seg" role="radiogroup" aria-label="Quality">
+              {gen.qualityChoices.map(([value, label]) => (
+                <button
+                  aria-checked={gen.quality === value}
+                  className={`ve-seg-btn${gen.quality === value ? " active" : ""}`}
+                  key={value}
+                  onClick={() => gen.setQuality(value)}
+                  role="radio"
+                  type="button"
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          ) : null}
         </div>
 
         {/* Preset */}
@@ -166,16 +167,6 @@ export function GenerationRail({ gen, header, contextActions = [], onGenerate, g
                 {gen.durationOptions.map((value) => (
                   <option key={value} value={value}>
                     {value}s
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="ve-field">
-              <span className="ve-field-label">Motion · {gen.motionPct}%</span>
-              <select className="ve-select" onChange={(e) => gen.setMotion(e.target.value)} value={gen.motion}>
-                {MOTIONS.map((value) => (
-                  <option key={value} value={value}>
-                    {value}
                   </option>
                 ))}
               </select>

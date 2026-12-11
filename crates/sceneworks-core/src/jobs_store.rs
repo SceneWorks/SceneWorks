@@ -5199,6 +5199,21 @@ impl JobsStore {
         Ok(snapshot)
     }
 
+    /// The job and whether its terminal side effects (asset promotion and indexing into the
+    /// result) are still pending. The tail clears the flag in the same update that writes the
+    /// result, and both are read in one read transaction, so `false` means the result is final.
+    pub fn get_job_with_side_effects_pending(
+        &self,
+        job_id: &str,
+    ) -> JobsStoreResult<(JobSnapshot, bool)> {
+        let mut connection = self.open_connection()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+        let job = self.get_job_on_connection(&transaction, job_id)?;
+        let pending = self.progress_side_effects_pending_on_connection(&transaction, job_id)?;
+        transaction.commit()?;
+        Ok((job, pending))
+    }
+
     /// Check whether `job_id` currently has a pending completion notification in the outbox.
     pub fn completion_event_pending(&self, job_id: &str) -> JobsStoreResult<bool> {
         let connection = self.open_connection()?;
@@ -5912,6 +5927,7 @@ impl JobsStore {
         if let Some(result) = result.as_mut() {
             merge_training_sample_history(Some(&current.result), result);
             merge_progress_result_accumulations(Some(&current.result), result);
+            merge_terminal_refusal(&update.status, &current.result, result);
             result.remove(crate::model_artifacts::provenance::MODEL_PROVENANCE_KEY);
             if current.job_type == JobType::ImageAiAnalysis {
                 if update.status == JobStatus::Completed {
@@ -7612,6 +7628,28 @@ const PROGRESS_RESULT_ACCUMULATION_KEYS: [&str; 5] = [
 /// image; `generationSet` is fixed per job), so the stored value is always at
 /// least as current as anything a slim tick would carry — and the full posts
 /// that DO carry them land after every append, keeping the row in step.
+/// The typed refusals a worker's failure records on the result (SW-7505).
+const TERMINAL_REFUSAL_KEYS: [&str; 2] = ["validationRefusal", "admissionRefusal"];
+
+/// A failure that records a typed refusal adds it to the stored result instead of replacing it:
+/// the worker posts only the refusal, and every key it reported during the run stays.
+fn merge_terminal_refusal(
+    status: &JobStatus,
+    existing_result: &Map<String, Value>,
+    incoming: &mut Map<String, Value>,
+) {
+    if *status != JobStatus::Failed
+        || !TERMINAL_REFUSAL_KEYS
+            .iter()
+            .any(|key| incoming.contains_key(*key))
+    {
+        return;
+    }
+    for (key, value) in existing_result {
+        incoming.entry(key.clone()).or_insert_with(|| value.clone());
+    }
+}
+
 fn merge_progress_result_accumulations(
     existing_result: Option<&Map<String, Value>>,
     incoming: &mut Map<String, Value>,

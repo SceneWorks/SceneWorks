@@ -316,7 +316,7 @@ fn a_refused_refine_generation_records_its_kv_cache_event() {
     let job_id = "prompt-refine-refused";
     let error = generate_refined(&RefusingLlm, &request, &mut |_| {}, job_id).unwrap_err();
     assert!(
-        matches!(&error, WorkerError::Engine(message) if message.contains("prompt-refine generation failed")),
+        matches!(&error, WorkerError::AdmissionRefused(refusal) if refusal.message.contains("prompt-refine generation failed")),
         "{error:?}"
     );
     let events = events_for(job_id);

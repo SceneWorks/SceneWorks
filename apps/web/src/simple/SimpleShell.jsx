@@ -5,10 +5,12 @@ import { ConfirmHost } from "../appConfirm.jsx";
 import { findFoldedAssetById, foldUpscaledAssetVariants } from "../assetVariants.js";
 import { useAppContext } from "../context/AppContext.js";
 import { assetCanRenderAsAudio } from "../components/assetMedia.jsx";
-import { lazyScreen } from "../components/LazyScreen.jsx";
+import { lazyInteraction, lazyScreen } from "../components/LazyScreen.jsx";
 import { terminalStatuses } from "../constants.js";
 import { breakpointFor, contentMaxWidth } from "./breakpoint.js";
-import { ADVANCED_MODE } from "./uiMode.js";
+import { ADVANCED_MODE, SIMPLE_MODE } from "./uiMode.js";
+import { useHelpNavigation } from "../help/useHelpNavigation.js";
+import { HelpActionsContext, useHelpActions } from "../help/helpActions.js";
 import { useContainerWidth } from "./useContainerWidth.js";
 import { SimpleUiContext } from "./SimpleUiContext.js";
 import {
@@ -26,6 +28,7 @@ import { PromptGuideSheet } from "./PromptGuideSheet.jsx";
 import { SimplePreview } from "./SimplePreview.jsx";
 import { SimpleModeSwitch } from "./SimpleModeSwitch.jsx";
 import { SimpleImageStudio } from "./SimpleImageStudio.jsx";
+import { SIMPLE_SCREEN_FOR_PAGE } from "../shellPages.js";
 import { SimpleVideoStudio } from "./SimpleVideoStudio.jsx";
 import { SimpleAudioStudio } from "./SimpleAudioStudio.jsx";
 import { SimpleAssets } from "./SimpleAssets.jsx";
@@ -53,6 +56,20 @@ const SimpleLicenses = lazyScreen(
   "SimpleLicenses",
   "Licenses",
 );
+// SW-7473: the navigation entry's target-studio picker (Image or Video here).
+const PromptBuilderTargetPicker = lazyInteraction(
+  () => import("../screens/promptBuilder/PromptBuilderTargetPicker.jsx"),
+  "PromptBuilderTargetPicker",
+  "Prompt Builder",
+  { modal: true },
+);
+
+// In-app help (SW-7491): the same lazy Help screen the Advanced shell opens.
+const HelpScreen = lazyScreen(
+  () => import("../help/HelpScreen.jsx"),
+  "HelpScreen",
+  "Help",
+);
 
 export const SIMPLE_SCREENS = [
   {
@@ -60,6 +77,9 @@ export const SIMPLE_SCREENS = [
     items: [
       { id: "image", label: "Image", icon: Icon.Image, title: "Image Studio", sub: "Text & Edit" },
       { id: "video", label: "Video", icon: Icon.Video, title: "Video Studio", sub: "Text & Image to Video" },
+      // SW-7473 (E5): opens the Prompt Builder over the current screen; `opens` marks an entry
+      // that is not a screen.
+      { id: "promptBuilder", label: "Prompt Builder", icon: Icon.Columns, opens: "promptBuilder" },
       { id: "audio", label: "Audio", icon: Icon.Audio, title: "Audio Studio", sub: "Music · Speech · SFX" },
       { id: "assets", label: "Assets", icon: Icon.Library, title: "Assets", sub: "Images, clips & audio" },
     ],
@@ -70,12 +90,15 @@ export const SIMPLE_SCREENS = [
       { id: "models", label: "Model Manager", icon: Icon.Model, title: "Model Manager", sub: "Download & manage checkpoints" },
       { id: "queue", label: "Queue", icon: Icon.Queue, title: "Queue", sub: "Running & recent jobs" },
       { id: "settings", label: "Settings", icon: Icon.Sliders, title: "Settings", sub: "Appearance, generation & device" },
+      { id: "help", label: "Help", icon: Icon.Help, title: "Help", sub: "How each screen works" },
       { id: "licenses", label: "Licenses", icon: Icon.Book, title: "Licenses", sub: "Software & model terms" },
     ],
   },
 ];
 
-const SCREEN_BY_ID = new Map(SIMPLE_SCREENS.flatMap((group) => group.items).map((item) => [item.id, item]));
+const SCREEN_BY_ID = new Map(
+  SIMPLE_SCREENS.flatMap((group) => group.items).filter((item) => !item.opens).map((item) => [item.id, item]),
+);
 
 const TOAST_MS = 1900;
 // How long the studios go quiet before their settings are written through to the durable
@@ -100,6 +123,10 @@ export function SimpleShell({
   sidebarCollapsed = false,
   onSidebarCollapsedChange,
   workspaceSwitcher,
+  help: helpProp,
+  onOpenHelp,
+  helpSubViews = null,
+  overlays = null,
 }) {
   const {
     jobs = [],
@@ -110,7 +137,13 @@ export function SimpleShell({
     setActiveView,
     sendAssetToVideo,
     activeProject,
+    openPromptBuilderForStudio,
   } = useAppContext();
+  const [promptBuilderPickerOpen, setPromptBuilderPickerOpen] = useState(false);
+
+  // App passes its Help navigation state; a shell rendered on its own keeps a local one.
+  const localHelp = useHelpNavigation();
+  const help = helpProp ?? localHelp;
 
   const [rootRef, width] = useContainerWidth();
   const breakpoint = breakpointFor(width);
@@ -224,15 +257,23 @@ export function SimpleShell({
     onScreenChange?.(screen);
   }, [onScreenChange, screen]);
 
+  // Navigating closes the drawer and every open overlay (design: "Screen switch clears
+  // any open sheet/preview").
+  const goTo = useCallback((next) => {
+    setScreen(next);
+    setDrawer(false);
+    setSheet(null);
+    setPreview(null);
+    setGuideOpen(false);
+    // The Prompt Builder's studio picker too, so it never stays over the next screen (Help).
+    setPromptBuilderPickerOpen(false);
+  }, []);
+
+  // A screen App asks for (browser Back/Forward onto or off a help address, a Settings link, a
+  // builder's return) moves the same way, so nothing this shell opened stays over it.
   useEffect(() => {
-    if (requestedScreen && SCREEN_BY_ID.has(requestedScreen)) {
-      setScreen(requestedScreen);
-      setDrawer(false);
-      setSheet(null);
-      setPreview(null);
-      setGuideOpen(false);
-    }
-  }, [requestedScreen]);
+    if (requestedScreen && SCREEN_BY_ID.has(requestedScreen)) goTo(requestedScreen);
+  }, [goTo, requestedScreen]);
 
   // Opening an asset. An audio asset also becomes the loaded take, so the grid rings it and
   // the viewer opens on its deck; `play` (the tile's play button) starts it immediately.
@@ -260,16 +301,6 @@ export function SimpleShell({
     toastTimer.current = setTimeout(() => setToastText(null), TOAST_MS);
   }, []);
 
-  // Navigating closes the drawer and every open overlay (design: "Screen switch clears
-  // any open sheet/preview").
-  const goTo = useCallback((next) => {
-    setScreen(next);
-    setDrawer(false);
-    setSheet(null);
-    setPreview(null);
-    setGuideOpen(false);
-  }, []);
-
   // Hand off to a full-workspace screen: point the workspace at `view` AND flip the shell,
   // because setting the view alone would do nothing visible from in here. Refuses (with a
   // reason) when the viewport has Simple locked on, so a control can never look inert.
@@ -292,7 +323,9 @@ export function SimpleShell({
       goTo,
       openSheet: setSheet,
       closeSheet: () => setSheet(null),
-      openGuide: () => setGuideOpen(true),
+      // `report` (optional): the opening screen's help sub-view report, mounted while the guide is
+      // open (SW-7500). A click handler passes an event here, which has no report.
+      openGuide: (options) => setGuideOpen({ report: React.isValidElement(options?.report) ? options.report : null }),
       openPreview,
       loadedTakeId,
       openInAdvanced,
@@ -319,6 +352,49 @@ export function SimpleShell({
   );
 
   const active = SCREEN_BY_ID.get(screen) ?? SCREEN_BY_ID.get("image");
+
+  // In-app help (SW-7491). The help icon opens the current screen's topic at its "Simple UI"
+  // section; Back returns to that screen.
+  // Every way into Help goes through App's `onOpenHelp(open)` (its `enterHelp`): the page leave
+  // guards decide first (a studio's builder may ask whether to discard, and that answer can come
+  // later), then App closes its overlays and runs `open`, which picks the topic and moves this
+  // shell to Help. A refusal, or a library relocation in flight, leaves the screen as it is.
+  const enterHelp = (open) => {
+    const show = () => {
+      open();
+      goTo("help");
+    };
+    if (onOpenHelp) onOpenHelp(show);
+    else show();
+  };
+  const openHelpHome = () => enterHelp(() => help.openHome());
+  // The help icon (no target) and HelpLink / InfoTip "Learn more" (`{ topic, anchor }`, SW-7493),
+  // from this shell or from the App-level overlays it renders (`overlays`). The sub-views the
+  // screen reported go along for Help to resolve.
+  const helpActions = useHelpActions((target) => {
+    const reports = [...helpActions.reports];
+    const origin = active.id === "help" ? help.origin : { mode: SIMPLE_MODE, page: active.id, label: active.title };
+    enterHelp(() => help.openFor({ mode: SIMPLE_MODE, page: active.id, reports, ...target }, origin));
+  }, helpSubViews);
+  // Where "Back to ..." returns. Help opened in the Advanced shell and carried here by a width
+  // change (App) returns to the Simple screen for the page it was opened from, or to Image Studio
+  // when Simple has no such screen.
+  const helpOrigin = useMemo(() => {
+    const origin = help.origin;
+    if (!origin || origin.mode === SIMPLE_MODE) return origin;
+    const mapped = SIMPLE_SCREEN_FOR_PAGE[origin.page];
+    const screen = SCREEN_BY_ID.get(mapped && mapped !== "help" ? mapped : "image");
+    return { mode: SIMPLE_MODE, page: screen.id, label: screen.title };
+  }, [help.origin]);
+  const returnFromHelp = () => {
+    if (helpOrigin && SCREEN_BY_ID.has(helpOrigin.page)) goTo(helpOrigin.page);
+  };
+  // An `app:<page>` link in a topic (SW-7492) names an Advanced page: open the Simple screen
+  // for it, or hand the page to the Advanced workspace like any other Simple control does.
+  const openPageFromHelp = (page) => {
+    if (Object.hasOwn(SIMPLE_SCREEN_FOR_PAGE, page)) goTo(SIMPLE_SCREEN_FOR_PAGE[page]);
+    else openInAdvanced(page);
+  };
   const queueCount = useMemo(
     () => jobs.filter((job) => !terminalStatuses.has(job.status)).length,
     [jobs],
@@ -359,6 +435,7 @@ export function SimpleShell({
 
   return (
     <SimpleUiContext.Provider value={ui}>
+      <HelpActionsContext.Provider value={helpActions}>
       <div
         className={compactSidebar ? "su-root su-sidebar-collapsed" : "su-root"}
         data-bp={breakpoint}
@@ -398,14 +475,28 @@ export function SimpleShell({
                   >
                     {group.items.map((item) => {
                       const IconComponent = item.icon;
+                      const opensPromptBuilder = item.opens === "promptBuilder";
+                      if (opensPromptBuilder && !openPromptBuilderForStudio) return null;
                       return (
                         <button
                           aria-label={compactSidebar ? item.label : undefined}
                           title={compactSidebar ? item.label : undefined}
                           aria-current={screen === item.id ? "page" : undefined}
+                          aria-haspopup={opensPromptBuilder ? "dialog" : undefined}
                           className={screen === item.id ? "su-nav-item active" : "su-nav-item"}
                           key={item.id}
-                          onClick={() => goTo(item.id)}
+                          onClick={() => {
+                            if (item.id === "help") {
+                              openHelpHome();
+                              return;
+                            }
+                            if (!opensPromptBuilder) {
+                              goTo(item.id);
+                              return;
+                            }
+                            setDrawer(false);
+                            setPromptBuilderPickerOpen(true);
+                          }}
                           type="button"
                         >
                           <IconComponent size={group.group === "Studios" ? 19 : 18} />
@@ -461,6 +552,15 @@ export function SimpleShell({
               <strong>{active.title}</strong>
               <span>{active.sub}</span>
             </div>
+            <button
+              aria-label={`Help for ${active.title}`}
+              className="icon-btn su-topbar-help"
+              onClick={() => helpActions.open()}
+              title={`Help for ${active.title}`}
+              type="button"
+            >
+              <Icon.Help size={20} />
+            </button>
           </header>
 
           <div className="su-body su-scroll">
@@ -489,12 +589,19 @@ export function SimpleShell({
                 />
               ) : null}
               {screen === "licenses" ? <SimpleLicenses /> : null}
+              {screen === "help" ? (
+                <div className="su-screen">
+                  <HelpScreen help={help} mode={SIMPLE_MODE} onBack={returnFromHelp} onOpenPage={openPageFromHelp} origin={helpOrigin} />
+                </div>
+              ) : null}
             </div>
           </div>
         </div>
 
         {sheet ? (
           <SimpleSheet onClose={() => setSheet(null)} phone={phone} title={sheet.title}>
+            {/* The opening screen's help sub-view report for this sheet, if it gave one (SW-7500). */}
+            {sheet.report ?? null}
             {/* A screen may supply its own body (the Add LoRA picker + import, epic 15404)
                 instead of the three option shapes. The chrome — bottom sheet vs centered card,
                 Escape, backdrop, focus — is the same either way, which is the point: Simple
@@ -512,7 +619,19 @@ export function SimpleShell({
           </SimpleSheet>
         ) : null}
 
-        {guideOpen ? <PromptGuideSheet onClose={() => setGuideOpen(false)} phone={phone} /> : null}
+        {guideOpen ? <PromptGuideSheet onClose={() => setGuideOpen(false)} phone={phone}>{guideOpen.report}</PromptGuideSheet> : null}
+
+        {promptBuilderPickerOpen ? (
+          <PromptBuilderTargetPicker
+            onChoose={(target) => {
+              setPromptBuilderPickerOpen(false);
+              openPromptBuilderForStudio(target);
+            }}
+            onClose={() => setPromptBuilderPickerOpen(false)}
+            shell="simple"
+            studioState={studioStateRef.current}
+          />
+        ) : null}
 
         {previewAsset ? (
           <SimplePreview
@@ -563,6 +682,8 @@ export function SimpleShell({
             so a Simple-side action that awaits a confirm still works. */}
         <ConfirmHost />
       </div>
+      {overlays}
+      </HelpActionsContext.Provider>
     </SimpleUiContext.Provider>
   );
 }

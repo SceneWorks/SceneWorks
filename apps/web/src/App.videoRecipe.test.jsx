@@ -450,9 +450,10 @@ describe("video recipe replay (sc-12324)", () => {
         resolution: "1280x720",
         steps: 41,
         guidanceScale: 7.5,
-        motion: "pan left",
       }),
     });
+    // SW-7506: an old recipe's camera-move preset is not replayed; no engine reads it.
+    expect(videoPayloads[0].advanced).not.toHaveProperty("motion");
   });
 
   // The launch effect that handles asset/preset launches also depends on the selected asset. A

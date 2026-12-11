@@ -528,16 +528,27 @@ fn sensenova_admitted_context(
             }
         }
     }
-    Err(WorkerError::InvalidPayload(format!(
-        "SenseNova-U1 {} admission refused every memory strategy for {} at {}x{} batch {} with {} reference(s): {}",
-        admission.tier,
-        shape.mode_key,
-        shape.width,
-        shape.height,
-        shape.batch,
-        shape.reference_count,
-        refusals.join("; ")
-    )))
+    let domain = if cfg!(target_os = "macos") {
+        crate::admission::BudgetDomain::UnifiedMemory
+    } else {
+        crate::admission::BudgetDomain::DeviceVram
+    };
+    Err(crate::admission::memory_refusal(
+        domain,
+        "sensenova_memory_strategy",
+        predicted_peak_bytes,
+        admission.free_gb.map_or(0, sensenova_gib_bytes),
+        format!(
+            "SenseNova-U1 {} admission refused every memory strategy for {} at {}x{} batch {} with {} reference(s): {}",
+            admission.tier,
+            shape.mode_key,
+            shape.width,
+            shape.height,
+            shape.batch,
+            shape.reference_count,
+            refusals.join("; ")
+        ),
+    ))
 }
 
 /// The adapter id recorded on the generated assets + the interleaved document, matching the
@@ -3173,9 +3184,10 @@ mod tests {
         };
         let error = sensenova_admitted_context(&contract, &admission, interleave_shape())
             .expect_err("a 24 GB request must not be admitted into an 8 GB budget");
-        let WorkerError::InvalidPayload(message) = error else {
-            panic!("admission refusal must be a typed InvalidPayload, got {error:?}");
+        let WorkerError::AdmissionRefused(refusal) = error else {
+            panic!("admission refusal must be a typed AdmissionRefused, got {error:?}");
         };
+        let message = refusal.message;
         assert!(
             message.contains("refused every memory strategy"),
             "{message}"

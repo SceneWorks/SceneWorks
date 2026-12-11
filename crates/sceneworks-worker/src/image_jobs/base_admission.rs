@@ -120,7 +120,7 @@ fn reject_message(
         "a floor from the uncataloged load's on-disk weights plus headroom (activations are not \
          measured)"
     };
-    WorkerError::InvalidPayload(format!(
+    crate::admission::memory_refusal_gb(crate::admission::BudgetDomain::DeviceVram, "load_peak", needed_gb, available_gb, format!(
         "{model}{tier} cannot run through the {lane} lane: {evidence} needs ~{} GB of VRAM, but GPU \
          {gpu_id} has ~{} GB available. Select a smaller checkpoint/tier or use a GPU with more VRAM.",
         needed_gb.round() as i64,

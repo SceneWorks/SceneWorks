@@ -290,9 +290,10 @@ async fn make_room(settings: &Settings, width: u32, height: u32) -> WorkerResult
         let decision = crate::admission::utility::admit_dlss5(required, free);
         match decision {
             crate::admission::AdmissionDecision::Refuse(refusal) => {
-                Err(dlss5::check_free_vram(width, height, free.unwrap_or(0.0))
+                let message = dlss5::check_free_vram(width, height, free.unwrap_or(0.0))
                     .err()
-                    .unwrap_or(refusal.message))
+                    .unwrap_or_else(|| refusal.message.clone());
+                Err(Box::new(refusal.with_message(message)))
             }
             _ => Ok(()),
         }
@@ -302,7 +303,7 @@ async fn make_room(settings: &Settings, width: u32, height: u32) -> WorkerResult
     }
     crate::generator_cache::evict_cached_generator().await?;
     crate::transform_cache::evict_resident_transform().await?;
-    check(free_gb().await).map_err(WorkerError::Engine)
+    check(free_gb().await).map_err(|refusal| crate::admission::refusal_to_worker_error(*refusal))
 }
 
 #[cfg(target_os = "macos")]

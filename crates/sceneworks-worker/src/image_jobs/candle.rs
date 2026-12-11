@@ -1406,7 +1406,11 @@ async fn generate_candle_registry_stream_using(
                                     )
                             })
                             .collect();
-                    return Err(WorkerError::InvalidPayload(
+                    return Err(crate::admission::memory_refusal_gb(
+                        crate::admission::BudgetDomain::DeviceVram,
+                        "capability",
+                        needed_gb,
+                        available_gb,
                         krea_turbo_capability_reject_message(
                             &request.model,
                             smallest,
@@ -1418,7 +1422,11 @@ async fn generate_candle_registry_stream_using(
                         ),
                     ));
                 }
-                return Err(WorkerError::InvalidPayload(
+                return Err(crate::admission::memory_refusal_gb(
+                    crate::admission::BudgetDomain::DeviceVram,
+                    "capability",
+                    needed_gb,
+                    available_gb,
                     candle_capability_reject_message(
                         &request.model,
                         smallest,
@@ -2235,8 +2243,8 @@ async fn generate_candle_registry_stream_using(
                                 ));
                             }
                             options.push("run on a GPU with more VRAM".to_owned());
-                            return Err(WorkerError::InvalidPayload(format!(
-                                "{model} at {width}x{height} on the {tier} tier needs ~{needed} GB \
+                            return Err(crate::admission::memory_refusal_gb(crate::admission::BudgetDomain::DeviceVram, "staged_peak", needed_gb, available_gb, format!(
+                                    "{model} at {width}x{height} on the {tier} tier needs ~{needed} GB \
                                      of VRAM even with three-stage loading, tiled VAE decode, attention \
                                      chunking, and {streaming}, but GPU {gpu} has ~{available} GB \
                                      available. Measured phase predictions: text {text:.1} GB, denoise \
@@ -2287,7 +2295,7 @@ async fn generate_candle_registry_stream_using(
                 if rejects_unverified_shared_memory_fallback(engine_id, shared_memory_selected) {
                     let family = verified_only_memory_family_label(engine_id)
                         .expect("verified-only rejection is restricted to a named family");
-                    return Err(WorkerError::InvalidPayload(format!(
+                    return Err(crate::admission::memory_refusal_gb(crate::admission::BudgetDomain::DeviceVram, "resident_peak", needed_gb, available_gb, format!(
                         "{model} at the {tier} tier needs ~{needed} GB of resident VRAM, but GPU \
                          {gpu} has ~{available} GB available and no exact verified {family} memory \
                          strategy fits this request. Install or verify matching calibration evidence, \
@@ -2310,7 +2318,7 @@ async fn generate_candle_registry_stream_using(
                                     tier_quality_rank(candidate) < tier_quality_rank(tier)
                                 })
                                 .collect();
-                        return Err(WorkerError::InvalidPayload(format!(
+                        return Err(crate::admission::memory_refusal_gb(crate::admission::BudgetDomain::DeviceVram, "sequential_peak", seq_gb, available_gb, format!(
                             "{model} at the {tier} tier needs ~{seq} GB of VRAM even with sequential \
                              component residency (loading one component at a time), but GPU {gpu} has \
                              ~{available} GB available. {tail}",
@@ -2363,7 +2371,12 @@ async fn generate_candle_registry_stream_using(
                                 ))
                     })
                     .collect();
-                return Err(WorkerError::InvalidPayload(format!(
+                return Err(crate::admission::memory_refusal_gb(
+                    crate::admission::BudgetDomain::DeviceVram,
+                    "resident_peak",
+                    needed_gb,
+                    available_gb,
+                    format!(
                     "{model} at the {tier} tier needs ~{needed} GB of VRAM (with headroom) but GPU \
                      {gpu} has ~{available} GB available. {tail}",
                     model = request.model,
@@ -2371,7 +2384,8 @@ async fn generate_candle_registry_stream_using(
                     available = available_gb.round() as i64,
                     gpu = settings.gpu_id,
                     tail = vram_reject_tail(&installed_smaller, plain_gate_lever),
-                )));
+                ),
+                ));
             }
             _ => false,
         }

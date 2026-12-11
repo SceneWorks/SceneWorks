@@ -424,6 +424,49 @@ describe("LTX-2.5 advanced workflow contract", () => {
     expect(issues.some((entry) => entry.message.includes("prepared bundle"))).toBe(true);
   });
 
+  // SW-7507: both trainers refuse any condition value but the workflow's own, so a previous
+  // draft's stale probability or scale factor never reaches the request; only its tensor key does.
+  // Mutation that reds this: the plan merge back to `{ ...entry, ...old }`.
+  it("takes every fixed condition value from the workflow and only the tensor key from the draft", () => {
+    const stale = {
+      isGenerated: false,
+      conditions: [{ type: "reference", probability: 0.3, tensorKey: "my_reference", spatialScaleFactor: 16, temporalScaleFactor: 2 }],
+    };
+    const plan = ltx25WorkflowPlan(ltxTarget, "av2av_ic_lora", stale, null);
+    expect(plan.video).toEqual({
+      isGenerated: true,
+      conditions: [{ type: "reference", probability: 1, tensorKey: "my_reference", spatialScaleFactor: 32, temporalScaleFactor: 8 }],
+    });
+    expect(plan.audio.conditions).toEqual([
+      { type: "reference", probability: 1, tensorKey: "audio_reference", spatialScaleFactor: 1, temporalScaleFactor: 4 },
+    ]);
+    const draft = configDraftFromTarget(ltxTarget, preparedDataset, ["auto"]);
+    const sent = trainingConfigSnapshot({
+      activeDataset: preparedDataset,
+      selectedTarget: ltxTarget,
+      configDraft: {
+        ...draft,
+        ltxWorkflow: "video_extend_lora",
+        ltxVideo: { isGenerated: true, conditions: [{ type: "prefix", probability: 0.25, temporalBoundary: 3 }] },
+      },
+    }).config.advanced;
+    expect(sent.ltxVideo.conditions).toEqual([{ type: "prefix", probability: 1, temporalBoundary: 8 }]);
+  });
+
+  // Mutation that reds this: dropping the tensor-key check from configValidation.
+  it("requires a tensor key where the workflow names one", () => {
+    const draft = configDraftFromTarget(ltxTarget, preparedDataset, ["auto"]);
+    const plan = ltx25WorkflowPlan(ltxTarget, "video_inpainting_lora");
+    const blank = { ...plan.video, conditions: [{ ...plan.video.conditions[0], tensorKey: " " }] };
+    const messages = (ltxVideo) =>
+      configValidation(
+        { ...draft, ltxWorkflow: "video_inpainting_lora", ltxVideo, ltxAudio: plan.audio },
+        { selectedTarget: ltxTarget, activeDataset: preparedDataset },
+      ).map((entry) => entry.message);
+    expect(messages(blank)).toContain("Mask conditions require a tensor key");
+    expect(messages(plan.video)).not.toContain("Mask conditions require a tensor key");
+  });
+
   it("enables native preparation for verified Catalog clips and preserves the manual requirement for other workflows", () => {
     const activeDataset = {
       ...preparedDataset,
@@ -2275,4 +2318,36 @@ it("submits MOSS-SFT quality defaults and preserves an explicit caption-dropout 
   expect(config.advanced.resolutionBuckets.map((row) => row.resolution)).toEqual([512, 768, 1024]);
   configDraft.captionDropoutRate = "0";
   expect(snapshot().config.advanced.modelOptions.caption_dropout_rate).toBe(0);
+});
+
+describe("Prodigy d_coef (SW-7507)", () => {
+  const zImage = trainingTargets.targets.find((item) => item.id === "z_image_turbo_lora");
+  const prodigyPreset = presetRegistry.presets.find((preset) => preset.id === "z_image_turbo_lora.character.prodigyopt.balanced");
+  const dataset = { id: "ds", name: "Set" };
+  const sent = (configDraft) =>
+    trainingConfigSnapshot({ activeDataset: dataset, configDraft, selectedTarget: zImage }).config.advanced;
+
+  // Mutation that reds this: the snapshot dropping `optimizerDCoef` (the preset value never reached
+  // the request before SW-7507).
+  it("carries the preset's d_coef to the request only with Prodigy", () => {
+    const draft = configDraftFromTarget(zImage, dataset, ["auto"], "tok", prodigyPreset);
+    expect(draft.optimizer).toBe("prodigyopt");
+    expect(sent(draft).optimizerDCoef).toBe(1);
+    expect(sent({ ...draft, optimizerDCoef: "0.5" }).optimizerDCoef).toBe(0.5);
+    expect(sent({ ...draft, optimizerDCoef: "" })).not.toHaveProperty("optimizerDCoef");
+    expect(sent({ ...draft, optimizer: "adamw", optimizerDCoef: "0.5" })).not.toHaveProperty("optimizerDCoef");
+  });
+
+  // Mutation that reds this: dropping the d_coef rule from configValidation.
+  it("refuses a d_coef the trainer refuses", () => {
+    const draft = configDraftFromTarget(zImage, dataset, ["auto"], "tok", prodigyPreset);
+    const fields = (optimizerDCoef, optimizer = "prodigyopt") =>
+      configValidation({ ...draft, optimizer, optimizerDCoef }, { selectedTarget: zImage, activeDataset: dataset })
+        .filter((entry) => entry.kind === "error")
+        .map((entry) => entry.field);
+    for (const bad of ["0", "-1", "x", "1e300"]) expect(fields(bad)).toContain("optimizerDCoef");
+    for (const good of ["", "0.5", "2"]) expect(fields(good)).not.toContain("optimizerDCoef");
+    // Off Prodigy it is not sent, so it is not checked.
+    expect(fields("0", "adamw")).not.toContain("optimizerDCoef");
+  });
 });

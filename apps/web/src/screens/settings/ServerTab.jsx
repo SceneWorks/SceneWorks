@@ -1,5 +1,6 @@
 import React from "react";
 import { Icon } from "../../components/Icons.jsx";
+import { HelpLink } from "../../help/HelpLink.jsx";
 
 export function ServerTab({
   applyRemoteAccess,
@@ -57,7 +58,8 @@ export function ServerTab({
               </>
             ) : (
               <p className="settings-note">
-                Couldn’t determine this computer’s LAN address — check your network connection.
+                Couldn’t determine this computer’s LAN address — check your network connection.{" "}
+                <HelpLink anchor="server" topic="settings">About remote access</HelpLink>
               </p>
             )}
 

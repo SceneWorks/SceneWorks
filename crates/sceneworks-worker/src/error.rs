@@ -137,6 +137,10 @@ pub enum WorkerError {
     InvalidPayload(String),
     Validation(sceneworks_core::request_validation::ValidationRefusal),
     ReplayUnavailable(sceneworks_core::execution_receipt::ReplayUnavailable),
+    /// Memory admission refused the request: the job fails with the refusal's message and its
+    /// result carries `admissionRefusal` (`reasonCode`, `domain`, `neededBytes`, `availableBytes`)
+    /// so the app can tell a memory refusal from any other failure without reading the message.
+    AdmissionRefused(Box<sceneworks_core::admission::AdmissionRefusal>),
     /// The configured external model library holding an installed model cannot currently be
     /// proven present (disconnected, or a different physical volume now occupies its path).
     /// Distinct from [`Self::InvalidPayload`]/[`Self::Engine`] so a disconnect is never surfaced
@@ -177,6 +181,7 @@ impl fmt::Display for WorkerError {
             Self::InvalidPayload(detail) => formatter.write_str(detail),
             Self::Validation(error) => error.fmt(formatter),
             Self::ReplayUnavailable(reason) => write!(formatter, "{}", reason.reason),
+            Self::AdmissionRefused(refusal) => formatter.write_str(&refusal.message),
             Self::ExternalLibraryUnavailable(detail) => write!(
                 formatter,
                 "[{}] {detail}",
@@ -217,6 +222,18 @@ impl From<ProjectStoreError> for WorkerError {
 
 pub(crate) fn task_join_error(label: &str, error: tokio::task::JoinError) -> WorkerError {
     WorkerError::Io(std::io::Error::other(format!("{label}: {error}")))
+}
+
+/// A worker error raised inside a provider loader, as the engine error the loader returns: a
+/// memory refusal travels typed in `Backend` (restored by [`classify_engine_error`]); any other
+/// error becomes `Unsupported` text. Its loaders (MOSS, the off-macOS Wan cold load) build only on
+/// the native lanes.
+#[cfg(any(native_lane, test))]
+pub(crate) fn loader_error(error: WorkerError) -> gen_core::Error {
+    match error {
+        refused @ WorkerError::AdmissionRefused(_) => gen_core::Error::backend(refused),
+        other => gen_core::Error::Unsupported(other.to_string()),
+    }
 }
 
 /// Classify a [`gen_core::Error`] surfacing from an engine load / generate call into a
@@ -273,6 +290,26 @@ pub(crate) fn classify_engine_error(context: &str, error: gen_core::Error) -> Wo
         }
         other => {
             let detail = other.to_string();
+            // A registered LLM route (StarVector) wraps its text engine's error in `Backend`; the
+            // refusal keeps the job's error text byte-identical (`backend op failed: …`).
+            if let gen_core::Error::Backend(inner) = &other {
+                // A memory refusal raised inside a loader ([`loader_error`]) stays typed, its
+                // message led by the load context.
+                if let Some(WorkerError::AdmissionRefused(refusal)) =
+                    inner.downcast_ref::<WorkerError>()
+                {
+                    let message = format!("{context}: {}", refusal.message);
+                    return WorkerError::AdmissionRefused(Box::new(
+                        refusal.as_ref().clone().with_message(message),
+                    ));
+                }
+                if let Some(refused) = inner
+                    .downcast_ref::<gen_core::core_llm::Error>()
+                    .and_then(|llm| llm_refusal(llm, format!("{context}: {detail}")))
+                {
+                    return refused;
+                }
+            }
             match crate::preflight::cuda_driver_error_guidance(&detail) {
                 Some(guidance) => WorkerError::Engine(format!(
                     "{context}: {guidance}\n\nUnderlying CUDA error: {detail}"
@@ -281,6 +318,111 @@ pub(crate) fn classify_engine_error(context: &str, error: gen_core::Error) -> Wo
             }
         }
     }
+}
+
+/// Record a memory-admission refusal on a failed job's `result` as `admissionRefusal`: the app
+/// links the memory-admission help from this field, never from the failure's wording (SW-7505).
+pub(crate) fn record_admission_refusal(
+    result: &mut serde_json::Map<String, serde_json::Value>,
+    refusal: &sceneworks_core::admission::AdmissionRefusal,
+) {
+    let mut recorded = serde_json::json!({
+        "reasonCode": refusal.reason_code,
+        "domain": refusal.domain,
+        "availableBytes": refusal.available_bytes,
+    });
+    // A refusal that fits nothing needs at least one byte; zero means the need is unknown (an
+    // unpriced recipe, or a selector with no rung to name), so the field is left out.
+    if refusal.needed_bytes > 0 {
+        recorded["neededBytes"] = refusal.needed_bytes.into();
+    }
+    result.insert("admissionRefusal".to_owned(), recorded);
+}
+
+/// The memory refusal a text LLM ended with, as [`WorkerError::AdmissionRefused`] (SW-7505), or
+/// `None` for any other LLM error. A request refusal arrives typed (`RequestResourceExhausted`). A
+/// load refusal arrives only as `InvalidRequest` text — the pinned inference crate types nothing
+/// else — so it is matched here, at the worker boundary, on the exact wording
+/// `core_llm::admit_load_memory`, `core_llm::admit_working_room` (and the older untyped
+/// `admit_request_memory`) produce. The message is `"{context}: {error}"`, or the error alone for
+/// an empty `context`.
+pub(crate) fn llm_admission_refusal(
+    context: &str,
+    error: &gen_core::core_llm::Error,
+) -> Option<WorkerError> {
+    let message = if context.is_empty() {
+        error.to_string()
+    } else {
+        format!("{context}: {error}")
+    };
+    llm_refusal(error, message)
+}
+
+fn llm_refusal(error: &gen_core::core_llm::Error, message: String) -> Option<WorkerError> {
+    let (binding_phase, needed_bytes, available_bytes) = match error {
+        gen_core::core_llm::Error::RequestResourceExhausted(refusal) => (
+            "llm_request",
+            refusal.required_bytes,
+            refusal.available_bytes,
+        ),
+        gen_core::core_llm::Error::InvalidRequest(detail) => parse_llm_memory_refusal(detail)?,
+        _ => return None,
+    };
+    Some(crate::admission::memory_refusal(
+        llm_budget_domain(
+            cfg!(target_os = "macos"),
+            cfg!(feature = "backend-candle"),
+            std::env::var("CANDLE_LLM_DEVICE").ok().as_deref(),
+        ),
+        binding_phase,
+        needed_bytes,
+        available_bytes,
+        message,
+    ))
+}
+
+/// The memory a text LLM is admitted against on this worker: unified memory on a Mac; on Candle,
+/// the CUDA device unless `CANDLE_LLM_DEVICE=cpu` forces the host (as candle-llm's own device
+/// selection does); host RAM in a build without the Candle bundle.
+fn llm_budget_domain(
+    macos: bool,
+    candle: bool,
+    device_override: Option<&str>,
+) -> crate::admission::BudgetDomain {
+    use crate::admission::BudgetDomain;
+    if macos {
+        BudgetDomain::UnifiedMemory
+    } else if candle && !device_override.is_some_and(|device| device.eq_ignore_ascii_case("cpu")) {
+        BudgetDomain::DeviceVram
+    } else {
+        BudgetDomain::HostRam
+    }
+}
+
+/// `(binding phase, needed bytes, available bytes)` of an untyped LLM memory refusal.
+fn parse_llm_memory_refusal(detail: &str) -> Option<(&'static str, u64, u64)> {
+    const LOAD: &str = "load admission: loading this model requires an estimated ";
+    const WORKING_ROOM: &str = "load admission: it leaves ";
+    const REQUEST: &str = "request requires an estimated ";
+    let leading_number = |text: &str| {
+        let digits = text.len() - text.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        text[..digits].parse::<u64>().ok()
+    };
+    // `admit_working_room`: "…it leaves {spare} bytes for requests, and a request that describes a
+    // picture needs {needed}".
+    if let Some(rest) = detail.strip_prefix(WORKING_ROOM) {
+        let spare = leading_number(rest)?;
+        let (_, needed) =
+            rest.split_once(" bytes for requests, and a request that describes a picture needs ")?;
+        return Some(("llm_working_room", leading_number(needed)?, spare));
+    }
+    let (binding_phase, rest) = match detail.strip_prefix(LOAD) {
+        Some(rest) => ("llm_load", rest),
+        None => ("llm_request", detail.strip_prefix(REQUEST)?),
+    };
+    let needed = leading_number(rest)?;
+    let (_, after) = rest.split_once(" but only ")?;
+    Some((binding_phase, needed, leading_number(after)?))
 }
 
 /// The fatal process fault a finished task returned, if any. A consumer checks it BEFORE its
@@ -436,6 +578,167 @@ mod tests {
 
     fn poisoned(detail: &str) -> gen_core::Error {
         gen_core::Error::ProcessPoisoned(detail.into())
+    }
+
+    /// SW-7505: an LLM memory refusal — typed request admission, or the load admission's exact
+    /// wording — becomes a typed admission refusal with its bytes; any other LLM error does not.
+    #[test]
+    fn llm_memory_refusals_become_typed_admission_refusals() {
+        use gen_core::core_llm::{Error as LlmError, RequestResourceExhausted};
+        let typed = |error: &LlmError| match llm_admission_refusal("refine failed", error) {
+            Some(WorkerError::AdmissionRefused(refusal)) => *refusal,
+            other => panic!("expected a typed admission refusal, got {other:?}"),
+        };
+        let request = LlmError::RequestResourceExhausted(RequestResourceExhausted {
+            prompt_tokens: 4096,
+            max_new_tokens: 512,
+            max_context_tokens: 32_768,
+            required_bytes: 9_000,
+            available_bytes: 4_000,
+        });
+        let refusal = typed(&request);
+        assert_eq!(
+            (
+                refusal.reason_code.as_str(),
+                refusal.needed_bytes,
+                refusal.available_bytes
+            ),
+            ("insufficient_memory", 9_000, 4_000)
+        );
+        assert_eq!(refusal.message, format!("refine failed: {request}"));
+        let load = LlmError::InvalidRequest(
+            "load admission: loading this model requires an estimated 70 bytes of resident \
+             weights and load-time conversions but only 50 bytes are available; free memory"
+                .to_owned(),
+        );
+        let refusal = typed(&load);
+        assert_eq!((refusal.needed_bytes, refusal.available_bytes), (70, 50));
+        // The exact `core_llm::admit_working_room` wording: needed is the request's, available the
+        // spare the load leaves.
+        let working_room = LlmError::InvalidRequest(
+            "load admission: it leaves 1200 bytes for requests, and a request that describes a \
+             picture needs 3400"
+                .to_owned(),
+        );
+        let refusal = typed(&working_room);
+        assert_eq!(
+            (
+                refusal.binding_phase.as_str(),
+                refusal.needed_bytes,
+                refusal.available_bytes
+            ),
+            ("llm_working_room", 3400, 1200)
+        );
+        assert_eq!(refusal.message, format!("refine failed: {working_room}"));
+        for other in [
+            LlmError::InvalidRequest("max_new_tokens must be positive".to_owned()),
+            LlmError::Canceled,
+        ] {
+            assert!(
+                llm_admission_refusal("refine failed", &other).is_none(),
+                "{other}"
+            );
+        }
+    }
+
+    /// SW-7505: the LLM refusal's domain follows the device candle-llm actually runs on.
+    #[test]
+    fn the_llm_refusal_domain_follows_the_device() {
+        use crate::admission::BudgetDomain;
+        assert_eq!(
+            llm_budget_domain(true, false, None),
+            BudgetDomain::UnifiedMemory
+        );
+        assert_eq!(
+            llm_budget_domain(false, true, None),
+            BudgetDomain::DeviceVram
+        );
+        assert_eq!(
+            llm_budget_domain(false, true, Some("auto")),
+            BudgetDomain::DeviceVram
+        );
+        assert_eq!(
+            llm_budget_domain(false, true, Some("CPU")),
+            BudgetDomain::HostRam
+        );
+        assert_eq!(llm_budget_domain(false, false, None), BudgetDomain::HostRam);
+    }
+
+    /// SW-7505: a StarVector refusal wrapped in `Backend` keeps the job's error text byte-identical.
+    #[test]
+    fn a_wrapped_llm_refusal_keeps_its_backend_error_text() {
+        let llm = gen_core::core_llm::Error::RequestResourceExhausted(
+            gen_core::core_llm::RequestResourceExhausted {
+                prompt_tokens: 1,
+                max_new_tokens: 1,
+                max_context_tokens: 2,
+                required_bytes: 9,
+                available_bytes: 4,
+            },
+        );
+        let wrapped = gen_core::Error::Backend(Box::new(llm));
+        let expected = format!("native StarVector generation failed: {wrapped}");
+        let WorkerError::AdmissionRefused(refusal) =
+            classify_engine_error("native StarVector generation failed", wrapped)
+        else {
+            panic!("expected a typed refusal");
+        };
+        assert_eq!(refusal.message, expected);
+    }
+
+    /// A memory refusal a loader returns through [`loader_error`] comes back typed, its message
+    /// led by the load context.
+    #[test]
+    fn a_loader_carried_admission_refusal_stays_typed() {
+        let WorkerError::AdmissionRefused(original) = crate::admission::memory_refusal(
+            crate::admission::BudgetDomain::DeviceVram,
+            "scail2_plural",
+            9,
+            4,
+            "SCAIL-2 plural fit requires 9 accelerator bytes, only 4 are available",
+        ) else {
+            panic!("expected a typed refusal");
+        };
+        let carried = loader_error(WorkerError::AdmissionRefused(original.clone()));
+        let WorkerError::AdmissionRefused(refusal) =
+            classify_engine_error("video load failed", carried)
+        else {
+            panic!("expected a typed refusal");
+        };
+        assert_eq!(
+            refusal.message,
+            format!("video load failed: {}", original.message)
+        );
+        assert_eq!(refusal.reason_code, "insufficient_memory");
+        assert_eq!(
+            refusal.domain_kind(),
+            crate::admission::BudgetDomain::DeviceVram
+        );
+        assert_eq!((refusal.needed_bytes, refusal.available_bytes), (9, 4));
+    }
+
+    /// SW-7505: a refusal with no known need records no `neededBytes`.
+    #[test]
+    fn an_unknown_need_is_left_out_of_the_recorded_refusal() {
+        let WorkerError::AdmissionRefused(refusal) = crate::admission::memory_refusal(
+            crate::admission::BudgetDomain::DeviceVram,
+            "memory_strategy",
+            0,
+            8,
+            "no strategy fits",
+        ) else {
+            panic!("expected a typed refusal");
+        };
+        let mut result = serde_json::Map::new();
+        record_admission_refusal(&mut result, &refusal);
+        assert_eq!(
+            result["admissionRefusal"],
+            serde_json::json!({
+                "reasonCode": "insufficient_memory",
+                "domain": "device_vram",
+                "availableBytes": 8,
+            })
+        );
     }
 
     /// The one precedence rule: poison on either side wins over every other outcome; otherwise the

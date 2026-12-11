@@ -274,6 +274,40 @@ describe("App model library relocation + restart disclosure (sc-19709)", () => {
     expect(document.body.textContent).toContain("was not queued");
   });
 
+  // SW-F404: the disclosure's "Help for this dialog" opens Help with the disclosure hidden, not
+  // dismissed: "Restart now" is the choice the user went to read about, so Back brings it back.
+  // The Simple case keeps the disclosure across the switch to the Simple shell, which renders it too.
+  it.each(["advanced", "simple"])(
+    "in the %s UI, hides the disclosure while its Help is shown and brings it back with Back",
+    async (ui) => {
+      await relocate();
+      if (ui === "simple") {
+        const simple = [...document.body.querySelectorAll(".sidebar-footer button")].find(
+          (item) => item.textContent.trim() === "Simple",
+        );
+        await act(async () => simple.click());
+        await settle();
+        expect(document.body.querySelector(".su-root")).not.toBeNull();
+      }
+      expect(button("Restart now")).toBeTruthy();
+
+      const helpButton = dialogs()[0].querySelector('button[aria-label="Help for this dialog"]');
+      await act(async () => helpButton.click());
+      await settle();
+      expect(document.body.querySelector(".help-topic-title")).not.toBeNull();
+      expect(dialogs()).toHaveLength(0);
+
+      await act(async () => document.body.querySelector(".help-back").click());
+      await settle();
+      expect(document.body.querySelector(".help-topic-title")).toBeNull();
+      expect(document.body.querySelector(".su-root") !== null).toBe(ui === "simple");
+      expect(button("Restart now")).toBeTruthy();
+      expect(button("Later")).toBeTruthy();
+      expect(invoke.mock.calls.filter(([command]) => command === "restart_app")).toHaveLength(0);
+      window.history.replaceState(null, "", "/");
+    },
+  );
+
   // Reading the previous location is what makes the relocation UNDOABLE. If that read fails there
   // is no undo, so the shell must not be written at all — otherwise a later re-bind failure would
   // leave the shell's copy changed while the prompt claimed the previous location was still in use.

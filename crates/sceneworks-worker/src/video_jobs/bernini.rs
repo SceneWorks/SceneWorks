@@ -7,7 +7,7 @@ use super::wan::resolve_mlx_family_dir;
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 use super::wan::resolve_wan_adapters;
 #[cfg(native_lane)]
-use super::wan::{generate_video, VideoGenInput};
+use super::wan::{generate_video, resolved_video_f32, resolved_video_u32, VideoGenInput};
 
 // ---------------------------------------------------------------------------
 // Real MLX Bernini generation (macOS, via mlx-gen-bernini, epic 4699 / sc-4707 + sc-4703 + sc-5425):
@@ -382,8 +382,7 @@ pub(super) async fn resolve_bernini_conditioning(
 /// engine `video_mode` task ([`bernini_engine_video_mode`]) and the source media into the planner
 /// conditioning ([`resolve_bernini_conditioning`]) — empty for t2v, one or more `VideoClip`s for
 /// v2v/mv2v/rv2v/ads2v, and `MultiReference` for r2v/rv2v/ads2v. No LoRA (the engine reports
-/// `supports_lora=false`); steps/guidance stay at the engine defaults. Frame count uses the Wan
-/// 1-mod-4 stride coercion (the renderer is Wan).
+/// `supports_lora=false`); [`bernini_video_input`] builds the engine request.
 #[cfg(target_os = "macos")]
 pub(super) async fn generate_bernini(
     api: &ApiClient,
@@ -394,7 +393,6 @@ pub(super) async fn generate_bernini(
     engine_id: &'static str,
     backend: &str,
 ) -> WorkerResult<DecodedVideo> {
-    let negative_prompt = non_empty_negative_prompt(request);
     let conditioning =
         resolve_bernini_conditioning(api, settings, job, request, project_path).await?;
     // sc-9945: fetch the requested quant tier subdir (q8/bf16) if it isn't the shipped q4 default, then
@@ -409,23 +407,7 @@ pub(super) async fn generate_bernini(
         resolve_bernini_quant(request),
         BERNINI_VIDEO_DEFAULT_TIER_ORDER,
     )?;
-    let input = VideoGenInput {
-        sampler: None,
-        scheduler: None,
-        engine_id,
-        model_dir,
-        quant,
-        conditioning,
-        prompt: request.prompt.clone(),
-        negative_prompt,
-        width: request.width,
-        height: request.height,
-        frames: wan_frame_count(request.raw_frame_count()),
-        fps: request.fps,
-        seed: resolve_video_seed(request) as u64,
-        video_mode: Some(bernini_engine_video_mode(&request.mode).to_owned()),
-        ..VideoGenInput::default()
-    };
+    let input = bernini_video_input(request, engine_id, model_dir, quant, conditioning);
     generate_video(
         api,
         settings,
@@ -436,6 +418,39 @@ pub(super) async fn generate_bernini(
         input,
     )
     .await
+}
+
+/// The engine request both Bernini video lanes build; MLX and Candle share the engine's
+/// `bernini_plan`, which reads `steps` as its Stage 2 step count and `guidance` as its text guidance
+/// `omega_txt` (SW-7506). A blank **Steps** or **Guidance** stays `None`, so the engine's own 40 steps
+/// and guidance 4.0 apply. Frame count uses the Wan 1-mod-4 stride (the renderer is Wan).
+#[cfg(native_lane)]
+pub(super) fn bernini_video_input(
+    request: &VideoRequest,
+    engine_id: &'static str,
+    model_dir: PathBuf,
+    quant: Option<Quant>,
+    conditioning: Vec<Conditioning>,
+) -> VideoGenInput {
+    VideoGenInput {
+        sampler: None,
+        scheduler: None,
+        engine_id,
+        model_dir,
+        quant,
+        conditioning,
+        prompt: request.prompt.clone(),
+        negative_prompt: non_empty_negative_prompt(request),
+        width: request.width,
+        height: request.height,
+        frames: wan_frame_count(request.raw_frame_count()),
+        fps: request.fps,
+        steps: resolved_video_u32(request, "steps"),
+        guidance: resolved_video_f32(request, "guidanceScale"),
+        seed: resolve_video_seed(request) as u64,
+        video_mode: Some(bernini_engine_video_mode(&request.mode).to_owned()),
+        ..VideoGenInput::default()
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -563,8 +578,7 @@ async fn resolve_candle_bernini_conditioning(
 /// shared [`crate::image_jobs::resolve_candle_bernini_tier_dir_and_quant`] so video + still load from
 /// the same tier: no explicit `mlxQuantize` ⇒ bf16 dense, `:4`|`:8` opt into the packed tiers. The
 /// candle descriptor advertises LoRA/LoKr, and the resolved request adapter stack is installed at
-/// load; steps / guidance stay at the engine defaults. Frame count uses the Wan 1-mod-4 stride (the
-/// renderer is Wan).
+/// load; [`bernini_video_input`] builds the rest of the engine request.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 pub(super) async fn generate_candle_bernini(
     api: &ApiClient,
@@ -575,7 +589,6 @@ pub(super) async fn generate_candle_bernini(
     engine_id: &'static str,
     backend: &str,
 ) -> WorkerResult<DecodedVideo> {
-    let negative_prompt = non_empty_negative_prompt(request);
     let conditioning =
         resolve_candle_bernini_conditioning(api, settings, job, request, project_path).await?;
     // Select the published tier subfolder + matching load quant (sc-11003): parse `mlxQuantize` (int
@@ -585,22 +598,8 @@ pub(super) async fn generate_candle_bernini(
         crate::image_jobs::resolve_candle_bernini_tier_dir_and_quant(settings, tier_bits)?;
     let adapters = resolve_wan_adapters(settings, request, engine_id)?;
     let input = VideoGenInput {
-        sampler: None,
-        scheduler: None,
-        engine_id,
-        model_dir,
-        quant,
         adapters,
-        conditioning,
-        prompt: request.prompt.clone(),
-        negative_prompt,
-        width: request.width,
-        height: request.height,
-        frames: wan_frame_count(request.raw_frame_count()),
-        fps: request.fps,
-        seed: resolve_video_seed(request) as u64,
-        video_mode: Some(bernini_engine_video_mode(&request.mode).to_owned()),
-        ..VideoGenInput::default()
+        ..bernini_video_input(request, engine_id, model_dir, quant, conditioning)
     };
     generate_video(
         api,

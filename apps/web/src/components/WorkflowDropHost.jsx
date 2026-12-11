@@ -12,7 +12,7 @@ import { WorkflowDropPanel } from "./WorkflowDropPanel.jsx";
 // the offer is kept, and shows again when the gate reopens.
 export function WorkflowDropHost({ request, visible, panelAssets, canImport, options }) {
   const workflowDrop = useWorkflowDrop(options);
-  const { handleDroppedFile, offerAssetWorkflow } = workflowDrop;
+  const { handleDroppedFile, offerAssetWorkflow, dismiss } = workflowDrop;
 
   // A panel that fails to render shows the lazy-interaction notice in its place, not the app's root
   // error screen; Try again renders it afresh. The offer itself lives in the hook above and survives.
@@ -22,12 +22,17 @@ export function WorkflowDropHost({ request, visible, panelAssets, canImport, opt
   useEffect(() => {
     if (!request || request.id === handledRef.current) return;
     handledRef.current = request.id;
+    // App closes the offer, as the panel's own Close does (opening Help, SW-7493).
+    if (request.kind === "dismiss") {
+      dismiss();
+      return;
+    }
     // A project change dismisses an offer still in flight; a request that loaded the host across one
     // gets the same answer.
     if (request.projectId !== (options.projectId ?? null)) return;
     if (request.kind === "file") handleDroppedFile(request.target);
     else offerAssetWorkflow(request.target);
-  }, [request, options.projectId, handleDroppedFile, offerAssetWorkflow]);
+  }, [request, options.projectId, handleDroppedFile, offerAssetWorkflow, dismiss]);
 
   if (!visible || !workflowDrop.offer) return null;
   return (

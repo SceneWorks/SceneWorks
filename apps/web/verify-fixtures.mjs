@@ -320,6 +320,7 @@ export function verifyMiddleware() {
     if (path === "/api/v1/access") return json(200, { authRequired: false });
     if (path === "/api/v1/jobs/events/ticket") return json(200, { ticket: "stream-ticket" });
     if (path === "/api/v1/files/ticket") return json(200, { ticket: "media-ticket" });
+    if (path === "/api/v1/ui-preferences/private") return json(200, { promptBuilderSessions: {} });
     if (path === "/api/v1/ui-preferences") {
       if (method === "PUT") return json(200, body ?? {});
       return json(200, {
@@ -366,6 +367,7 @@ export function verifyMiddleware() {
     if (path === "/api/v1/workers") return json(200, []);
     if (path === "/api/v1/recipe-presets") return json(200, []);
     if (path === "/api/v1/prompt-batches") return json(200, []);
+    if (path === "/api/v1/prompt-builds") return json(200, []);
     if (path === "/api/v1/projects/project-1/characters") return json(200, []);
     if (/^\/api\/v1\/projects\/[^/]+\/person-tracks$/.test(path)) return json(200, []);
     if (path === "/api/v1/model-cache") {

@@ -16,6 +16,9 @@ import { deletePose, loadPoseAssets, purgePose, savePoses, setPoseStatus, setPos
 import { useCaptureLifecycle } from "../useCaptureLifecycle.js";
 import { WorkPanel } from "../components/WorkPanel.jsx";
 import { appConfirm } from "../appConfirm.jsx";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView, useRestoredSubView } from "../help/useHelpSubView.js";
+import { poseLibraryHelp } from "./poseLibrary.help.js";
 
 // The Pose Library screen (epic 2282). Two tabs:
 //  - "Poses": manage the global pose store — user-created type:"pose" assets in the
@@ -467,11 +470,15 @@ function PoseCreatePanel({ hidden, categories, onSaved, existingPoses }) {
             <DatasetAddDialog
               assets={assets}
               characters={characters}
+              eyebrow="Create poses"
+              fileAccept="image/*"
+              fileHint="Drag photos here, or"
               importing={importing}
               memberIds={sources.filter((source) => source.kind === "asset").map((source) => source.assetId)}
               onAdd={handleAdd}
               onClose={() => setDialogOpen(false)}
               onImport={handleImport}
+              title="Add photos"
             />
           ) : null}
         </div>
@@ -484,14 +491,21 @@ export function PoseLibraryScreen() {
   const { token, macCapabilities = DEFAULT_CAPABILITIES } = useAppStatic();
   // Photo→skeleton pose detection surface gating from served capabilities.
   const macPoseDetectBlock = featureBlock(macCapabilities, "poseFromPhoto");
-  const [activeTab, setActiveTab] = useState("poses");
+  // Back from Help returns to this tab and the trashcan view (E4).
+  const restoredTab = useRestoredSubView(poseLibraryHelp, "tab");
+  const restoredCollection = useRestoredSubView(poseLibraryHelp, "collection");
+  const [activeTab, setActiveTab] = useState(restoredTab ?? "poses");
   const [poses, setPoses] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [selectedId, setSelectedId] = useState(null);
   const [previewId, setPreviewId] = useState(null);
-  const [assetMode, setAssetMode] = useState("assets");
+  const [assetMode, setAssetMode] = useState(restoredCollection ?? "assets");
   const [categoryFilter, setCategoryFilter] = useState("all");
+  useHelpSubView(poseLibraryHelp, {
+    collection: activeTab === "poses" && assetMode === "trashcan" ? "trashcan" : null,
+    tab: activeTab,
+  });
 
   const refresh = useCallback(
     async (signal) => {
@@ -649,9 +663,14 @@ export function PoseLibraryScreen() {
               <div className="empty-panel">Loading poses…</div>
             ) : !visible.length ? (
               <div className="empty-panel">
-                {assetMode === "trashcan"
-                  ? "Trashcan is empty."
-                  : "No saved poses yet — create some from photos in the Create tab."}
+                {assetMode === "trashcan" ? (
+                  "Trashcan is empty."
+                ) : (
+                  <>
+                    No saved poses yet — create some from photos in the Create tab.{" "}
+                    <HelpLink anchor="create" topic="pose-library">How to create poses</HelpLink>
+                  </>
+                )}
               </div>
             ) : (
               groups.map(([category, items]) => (

@@ -1285,11 +1285,17 @@ pub(super) fn too_big_error(
         ),
         None => String::new(),
     };
-    WorkerError::InvalidPayload(format!(
-        "{model_label} needs ~{needed} GB of unified memory{staged_note} (model weights plus \
+    crate::admission::memory_refusal_gb(
+        crate::admission::BudgetDomain::UnifiedMemory,
+        "weights_residency",
+        needed_gb,
+        available_gb,
+        format!(
+            "{model_label} needs ~{needed} GB of unified memory{staged_note} (model weights plus \
          headroom for activations and the OS) but this machine has ~{available} GB. Choose a \
          smaller quant tier, lower the output resolution, or run on a Mac with more memory.",
-        needed = needed_gb.round() as i64,
-        available = available_gb.round() as i64,
-    ))
+            needed = needed_gb.round() as i64,
+            available = available_gb.round() as i64,
+        ),
+    )
 }

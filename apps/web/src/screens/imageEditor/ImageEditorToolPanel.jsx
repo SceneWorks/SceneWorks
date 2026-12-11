@@ -9,6 +9,7 @@ import { assetDisplayUrl } from "../../components/assetMedia.jsx";
 import { moveReference, referenceOrdinalLabel } from "../../imageReferenceLimits.js";
 import { TRANSPARENCY_PROMPT_HINT, showTransparencyToggle, transparencyPromptSuggestion } from "../../qwenAlpha.js";
 import { UPSCALE_ENGINE_DESC } from "./metadata.jsx";
+import { HelpLink } from "../../help/HelpLink.jsx";
 
 import { CROP_RATIOS, EDIT_OUTPUT_ASPECTS } from "./geometry.js";
 import { FitModeControl, effectiveFitMode } from "../../components/FitModeControl.jsx";
@@ -402,7 +403,9 @@ function EditorDetailPanel({
 
   return (detailModels.length === 0 ? (
           <div className="ie-section">
-            <p className="ie-note">No detail-capable models installed.</p>
+            <p className="ie-note">
+              No detail-capable models installed. <HelpLink anchor="detail" topic="image-editor" />
+            </p>
           </div>
         ) : (
           <>
@@ -875,7 +878,9 @@ export const ImageEditorEditPanel = React.memo(function ImageEditorEditPanel(pro
     if (editModels.length === 0) {
       return (
         <div className="ie-section">
-          <p className="ie-note">No edit-capable models installed.</p>
+          <p className="ie-note">
+            No edit-capable models installed. <HelpLink anchor="ai-edit" topic="image-editor" />
+          </p>
         </div>
       );
     }
@@ -1498,7 +1503,9 @@ export const ImageEditorBoxesPanel = React.memo(function ImageEditorBoxesPanel(p
               </div>
             </>
           ) : (
-            <p className="ie-note">No edit-capable models installed.</p>
+            <p className="ie-note">
+              No edit-capable models installed. <HelpLink anchor="boxes" topic="image-editor" />
+            </p>
           )}
         </div>
       ) : null}

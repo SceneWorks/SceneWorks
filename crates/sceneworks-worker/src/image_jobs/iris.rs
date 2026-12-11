@@ -1490,6 +1490,26 @@ mod tests {
     #[cfg(not(target_os = "macos"))]
     const BATCH_ADMISSION_CAP_GB: &str = "28";
 
+    /// The pool an Iris render is admitted against on this lane.
+    #[cfg(target_os = "macos")]
+    const ADMISSION_DOMAIN: crate::admission::BudgetDomain =
+        crate::admission::BudgetDomain::UnifiedMemory;
+    #[cfg(not(target_os = "macos"))]
+    const ADMISSION_DOMAIN: crate::admission::BudgetDomain =
+        crate::admission::BudgetDomain::DeviceVram;
+
+    /// The outcome is a typed memory refusal on this lane's pool whose message names `iris_3b`.
+    fn assert_iris_memory_refusal(outcome: &WorkerResult<()>, what: &str) {
+        match outcome {
+            Err(crate::error::WorkerError::AdmissionRefused(refusal)) => {
+                assert!(refusal.message.contains("iris_3b"), "{}", refusal.message);
+                assert_eq!(refusal.reason_code, "insufficient_memory", "{what}");
+                assert_eq!(refusal.domain_kind(), ADMISSION_DOMAIN, "{what}");
+            }
+            other => panic!("{what} must be refused before load, got {other:?}"),
+        }
+    }
+
     fn batch_payload(prompts: &[&str], count: u32) -> Value {
         json!({
             "prompt": prompts[0],
@@ -1639,12 +1659,7 @@ mod tests {
             batch_payload(&["a", "b"], 4),
             cap,
         );
-        match &batch.outcome {
-            Err(crate::error::WorkerError::InvalidPayload(message)) => {
-                assert!(message.contains("iris_3b"), "{message}")
-            }
-            other => panic!("an 8-image batch must be refused before load, got {other:?}"),
-        }
+        assert_iris_memory_refusal(&batch.outcome, "an 8-image batch");
         assert_eq!(batch.load_calls, 0, "refused before the loader ran");
     }
 
@@ -1682,12 +1697,7 @@ mod tests {
             json!({ "width": 2048, "height": 2048 }),
             cap,
         );
-        match &large.outcome {
-            Err(crate::error::WorkerError::InvalidPayload(message)) => {
-                assert!(message.contains("iris_3b"), "{message}")
-            }
-            other => panic!("a 2048² render must be refused before load, got {other:?}"),
-        }
+        assert_iris_memory_refusal(&large.outcome, "a 2048² render");
         assert_eq!(large.load_calls, 0, "refused before the loader ran");
         assert!(large.asset_writes.is_empty());
         assert!(large.project_files.is_empty(), "{:?}", large.project_files);
@@ -1807,14 +1817,12 @@ mod tests {
             (json!({ "width": 1024, "height": 1024 }), "12"),
         ] {
             let run = run_iris_arm_with_memory_cap(ArmBehavior::Fails, false, extra.clone(), cap);
-            match &run.outcome {
-                Err(crate::error::WorkerError::InvalidPayload(message)) => assert!(
-                    message.contains("iris_3b") && message.contains("VRAM"),
-                    "{extra} on {cap} GB: the refusal names the model and its VRAM need: {message}"
-                ),
-                other => {
-                    panic!("{extra} on a {cap} GB card must be refused before load, got {other:?}")
-                }
+            assert_iris_memory_refusal(&run.outcome, &format!("{extra} on a {cap} GB card"));
+            if let Err(error) = &run.outcome {
+                assert!(
+                    error.to_string().contains("VRAM"),
+                    "{extra} on {cap} GB: the refusal names its VRAM need: {error}"
+                );
             }
             assert_eq!(
                 run.load_calls, 0,
@@ -2232,12 +2240,12 @@ mod tests {
         for cap in ["26", "16"] {
             let small = run(cap);
             assert_eq!(small.load_calls, 0, "{cap} GiB: refused before the loader");
-            match &small.outcome {
-                Err(crate::error::WorkerError::InvalidPayload(message)) => assert!(
-                    message.contains("iris_3b") && message.contains("GiB"),
-                    "{cap} GiB: the refusal names the model and its need: {message}"
-                ),
-                other => panic!("{cap} GiB must be refused before load, got {other:?}"),
+            assert_iris_memory_refusal(&small.outcome, &format!("{cap} GiB"));
+            if let Err(error) = &small.outcome {
+                assert!(
+                    error.to_string().contains("GiB"),
+                    "{cap} GiB: the refusal names its need: {error}"
+                );
             }
             assert!(small.asset_writes.is_empty(), "{:?}", small.asset_writes);
         }

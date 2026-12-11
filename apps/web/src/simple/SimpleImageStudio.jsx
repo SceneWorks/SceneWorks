@@ -13,7 +13,17 @@ import { MossReferencePicker } from "../components/MossReferencePicker.jsx";
 import { assetCanRenderAsImage } from "../components/assetMedia.jsx";
 import { EditPromptTemplates } from "../components/EditPromptTemplates.jsx";
 import { useAppContext } from "../context/AppContext.js";
+import { PromptBuilderButton } from "../screens/promptBuilder/PromptBuilderButton.jsx";
+import { applyBuiltPrompt, mergeNegativePhrases } from "../screens/promptBuilder/returnPrompt.js";
+import {
+  promptBuilderSupportsModel,
+  usePromptBuilderLaunch,
+  usePromptBuilderReturn,
+  usePromptBuilderStudioLaunch,
+} from "../screens/promptBuilder/usePromptBuilderLaunch.js";
 import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
+import { isPromptBatchResult, portableBatchRefusal, promptBatchLaunch, usePromptBatchRun } from "../hooks/usePromptBatchRun.js";
+import { PromptBatchStatus } from "../components/PromptBatchStatus.jsx";
 import { portableFeedbackBlocks, portableFeedbackStatus } from "../portableFeedbackState.js";
 import { imageModelServesMode, servedBackend } from "../modelEligibility.js";
 import { findModelEditLora, loraIsInstalled } from "../presetUtils.js";
@@ -66,6 +76,9 @@ import { H3_IMAGE_EXPAND_COPY, h3ImageProposedResolution, useH3Expander } from "
 import { H3ExpanderModelPicker } from "../components/H3ExpanderModelPicker.jsx";
 import { useSimpleUi } from "./SimpleUiContext.js";
 import { useStudioState } from "./useStudioState.js";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView } from "../help/useHelpSubView.js";
+import { simpleImageHelp } from "./simpleImageStudio.help.js";
 import { useSimpleLoras } from "./useSimpleLoras.js";
 import { ModelAttribution } from "../components/ModelAttribution.jsx";
 import { SimpleLoraField, promptWithKeyword } from "./SimpleLoraField.jsx";
@@ -92,7 +105,19 @@ import {
 } from "../optionPanels/structuredRenderers.jsx";
 import { issue, summarize } from "../validation/issues.js";
 
-const SIMPLE_IMAGE_COMPONENTS = Object.freeze({ Chips, SheetSelect });
+// The open sheet's help report (SW-7505), as on Simple Video: a sheet mounts it while open, so the
+// report lasts exactly as long as the sheet.
+function SheetHelpReport({ sheet }) {
+  useHelpSubView(simpleImageHelp, { sheet });
+  return null;
+}
+
+// The settings row's two sheets: Size & aspect carries a title, the model picker does not.
+function ImageSheetSelect(props) {
+  return <SheetSelect {...props} report={<SheetHelpReport sheet={props.title === "Size & aspect" ? "size" : "model"} />} />;
+}
+
+const SIMPLE_IMAGE_COMPONENTS = Object.freeze({ Chips, SheetSelect: ImageSheetSelect });
 const SIMPLE_IMAGE_CUSTOM_RENDERERS = createStructuredRendererRegistry({
   mossImageEdit: createMossImageEditRenderer(MossImageEditControls),
 });
@@ -109,6 +134,9 @@ const DEFAULT_VARIATION_OPTIONS = [1, 2, 4, 6];
 const asChipOptions = (values) => values.map((n) => ({ value: n, label: String(n) }));
 const DEFAULT_RESOLUTIONS = ["1024x1024", "1344x768", "768x1344", "896x1152", "1152x896", "1216x832"];
 const TIER_SCREEN = "image";
+
+// SW-7479: why a Batch Roulette list does not run in MOSS edit, which runs its own ordered prompt list.
+const MOSS_EDIT_BATCH = "MOSS edit runs its own prompt list.";
 
 export function SimpleImageStudio() {
   const {
@@ -131,9 +159,13 @@ export function SimpleImageStudio() {
     h3ImageExpandPrompt,
     downloadConditionalComponents,
     activeProject,
+    backgroundSimpleImageBatch,
     characters = [],
     importAsset,
     token,
+    openPromptBuilder,
+    releasePromptBuilder,
+    studioLaunch,
   } = useAppContext();
   const { breakpoint, openSheet, closeSheet, openGuide, toast, referenceRequest, clearReferenceRequest } =
     useSimpleUi();
@@ -215,6 +247,36 @@ export function SimpleImageStudio() {
       setModel(models[0].id);
     }
   }, [models, model, setModel]);
+
+  // SW-7473: the full-window Prompt Builder writes into this prompt box (Replace or Append). The
+  // studio stays mounted underneath; unmounting it closes the builder it opened.
+  const launchPromptBuilder = usePromptBuilderLaunch({ openPromptBuilder, releasePromptBuilder });
+  // SW-7474: negative phrases are added to the negative box (sent only where the model takes one) in
+  // Replace and Append alike; Replace replaces the positive prompt only. SW-7479: a Batch Roulette
+  // list runs as a batch (`promptBatch`, below); this studio has no prompt-batch list, so Generate
+  // saves none.
+  const applyPromptBuilderResult = (result) => {
+    if (isPromptBatchResult(result)) return promptBatch.queue(result);
+    const { prompt: built, negative, format, mode: returnMode } = result;
+    setPrompt((current) => applyBuiltPrompt(current, built, returnMode, format));
+    if (negative) setNegativePrompt((current) => mergeNegativePhrases(current, negative));
+  };
+  const onPromptBuilderReturn = usePromptBuilderReturn(applyPromptBuilderResult);
+  const onOpenPromptBuilder = launchPromptBuilder && promptBuilderSupportsModel(selectedModel)
+    ? () => launchPromptBuilder({
+      studio: "image",
+      studioLabel: "Image Studio",
+      model: selectedModel,
+      onReturn: onPromptBuilderReturn,
+      // MOSS edit runs its own ordered prompt list, so Generate is off there with that reason.
+      ...promptBatchLaunch(mossEdit ? MOSS_EDIT_BATCH : portableBatchRefusal(portableFeedback)),
+    })
+    : null;
+  // The main-navigation entry's return, with the model picked alongside this studio.
+  usePromptBuilderStudioLaunch(studioLaunch, "image", ({ model: launchModel, result }) => {
+    if (launchModel) setModel(launchModel);
+    applyPromptBuilderResult(result);
+  });
 
   const resolutions = useMemo(() => {
     const declared = selectedModel?.limits?.resolutions?.length
@@ -431,6 +493,14 @@ export function SimpleImageStudio() {
   });
   const h3ExpandModel = h3Expander.model;
   const h3ExpandAvailable = h3Expander.available;
+  // Help sub-view (SW-7499): the open prompt helper, then the Text or Edit tab.
+  useHelpSubView(simpleImageHelp, {
+    tool: refineOpen ? "refine"
+      : qwenRewriteAvailable && qwenRewriteOpen ? "qwenRewrite"
+        : h3ExpandAvailable && h3ExpandOpen ? "h3Expand"
+          : null,
+    mode,
+  });
   // Accept a rewriter's or expander's offered size. sc-24114: never silently ignored — a preset the
   // chips offer is selected, anything else lands as the free size in the (opened) Advanced fold,
   // like the classic studio.
@@ -480,6 +550,7 @@ export function SimpleImageStudio() {
   const openLoraPicker = () =>
     openSheet({
       title: "Add LoRA",
+      report: <SheetHelpReport sheet="lora" />,
       body: (
         <SimpleLoraSheet
           atLimit={lora.atLimit}
@@ -518,10 +589,12 @@ export function SimpleImageStudio() {
     // worker reject it — the job would fail with an error the studio never surfaces.
     !editLoraMissing && mossComponents.ready && !mossEditError;
 
-  let portableDraft = null;
-  let draftError = "";
-  try { portableDraft = buildSimpleImageRequest({
-    prompt: (mossEdit || dev) ? prompt : prompt.trim(),
+  // The negative box is sent only where the model takes one (SW-7479: a batch merges each prompt's
+  // own negative phrases into it under the same rule).
+  const sendsNegative = nativeControls && supportsNegativePrompt && !negativePromptCfgOff;
+  // Everything a request carries from this studio's settings except its prompt and negative prompt,
+  // shared by Generate and a Batch Roulette run.
+  const requestSettings = {
     ideogram46,
     mode,
     model,
@@ -545,8 +618,6 @@ export function SimpleImageStudio() {
     // Sent only for a model that shows the fold, so a sticky value never leaks elsewhere.
     steps: nativeControls && fixedStepsForModel(selectedModel) == null ? steps : "",
     seed: nativeControls ? seed : "",
-    negativePrompt:
-      nativeControls && supportsNegativePrompt && !negativePromptCfgOff ? negativePrompt : "",
     guidance: nativeControls && supportsGuidance ? guidance : "",
     width: dimensionEval.width,
     height: dimensionEval.height,
@@ -561,10 +632,49 @@ export function SimpleImageStudio() {
     selectedModel,
     transparentBackground,
     ...tier,
+  };
+  let portableDraft = null;
+  let draftError = "";
+  try { portableDraft = buildSimpleImageRequest({
+    ...requestSettings,
+    prompt: (mossEdit || dev) ? prompt : prompt.trim(),
+    negativePrompt: sendsNegative ? negativePrompt : "",
   }); } catch (error) { draftError = error.message; }
   // Pure option feedback still belongs beside its fields when another input is incomplete.
   const portableFeedback = usePortableFeedback("image", portableDraft, selectedModel, Boolean(prompt.trim() || (mossEdit && mossImageAdvanced.positive)));
   const portableRefusal = portableFeedback?.state === "invalid" ? portableFeedback.refusal : null;
+  // SW-7479 (E18): one image job per Batch Roulette prompt, with this studio's model, size, count,
+  // style, references, LoRAs and advanced knobs, under the same gates as Generate short of the prompt
+  // box. MOSS edit runs its own ordered prompt list (the edit controls' prompt batch), so it refuses.
+  const promptBatch = usePromptBatchRun({
+    controller: backgroundSimpleImageBatch,
+    activeProject,
+    settledKey: model,
+    portable: portableFeedback,
+    prepare: ({ prompts }) => {
+      if (!model || !resolution) return { error: "choose a model and a size first." };
+      if (mossEdit) return { error: MOSS_EDIT_BATCH };
+      if (needsSource) return { error: "pick the image you want to edit first." };
+      if (dimensionEval.invalid) return { error: "the size isn’t valid for this model." };
+      if (editLoraMissing) return { error: `${selectedModel?.name ?? "this model"} needs its image-edit LoRA. Download it first.` };
+      const requests = [];
+      try {
+        for (const entry of prompts) {
+          const request = buildSimpleImageRequest({
+            ...requestSettings,
+            prompt: dev ? entry.prompt : entry.prompt.trim(),
+            negativePrompt: sendsNegative ? mergeNegativePhrases(negativePrompt, entry.negativePrompt) : "",
+          });
+          if (!request) return { error: "that resolution isn’t valid." };
+          requests.push(request);
+        }
+      } catch (error) {
+        return { error: error.message };
+      }
+      const renders = requests.reduce((sum, request) => sum + Math.max(1, Number(request.count) || 1), 0);
+      return { requests, renders, createJob: createImageJob, fallbackError: "Could not enqueue image job.", kind: "image" };
+    },
+  });
 
   async function generate() {
     if (!canGenerate) {
@@ -968,10 +1078,15 @@ export function SimpleImageStudio() {
           <label className="su-field-label" htmlFor="su-image-prompt">
             Prompt
           </label>
-          <button className="su-pill-btn" onClick={openGuide} type="button">
-            <Icon.Book size={13} />
-            Prompt guide
-          </button>
+          <span className="su-pill-row">
+            {onOpenPromptBuilder ? (
+              <PromptBuilderButton className="su-pill-btn" iconSize={13} onClick={onOpenPromptBuilder} />
+            ) : null}
+            <button className="su-pill-btn" onClick={() => openGuide({ report: <SheetHelpReport sheet="guide" /> })} type="button">
+              <Icon.Book size={13} />
+              Prompt guide
+            </button>
+          </span>
         </div>
         <textarea
           {...promptTokenInsertion.textareaProps}
@@ -1182,8 +1297,12 @@ export function SimpleImageStudio() {
       </button>
       {draftError || dimensionAdvice || portableRefusal ? <p className="su-error" role="alert">{draftError || dimensionAdvice || portableRefusal.detail}</p> : null}
       {portableFeedbackStatus(portableFeedback) ? <p role="status">{portableFeedbackStatus(portableFeedback)}</p> : null}
+      <PromptBatchStatus batch={promptBatch} noun="images" />
       {needsSource ? (
-        <p className="su-empty">Pick the image you want to edit to start a run.</p>
+        <p className="su-empty">
+          Pick the image you want to edit to start a run.{" "}
+          <HelpLink anchor="simple-edit-tab" topic="image-studio" />
+        </p>
       ) : null}
       {mossEdit && !mossComponents.ready ? <p role="status">The exact MOSS edit adapter is {mossComponents.state}. Open Advanced to install or repair it before editing.</p> : null}
       {/* The managed edit LoRA isn't downloaded yet. The worker would reject the run outright

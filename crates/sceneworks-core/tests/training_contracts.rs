@@ -1414,47 +1414,78 @@ fn ltx_video_target_resolves_image_dataset_into_plan() {
     assert!(!plan.dataset.items.is_empty());
 }
 
-#[test]
-fn training_plan_preserves_model_specific_item_options() {
-    let mut dataset = dataset_fixture();
-    dataset.items[0].extra.insert(
-        "ltxPreparedBundlePath".to_owned(),
-        serde_json::json!("prepared/item-0001.safetensors"),
-    );
-    dataset.items[0].extra.insert(
-        "ltxPreparedBundleSize".to_owned(),
-        serde_json::json!(123_u64),
-    );
-    let registry = builtin_training_targets();
-    let target = registry
-        .targets
-        .iter()
-        .find(|target| target.id == "ltx_video_lora")
-        .expect("ltx_video_lora target present");
-
-    let plan = build_training_plan(BuildTrainingPlan {
-        job_id: "job_ltx_options",
-        target,
-        dataset: &dataset,
-        config: target.defaults.clone(),
-        preset: None,
-        lora_id: "lora_ltx_options",
-        base_model_path: "/models/ltx".to_owned(),
-        dataset_root: Path::new("/data/training/ds_abc123"),
-        output_dir: Path::new("/data/loras/lora_ltx_options"),
-        file_name: "ltx_options.safetensors".to_owned(),
-        created_at: "2026-08-28T00:00:00Z".to_owned(),
+/// Every extra kind a data set item can carry: the Iris holdout split and named captions, the Iris
+/// depth and restoration sidecars, the LTX-2.5 prepared bundle, the Catalog video source record and
+/// a key no trainer knows.
+fn every_item_extra(index: usize) -> serde_json::Map<String, Value> {
+    json!({
+        "split": if index == 0 { "holdout" } else { "train" },
+        "captions": {"short": format!("short {index}")},
+        "irisDepth": {"path": format!("sidecars/{index}.depth.npy"), "maskPath": format!("sidecars/{index}.mask.png")},
+        "irisDegradedImage": format!("sidecars/{index}.degraded.png"),
+        "ltxPreparedBundlePath": format!("prepared/item-{index}.safetensors"),
+        "ltxPreparedBundleSize": 123,
+        "ltxPreparedBundleSha256": "a".repeat(64),
+        "videoSource": {"catalogId": "cat", "recordId": format!("item_{index}")},
+        "sourceUrl": "https://example.invalid/image.png",
     })
-    .expect("ltx plan resolves");
+    .as_object()
+    .unwrap()
+    .clone()
+}
 
-    assert_eq!(
-        plan.dataset.items[0].extra.get("ltxPreparedBundlePath"),
-        Some(&serde_json::json!("prepared/item-0001.safetensors"))
-    );
-    assert_eq!(
-        plan.dataset.items[0].extra.get("ltxPreparedBundleSize"),
-        Some(&serde_json::json!(123_u64))
-    );
+/// SW-7508: a data set gathers item extras for several trainers, and the worker hands every
+/// plan-item extra to the trainer as `TrainingItem::model_options`. Each target's plan carries
+/// exactly the extras its trainer reads (the table below, from the trainers at the inference pin),
+/// so FLUX.3 Klein (which refuses any per-item option) and Iris depth (which refuses any but its
+/// own) can train a data set that also carries other targets' extras.
+#[test]
+fn each_plan_carries_exactly_the_item_extras_its_trainer_reads() {
+    const IRIS_GENERATION: &[&str] = &["captions", "split"];
+    const LTX_2_5: &[&str] = &[
+        "ltxPreparedBundlePath",
+        "ltxPreparedBundleSha256",
+        "ltxPreparedBundleSize",
+    ];
+    let expected = |target_id: &str| -> &'static [&'static str] {
+        match target_id {
+            "iris_3b_generation" => IRIS_GENERATION,
+            "iris_3b_depth" => &["irisDepth"],
+            "iris_3b_restore" => &["irisDegradedImage"],
+            "ltx_2_5_video_lora" => LTX_2_5,
+            _ => &[],
+        }
+    };
+    let registry = builtin_training_targets();
+    for target in &registry.targets {
+        let mut dataset = if target.kernel.ends_with("_edit_lora") {
+            edit_dataset(&[1, 1])
+        } else {
+            dataset_fixture()
+        };
+        for (index, item) in dataset.items.iter_mut().enumerate() {
+            item.extra.extend(every_item_extra(index));
+        }
+        let plan = plan_for(&target.id, &dataset)
+            .unwrap_or_else(|error| panic!("{} plan: {error:?}", target.id));
+        assert_eq!(
+            plan.dataset.items.len(),
+            dataset.items.len(),
+            "{}",
+            target.id
+        );
+        for item in &plan.dataset.items {
+            let keys: Vec<&str> = item.extra.keys().map(String::as_str).collect();
+            assert_eq!(keys, expected(&target.id), "{}", target.id);
+        }
+        // The kept extras arrive unchanged.
+        for (index, item) in plan.dataset.items.iter().enumerate() {
+            let all = every_item_extra(index);
+            for (key, value) in &item.extra {
+                assert_eq!(Some(value), all.get(key), "{} {key}", target.id);
+            }
+        }
+    }
 }
 
 #[test]

@@ -13402,10 +13402,11 @@ fn sequential_overflow_rejects_only_a_genuine_staged_overflow() {
 #[test]
 fn too_big_error_names_model_budget_and_optional_staged() {
     // Plain resident reject (non-staging provider): no staged note.
-    let WorkerError::InvalidPayload(resident) = too_big_error("qwen-image", 46.0, 16.0, None)
+    let WorkerError::AdmissionRefused(resident) = too_big_error("qwen-image", 46.0, 16.0, None)
     else {
-        panic!("expected InvalidPayload");
+        panic!("expected AdmissionRefused");
     };
+    let resident = resident.message;
     assert!(
         resident.contains("qwen-image"),
         "names the model: {resident}"
@@ -13418,9 +13419,11 @@ fn too_big_error_names_model_budget_and_optional_staged() {
         "no staged note when not attempted: {resident}"
     );
     // Staged reject: the message also names the one-at-a-time requirement.
-    let WorkerError::InvalidPayload(staged) = too_big_error("sdxl", 46.0, 16.0, Some(24.0)) else {
-        panic!("expected InvalidPayload");
+    let WorkerError::AdmissionRefused(staged) = too_big_error("sdxl", 46.0, 16.0, Some(24.0))
+    else {
+        panic!("expected AdmissionRefused");
     };
+    let staged = staged.message;
     assert!(
         staged.contains("one component at a time"),
         "names the staged path: {staged}"
@@ -14459,11 +14462,12 @@ fn mochi_gate_admits_a_short_clip_and_rejects_a_long_one_on_the_same_mac() {
 #[test]
 fn mochi_too_big_error_names_model_budget_and_the_clip_length_lever() {
     let mac_64 = Some(MlxMemoryBudget { total_gb: 64.0 });
-    let Some(WorkerError::InvalidPayload(message)) =
+    let Some(WorkerError::AdmissionRefused(refusal)) =
         mochi_fit_error("mochi_1", MOCHI_Q4_RESIDENT_BYTES, 151, 848, 480, mac_64)
     else {
-        panic!("expected an InvalidPayload rejection");
+        panic!("expected an AdmissionRefused rejection");
     };
+    let message = refusal.message;
     assert!(message.contains("mochi_1"), "names the model: {message}");
     assert!(
         message.contains("unified memory"),

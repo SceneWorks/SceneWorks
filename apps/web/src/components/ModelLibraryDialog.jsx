@@ -1,5 +1,7 @@
 import React, { useEffect } from "react";
 import { Modal } from "./Modal.jsx";
+import { MODEL_LIBRARY_HELP_TARGETS } from "./modelLibraryHelpTargets.js";
+import { HelpLink } from "../help/HelpLink.jsx";
 
 // The blocked prompt for a model that is installed on a library the app cannot reach right now
 // (sc-19709). Everything it renders comes from the seam's typed context — the model's name and the
@@ -70,6 +72,7 @@ export function ModelLibraryDialog({
   return (
     <Modal
       className="discard-confirm-modal model-library-modal"
+      help={MODEL_LIBRARY_HELP_TARGETS.missing}
       describedBy="model-library-body"
       labelledBy="model-library-title"
       onClose={onCancel}
@@ -96,7 +99,8 @@ export function ModelLibraryDialog({
         {state.status === "retrying"
           ? "Checking for the library…"
           : state.status === "relocating"
-            ? "Checking that library…"
+            ? // Help does not open over a relocation in flight (SW-7493); this says why.
+              "Checking that library… Help opens when this check finishes."
             : state.error || state.hint || ""}
       </p>
       {/* The same exits either way — only which one leads changes. A mismatched library is not
@@ -142,6 +146,7 @@ export function ModelLibraryDialog({
             : "Relocating the model library is a desktop setting. On a shared server, reconnect the library on the machine running SceneWorks, then retry."}
         </p>
       )}
+      <HelpLink anchor="when-a-models-library-is-missing" topic="models">About model library locations</HelpLink>
     </Modal>
   );
 }
@@ -159,6 +164,7 @@ function ReplacementConfirmation({ state, onBack, onConfirm }) {
   return (
     <Modal
       className="discard-confirm-modal model-library-modal"
+      help={MODEL_LIBRARY_HELP_TARGETS.missing}
       describedBy="model-library-body"
       labelledBy="model-library-title"
       onClose={onBack}

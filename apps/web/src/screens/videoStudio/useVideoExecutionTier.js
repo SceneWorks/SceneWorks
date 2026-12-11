@@ -18,8 +18,7 @@ export function useVideoExecutionTier({
   macCapabilities,
   setModel,
   setRecipeTierRequest,
-  setRecipeModelNotice,
-  supportsQuantization
+  setRecipeModelNotice
 }) {
   // Sampler / scheduler menus and execution-tier lanes follow the active served backend.
   const activeBackend = servedBackend(macCapabilities);
@@ -33,8 +32,9 @@ export function useVideoExecutionTier({
   }, [fixedRecipeSource, setRecipeTierRequest]);
 
   // The same hosted q4/q8/bf16 matrices drive both native video backends. Candle Wan tiers must use
-  // this explicit picker too: sending the unrelated Torch GGUF `advanced.quantization` field to the
-  // Candle worker would otherwise be ignored and silently replaced by its default tier.
+  // this explicit picker too: any `advanced.quantization` other than "auto" (a Torch GGUF overlay)
+  // makes the job ineligible for the Candle lane (video_eligibility.rs `torch_quant_requested`,
+  // jobs_store/routing/candle.rs), so it is refused at submit or never claimed by a worker.
   const nativeTierLane =
     !fixedSource && (activeBackend === "mlx" ||
     (activeBackend === "candle" && candleVideoTierPickerAvailable(selectedModel)));
@@ -237,11 +237,9 @@ export function useVideoExecutionTier({
     }
   }, [recipeTierRequest, replayTierBlockMessage, model, selectedModel?.id, macVideoModels, baseExecutionTierBlockMessage, nativeTierLane, availableTiers, quantTier, setRecipeModelNotice, setRecipeTierRequest, handleTierChange]);
 
-  const showTorchQuantization = !fixedSource && activeBackend !== "mlx" && !nativeTierLane && supportsQuantization;
-
   const selectedTierQuantize =
     nativeTierLane && availableTiers.includes(quantTier) ? tierQuantize(quantTier) : null;
 
   const tierHasMemoryRisk = showTierPicker && ["q8", "bf16"].includes(quantTier);
-  return { activeBackend, tierPickerItems, showTierPicker, quantTier, tierSwitching, handleExecutionTierChange, executionTierBlockMessage, canStartNewGenerationFromReplay, startNewGenerationLabel, handleStartNewGenerationFromReplay, showTorchQuantization, selectedTierQuantize, tierHasMemoryRisk };
+  return { activeBackend, tierPickerItems, showTierPicker, quantTier, tierSwitching, handleExecutionTierChange, executionTierBlockMessage, canStartNewGenerationFromReplay, startNewGenerationLabel, handleStartNewGenerationFromReplay, selectedTierQuantize, tierHasMemoryRisk };
 }

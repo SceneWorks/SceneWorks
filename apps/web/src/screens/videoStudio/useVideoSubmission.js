@@ -1,6 +1,6 @@
 import { sourcePrecisionLabel } from "../../quantTier.js";
 import { composeNegativePrompt } from "../../data/appearanceCatalog.js";
-import { isLtx23PipelineModel, isLtx25VideoModel } from "./videoTierHelpers.js";
+import { isLtx25VideoModel } from "./videoTierHelpers.js";
 import { parseResolution } from "../../resolutionMatch.js";
 import { effectiveFitMode } from "../../components/FitModeControl.jsx";
 import { serializeLora } from "../../presetUtils.js";
@@ -60,7 +60,6 @@ export function useVideoSubmission({
   veda,
   resolution,
   durationHint,
-  motion,
   selectedTrack,
   replacementModeLabels,
   styleId,
@@ -70,9 +69,6 @@ export function useVideoSubmission({
   appearanceNegative,
   replayReferenceResize,
   selectedModel,
-  ltxPipeline,
-  distilledVariant,
-  precision,
   transformerVariant,
   vaeDecoder,
   autoDuration,
@@ -87,8 +83,6 @@ export function useVideoSubmission({
   supportsTextEncoderSelection,
   selectedTextEncoderModel,
   defaultTextEncoderId,
-  showTorchQuantization,
-  quantization,
   selectedTierQuantize,
   sampler,
   scheduler,
@@ -101,16 +95,16 @@ export function useVideoSubmission({
   stepsOverride,
   supportsGuidance,
   guidanceOverride,
-  showsLegacyLtxGuidanceControls,
-  ltxVideoCfg,
-  ltxVideoStg,
-  ltxVideoRescale,
   showClipStrength,
   videoConditioningStrength,
   bridgeRightVideoConditioningStrength,
   onLocalJobCreated
 }) {
-  function buildRequest() {
+  // SW-7479: a Batch Roulette entry passes its own prompt text, composed the way the studio composes
+  // its prompt box (`composeVideoPrompt` in VideoStudio); every other value is the studio's current
+  // setting. The names shadow the hook's own so both paths read one body.
+  function buildRequest(text = { prompt, negativePrompt, composedStack, composedStylePrompt, stylePromptBase }) {
+    const { prompt, negativePrompt, composedStack, composedStylePrompt, stylePromptBase } = text;
     // Fold the general-preset stack (epic 11949): send the composed prompt + negative and,
     // when a general sets aspect, the snapped resolution. The client is authoritative for the
     // composed prompt, so presetPromptResolvedClientSide tells the server to skip its fold.
@@ -228,7 +222,6 @@ export function useVideoSubmission({
           : {}),
         resolution,
         durationHint,
-        motion,
         selectedPersonTrack: selectedTrack ?? null,
         // The recipe's human-readable echo of the field above, so it follows the same gate — a
         // replayed SCAIL-2 recipe must not display a Replacement mode the job never carried.
@@ -246,7 +239,6 @@ export function useVideoSubmission({
         // sc-26691: a replayed H3 recipe's reference sizing, only while an H3 model is active
         // (any other family refuses the key at enqueue).
         ...(replayReferenceResize && isMinimaxH3Entry(selectedModel) ? replayReferenceResize : {}),
-        ...(isLtx23PipelineModel(selectedModel) ? { ltxPipeline, distilledVariant, ...(sourcePrecisionLabel(selectedModel) ? {} : { precision }) } : {}),
         ...(isLtx25VideoModel(selectedModel)
           ? {
               transformerVariant,
@@ -270,7 +262,6 @@ export function useVideoSubmission({
         selectedTextEncoderModel !== defaultTextEncoderId
           ? { textEncoderModel: selectedTextEncoderModel }
           : {}),
-        ...(!sourcePrecisionLabel(selectedModel) && showTorchQuantization && quantization !== "auto" ? { quantization } : {}),
         ...(!sourcePrecisionLabel(selectedModel) && selectedTierQuantize !== null ? { mlxQuantize: selectedTierQuantize } : {}),
         // Configurable sampler / scheduler (epic 1753). Sealed adapters
         // (LTX native, MLX) silently fall back to default; only the Wan
@@ -309,18 +300,6 @@ export function useVideoSubmission({
         Number.isFinite(Number(guidanceOverride))
           ? { guidanceScale: Number(guidanceOverride) }
           : {}),
-        // LTX native guidance knobs (epic 1753 sc-1769). Only emitted for
-        // the LTX adapter — the worker would silently ignore them on other
-        // adapters but keeping the payload tight avoids surprise overrides.
-        ...(showsLegacyLtxGuidanceControls && ltxVideoCfg !== "" && Number.isFinite(Number(ltxVideoCfg))
-          ? { videoCfgGuidanceScale: Number(ltxVideoCfg) }
-          : {}),
-        ...(showsLegacyLtxGuidanceControls && ltxVideoStg !== "" && Number.isFinite(Number(ltxVideoStg))
-          ? { videoStgGuidanceScale: Number(ltxVideoStg) }
-          : {}),
-        ...(showsLegacyLtxGuidanceControls && ltxVideoRescale !== "" && Number.isFinite(Number(ltxVideoRescale))
-          ? { videoRescaleScale: Number(ltxVideoRescale) }
-          : {}),
         // Clip-conditioning strengths (sc-3522, sc-3755; sc-8445 for Krea Realtime v2v). The
         // worker reads these from `advanced`, defaulting to 1.0 when absent — extend uses the
         // source-clip strength, bridge uses both left and right, and Krea Realtime's v2v uses
@@ -356,5 +335,5 @@ export function useVideoSubmission({
       setSubmitting(false);
     }
   }
-  return { submit, draft: buildRequest() };
+  return { submit, draft: buildRequest(), buildRequest };
 }

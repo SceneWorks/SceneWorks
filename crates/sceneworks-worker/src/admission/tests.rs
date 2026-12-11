@@ -3148,3 +3148,59 @@ fn tiered_describer_admissions_record_their_own_route_labels() {
         assert_eq!(plan.binding_stage_id, stage_id);
     }
 }
+
+/// SW-7505: only memory refusals become `AdmissionRefused` (and record `admissionRefusal`); an
+/// invalid pricing plan or an out-of-envelope geometry stays an ordinary `InvalidPayload`.
+#[test]
+fn only_memory_refusals_become_typed_admission_refusals() {
+    let memory = [
+        AdmissionRefusal::insufficient_memory(
+            "route",
+            "q4",
+            AdmissionPhase::Plan,
+            "load",
+            BudgetDomain::DeviceVram,
+            9,
+            4,
+            0,
+            Vec::new(),
+            Vec::new(),
+        ),
+        AdmissionRefusal::probe_unavailable(
+            "route",
+            AdmissionPhase::Run,
+            BudgetDomain::HostRam,
+            Vec::new(),
+            Vec::new(),
+            "probe failed",
+        ),
+    ];
+    for refusal in memory {
+        let reason = refusal.reason_code.clone();
+        assert!(
+            matches!(
+                refusal_to_worker_error(refusal),
+                WorkerError::AdmissionRefused(_)
+            ),
+            "{reason}"
+        );
+    }
+    let invalid_plan = AdmissionRefusal::invalid_plan(
+        "route",
+        AdmissionPhase::Plan,
+        BudgetDomain::DeviceVram,
+        "no rungs",
+    );
+    let geometry = AdmissionRefusal::geometry_envelope(
+        AdmissionPhase::Plan,
+        BudgetDomain::DeviceVram,
+        "too wide",
+    );
+    for refusal in [invalid_plan, geometry] {
+        let message = refusal.message.clone();
+        assert!(
+            matches!(refusal_to_worker_error(refusal), WorkerError::InvalidPayload(m) if m == message),
+            "{message}"
+        );
+    }
+}

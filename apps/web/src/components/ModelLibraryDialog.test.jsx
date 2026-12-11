@@ -124,6 +124,11 @@ describe("ModelLibraryDialog", () => {
     expect(onRetry).not.toHaveBeenCalled();
   });
 
+  it("says Help waits while a relocation is in flight (SW-7493)", async () => {
+    const dialog = await render({ state: { ...blocked(), status: "relocating" } });
+    expect(dialog.querySelector('[role="status"]').textContent).toBe("Checking that library… Help opens when this check finishes.");
+  });
+
   it("announces the seam's guidance for a still-missing library or a rejected folder", async () => {
     let dialog = await render({
       state: blocked({ hint: "That library is still not connected." }),
@@ -339,5 +344,12 @@ describe("ModelLibraryDialog — library replacement", () => {
       onCancelReplacement: vi.fn(),
     });
     expect(dialog.textContent).toContain("after a restart");
+  });
+
+  it("links to the Models help section on a missing library (SW-7503)", async () => {
+    const dialog = await render({ state: blocked() });
+    const link = dialog.querySelector("a.help-link");
+    expect(link.textContent).toBe("About model library locations");
+    expect(link.getAttribute("href")).toBe("#help/models/when-a-models-library-is-missing");
   });
 });

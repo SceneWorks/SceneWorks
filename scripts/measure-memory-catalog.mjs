@@ -3111,7 +3111,7 @@ async function classifyIdeogram46Anchor(row, models, hubs, affineRoots) {
     const root = configured ? await firstExistingDirectory([configured]) : null;
     row.roots.push({ label: "native affine package", path: root ?? `(${setting} unset)` });
     if (!root) {
-      return { ...row, status: "weights_missing", reason: `derive the package with --download-missing or set ${setting}` };
+      return { ...row, status: "weights_missing", reason: `a live campaign derives the package from installed BF16, or set ${setting}` };
     }
     const manifest = path.join(root, derivation.weightsFile);
     const validManifest = await stat(manifest).then(async info => info.isFile()
@@ -6172,9 +6172,9 @@ function table(rows, columns) {
 
 /** Derive each required tier once, outside the artifact upload directory. */
 export async function provisionIdeogram46Campaign(rows, args, invoke = run) {
-  if (!args.downloadMissing || args.dryRun || args.list) return null;
+  if (args.dryRun || args.list) return null;
   const pending = new Map(rows
-    .filter(row => row.status === "weights_missing" && row.affineProvision)
+    .filter(row => canProvisionIdeogramAffine(row, args.skipCurrent))
     .map(row => [row.affineProvision.tier, row.affineProvision.source]));
   if (!pending.size) return null;
   const [command, ...argv] = providerCommand(args.adapter);
@@ -6203,6 +6203,10 @@ export async function provisionIdeogram46Campaign(rows, args, invoke = run) {
 function missingIdeogramAffine(row) {
   return row.status === "weights_missing" && row.modelId === "ideogram_4_6_dev"
     && (row.tier === "q4" || row.tier === "q8");
+}
+
+function canProvisionIdeogramAffine(row, skipCurrent) {
+  return missingIdeogramAffine(row) && Boolean(row.affineProvision) && !(skipCurrent && row.current);
 }
 
 export async function main(argv = process.argv.slice(2)) {
@@ -6243,10 +6247,8 @@ export async function main(argv = process.argv.slice(2)) {
     for (const row of rows) process.stdout.write(`${row.key}: ${dryRunCompositionLine(row)}\n`);
     process.stdout.write("\n");
     const runnable = rows.filter(row => row.status === "runnable");
-    const affine = new Set(rows.filter(missingIdeogramAffine).map(row => row.tier));
-    if (args.downloadMissing) {
-      for (const tier of affine) process.stdout.write(`would derive Ideogram 4.6 ${tier} on CPU after preflight and source resolution\n`);
-    }
+    const affine = new Set(rows.filter(row => canProvisionIdeogramAffine(row, args.skipCurrent)).map(row => row.tier));
+    for (const tier of affine) process.stdout.write(`would derive Ideogram 4.6 ${tier} on CPU from installed BF16 after preflight\n`);
     for (const row of runnable) {
       process.stdout.write(`${row.key}\n  sourceCapture=${row.sourceCapture} physical=${row.physical} ltx25=${Boolean(row.ltx25SnapshotRoot)} budget=${probeBudgetMinutes(row, args.probeBudgetMinutes)}m\n`);
       for (const root of row.roots) process.stdout.write(`  ${root.label}: ${root.path}\n`);
@@ -6270,7 +6272,8 @@ export async function main(argv = process.argv.slice(2)) {
 
 async function executeCampaign(rows, args, { inferencePin, campaign, campaignDir, campaignPrefix, provisioned }) {
   const provisioningFailures = rows.flatMap(row => {
-    if (!args.downloadMissing || !missingIdeogramAffine(row)) return [];
+    if (args.skipCurrent && row.current) return [];
+    if (!missingIdeogramAffine(row) || (!args.downloadMissing && !row.affineProvision)) return [];
     const failure = provisioned?.failures.get(row.tier);
     const reason = failure ?? row.reason;
     process.stderr.write(`provision: ${row.key} unavailable: ${reason}\n`);

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { trainingApi } from "../../api/trainingResources.js";
 import { isAbortError } from "../../api.js";
 import { WorkPanel } from "../../components/WorkPanel.jsx";
+import { HelpLink } from "../../help/HelpLink.jsx";
 import { appConfirm } from "../../appConfirm.jsx";
 
 // The parent keys this component by project: an old workspace's response cannot populate a new one.
@@ -74,7 +75,7 @@ export function TrainingRunHistory({ projectId, token, refreshKey, renderRuns })
       hint="Add more steps to a completed LoRA run, or resume a canceled, interrupted or checkpointed failed run. Clearing the Queue keeps these runs available.">
       {page.loading ? <p role="status">Loading saved training runs…</p> : null}
       {page.error ? <p role="alert">{page.error}</p> : null}
-      {!page.loading && !page.error && page.jobs.length === 0 ? <p>No completed or recoverable stopped LoRA runs in this workspace yet.</p> : null}
+      {!page.loading && !page.error && page.jobs.length === 0 ? <p>No completed or recoverable stopped LoRA runs in this workspace yet. <HelpLink topic="training-studio" anchor="continue-training" /></p> : null}
       {renderRuns(page.jobs, { onRemove: remove, removing, removeDisabled: page.loading })}
       <div className="training-run-actions">
         <button className="secondary-action" type="button" disabled={page.loading || removalPending} onClick={() => load()}>Refresh runs</button>

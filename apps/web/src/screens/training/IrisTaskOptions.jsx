@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 
 import { errorMessage } from "../../errorMessage.js";
-import { irisRunLabel } from "../../training/irisOptions.js";
+import { irisRunLabel, shownBool } from "../../training/irisOptions.js";
 import { IRIS_TASK_SPECS, POLICY_TEXT, irisCheckSummary, irisTaskOptionInPlay } from "../../training/irisTaskOptions.js";
 import { GeneratedOptionControl, GeneratedOptionDisclosure } from "../../optionPanels/GeneratedOptionControl.jsx";
 import { TRAINING_OPTION_REGISTRY } from "../../optionPanels/trainingSchema.js";
@@ -69,7 +69,7 @@ export function IrisTaskOptions({
             onChange: (checked) => setBag(key, checked),
             renderer: "checkbox",
             validationField,
-            value: bag[key] === true,
+            value: shownBool(bag[key], spec),
           }}
           ctx={optionContext}
           key={key}

@@ -112,10 +112,21 @@ pub(crate) fn fit_refusal(
         available_gb,
     } = crate::fit_gate::fit_decision(needed_gb, available_gb)
     {
-        return Err(WorkerError::InvalidPayload(format!(
-            "{} {tier} needs {needed_gb:.1} GB of memory, but this worker has {available_gb:.1} GB available. Select a smaller installed tier.",
-            loop_utility::MODEL_NAME
-        )));
+        let domain = if cfg!(target_os = "macos") {
+            crate::admission::BudgetDomain::UnifiedMemory
+        } else {
+            crate::admission::BudgetDomain::DeviceVram
+        };
+        return Err(crate::admission::memory_refusal_gb(
+            domain,
+            "loop_tier_floor",
+            needed_gb,
+            available_gb,
+            format!(
+                "{} {tier} needs {needed_gb:.1} GB of memory, but this worker has {available_gb:.1} GB available. Select a smaller installed tier.",
+                loop_utility::MODEL_NAME
+            ),
+        ));
     }
     Ok(())
 }

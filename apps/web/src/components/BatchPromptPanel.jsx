@@ -9,9 +9,9 @@ import {
   parsePromptResolution,
   splitPromptLines,
 } from "../promptBatch.js";
-import { fromPromptBatchImport, serializePromptBatchExport } from "../promptBatchIO.js";
-import { saveExportFile } from "../saveExportFile.js";
 import { Icon } from "./Icons.jsx";
+import { trackedLazyImport } from "./LazyScreen.jsx";
+import { trackLazyWork } from "../lazyWork.js";
 import { parseAssetTags } from "../assetTags.js";
 
 // Batch authoring panel (sc-9955, epic 9952). Rendered in place of the single-prompt
@@ -140,31 +140,38 @@ export default function BatchPromptPanel({
     lastValues: Object.fromEntries(variables.map((variable) => [variable.key, variable.values])),
   });
 
-  const handleExport = async () => {
+  // Export and Import load the file layer on first use, so it stays off Image Studio's route
+  // (SW-F404 bundle budget). Both are tracked (lazyWork.js), so test teardown waits for them.
+  const handleExport = () => trackLazyWork("promptBatch.export", (async () => {
     setIoError("");
     const slug = (name || "prompt-batch").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
-    const file = new File([serializePromptBatchExport(currentExport())], `${slug || "prompt-batch"}.json`, {
-      type: "application/json",
-    });
     try {
+      const [{ serializePromptBatchExport }, { saveExportFile }] = await Promise.all([
+        trackedLazyImport(() => import("../promptBatchIO.js")),
+        trackedLazyImport(() => import("../saveExportFile.js")),
+      ]);
+      const file = new File([serializePromptBatchExport(currentExport())], `${slug || "prompt-batch"}.json`, {
+        type: "application/json",
+      });
       await saveExportFile(file);
     } catch (error) {
       setIoError(`Export failed: ${error?.message ?? String(error)}`);
     }
-  };
+  })());
 
-  const handleImportFile = async (event) => {
+  const handleImportFile = (event) => trackLazyWork("promptBatch.import", (async () => {
     setIoError("");
     const file = event.target.files?.[0];
     event.target.value = ""; // allow re-importing the same file
     if (!file) return;
     try {
+      const { fromPromptBatchImport } = await trackedLazyImport(() => import("../promptBatchIO.js"));
       const payload = fromPromptBatchImport(await file.text());
       onImport(payload);
     } catch (importError) {
       setIoError(importError.message);
     }
-  };
+  })());
 
   const promptCount = prompts.length;
   const saveDisabled = busy || !name.trim() || promptCount === 0;

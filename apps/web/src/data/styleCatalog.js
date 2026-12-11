@@ -7,10 +7,10 @@
 // wants the style's free-text `prompt`. `styleTextForId` is the one bridge between the two, so
 // the selection state can stay a single string id (clean for saved-state + the sc-13132 recipe
 // rehydration follow-on) while the payload fold still gets the prompt text it needs.
-import catalog from "./styles.json";
+import catalog from "./styles.json" with { type: "json" };
 // sc-13366: the per-style tailored subject prompts (also used to generate the preview thumbnails,
 // sc-13135). Surfaced in the Image Studio as a single per-style "Try:" hint when a style is selected.
-import thumbnailPrompts from "./styleThumbnailPrompts.json";
+import thumbnailPrompts from "./styleThumbnailPrompts.json" with { type: "json" };
 
 // The 8 authored groups, each `{ id, name, description, styles: [{ id, name, prompt }] }`.
 export const STYLE_GROUPS = catalog.groups;

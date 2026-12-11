@@ -1207,8 +1207,16 @@ pub(crate) fn select_request_with_budget_using_bundle(
                     )
                 })
                 .unwrap_or_default();
-            return Ok(MlxRequestAdmission::Rejected(WorkerError::InvalidPayload(
-                format!(
+            return Ok(MlxRequestAdmission::Rejected(
+                crate::admission::memory_refusal(
+                    crate::admission::BudgetDomain::UnifiedMemory,
+                    "request",
+                    minimum_required_host,
+                    budget
+                        .total_bytes
+                        .saturating_sub(budget.committed_bytes)
+                        .saturating_add(budget.reclaimable_bytes),
+                    format!(
                     "{} request {}x{} count {} needs at least {:.2} GiB at its smallest verified \
                  MLX host boundary, but no exact candidate fits the live unified-memory budget\
                  {alternative}",
@@ -1218,7 +1226,8 @@ pub(crate) fn select_request_with_budget_using_bundle(
                     inputs.count.max(1),
                     minimum_required_host as f64 / BYTES_PER_GIB,
                 ),
-            )));
+                ),
+            ));
         }
     } else {
         use crate::memory_strategy::CandidateBasis;
@@ -1909,7 +1918,7 @@ pub(crate) fn preflight_load_rejection(engine_id: &str, spec: &LoadSpec) -> Opti
         total as f64 / BYTES_PER_GIB
     };
     let reserve = crate::fit_gate::legacy_unified_reserve(available_gb).gb;
-    Some(WorkerError::InvalidPayload(format!(
+    Some(crate::admission::memory_refusal_gb(crate::admission::BudgetDomain::UnifiedMemory, "weights_residency", weights, (available_gb - reserve).max(0.0), format!(
         "{engine_id} cannot load this tier: its {} model weights need {weights:.2} GiB, \
          but only {:.2} GiB is available after the OS reserve ({available_gb:.2} GiB total). \
          No supported deferred load was selected; use a smaller installed tier or a Mac with more memory.",

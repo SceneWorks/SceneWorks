@@ -682,7 +682,7 @@
         "resolution": 1024,
         "saveEvery": 250,
         "seed": 42,
-        "optimizer": "adamw8bit",
+        "optimizer": "adamw",
         "advanced": {
           "controlType": "pose",
           "mixedPrecision": "bf16",
@@ -721,11 +721,7 @@
           4
         ],
         "optimizers": [
-          "adamw8bit",
-          "adamw",
-          "adam",
-          "prodigyopt",
-          "rose"
+          "adamw"
         ],
         "controlTypes": [
           "pose"
@@ -2867,7 +2863,9 @@
                 {
                   "type": "reference",
                   "probability": 1,
-                  "tensorKey": "video_reference"
+                  "tensorKey": "video_reference",
+                  "spatialScaleFactor": 32,
+                  "temporalScaleFactor": 8
                 }
               ]
             },
@@ -2877,7 +2875,9 @@
                 {
                   "type": "reference",
                   "probability": 1,
-                  "tensorKey": "audio_reference"
+                  "tensorKey": "audio_reference",
+                  "spatialScaleFactor": 1,
+                  "temporalScaleFactor": 4
                 }
               ]
             }
@@ -2889,7 +2889,9 @@
                 {
                   "type": "reference",
                   "probability": 1,
-                  "tensorKey": "video_reference"
+                  "tensorKey": "video_reference",
+                  "spatialScaleFactor": 32,
+                  "temporalScaleFactor": 8
                 },
                 {
                   "type": "firstFrame",
@@ -2907,7 +2909,9 @@
                 {
                   "type": "reference",
                   "probability": 1,
-                  "tensorKey": "audio_reference"
+                  "tensorKey": "audio_reference",
+                  "spatialScaleFactor": 1,
+                  "temporalScaleFactor": 4
                 }
               ]
             }

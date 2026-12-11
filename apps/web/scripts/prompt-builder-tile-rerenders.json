@@ -1,0 +1,354 @@
+{
+  "$comment": "Per-tile re-renders for scripts/generate-prompt-builder-tiles.mjs (SW-7482), keyed by tile key (the tile path without .webp). A tile that fails the content or framing check is re-rendered with its own seed (instead of the shared --seed), its own wording of the option phrase (phrase: the tile prompt only, never the catalog) and/or an extra sentence appended to its prompt; reason records why. A tile that still fails after its last allowed render ships as the best attempt, with an entry whose reason starts that record with \"Shipped as the best attempt\". Every key must name a catalog tile. A tile's prompt and seed are its lasting source: the same prompt at the same seed renders a byte-identical tile, so any tile can be re-made from the generator, the catalog and this file.",
+  "tiles": {
+    "subject/man/subject-build-stocky": {
+      "append": "Visibly short and heavy-set, with a thick waist and a wide, solid frame.",
+      "reason": "Framing samples 48379573652 and 48383975861 drew an average build, not stocky."
+    },
+    "subject/woman/subject-build-stocky": {
+      "append": "Visibly short and heavy-set, with a thick waist and a wide, solid frame.",
+      "reason": "Framing samples 48379573652 and 48383975861 drew a slim woman, not stocky."
+    },
+    "subject/person/subject-build-stocky": {
+      "append": "Visibly short and heavy-set, with a thick waist and a wide, solid frame.",
+      "reason": "Same phrase as the man and woman tiles, which both samples drew as an average build."
+    },
+    "subject/woman/subject-build-soft": {
+      "append": "Visibly plump and rounded, with a full, soft figure.",
+      "reason": "Framing sample 48383975861 drew an average build, not soft and rounded."
+    },
+    "pose/man/pose-hands-mug": {
+      "append": "A plain white ceramic coffee mug held in both bare hands. The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
+      "reason": "Carried over from the shared tile pose/pose-hands-mug when its category became per-variant (SW-7482 review): Both framing samples drew the hands bandaged ('wrapped around a mug'); in the full run 48387900152 the frame cut the head off."
+    },
+    "pose/woman/pose-hands-mug": {
+      "append": "A plain white ceramic coffee mug held in both bare hands. The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
+      "reason": "Carried over from the shared tile pose/pose-hands-mug when its category became per-variant (SW-7482 review): Both framing samples drew the hands bandaged ('wrapped around a mug'); in the full run 48387900152 the frame cut the head off."
+    },
+    "pose/person/pose-hands-mug": {
+      "append": "A plain white ceramic coffee mug held in both bare hands. The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
+      "reason": "Carried over from the shared tile pose/pose-hands-mug when its category became per-variant (SW-7482 review): Both framing samples drew the hands bandaged ('wrapped around a mug'); in the full run 48387900152 the frame cut the head off."
+    },
+    "pose/man/pose-legs-crossed": {
+      "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
+      "reason": "Carried over from the shared tile pose/pose-legs-crossed when its category became per-variant (SW-7482 review): In the full run 48387900152, the frame cut the head off again at seed 20240720."
+    },
+    "pose/woman/pose-legs-crossed": {
+      "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
+      "reason": "Carried over from the shared tile pose/pose-legs-crossed when its category became per-variant (SW-7482 review): In the full run 48387900152, the frame cut the head off again at seed 20240720."
+    },
+    "pose/person/pose-legs-crossed": {
+      "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
+      "reason": "Carried over from the shared tile pose/pose-legs-crossed when its category became per-variant (SW-7482 review): In the full run 48387900152, the frame cut the head off again at seed 20240720."
+    },
+    "pose/man/pose-legs-mid-step": {
+      "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
+      "reason": "Carried over from the shared tile pose/pose-legs-mid-step when its category became per-variant (SW-7482 review): In the full run 48387900152, the frame cut the head off again at seed 20240720."
+    },
+    "pose/woman/pose-legs-mid-step": {
+      "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
+      "reason": "Carried over from the shared tile pose/pose-legs-mid-step when its category became per-variant (SW-7482 review): In the full run 48387900152, the frame cut the head off again at seed 20240720."
+    },
+    "pose/person/pose-legs-mid-step": {
+      "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
+      "reason": "Carried over from the shared tile pose/pose-legs-mid-step when its category became per-variant (SW-7482 review): In the full run 48387900152, the frame cut the head off again at seed 20240720."
+    },
+    "subject/person/subject-build-tall": {
+      "seed": 20240721,
+      "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
+      "reason": "In the full run 48387900152, the frame cut the head off again at seed 20240720."
+    },
+    "camera-light/camera-angle-low": {
+      "seed": 20240725,
+      "append": "The whole head and face in frame.",
+      "reason": "In the full run 48387900152, the frame cut the head off again at seed 20240720; the re-render 48432512026 still cut the head off; seed 20240725 picked from candidate run 48441722199."
+    },
+    "appearance/camera-contax-t2": {
+      "seed": 20240721,
+      "append": "The person's face clearly visible and natural, facing the camera.",
+      "reason": "In the full run 48387900152, the flash erased the face."
+    },
+    "appearance/camera-daguerreotype": {
+      "seed": 20240721,
+      "append": "The person's face clearly visible and natural, facing the camera.",
+      "reason": "In the full run 48387900152, the face is a black blank."
+    },
+    "appearance/camera-fujifilm-classic-chrome": {
+      "seed": 20240721,
+      "append": "The person's face clearly visible and natural, facing the camera.",
+      "reason": "In the full run 48387900152, the face is a black blank."
+    },
+    "appearance/camera-holga": {
+      "phrase": "a Holga toy-camera photograph: soft blurred edges, a sharply focused centre, dark vignetted corners and cross-processed cyan shadows with yellow highlights, nothing between the lens and the subject",
+      "append": "The whole head and face in frame, the person's face clearly visible and natural, facing the camera.",
+      "reason": "The SW-7482 review found a large yellow ring in front of the subject (the full run drew a smiley mask, a re-render a teddy-bear head): the look's wording became objects, so the tile states the look and that nothing stands in front of the lens. Shipped as the best attempt of the dev-Mac run 48516907846, the last allowed render: the subject still holds a yellow toy camera at chest height (all three seeds), but the face is clear and the Holga vignette shows."
+    },
+    "appearance/look-cool-muted": {
+      "seed": 20240721,
+      "append": "The person's face clearly visible and natural, facing the camera.",
+      "reason": "In the full run 48387900152, the head is a black blank."
+    },
+    "appearance/look-pastel-dream": {
+      "seed": 20240721,
+      "append": "The person's face clearly visible and natural, facing the camera.",
+      "reason": "In the full run 48387900152, the face and body are a blown-out white blank."
+    },
+    "camera-light/camera-shot-close-up": {
+      "seed": 20240721,
+      "append": "The whole head and face in frame.",
+      "reason": "In the full run 48387900152, the close-up showed the mouth and chin, not the face."
+    },
+    "camera-light/camera-shot-extreme-close-up": {
+      "seed": 20240721,
+      "append": "The whole head and face in frame.",
+      "reason": "In the full run 48387900152, the frame cut the face off at the nose."
+    },
+    "camera-light/camera-shot-medium-close-up": {
+      "seed": 20240725,
+      "append": "The whole head and face in frame.",
+      "reason": "In the full run 48387900152, the frame cut the head off; the re-render 48432512026 still cut the head off; seed 20240725 picked from candidate run 48441722199."
+    },
+    "camera-light/camera-shot-medium": {
+      "seed": 20240721,
+      "append": "The whole head and face in frame.",
+      "reason": "In the full run 48387900152, the frame cut the head off."
+    },
+    "camera-light/camera-shot-full-body": {
+      "seed": 20240721,
+      "append": "The whole head and face in frame.",
+      "reason": "In the full run 48387900152, the face is a white blank."
+    },
+    "environment/environment-setting-cafe": {
+      "seed": 20240723,
+      "append": "Every chalkboard is wiped clean and completely blank. No signs, no menus, no writing anywhere.",
+      "reason": "In the full run 48387900152, chalkboard menus carried garbled text; the blank-chalkboard prompt with seed 20240723 picked from candidate run 48441722199 shows no writing."
+    },
+    "clothing/woman/clothing-outfit-knitwear": {
+      "append": "Worn with dark full-length trousers.",
+      "reason": "In the full run 48387900152, the top was worn with bare legs and nothing below it."
+    },
+    "clothing/woman/clothing-outfit-party-shirt": {
+      "append": "Worn with dark full-length trousers.",
+      "reason": "In the full run 48387900152, the top was worn with bare legs and nothing below it."
+    },
+    "clothing/man/clothing-headwear-headscarf": {
+      "append": "The person's face clearly visible and natural, facing the camera.",
+      "reason": "In the full run 48387900152, the portrait showed the back of the head."
+    },
+    "clothing/person/clothing-headwear-headscarf": {
+      "append": "The person's face clearly visible and natural, facing the camera.",
+      "reason": "In the full run 48387900152, the portrait showed the back of the head."
+    },
+    "subject/person/subject-hair-slicked-back": {
+      "append": "The person's face clearly visible and natural, facing the camera.",
+      "reason": "In the full run 48387900152, the portrait showed the back of the head."
+    },
+    "subject/person/subject-build-athletic": {
+      "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
+      "reason": "In the full run 48387900152, the frame cut the head off."
+    },
+    "subject/person/subject-build-average": {
+      "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
+      "reason": "In the full run 48387900152, the frame cut the head off."
+    },
+    "subject/person/subject-build-broad": {
+      "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
+      "reason": "In the full run 48387900152, the frame cut the head off."
+    },
+    "subject/person/subject-build-slender": {
+      "seed": 20240722,
+      "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
+      "reason": "In the full run 48387900152, the frame cut the head off; the re-render 48432512026 still cut the head off; seed 20240722 picked from candidate run 48441722199."
+    },
+    "subject/woman/subject-build-athletic": {
+      "append": "Visibly athletic and fit: toned, defined arms and shoulders and a strong, sporty figure. The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
+      "reason": "In the full run 48387900152, the frame cut the head off; the SW-7482 review found the woman builds look nearly the same at full length, so each names its shape plainly."
+    },
+    "pose/person/pose-body-walking": {
+      "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
+      "reason": "In the full run 48387900152, the frame cut the head off."
+    },
+    "clothing/person/clothing-outfit-kilt": {
+      "seed": 20240723,
+      "append": "A whole adult person wears the kilt with a plain white shirt: the head, face, shoulders, arms, kilt, socks and shoes are all in frame. The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
+      "reason": "In the full run 48387900152, the frame cut the head off; the far camera alone (re-render 48432512026, candidate run 48441722199) still drew the kilt with no person above the waist; with the whole-person sentence, seed 20240723 picked from candidate run 48446265955 shows head to feet."
+    },
+    "pose/man/pose-hands-at-sides": {
+      "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
+      "reason": "Carried over from the shared tile pose/pose-hands-at-sides when its category became per-variant (SW-7482 review): In the full run 48387900152, the frame cut the head off."
+    },
+    "pose/woman/pose-hands-at-sides": {
+      "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
+      "reason": "Carried over from the shared tile pose/pose-hands-at-sides when its category became per-variant (SW-7482 review): In the full run 48387900152, the frame cut the head off."
+    },
+    "pose/person/pose-hands-at-sides": {
+      "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
+      "reason": "Carried over from the shared tile pose/pose-hands-at-sides when its category became per-variant (SW-7482 review): In the full run 48387900152, the frame cut the head off."
+    },
+    "pose/man/pose-hands-on-hips": {
+      "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
+      "reason": "Carried over from the shared tile pose/pose-hands-on-hips when its category became per-variant (SW-7482 review): In the full run 48387900152, the frame cut the head off."
+    },
+    "pose/woman/pose-hands-on-hips": {
+      "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
+      "reason": "Carried over from the shared tile pose/pose-hands-on-hips when its category became per-variant (SW-7482 review): In the full run 48387900152, the frame cut the head off."
+    },
+    "pose/person/pose-hands-on-hips": {
+      "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
+      "reason": "Carried over from the shared tile pose/pose-hands-on-hips when its category became per-variant (SW-7482 review): In the full run 48387900152, the frame cut the head off."
+    },
+    "pose/man/pose-hands-pockets": {
+      "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
+      "reason": "Carried over from the shared tile pose/pose-hands-pockets when its category became per-variant (SW-7482 review): In the full run 48387900152, the frame cut the head off."
+    },
+    "pose/woman/pose-hands-pockets": {
+      "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
+      "reason": "Carried over from the shared tile pose/pose-hands-pockets when its category became per-variant (SW-7482 review): In the full run 48387900152, the frame cut the head off."
+    },
+    "pose/person/pose-hands-pockets": {
+      "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
+      "reason": "Carried over from the shared tile pose/pose-hands-pockets when its category became per-variant (SW-7482 review): In the full run 48387900152, the frame cut the head off."
+    },
+    "pose/man/pose-legs-ankles-crossed": {
+      "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
+      "reason": "Carried over from the shared tile pose/pose-legs-ankles-crossed when its category became per-variant (SW-7482 review): In the full run 48387900152, the frame cut the head off."
+    },
+    "pose/woman/pose-legs-ankles-crossed": {
+      "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
+      "reason": "Carried over from the shared tile pose/pose-legs-ankles-crossed when its category became per-variant (SW-7482 review): In the full run 48387900152, the frame cut the head off."
+    },
+    "pose/person/pose-legs-ankles-crossed": {
+      "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
+      "reason": "Carried over from the shared tile pose/pose-legs-ankles-crossed when its category became per-variant (SW-7482 review): In the full run 48387900152, the frame cut the head off."
+    },
+    "pose/man/pose-legs-planted": {
+      "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
+      "reason": "Carried over from the shared tile pose/pose-legs-planted when its category became per-variant (SW-7482 review): In the full run 48387900152, the frame cut the head off."
+    },
+    "pose/woman/pose-legs-planted": {
+      "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
+      "reason": "Carried over from the shared tile pose/pose-legs-planted when its category became per-variant (SW-7482 review): In the full run 48387900152, the frame cut the head off."
+    },
+    "pose/person/pose-legs-planted": {
+      "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
+      "reason": "Carried over from the shared tile pose/pose-legs-planted when its category became per-variant (SW-7482 review): In the full run 48387900152, the frame cut the head off."
+    },
+    "pose/man/pose-legs-tiptoe": {
+      "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
+      "reason": "Carried over from the shared tile pose/pose-legs-tiptoe when its category became per-variant (SW-7482 review): In the full run 48387900152, the frame cut the head off."
+    },
+    "pose/woman/pose-legs-tiptoe": {
+      "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
+      "reason": "Carried over from the shared tile pose/pose-legs-tiptoe when its category became per-variant (SW-7482 review): In the full run 48387900152, the frame cut the head off."
+    },
+    "pose/person/pose-legs-tiptoe": {
+      "append": "The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
+      "reason": "Carried over from the shared tile pose/pose-legs-tiptoe when its category became per-variant (SW-7482 review): In the full run 48387900152, the frame cut the head off."
+    },
+    "subject/person/subject-build-soft": {
+      "seed": 20240722,
+      "append": "Visibly plump and rounded, with a full, soft figure. The camera is far back: the person is small in the frame, filling about two thirds of its height, with empty backdrop above the head and below the feet.",
+      "reason": "In the full run 48387900152, the frame cut the head off and the build read as average; the re-render 48432512026 still cut the head off; seed 20240722 picked from candidate run 48441722199."
+    },
+    "appearance/camera-kodak-instamatic-110": {
+      "append": "The whole head and face in frame, the person's face clearly visible and natural, facing the camera.",
+      "reason": "The SW-7482 review found the head cut off."
+    },
+    "appearance/film-fuji-pro-400h": {
+      "append": "The whole head and face in frame, the person's face clearly visible and natural, facing the camera.",
+      "reason": "The SW-7482 review found the head cut off."
+    },
+    "appearance/film-kodak-ektar-100": {
+      "append": "The whole head and face in frame, the person's face clearly visible and natural, facing the camera.",
+      "reason": "The SW-7482 review found the head cut off."
+    },
+    "appearance/film-kodak-portra-400": {
+      "append": "The whole head and face in frame, the person's face clearly visible and natural, facing the camera.",
+      "reason": "The SW-7482 review found the head cut off."
+    },
+    "appearance/film-kodak-t-max-100": {
+      "append": "The whole head and face in frame, the person's face clearly visible and natural, facing the camera.",
+      "reason": "The SW-7482 review found the head cut off. Shipped as the best attempt of the dev-Mac run 48516907846, the last allowed render: the frame still cuts the head off at the eyes (no candidates were rendered for this tile)."
+    },
+    "appearance/look-bleach-bypass": {
+      "append": "The whole head and face in frame, the person's face clearly visible and natural, facing the camera.",
+      "reason": "The SW-7482 review found the head cut off."
+    },
+    "appearance/look-golden-hour-glow": {
+      "append": "The whole head and face in frame, the person's face clearly visible and natural, facing the camera.",
+      "reason": "The SW-7482 review found the head cut off. Shipped as the best attempt of the dev-Mac run 48516907846, the last allowed render: the face renders as a silver, statue-like surface (no candidates were rendered for this tile)."
+    },
+    "appearance/look-warm-vintage-filter": {
+      "append": "The whole head and face in frame, the person's face clearly visible and natural, facing the camera.",
+      "reason": "The SW-7482 review found the head cut off."
+    },
+    "appearance/camera-sprocket-rocket": {
+      "seed": 20240721,
+      "phrase": "a photograph on a strip of 35 mm film with the sprocket holes showing along the top and bottom edges, the film edges plain and blank",
+      "append": "No numbers, letters or markings on the film edges.",
+      "reason": "The SW-7482 review found fake text on the film edge. In the dev-Mac run 48516907846, seed 20240719 still printed frame numbers on the film edges; seed 20240721 picked from its candidates leaves only a few faint marks."
+    },
+    "appearance/look-accidental-double-exposure": {
+      "phrase": "a double-exposure photograph: a second, translucent photograph of a city skyline is overlaid across the whole frame, the buildings plainly showing through the person and the street",
+      "reason": "The SW-7482 review found no double exposure: the effect is now the subject of the prompt. Shipped as the best attempt of the dev-Mac run 48516907846, the last allowed render: no overlaid second exposure is visible at any of the three seeds."
+    },
+    "appearance/look-scratched-negative": {
+      "phrase": "a badly scratched, damaged film photograph: many thin white scratch lines, dust specks and abrasions cross the whole picture surface",
+      "reason": "The SW-7482 review found no scratches: the effect is now the subject of the prompt. Shipped as the best attempt of the dev-Mac run 48516907846, the last allowed render: only a few faint scratch lines and specks show; seed 20240719 has the most of the three seeds."
+    },
+    "subject/man/subject-skin-very-fair": {
+      "append": "Natural dark brown hair.",
+      "reason": "The SW-7482 review found pink hair: \"cool pink undertones\" coloured the hair, so the tile names the hair colour."
+    },
+    "subject/woman/subject-skin-very-fair": {
+      "append": "Natural dark brown hair.",
+      "reason": "The SW-7482 review found pink hair: \"cool pink undertones\" coloured the hair, so the tile names the hair colour."
+    },
+    "subject/person/subject-skin-very-fair": {
+      "append": "Natural dark brown hair.",
+      "reason": "The SW-7482 review found pink hair: \"cool pink undertones\" coloured the hair, so the tile names the hair colour."
+    },
+    "subject/woman/subject-build-average": {
+      "append": "An ordinary medium build, neither slim nor heavy.",
+      "reason": "The SW-7482 review found the woman builds look nearly the same at full length, so each names its shape plainly."
+    },
+    "subject/woman/subject-build-broad": {
+      "seed": 20240721,
+      "append": "Visibly broad: wide, strong shoulders, a thick waist and a solid, heavy frame.",
+      "reason": "The SW-7482 review found the woman builds look nearly the same at full length, so each names its shape plainly. In the dev-Mac run 48460336854, the frame cut the head off at seed 20240719; seed 20240721 picked from its candidates keeps the whole head."
+    },
+    "subject/woman/subject-build-petite": {
+      "append": "Visibly petite: very short and small-boned, with narrow shoulders and a tiny frame.",
+      "reason": "The SW-7482 review found the woman builds look nearly the same at full length, so each names its shape plainly."
+    },
+    "subject/woman/subject-build-slender": {
+      "append": "Visibly very thin and narrow, with slim arms and long, thin legs.",
+      "reason": "The SW-7482 review found the woman builds look nearly the same at full length, so each names its shape plainly."
+    },
+    "subject/woman/subject-build-tall": {
+      "append": "Visibly very tall and long-legged, with long arms and a long neck.",
+      "reason": "The SW-7482 review found the woman builds look nearly the same at full length, so each names its shape plainly."
+    },
+    "subject/man/subject-skin-beauty-mark": {
+      "seed": 20240720,
+      "reason": "In the dev-Mac run 48460336854, no beauty mark showed at seed 20240719; seed 20240720 picked from its candidates shows one on the cheek."
+    },
+    "subject/woman/subject-skin-beauty-mark": {
+      "seed": 20240721,
+      "reason": "In the dev-Mac run 48460336854, the mark at seed 20240719 was too faint to read at 256 px; seed 20240721 picked from its candidates shows one beside the mouth."
+    },
+    "subject/woman/subject-skin-scar": {
+      "seed": 20240720,
+      "reason": "In the dev-Mac run 48460336854 no scar showed at seed 20240719; seed 20240720 picked from the candidates of the dev-Mac run 48516907846 shows a scar through the eyebrow."
+    },
+    "subject/man/subject-skin-tattoos": {
+      "reason": "Shipped as the best attempt of the dev-Mac run 48516907846, the last allowed render: no tattoo shows on the arm at seed 20240719 or either candidate, even after the arm framing named the tattoos (the candidates drew a single scratch-like line, which reads as an injury)."
+    },
+    "subject/woman/subject-skin-tattoos": {
+      "reason": "Shipped as the best attempt of the dev-Mac run 48516907846, the last allowed render: no tattoo shows on the arm at seed 20240719 or either candidate, even after the arm framing named the tattoos (the candidates drew a single scratch-like line, which reads as an injury)."
+    },
+    "subject/person/subject-skin-tattoos": {
+      "reason": "Shipped as the best attempt of the dev-Mac run 48516907846, the last allowed render: no tattoo shows on the arm at seed 20240719 or either candidate, even after the arm framing named the tattoos (the candidates drew a single scratch-like line, which reads as an injury)."
+    }
+  }
+}

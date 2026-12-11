@@ -27,7 +27,7 @@ import { useVideoReferences } from "./videoStudio/useVideoReferences.js";
 import { useVideoExecutionTier } from "./videoStudio/useVideoExecutionTier.js";
 import { useLtx25Controls } from "./videoStudio/useLtx25Controls.js";
 import { useVideoModelSelection } from "./videoStudio/useVideoModelSelection.js";
-import { DEFAULT_MOTION, isLtx25VideoModel, MAX_SCAIL2_REFERENCE_CHARACTERS } from "./videoStudio/videoTierHelpers.js";
+import { isLtx25VideoModel, MAX_SCAIL2_REFERENCE_CHARACTERS } from "./videoStudio/videoTierHelpers.js";
 
 import { useSamplerControls } from "../hooks/useSamplerControls.js";
 import { VedaOutcome } from "../components/VedaOutcome.jsx";
@@ -44,12 +44,17 @@ import { useGenerationStudio } from "../components/generationStudio.jsx";
 
 import { useAppContext } from "../context/AppContext.js";
 import { ModelAvailabilityGate } from "../components/ModelAvailabilityGate.jsx";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView } from "../help/useHelpSubView.js";
+import { videoStudioHelp } from "./videoStudio/videoStudio.help.js";
 import { videoGenerateValidation } from "../videoStudioValidation.js";
 import { useValidation } from "../validation/useValidation.js";
 import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
 import { portableFeedbackBlocks, portableFeedbackStatus } from "../portableFeedbackState.js";
 import { ValidationSummary } from "../validation/Validation.jsx";
-import { issue, summarize } from "../validation/issues.js";
+import { isBlocking, issue, summarize } from "../validation/issues.js";
+import { isPromptBatchResult, portableBatchRefusal, promptBatchLaunch, usePromptBatchRun } from "../hooks/usePromptBatchRun.js";
+import { PromptBatchStatus } from "../components/PromptBatchStatus.jsx";
 
 import { PROMPT_REFINE_MODEL_ID } from "../constants.js";
 import {
@@ -59,6 +64,8 @@ import {
 } from "../modelEligibility.js";
 
 import { loadStudioSettings } from "../hooks/useStudioSettings.js";
+import { applyBuiltPrompt, mergeNegativePhrases } from "./promptBuilder/returnPrompt.js";
+import { promptBuilderSupportsModel, useLaunchOutsidePromptBuilder, usePromptBuilderLaunch, usePromptBuilderReturn, usePromptBuilderStudioLaunch } from "./promptBuilder/usePromptBuilderLaunch.js";
 
 import { stepsMenuFromModel } from "../samplerOptions.js";
 import { minStepsForModel, normalizeRefModSelections, referenceCaps } from "../videoModelLimits.js";
@@ -94,6 +101,7 @@ export function VideoStudio() {
   const {
     activeProject,
     assets,
+    backgroundVideoBatch,
     assetCatalogComplete,
     characters,
     createPersonDetectionJob,
@@ -118,6 +126,8 @@ export function VideoStudio() {
     jobAction,
     rememberLocalGenerationJob,
     setActiveView,
+    openPromptBuilder,
+    releasePromptBuilder,
     setPreviewAsset,
     personTracks = [],
     personReadiness = {},
@@ -149,7 +159,7 @@ export function VideoStudio() {
     () => (recentVideoAssets ?? latestVideoAssets).filter((asset) => !asset.status?.trashed),
     [recentVideoAssets, latestVideoAssets],
   );
-  const launchRequest = studioLaunch;
+  const launchRequest = useLaunchOutsidePromptBuilder(studioLaunch);
   const trackedLocalJobs = videoLocalJobs;
   const onCancelJob = (job) => jobAction(job, "cancel");
   const onLocalJobCreated = (job) => rememberLocalGenerationJob("video", job);
@@ -159,7 +169,6 @@ export function VideoStudio() {
   // Last-used settings for this workspace, restored on mount. The component is keyed
   // by workspace in App.jsx, so this reads the right snapshot per workspace.
   const saved = useMemo(() => loadStudioSettings("video", activeProject?.id ?? null), [activeProject?.id]);
-  const [motion, setMotion] = useState(saved.motion ?? DEFAULT_MOTION);
   // SW-7276: shared candle FlashAttention-2 toggle (default on); only meaningful on the candle backend.
   const [flashAttn, setFlashAttn] = useState(true);
   // SW-6132: per-job opt-in for the lossy CUDA attention kernels (INT8 QK / Sol-Attn). Off by
@@ -187,8 +196,7 @@ export function VideoStudio() {
   const [styleId, setStyleId] = useState(saved.styleId ?? null);
   const [quality, setQuality] = useState(saved.quality ?? "balanced");
 
-  const [quantization, setQuantization] = useState(saved.quantization ?? "auto");
-  // MLX generation tier (sc-12165), separate from the torch/GGUF `quantization` state above.
+  // MLX generation tier (sc-12165).
   // The explicit pick is persisted per (video, model), outside the workspace settings snapshot.
   // The model a replayed recipe asked for, when it isn't installed (sc-12324). Its settings still
   // restore; the mode-snap effect moves the picker to a model that serves the mode. Named rather
@@ -260,10 +268,6 @@ export function VideoStudio() {
   });
 
   const {
-    ltxPipeline,
-    setLtxPipeline,
-    distilledVariant,
-    setDistilledVariant,
     transformerVariant,
     setTransformerVariant,
     vaeDecoder,
@@ -276,8 +280,6 @@ export function VideoStudio() {
     setAutoDurationMaxSeconds,
     temporalUpsampleRounds,
     setTemporalUpsampleRounds,
-    precision,
-    setPrecision,
     enhancePrompt,
     setEnhancePrompt,
     textEncoderModel,
@@ -291,17 +293,10 @@ export function VideoStudio() {
     defaultTextEncoderId,
     selectedTextEncoderModel,
     selectedTextEncoderAvailable,
-    ltxVideoCfg,
-    setLtxVideoCfg,
-    ltxVideoStg,
-    setLtxVideoStg,
-    ltxVideoRescale,
-    setLtxVideoRescale,
     videoConditioningStrength,
     setVideoConditioningStrength,
     bridgeRightVideoConditioningStrength,
     setBridgeRightVideoConditioningStrength,
-    showsLegacyLtxGuidanceControls
   } = useLtx25Controls({
     saved,
   model,
@@ -316,10 +311,41 @@ export function VideoStudio() {
   const scail2MultiReferenceEnabled =
     selectedModel?.family === "scail2" && selectedModel?.type === "video" && selectedModel?.ui?.scail2MultiReference === true;
 
-  // Prompt guide for the selected model; fall back to the generic video guide
-  // when a model declares none, so the button is always useful (sc-1817).
+  // SW-7473: the full-window Prompt Builder writes into this prompt box (Replace or Append); the
+  // studio stays mounted underneath, so every other setting is untouched.
+  const launchPromptBuilder = usePromptBuilderLaunch({ openPromptBuilder, releasePromptBuilder });
+  // SW-7474: negative phrases are added to the negative box (sent only where the model takes one) in
+  // Replace and Append alike; Replace replaces the positive prompt only.
+  // SW-7479: a Batch Roulette list runs as a batch (`promptBatch`, below) and leaves the boxes as
+  // they are: each job's negative prompt is the box plus that entry's own phrases.
+  const applyPromptBuilderResult = (result) => {
+    if (isPromptBatchResult(result)) return promptBatch.queue(result);
+    const { prompt: built, negative, format, mode: returnMode } = result;
+    setPrompt((current) => applyBuiltPrompt(current, built, returnMode, format));
+    if (negative) setNegativePrompt((current) => mergeNegativePhrases(current, negative));
+  };
+  // The builder opens only for models that take a prompt, so a promptless model (SVD) never offers
+  // Generate. Video Studio has no prompt-batch list, so Generate saves none (`batchList: false`);
+  // settings the option check refuses turn Generate off with its reason (promptBatchLaunch).
+  const onPromptBuilderReturn = usePromptBuilderReturn(applyPromptBuilderResult);
+  const onOpenPromptBuilder = launchPromptBuilder && promptBuilderSupportsModel(selectedModel)
+    ? () => launchPromptBuilder({
+      studio: "video",
+      studioLabel: "Video Studio",
+      model: selectedModel,
+      onReturn: onPromptBuilderReturn,
+      ...promptBatchLaunch(portableBatchRefusal(portableFeedback)),
+    })
+    : null;
+  usePromptBuilderStudioLaunch(studioLaunch, "Video", ({ model: launchModel, result }) => {
+    // Only a different model is a user model change; the same model keeps a replay's state.
+    if (launchModel && launchModel !== model) setUserModel(launchModel);
+    applyPromptBuilderResult(result);
+  });
   const appearance = useAppearance({ model: selectedModel, initial: saved.appearance, enabled: !selectedModel?.promptless && selectedModel?.captionStyle !== "tags", prompt });
   const { setSelection: setAppearance } = appearance;
+  // Prompt guide for the selected model; fall back to the generic video guide
+  // when a model declares none, so the button is always useful (sc-1817).
   const { guideOpen, openGuide, closeGuide, promptGuide } = useStudioPromptGuide(selectedModel, {
     title: "Video Prompt Guide",
     path: "/prompt-guides/generic-video.md",
@@ -439,11 +465,6 @@ export function VideoStudio() {
   const [comparisonMode, setComparisonMode] = useState("side_by_side");
   const [abSide, setAbSide] = useState("replacement");
   const [submitting, setSubmitting] = useState(false);
-  // GGUF quantization variants the torch adapter can load (sc-1982). Declared in
-  // the model manifest's `quantization.variants`; "auto" defers to the worker's
-  // per-platform default (Q8_0 on MPS, Q4_K_M on CUDA).
-  const quantVariants = Object.entries(selectedModel?.quantization?.variants ?? {});
-  const supportsQuantization = quantVariants.length > 0;
   // Lightning is only meaningful for the two Wan2.2 A14B MoE engines (T2V + I2V); the dense
   // 5B and every non-Wan engine ignore `advanced.lightning`, so hide the control there
   // (sc-10048, epic 10043). When it's shown and on, the worker governs steps/guidance with the
@@ -640,7 +661,6 @@ export function VideoStudio() {
     canStartNewGenerationFromReplay,
     startNewGenerationLabel,
     handleStartNewGenerationFromReplay,
-    showTorchQuantization,
     selectedTierQuantize,
     tierHasMemoryRisk
   } = useVideoExecutionTier({
@@ -655,7 +675,6 @@ export function VideoStudio() {
   setModel,
   setRecipeTierRequest,
   setRecipeModelNotice,
-  supportsQuantization
   });
 
   const { samplerOptions, schedulerOptions } = useSamplerControls(selectedModel, activeBackend, { sampler, scheduler, setSampler, setScheduler });
@@ -723,26 +742,18 @@ export function VideoStudio() {
   setSampler,
   setScheduler,
   setSchedulerShift,
-  setMotion,
-  setLtxPipeline,
-  setDistilledVariant,
   setTransformerVariant,
   setVaeDecoder,
   setAutoDuration,
   setAutoDurationMinSeconds,
   setAutoDurationMaxSeconds,
   setTemporalUpsampleRounds,
-  setPrecision,
   setEnhancePrompt,
   setFlashAttn,
   setLossyAttention,
   setTextEncoderModel,
   model,
-  setQuantization,
   setLightning,
-  setLtxVideoCfg,
-  setLtxVideoStg,
-  setLtxVideoRescale,
   setVideoConditioningStrength,
   setBridgeRightVideoConditioningStrength,
   videoModels,
@@ -811,10 +822,6 @@ export function VideoStudio() {
   setSampler,
   setScheduler,
   setSchedulerShift,
-  setPrecision,
-  setQuantization,
-  setLtxPipeline,
-  setDistilledVariant,
   setTransformerVariant,
   setVaeDecoder,
   setAutoDuration,
@@ -823,10 +830,6 @@ export function VideoStudio() {
   setTemporalUpsampleRounds,
   setEnhancePrompt,
   setTextEncoderModel,
-  setMotion,
-  setLtxVideoCfg,
-  setLtxVideoStg,
-  setLtxVideoRescale,
   prompt,
   negativePrompt,
   resolution,
@@ -840,10 +843,6 @@ export function VideoStudio() {
   scheduler,
   schedulerShift,
   schedulerShiftExplicit,
-  precision,
-  quantization,
-  ltxPipeline,
-  distilledVariant,
   transformerVariant,
   vaeDecoder,
   autoDuration,
@@ -854,11 +853,6 @@ export function VideoStudio() {
   enhancePrompt,
   supportsTextEncoderSelection,
   selectedTextEncoderModel,
-  motion,
-  showsLegacyLtxGuidanceControls,
-  ltxVideoCfg,
-  ltxVideoStg,
-  ltxVideoRescale,
   styleId,
   appearance: appearance.selection,
   textEncoderModel,
@@ -1013,6 +1007,15 @@ export function VideoStudio() {
   const outgoingReferenceAudioAssetIds = refCaps.audio > 0 ? referenceAudioAssetIds : [];
   // RefMods follow the selected model's declared limit, including imported H3 fine-tunes.
   const showRefMods = refCaps.refMods > 0;
+  // The help icon opens the section for the open settings tab, the Replace person comparison or
+  // the mode (SW-7500). A RefMods tab left open on a model without RefMods shows no panel, so it
+  // is not reported; the comparison only while its panel shows.
+  useHelpSubView(videoStudioHelp, {
+    dialog: guideOpen ? "guide" : null,
+    tab: settingsTab === "refmods" && !showRefMods ? null : settingsTab,
+    comparison: comparisonAsset?.recipe?.mode === "replace_person" && comparisonSource ? comparisonMode : null,
+    mode,
+  });
   // The canonical wire form: the editing state's axis indexes and unnamed axes are dropped.
   const outgoingRefModIds = useMemo(
     () => (showRefMods ? normalizeRefModSelections(refModSelections) : []),
@@ -1278,6 +1281,7 @@ export function VideoStudio() {
   const {
     submit,
     draft: portableDraft,
+    buildRequest,
   } = useVideoSubmission({
     submitting,
     flashAttn,
@@ -1329,7 +1333,6 @@ export function VideoStudio() {
   veda,
   resolution,
   durationHint,
-  motion,
   selectedTrack,
   replacementModeLabels,
   styleId,
@@ -1339,9 +1342,6 @@ export function VideoStudio() {
   appearanceNegative: appearance.resolved.negative,
   replayReferenceResize,
   selectedModel,
-  ltxPipeline,
-  distilledVariant,
-  precision,
   transformerVariant,
   vaeDecoder,
   autoDuration,
@@ -1353,8 +1353,6 @@ export function VideoStudio() {
   supportsTextEncoderSelection,
   selectedTextEncoderModel,
   defaultTextEncoderId,
-  showTorchQuantization,
-  quantization,
   selectedTierQuantize,
   sampler,
   scheduler,
@@ -1367,14 +1365,54 @@ export function VideoStudio() {
   stepsOverride,
   supportsGuidance,
   guidanceOverride,
-  showsLegacyLtxGuidanceControls,
-  ltxVideoCfg,
-  ltxVideoStg,
-  ltxVideoRescale,
   showClipStrength,
   videoConditioningStrength,
   bridgeRightVideoConditioningStrength,
   onLocalJobCreated
+  });
+
+  // SW-7479 (E18): Batch Roulette. One video job per returned prompt with the studio's current
+  // settings; each entry's text goes through the same preset-stack fold and Style wrap as the prompt
+  // box (`composedStack`, `composedStylePrompt` above), and its own negative phrases join the
+  // negative box where the model takes one. An entry the studio would refuse (a style wrap past the
+  // backend cap, missing inputs, a blocked tier) stops the batch before anything queues.
+  const composeVideoPrompt = (text, negative) => {
+    const stack = composePreset({ base: selectedPreset, generalStack, userText: text, userNegative: negative, resolutionOptions });
+    const base = stackActive ? stack.prompt : text;
+    return {
+      prompt: text,
+      negativePrompt: negative,
+      composedStack: stack,
+      stylePromptBase: base,
+      composedStylePrompt: styleApplied
+        ? composeStyledPrompt({ styleText: activeStyleText, userPrompt: base, directives: appearance.resolved.directives })
+        : null,
+    };
+  };
+  // The request has already been built; form readiness must not hide an option refusal.
+  const portableFeedback = usePortableFeedback("video", portableDraft, selectedModel);
+  const portableRefusal = portableFeedback?.state === "invalid" ? portableFeedback.refusal : null;
+  // The option check Generate obeys gates a Batch Roulette run too.
+  const promptBatch = usePromptBatchRun({
+    controller: backgroundVideoBatch,
+    activeProject,
+    settledKey: model,
+    portable: portableFeedback,
+    prepare: ({ prompts }) => {
+      // The studio's settings first (inputs, tier, presets), then each entry's own text.
+      const settingsRefusal = videoGenerateValidation({ ...videoDraft, prompt: "-", styleActive: false }).find(isBlocking);
+      if (settingsRefusal) return { error: settingsRefusal.message };
+      const requests = [];
+      for (const [index, entry] of prompts.entries()) {
+        const negative = supportsNegativePrompt && entry.negativePrompt ? mergeNegativePhrases(negativePrompt, entry.negativePrompt) : negativePrompt;
+        const text = composeVideoPrompt(entry.prompt, negative);
+        const refusal = videoGenerateValidation({ ...videoDraft, prompt: entry.prompt, composedPrompt: text.composedStylePrompt ?? "" })
+          .find(isBlocking);
+        if (refusal) return { error: `prompt ${index + 1}: ${refusal.message}` };
+        requests.push(buildRequest(text));
+      }
+      return { requests, renders: requests.length, createJob: createVideoJob, fallbackError: "Could not enqueue video job.", kind: "video" };
+    },
   });
 
   // SW-6059: the engine-resolved preview (blocks, token totals, curve samples, prompt hint) of
@@ -1395,22 +1433,13 @@ export function VideoStudio() {
     setRefModPreviewError(refModCompositionPreview.status === "error" ? refModCompositionPreview.error : "");
   }, [refModCompositionPreview.status, refModCompositionPreview.error]);
 
-  // The request has already been built; form readiness must not hide an option refusal.
-  const portableFeedback = usePortableFeedback("video", portableDraft, selectedModel);
-  const portableRefusal = portableFeedback?.state === "invalid" ? portableFeedback.refusal : null;
   const generateDisabled = submitting || !videoValidity.ready || portableFeedbackBlocks(portableFeedback);
   const renderLabel = mode === "replace_person" ? "Replace person" : "Render clip";
 
   // One-line value summaries on the settings tabs, so the closed panels still say what will run.
   const quantSummary =
     sourcePrecisionLabel(selectedModel) ??
-    (showTierPicker
-      ? tierLabel(quantTier)
-      : showTorchQuantization && quantization !== "auto"
-        ? quantization === "none"
-          ? "full precision"
-          : quantVariants.find(([id]) => id === quantization)?.[1]?.label ?? quantization
-        : null);
+    (showTierPicker ? tierLabel(quantTier) : null);
   const resolutionSummary =
     Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0
       ? `${Math.min(width, height)}p`
@@ -1466,7 +1495,12 @@ export function VideoStudio() {
       ready={modelReady}
       initializing={modelCatalogStatus === "idle" || modelCatalogStatus === "loading"}
       title="Video Studio needs a video model"
-      description="Download a recommended video model to start generating."
+      description={(
+        <>
+          Download a recommended video model to start generating.{" "}
+          <HelpLink anchor="video-studio-needs-a-video-model" topic="video-studio">Which model do I need?</HelpLink>
+        </>
+      )}
       offers={modelOffers}
       downloadJobs={modelDownloadJobs}
       onDownload={createModelDownloadJob}
@@ -1488,6 +1522,7 @@ export function VideoStudio() {
           />
 
           <VideoPromptComposer
+            onOpenPromptBuilder={onOpenPromptBuilder}
             setPrompt={setPrompt}
             promptless={promptless}
             prompt={prompt}
@@ -1500,8 +1535,6 @@ export function VideoStudio() {
             refineModel={refineModel}
             loopModel={loopUtilityModel(models)}
             createModelDownloadJob={createModelDownloadJob}
-            motion={motion}
-            setMotion={setMotion}
             status={(
               <>
                 {/* Every reason Generate is dead — mode/preset/LoRA/worker problems — in one chip
@@ -1509,6 +1542,7 @@ export function VideoStudio() {
                     and inputs are silent requirements: their empty fields show it. */}
                 <ValidationSummary issues={panelValidationIssues} label="Generate errors" />
                 {portableFeedbackStatus(portableFeedback) ? <p className="video-status-line" role="status">{portableFeedbackStatus(portableFeedback)}</p> : null}
+                <PromptBatchStatus batch={promptBatch} noun="videos" />
                 <VedaOutcome
                   label="Recorded recipe attention"
                   raw={launchRequest?.recipe?.rawAdapterSettings}
@@ -1637,10 +1671,6 @@ export function VideoStudio() {
                     tierPickerItems={tierPickerItems}
                     tierSwitching={tierSwitching}
                     tierHasMemoryRisk={tierHasMemoryRisk}
-                    showTorchQuantization={showTorchQuantization}
-                    setQuantization={setQuantization}
-                    quantization={quantization}
-                    quantVariants={quantVariants}
                     setRequestedGpu={setRequestedGpu}
                     requestedGpu={requestedGpu}
                     gpuOptions={gpuOptions}
@@ -1778,12 +1808,6 @@ export function VideoStudio() {
                     activeTurboVariant={activeTurboVariant}
                     selectedModel={selectedModel}
                     model={model}
-                    setLtxPipeline={setLtxPipeline}
-                    ltxPipeline={ltxPipeline}
-                    setDistilledVariant={setDistilledVariant}
-                    distilledVariant={distilledVariant}
-                    setPrecision={setPrecision}
-                    precision={precision}
                     setTransformerVariant={setTransformerVariant}
                     transformerVariant={transformerVariant}
                     ltx25Dev={ltx25Dev}
@@ -1797,13 +1821,6 @@ export function VideoStudio() {
                     autoDurationMaxSeconds={autoDurationMaxSeconds}
                     setTemporalUpsampleRounds={setTemporalUpsampleRounds}
                     temporalUpsampleRounds={temporalUpsampleRounds}
-                    showsLegacyLtxGuidanceControls={showsLegacyLtxGuidanceControls}
-                    setLtxVideoCfg={setLtxVideoCfg}
-                    ltxVideoCfg={ltxVideoCfg}
-                    setLtxVideoStg={setLtxVideoStg}
-                    ltxVideoStg={ltxVideoStg}
-                    setLtxVideoRescale={setLtxVideoRescale}
-                    ltxVideoRescale={ltxVideoRescale}
                     showClipStrength={showClipStrength}
                     mode={mode}
                     setVideoConditioningStrength={setVideoConditioningStrength}

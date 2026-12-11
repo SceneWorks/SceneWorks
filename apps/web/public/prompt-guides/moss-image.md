@@ -10,7 +10,7 @@ The **Sampler** menu keeps the adapter's first sampling method as **Original 8-s
 
 In both 8-step methods CFG, negative prompts, skip layers, SLG and schedule shift are disabled. Switching OFF restores ordinary controls.
 
-Neither model supports reference images, edits, masks, poses, character conditioning or general style LoRAs. Install and memory errors identify the selected components; the worker never silently substitutes ordinary SFT for an acceleration request.
+In **Edit** mode both models edit through the MOSS edit adapter: install it once, add one to four reference images in order, and describe the change. Neither model supports masks, poses, character conditioning or general style LoRAs. Install and memory errors identify the selected components; the worker never silently substitutes ordinary SFT for an acceleration request.
 
 Ordinary SFT also offers ER-SDE alongside Euler, with Simple, Beta, Normal and SGM Uniform schedules. Euler with the MOSS training grid remains the default. Choose an output preset up to 2048x2048 (4MP).
 

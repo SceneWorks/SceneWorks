@@ -212,6 +212,56 @@ describe("App - the one-time embedded-workflow choice (sc-16390)", () => {
     await expect(nextGate).resolves.toBe(true);
   });
 
+  // E4: the Sharing request was answered when Settings opened; Back from Help later returns to
+  // the tab the user moved on to, not to Sharing again.
+  it("returns from Help to the Settings tab chosen after Sharing opened", async () => {
+    await renderApp();
+    await startGeneration();
+    await click(buttonNamed("Go to settings"));
+    await settle();
+    const selectedTab = () => document.querySelector('[aria-label="Settings section"] [role="tab"][aria-selected="true"]')?.textContent.trim();
+    expect(selectedTab()).toBe("Settings");
+
+    await click([...document.querySelectorAll('[aria-label="Settings section"] [role="tab"]')].find((tab) => tab.textContent.trim() === "Device"));
+    await click(document.querySelector(".topbar .topbar-help"));
+    await settle();
+    await click(document.querySelector(".help-back"));
+    await settle();
+    expect(selectedTab()).toBe("Device");
+  });
+
+  // SW-7510: the Sharing request ends with the Settings visit it opened; a later visit by the
+  // sidebar opens on the first tab, in Advanced, and without moving focus to Sharing in Simple.
+  it("opens a later Settings visit as usual after Sharing was shown", async () => {
+    await renderApp();
+    await startGeneration();
+    await click(buttonNamed("Go to settings"));
+    await settle();
+    const selectedTab = () => document.querySelector('[aria-label="Settings section"] [role="tab"][aria-selected="true"]')?.textContent.trim();
+    const navItem = (label) => [...document.querySelectorAll(".nav-item")].find((item) => item.textContent === label);
+    expect(selectedTab()).toBe("Settings");
+
+    await click(navItem("Queue"));
+    await click(navItem("Settings"));
+    await settle();
+    expect(selectedTab()).toBe("Appearance");
+  });
+
+  it("does not move focus to Sharing on a later Simple Settings visit", async () => {
+    await renderApp({ simpleUi: true });
+    await startGeneration();
+    await click(buttonNamed("Go to settings"));
+    await settle();
+    expect(document.activeElement?.textContent).toBe("Sharing");
+    const navItem = (label) => [...document.querySelectorAll(".su-nav-item")].find((item) => item.textContent.includes(label));
+
+    await click(navItem("Queue"));
+    await click(navItem("Settings"));
+    await settle();
+    expect(document.body.textContent).toContain("Include the recipe in generated images");
+    expect(document.activeElement?.textContent).not.toBe("Sharing");
+  });
+
   it("never asks again when the durable decision marker is already present", async () => {
     await renderApp({ workflowEmbedNoticeSeen: true });
     const { gate } = await startGeneration();

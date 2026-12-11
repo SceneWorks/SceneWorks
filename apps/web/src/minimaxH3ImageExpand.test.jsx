@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import React, { act } from "react";
 import JSON5 from "json5";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { click, imageSize, mountRoot, unmountRoot } from "./testUtils/dom.js";
 import { openPromptTool, openSettingsTab, promptToolButton } from "./screens/imageStudio/studioTestUtils.js";
 import {
@@ -44,6 +44,13 @@ vi.mock("./portableValidation.js", async (importOriginal) => ({
 import { AppContext } from "./context/AppContext.js";
 import { ImageStudio } from "./screens/ImageStudio.jsx";
 import { SimpleShell } from "./simple/SimpleShell.jsx";
+
+// Run batch loads its runtime with a dynamic import (useImageBatchRun.js `loadRuntime`). The
+// batch tests below wait a fixed number of macrotask turns for the run to finish, and a cold
+// import of that module graph takes more turns than that, so whichever batch test runs first
+// would race the import: it lost when this file ran alone and won only when another test file
+// had already transformed the module. Load it once up front so the click resolves it from cache.
+beforeAll(() => import("./screens/imageStudio/imageBatchRuntime.js"));
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const MANIFEST_PATH = resolve(HERE, "../../../config/manifests/builtin.models.jsonc");
@@ -290,8 +297,10 @@ describe("Expand prompt in the advanced Image Studio (SW-7102)", () => {
   // Batch mode: with the Expand prompt tool selected, Run batch is one click — every resolved
   // prompt (variables filled in, a leading [size] kept) is expanded first, then the images are
   // queued with the expansions. The batch list itself is not changed.
-  async function settle(rounds = 6) {
-    for (let round = 0; round < rounds; round += 1) {
+  async function settle(rounds = 6, until = () => true) {
+    // Lazy Image Studio chunks are transformed on first use, which takes real time when this file
+    // runs alone, so a fixed round count races them: keep going until `until()` holds.
+    for (let round = 0; round < rounds || (!until() && round < 2000); round += 1) {
       await act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 0));
       });
@@ -325,7 +334,7 @@ describe("Expand prompt in the advanced Image Studio (SW-7102)", () => {
     await openPromptTool("Expand", container);
     expect(container.textContent).toContain(H3_IMAGE_EXPAND_COPY.batch.hint);
     await click(buttonWithText(container, "Expand & run batch · 3"));
-    await settle();
+    await settle( 6, () => events.length >= 6);
 
     // Every expansion finishes before the first image is queued.
     expect(events).toEqual([

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppContext } from "../context/AppContext.js";
 import { SimpleModelManager } from "./SimpleModelManager.jsx";
 import { SimpleUiContext } from "./SimpleUiContext.js";
+import { response } from "../main.testSupport.jsx";
 import { mountRoot, unmountRoot } from "../testUtils/dom.js";
 
 // AC1 for the Simple shell (epic 20398, sc-20650): the two ownership choices, the linked-library
@@ -22,11 +23,15 @@ describe("SimpleModelManager checkpoint import (sc-20650)", () => {
     global.IS_REACT_ACT_ENVIRONMENT = true;
     ({ container, root } = mountRoot());
     createModelImportJob = vi.fn(async () => ({ payload: { modelId: "imported" } }));
+    // Opening the disclosure lists the linked libraries (the default ownership): an answer that
+    // lands, so no test ends with that request still pending.
+    vi.stubGlobal("fetch", vi.fn(async (url) => response(new URL(url).pathname.endsWith("/library-roots") ? { roots: [] } : [])));
   });
 
   afterEach(async () => {
     await unmountRoot(root, container);
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   async function render(context = {}) {
@@ -65,6 +70,14 @@ describe("SimpleModelManager checkpoint import (sc-20650)", () => {
     await act(async () => node.dispatchEvent(new MouseEvent("click", { bubbles: true })));
   }
 
+  // Opens the disclosure and waits for its library list to load: the empty-list note shows once
+  // the request has settled.
+  async function openDisclosure() {
+    await click(section().querySelector(".checkpoint-import-toggle"));
+    await vi.waitFor(() => expect(container.querySelector(".checkpoint-empty")).not.toBeNull());
+    expect(globalThis.fetch.mock.calls.some(([url]) => String(url).includes("/library-roots"))).toBe(true);
+  }
+
   function buttonNamed(name) {
     return [...container.querySelectorAll("button")].find((node) => node.textContent.trim() === name);
   }
@@ -78,7 +91,7 @@ describe("SimpleModelManager checkpoint import (sc-20650)", () => {
     // Collapsed means the catalog is still the page's subject.
     expect(container.querySelector('[role="radiogroup"]')).toBeNull();
 
-    await click(toggle);
+    await openDisclosure();
     const choices = [...container.querySelectorAll('[aria-label="Model ownership"] [role="radio"]')];
     expect(choices.map((node) => node.querySelector(".checkpoint-ownership-label").textContent)).toEqual([
       "Use existing model library",
@@ -88,7 +101,7 @@ describe("SimpleModelManager checkpoint import (sc-20650)", () => {
 
   it("reaches all five managed inputs from Simple", async () => {
     await render();
-    await click(section().querySelector(".checkpoint-import-toggle"));
+    await openDisclosure();
     await click([...container.querySelectorAll('[role="radio"]')].find((node) => node.textContent.startsWith("Add to SceneWorks")));
     const sources = container.querySelector('[aria-label="Where the checkpoint comes from"]');
     expect([...sources.querySelectorAll('[role="radio"]')].map((node) => node.textContent)).toEqual([
@@ -129,7 +142,7 @@ describe("SimpleModelManager checkpoint import (sc-20650)", () => {
         { id: "f", name: "Flux", type: "image", installState: "installed", loraCompatibility: { families: ["flux2"] } },
       ],
     });
-    await click(section().querySelector(".checkpoint-import-toggle"));
+    await openDisclosure();
     await click([...container.querySelectorAll('[role="radio"]')].find((node) => node.textContent.startsWith("Add to SceneWorks")));
     const family = [...container.querySelectorAll("label")]
       .find((node) => node.textContent.trim().startsWith("Family"))
@@ -143,7 +156,7 @@ describe("SimpleModelManager checkpoint import (sc-20650)", () => {
   // context's `refreshData`, asserted through the panel's own onRefreshCatalog contract.)
   it("makes no credential claim it never checked", async () => {
     await render();
-    await click(section().querySelector(".checkpoint-import-toggle"));
+    await openDisclosure();
     await click([...container.querySelectorAll('[role="radio"]')].find((node) => node.textContent.startsWith("Add to SceneWorks")));
     await click(buttonNamed("Civitai"));
     expect(container.querySelector(".checkpoint-credential-notice")).toBeNull();
@@ -155,7 +168,7 @@ describe("SimpleModelManager checkpoint import (sc-20650)", () => {
   // to the context's `createModelImportJob` is what makes that wire load-bearing.
   it("enqueues a managed import through the context's createModelImportJob", async () => {
     await render();
-    await click(section().querySelector(".checkpoint-import-toggle"));
+    await openDisclosure();
     await click(
       [...container.querySelectorAll('[role="radio"]')].find((node) =>
         node.textContent.startsWith("Add to SceneWorks"),
@@ -174,6 +187,7 @@ describe("SimpleModelManager checkpoint import (sc-20650)", () => {
 
     await click(buttonNamed("Queue Import"));
 
+    await vi.waitFor(() => expect(container.textContent).toContain("Import queued for imported."));
     expect(createModelImportJob).toHaveBeenCalledTimes(1);
     expect(createModelImportJob).toHaveBeenCalledWith({
       ownershipMode: "managed",

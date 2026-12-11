@@ -12,8 +12,12 @@ import { onPromptKeyDown, ModeTabs } from "../../components/generationStudio.jsx
 import { tierLabel } from "../../quantTier.js";
 import { H3_IMAGE_EXPAND_COPY, h3ImageProposedResolution } from "../../minimaxH3ImageExpand.js";
 import { H3ExpanderModelPicker } from "../../components/H3ExpanderModelPicker.jsx";
+import { useHelpSubView } from "../../help/useHelpSubView.js";
+import { imageStudioHelp } from "./imageStudio.help.js";
 
 import { SUBMIT_SHORTCUT_ARIA, SUBMIT_SHORTCUT_LABEL } from "../../components/submitShortcut.js";
+import { PromptBuilderButton } from "../promptBuilder/PromptBuilderButton.jsx";
+import { BatchConfirm } from "../../components/BatchConfirm.jsx";
 
 // Image Studio compose panel (studio layout simplification): a top row (mode switch left; Batch,
 // Prompt guide, Saved presets right), then ONE prompt box — the textarea (or the structured
@@ -78,6 +82,8 @@ export function ImagePromptComposer({
   setPromptMode,
   prompt,
   setPromptFromUser,
+  // SW-7472: opens the full-window Prompt Builder, which returns its prompt into this box.
+  onOpenPromptBuilder = null,
   // SW-7101: ref + onSelect from usePromptTokenInsertion, so reference tokens insert at the caret.
   promptTextareaProps,
   magicPrompt,
@@ -222,26 +228,28 @@ export function ImagePromptComposer({
     },
   ].filter(Boolean);
   const activeTool = tools.find((tool) => tool.id === promptTool) ?? null;
+  // Help sub-view (SW-7499): the open prompt tool card. ImageStudio reports the other facets.
+  useHelpSubView(imageStudioHelp, { tool: activeTool?.id ?? null });
 
   // Scene suggestions sit in the prompt box footer (UI-refinement 4a). Free-text prompts only;
   // structured models get the builder + magic-prompt. Edit mode swaps them for the built-in edit
   // instructions, which live with the Edit inputs (a scene description is not an instruction).
   const showSuggestions = !structuredPromptModel && mode !== "edit_image" && suggestions.length > 0;
+  // The studio passes the opener only for models the builder supports (promptBuilderSupportsModel).
+  // SW-7478: Batch mode shows it too; there it opens with Batch Roulette, whose list becomes the batch.
+  const showPromptBuilder = typeof onOpenPromptBuilder === "function";
 
   const generateButton = batchMode ? (
     batchConfirmPending ? (
-      <div className="batch-confirm" role="alertdialog">
-        <span>
-          Queue {batchTotal} images? That’s a large batch.
-          {h3BatchExpandOn ? H3_IMAGE_EXPAND_COPY.batch.confirm(batchJobCount) : ""}
-        </span>
-        <button className="prompt-cta studio-generate" onClick={() => runBatch(true)} type="button">
-          <Icon.Play size={14} /> Queue {batchTotal}
-        </button>
-        <button className="batch-btn ghost" onClick={() => setBatchConfirmPending(false)} type="button">
-          Cancel
-        </button>
-      </div>
+      <BatchConfirm
+        confirmClassName="prompt-cta studio-generate"
+        confirmLabel={<><Icon.Play size={14} /> Queue {batchTotal}</>}
+        onCancel={() => setBatchConfirmPending(false)}
+        onConfirm={() => runBatch(true)}
+      >
+        Queue {batchTotal} images? That’s a large batch.
+        {h3BatchExpandOn ? H3_IMAGE_EXPAND_COPY.batch.confirm(batchJobCount) : ""}
+      </BatchConfirm>
     ) : (
       <button
         className="studio-generate"
@@ -436,6 +444,8 @@ export function ImagePromptComposer({
               />
             ) : promptInput}
             <div className="studio-prompt-box-foot">
+              {showPromptBuilder ? <PromptBuilderButton onClick={onOpenPromptBuilder} /> : null}
+              {showPromptBuilder && tools.length ? <span className="studio-prompt-box-divider" aria-hidden="true" /> : null}
               {tools.map((tool) => (
                 <button
                   aria-pressed={activeTool?.id === tool.id}

@@ -5,6 +5,7 @@ import { parseMagicPromptCaption } from "../../ideogramCaption.js";
 import { H3_IMAGE_EXPAND_COPY, h3ImageProposedResolution } from "../../minimaxH3ImageExpand.js";
 import { isModelMissing } from "../../modelMissing.js";
 import { parseAssetTags } from "../../assetTags.js";
+import { mergeNegativePhrases } from "../promptBuilder/returnPrompt.js";
 
 // One dataset item replaces every source slot from the single-edit form. Both the request
 // builder and the geometry preview use this contract, so hidden references cannot leak in.
@@ -47,12 +48,15 @@ export function createPromptComposer({
 export function createImageRequestBuilder({
   settings, composeJobPrompt, mossEdit, mossPromptBatch, stackResolution,
   promptCharLimit, caption, magicPromptBackend,
-  batchTagsText = "",
+  batchTagsText = "", negativePromptEnabled = true,
 }) {
   const buildJobRequest = (overrides = {}) => {
     const { foldPrompt, isStructured, promptToSend } = composeJobPrompt(overrides);
     return buildImageJobRequest({
       ...settings,
+      // A Batch Roulette prompt's own negative phrases join the studio's negative prompt (SW-7483),
+      // only where the job sends one (an engine without a negative axis gets none).
+      ...(overrides.negativePrompt && negativePromptEnabled ? { negativePrompt: mergeNegativePhrases(settings.negativePrompt ?? "", overrides.negativePrompt) } : {}),
       ...(overrides.editSourceAssetId ? imageDatasetSourceSettings(overrides.editSourceAssetId) : {}),
       promptToSend,
       appearancePromptBatch: overrides.appearancePromptBatch?.map((text) => composeJobPrompt({ ...overrides, promptToSend: text }).promptToSend),
@@ -80,6 +84,7 @@ export function createImageRequestBuilder({
       submitBackend: opts.submitBackend ?? magicPromptBackend,
       resolutionOverride: opts.resolution ?? null,
       editSourceAssetId: opts.editSourceAssetId,
+      negativePrompt: opts.negativePrompt,
     });
     const tags = parseAssetTags(batchTagsText, { quoted: true });
     return tags.length ? { ...request, tags } : request;

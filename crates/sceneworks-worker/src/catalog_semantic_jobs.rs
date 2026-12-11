@@ -616,9 +616,11 @@ fn run_vision_generation(
         |output| output.kv_cache.as_ref(),
     )
     .emit(job_id);
-    generation
-        .map(|output| output.text)
-        .map_err(|error| WorkerError::Engine(format!("catalog vision inference failed: {error}")))
+    generation.map(|output| output.text).map_err(|error| {
+        crate::llm_admission_refusal("catalog vision inference failed", &error).unwrap_or_else(
+            || WorkerError::Engine(format!("catalog vision inference failed: {error}")),
+        )
+    })
 }
 
 #[cfg(native_lane)]
@@ -1648,7 +1650,7 @@ mod tests {
         let job_id = "catalog-vision-refused";
         let error = run_vision_generation(&RefusingLlm, &request, job_id).unwrap_err();
         assert!(
-            matches!(&error, WorkerError::Engine(message) if message.contains("catalog vision inference failed")),
+            matches!(&error, WorkerError::AdmissionRefused(refusal) if refusal.message.contains("catalog vision inference failed")),
             "{error:?}"
         );
         let events = events_for(job_id);

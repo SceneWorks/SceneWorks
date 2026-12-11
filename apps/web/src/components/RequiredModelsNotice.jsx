@@ -2,6 +2,7 @@ import { downloadSizeText } from "../formatting.js";
 import React, { useEffect, useState } from "react";
 import { WorkerProgressCard } from "./WorkerProgressCard.jsx";
 import { terminalStatuses } from "../constants.js";
+import { HelpLink } from "../help/HelpLink.jsx";
 
 // Inline "this feature needs a model you don't have" notice with a download offer.
 //
@@ -153,6 +154,7 @@ export function RequiredModelsNotice({
           Open the Model Manager
         </button>
       ) : null}
+      <HelpLink anchor="when-a-page-needs-a-model" topic="models">How model downloads work</HelpLink>
     </div>
   );
 }

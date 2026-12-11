@@ -6,6 +6,9 @@ export const systemApi = {
   workers: (token, options) => apiFetch("/api/v1/workers", token, options),
   uiPreferences: (token, options = {}) =>
     apiFetch(`/api/v1/ui-preferences`, token, options),
+  // The user-content preferences (studio settings, tier picks, builder sessions): token-gated.
+  privateUiPreferences: (token, options = {}) =>
+    apiFetch(`/api/v1/ui-preferences/private`, token, options),
   health: (token, options = {}) =>
     apiFetch(`/api/v1/health`, token, options),
   capabilitiesMac: (token, options = {}) =>

@@ -105,6 +105,45 @@
   transform: translate(-50%, 0);
 }
 
+/* A tip with a "Learn more" help link (SW-7493). The bubble takes the pointer, a transparent
+   strip bridges the gap down to the (i) so moving onto the bubble keeps it open, and focus on the
+   link keeps it open for keyboard users. */
+.info-tip--help .info-tip-bubble {
+  pointer-events: auto;
+}
+
+.info-tip--help .info-tip-bubble::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  right: 0;
+  left: 0;
+  height: 9px;
+}
+
+.info-tip-text > * + * {
+  display: block;
+  margin-top: 6px;
+}
+
+.info-tip--help .info-tip-bubble:focus-within {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, 0);
+}
+
+.info-tip-more {
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: underline;
+}
+
+.info-tip-more:focus-visible {
+  outline: none;
+  border-radius: 2px;
+  box-shadow: var(--shadow-glow);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .info-tip-bubble { transition: none; }
 }

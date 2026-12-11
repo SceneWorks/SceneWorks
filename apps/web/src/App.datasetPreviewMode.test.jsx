@@ -174,7 +174,7 @@ describe("dataset-mode large viewer", () => {
     const findings = viewer().querySelector('[aria-label="Quality findings"]');
     expect(findings).not.toBeNull();
     expect(findings.querySelector("li").classList.contains("tone-warn")).toBe(true);
-    // Holdout is only offered for Iris training, which is not selected here.
+    // Holdout is only offered while an Iris generation target is usable; none is served here.
     expect(viewer().textContent).not.toContain("Holdout (validation only)");
 
     const dismiss = [...findings.querySelectorAll("button")].find((b) => b.textContent === "Dismiss finding");

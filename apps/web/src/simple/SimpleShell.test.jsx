@@ -268,6 +268,38 @@ describe("SimpleShell", () => {
     expect(container.querySelector(".su-topbar-title strong").textContent).toBe("Licenses");
   });
 
+  it("lists Help directly below Settings and opens Help home from the sidebar (SW-7491)", async () => {
+    await renderShell(root, baseContext());
+    expect([...container.querySelectorAll(".su-nav-item .su-nav-label")].map((node) => node.textContent)).toEqual([
+      "Image", "Video", "Audio", "Assets", "Model Manager", "Queue", "Settings", "Help", "Licenses",
+    ]);
+    await click(navButton(container, "Help"));
+    expect(container.querySelector(".su-topbar-title strong").textContent).toBe("Help");
+    expect(container.querySelector(".help-home h2").textContent).toBe("Help topics");
+    expect(container.querySelector(".help-start")).not.toBeNull();
+  });
+
+  it("opens the screen's Simple UI section from the top-bar help icon and goes back (SW-7491)", async () => {
+    await renderShell(root, baseContext());
+    await click(navButton(container, "Queue"));
+    const icon = container.querySelector(".su-topbar .su-topbar-help");
+    expect(icon.getAttribute("aria-label")).toBe("Help for Queue");
+    await click(icon);
+    expect(container.querySelector(".su-topbar-title strong").textContent).toBe("Help");
+    expect(container.querySelector(".help-topic-title").textContent).toBe("Queue");
+    // It opens at the topic's "Simple UI" section (D3).
+    const section = container.querySelector("#help-simple-ui");
+    expect(section.textContent).toBe("Simple UI");
+    expect(document.activeElement).toBe(section);
+    await click(buttonWithText(container, "Back to Queue"));
+    expect(container.querySelector(".su-topbar-title strong").textContent).toBe("Queue");
+    // Help from the sidebar while a topic is open shows Help home, with no way back.
+    await click(icon.isConnected ? icon : container.querySelector(".su-topbar-help"));
+    await click(navButton(container, "Help"));
+    expect(container.querySelector(".help-home")).not.toBeNull();
+    expect(container.querySelector(".help-back")).toBeNull();
+  });
+
   it("records Assets ready only when the Simple Assets surface mounts", async () => {
     const mark = vi.fn();
     vi.stubGlobal("performance", {

@@ -135,6 +135,7 @@ describe("typed fixture endpoints", () => {
       "/api/v1/workers",
       "/api/v1/recipe-presets",
       "/api/v1/prompt-batches",
+      "/api/v1/prompt-builds",
       "/api/v1/projects/project-1/characters",
       "/api/v1/projects/project-1/person-tracks",
     ]) {

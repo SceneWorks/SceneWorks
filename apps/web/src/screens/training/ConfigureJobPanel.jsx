@@ -5,6 +5,7 @@ import { AdvancedSection } from "../../components/AdvancedSection.jsx";
 import { Icon } from "../../components/Icons.jsx";
 import { RequiredModelsNotice } from "../../components/RequiredModelsNotice.jsx";
 import { WorkPanel } from "../../components/WorkPanel.jsx";
+import { HelpLink } from "../../help/HelpLink.jsx";
 import { safeExternalUrl } from "../../urls.js";
 import { DatasetDoctorReadout } from "./DatasetDoctor.jsx";
 import { IrisTaskOptions } from "./IrisTaskOptions.jsx";
@@ -21,6 +22,7 @@ import {
   ltx25WorkflowPlan,
   networkTypeLabel,
   baseTierLabel,
+  isProdigyOptimizer,
   optimizerLabel,
   optionLabel,
   qualityPresetLabel,
@@ -652,15 +654,22 @@ export function ConfigureJobPanel({
     updateConfigDraft("ltxVideo", plan.video);
     updateConfigDraft("ltxAudio", plan.audio);
   };
-  const updateLtxCondition = (field, index, key, value) => {
-    const modality = configDraft[field];
+  // The plan the run submits (the snapshot builds the same one): every condition value but the
+  // tensor key is the workflow's own, which both LTX-2.5 trainers require, so it renders read-only.
+  const ltxPlanView = ltxWorkflows.length
+    ? ltx25WorkflowPlan(selectedTarget, configDraft.ltxWorkflow, configDraft.ltxVideo, configDraft.ltxAudio)
+    : null;
+  const ltxModalityView = (field) => ltxPlanView?.[field === "ltxVideo" ? "video" : "audio"] ?? null;
+  const updateLtxTensorKey = (field, type, value) => {
+    const modality = ltxModalityView(field);
     updateConfigDraft(field, {
       ...modality,
-      conditions: (modality?.conditions ?? []).map((entry, entryIndex) =>
-        entryIndex === index ? { ...entry, [key]: value } : entry,
+      conditions: (modality?.conditions ?? []).map((entry) =>
+        entry.type === type ? { ...entry, tensorKey: value } : entry,
       ),
     });
   };
+  const fixedByWorkflow = "Fixed by the workflow: both LTX-2.5 trainers refuse any other value.";
   const updateLtxValidation = (key, value) => {
     updateConfigDraft("ltxValidation", { ...(configDraft.ltxValidation ?? {}), [key]: value });
   };
@@ -694,7 +703,7 @@ export function ConfigureJobPanel({
       {configError ? <p className="inline-warning">{configError}</p> : null}
       {configMessage ? <p className="inline-success">{configMessage}</p> : null}
       {!selectedTarget ? (
-        <div className="empty-panel compact-panel">Training target registry unavailable</div>
+        <div className="empty-panel compact-panel">Training target registry unavailable <HelpLink topic="training-studio" anchor="configure-the-run" /></div>
       ) : (
         <div className="training-config-form" aria-label="Training job configuration">
           <GeneratedOptionPanel
@@ -987,45 +996,35 @@ export function ConfigureJobPanel({
                 </select>
               </label>
               {["ltxVideo", "ltxAudio"].map((field) => {
-                const modality = configDraft[field];
+                const modality = ltxModalityView(field);
                 if (!modality) return null;
+                const fixed = (label, value) => (
+                  <label title={fixedByWorkflow}>
+                    {label}
+                    <input readOnly value={value ?? ""} />
+                  </label>
+                );
                 return (
                   <div key={field} className="training-advanced-grid">
                     <p><strong>{field === "ltxVideo" ? "Video" : "Audio"}</strong> · {modality.isGenerated ? "generated" : "conditioning only"}</p>
                     {(modality.conditions ?? []).map((entry, index) => (
                       <React.Fragment key={`${entry.type}-${index}`}>
-                        <label>
-                          {optionLabel(entry.type)} probability
-                          <input min="0" max="1" step="0.05" type="number" value={entry.probability ?? ""}
-                            onChange={(event) => updateLtxCondition(field, index, "probability", event.target.value)} />
-                        </label>
+                        {fixed(`${optionLabel(entry.type)} probability`, entry.probability)}
                         {["mask", "reference"].includes(entry.type) ? (
                           <label>
                             Tensor key
                             <input value={entry.tensorKey ?? ""}
-                              onChange={(event) => updateLtxCondition(field, index, "tensorKey", event.target.value)} />
+                              onChange={(event) => updateLtxTensorKey(field, entry.type, event.target.value)} />
                           </label>
                         ) : null}
-                        {["prefix", "suffix"].includes(entry.type) ? (
-                          <label>
-                            Temporal boundary
-                            <input min="1" step="1" type="number" value={entry.temporalBoundary ?? ""}
-                              onChange={(event) => updateLtxCondition(field, index, "temporalBoundary", event.target.value)} />
-                          </label>
-                        ) : null}
-                        {entry.type === "spatialCrop" ? (
-                          <label>
-                            Spatial region (y1,x1,y2,x2)
-                            <input value={Array.isArray(entry.spatialRegion) ? entry.spatialRegion.join(",") : entry.spatialRegion ?? ""}
-                              onChange={(event) => updateLtxCondition(field, index, "spatialRegion", event.target.value)} />
-                          </label>
-                        ) : null}
+                        {["prefix", "suffix"].includes(entry.type) ? fixed("Temporal boundary", entry.temporalBoundary) : null}
+                        {entry.type === "spatialCrop"
+                          ? fixed("Spatial region (y1,x1,y2,x2)", entry.spatialRegion?.join(","))
+                          : null}
                         {entry.type === "reference" ? (
                           <>
-                            <label>Spatial scale factor<input min="1" step="1" type="number" value={entry.spatialScaleFactor ?? ""}
-                              onChange={(event) => updateLtxCondition(field, index, "spatialScaleFactor", event.target.value)} /></label>
-                            <label>Temporal scale factor<input min="1" step="1" type="number" value={entry.temporalScaleFactor ?? ""}
-                              onChange={(event) => updateLtxCondition(field, index, "temporalScaleFactor", event.target.value)} /></label>
+                            {fixed("Spatial scale factor", entry.spatialScaleFactor)}
+                            {fixed("Temporal scale factor", entry.temporalScaleFactor)}
                           </>
                         ) : null}
                       </React.Fragment>
@@ -1221,7 +1220,7 @@ export function ConfigureJobPanel({
                     min: "1",
                     onChange: (value) => updateConfigDraft("gradientAccumulation", value),
                     renderer: "number",
-                    tooltip: "Optimizer steps accumulated before an update — multiplies the effective batch size without extra VRAM.",
+                    tooltip: "Micro-batches whose gradients are averaged into one optimizer update. Trains as if the batch were batch size × this value, without that batch's memory.",
                     validationField: "gradientAccumulation",
                     value: configDraft.gradientAccumulation ?? "",
                   },
@@ -1274,7 +1273,7 @@ export function ConfigureJobPanel({
                     onChange: (value) => updateConfigDraft("decomposeFactor", value),
                     renderer: "number",
                     step: "1",
-                    tooltip: "LoKr block-decomposition factor. -1 lets LyCORIS pick the largest factor automatically; larger values trade adapter size for capacity.",
+                    tooltip: "How LoKr splits each layer size into two Kronecker factors. -1 picks the most balanced divisor pair (320 → 16 × 20); a positive value that divides the size uses blocks of that size, and otherwise caps the balanced split at that value.",
                     validationField: "decomposeFactor",
                     value: configDraft.decomposeFactor ?? "",
                   },
@@ -1314,6 +1313,22 @@ export function ConfigureJobPanel({
                     renderer: "select",
                     validationField: "optimizer",
                     value: configDraft.optimizer ?? "",
+                  },
+                },
+                {
+                  id: "training.advanced.optimizerDCoef",
+                  visible: isProdigyOptimizer(configDraft.optimizer),
+                  skipPredicate: true,
+                  binding: {
+                    label: "Prodigy d_coef",
+                    min: "0",
+                    onChange: (value) => updateConfigDraft("optimizerDCoef", value),
+                    placeholder: "1 (trainer default)",
+                    renderer: "number",
+                    step: "0.1",
+                    tooltip: "Scales the step size Prodigy estimates from the run: below 1 trains more cautiously, above 1 more aggressively. Empty uses 1.",
+                    validationField: "optimizerDCoef",
+                    value: configDraft.optimizerDCoef ?? "",
                   },
                 },
                 {

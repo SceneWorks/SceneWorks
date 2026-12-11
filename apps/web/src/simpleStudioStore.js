@@ -67,7 +67,7 @@ function prune(map, touched) {
 }
 
 // Seed the localStorage instant-paint cache from the durable server copy on launch (App.jsx,
-// after GET /api/v1/ui-preferences). Without this, a relaunched desktop app reads an empty
+// after the token-gated GET /api/v1/ui-preferences/private). Without this, a relaunched desktop app reads an empty
 // cache — its origin, and therefore its localStorage, changed — and every studio would come
 // back on catalog defaults. The server map is authoritative; the cache only ever mirrors it.
 export function seedSimpleStudiosFromServer(map) {

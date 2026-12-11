@@ -726,7 +726,6 @@ describe("ADVANCED_PREFILL is the source of truth for both the prefill and the p
       "bridgeRightVideoConditioningStrength",
       "chainedDenoisePasses",
       "cnScale",
-      "distilledVariant",
       "enhanceMaxTokens",
       "enhanceTemperature",
       "flux3_layout",
@@ -735,11 +734,9 @@ describe("ADVANCED_PREFILL is the source of truth for both the prefill and the p
       "imageGuidanceScale",
       "lightning",
       "lowResStart",
-      "ltxPipeline",
       "mossImageEditExecutionReport",
       "mossImageExecutionReport",
       "mossImageSampleIndex",
-      "motion",
       "motionAnchorFrames",
       "nag",
       "nagExecutionReport",
@@ -751,10 +748,7 @@ describe("ADVANCED_PREFILL is the source of truth for both the prefill and the p
       "transformerVariant",
       "trimOverlap",
       "vaeDecoder",
-      "videoCfgGuidanceScale",
       "videoConditioningStrength",
-      "videoRescaleScale",
-      "videoStgGuidanceScale",
     ]);
   });
 

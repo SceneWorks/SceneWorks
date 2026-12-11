@@ -637,8 +637,16 @@ export function useShellHydration({
     for (const request of launchHydrationsRef.current) request.resolve(refreshFailure("aborted"));
     launchHydrationsRef.current.clear();
   }, []);
+  // SW-7473: catalogs a tool needs on whatever page it opens over — the Prompt Builder's target
+  // picker lists every studio's models from any page, including pages that never load the model
+  // catalog. Shares the route ledger, so a catalog already loaded or loading is not fetched again.
+  const ensureCatalogDomains = useCallback(
+    (domains) => Promise.all(domains.map((domain) => ensureHydrationDomain(domain, activeProjectRef.current?.id))),
+    [activeProjectRef, ensureHydrationDomain],
+  );
   const context = useAppDomainValue({
-    refreshMacCapabilities
+    refreshMacCapabilities,
+    ensureCatalogDomains,
   });
   // False while this route needs the full catalog but the shell still holds only the Library slice
   // (it is being widened). A non-empty catalog is then NOT the whole catalog, so any one-shot

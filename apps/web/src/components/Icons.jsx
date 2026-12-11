@@ -46,6 +46,8 @@ export const Icon = {
   Folder: (p) => <I {...p} d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z" />,
   Book: (p) => <I {...p} d="M5 4h11a2 2 0 012 2v14H7a2 2 0 00-2 2zM5 4v16M9 8h6M9 12h5" />,
   Info: (p) => <I {...p} d="M12 3a9 9 0 100 18 9 9 0 000-18zM12 8h.01M11 12h1v5h1" />,
+  // In-app help (SW-7491): a question mark inside a circle.
+  Help: (p) => <I {...p} d="M12 3a9 9 0 100 18 9 9 0 000-18zM9.5 9.5a2.5 2.5 0 014.9.7c0 1.7-2.4 2.2-2.4 3.8M12 17h.01" />,
   // Document Studio quick-start glyphs (design handoff 1a) — a spread of document
   // shapes the compose form can scaffold from. Blank/Guide are page variants,
   // Storyboard/Comic are panel grids, Poster/AdPage/Bars/Lookbook their own marks.

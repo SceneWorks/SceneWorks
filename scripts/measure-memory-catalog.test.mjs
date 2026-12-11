@@ -253,7 +253,7 @@ test("Ideogram 4.6 affine preparation derives once per tier and binds the verifi
   const row = await classifyAnchor(key, planned, context);
   assert.equal(row.status, "weights_missing");
   assert.deepEqual(row.affineProvision, { tier: "q4", source: stock });
-  const args = { downloadMissing: true, workDir, adapter: "/ignored/mock-adapter" };
+  const args = { downloadMissing: false, workDir, adapter: "/ignored/mock-adapter" };
   let calls = 0;
   const invoke = async (_binary, _argv, { input }) => {
     calls += 1;
@@ -267,7 +267,11 @@ test("Ideogram 4.6 affine preparation derives once per tier and binds the verifi
     return { stdout: JSON.stringify({ tier: request.tier, verified: true }) };
   };
   assert.equal(await provisionIdeogram46Campaign([row], { ...args, dryRun: true }, invoke), null);
-  assert.equal(await provisionIdeogram46Campaign([row], { ...args, downloadMissing: false }, invoke), null);
+  assert.equal(await provisionIdeogram46Campaign([row], { ...args, list: true }, invoke), null);
+  const missingBase = await classifyAnchor(key, planned, { ...context, hubs: [path.join(storage, "empty-hub")] });
+  assert.equal(missingBase.status, "weights_missing");
+  assert.equal(await provisionIdeogram46Campaign([missingBase], args, invoke), null);
+  assert.equal(await provisionIdeogram46Campaign([{ ...row, current: true }], { ...args, skipCurrent: true }, invoke), null);
   assert.equal(calls, 0);
   const { roots, failures } = await provisionIdeogram46Campaign([row, { ...row, key: `${key}:optimized` }], args, invoke);
   assert.equal(calls, 1);

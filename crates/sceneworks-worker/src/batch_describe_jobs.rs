@@ -435,11 +435,17 @@ fn bf16_tp2_refusal(
         crate::admission::AdmissionDecision::Refuse(refusal) => {
             crate::admission::refusal_to_worker_error(refusal)
         }
-        _ => WorkerError::InvalidPayload(format!(
-            "{} {} (bf16 TP=2) needs about {:.0} GB free VRAM per GPU across two GPUs, \
-             but the lower card has {:.1} GB free.",
-            describer.family, describer.size, per_gpu_needed_gb, min_pair_available_gb,
-        )),
+        _ => crate::admission::memory_refusal_gb(
+            crate::admission::BudgetDomain::DeviceVram,
+            "describer_tensor_parallel",
+            per_gpu_needed_gb,
+            min_pair_available_gb,
+            format!(
+                "{} {} (bf16 TP=2) needs about {:.0} GB free VRAM per GPU across two GPUs, \
+                 but the lower card has {:.1} GB free.",
+                describer.family, describer.size, per_gpu_needed_gb, min_pair_available_gb,
+            ),
+        ),
     }
 }
 
@@ -2131,7 +2137,8 @@ fn map_text_generation_error(error: gen_core::core_llm::Error, cancel: &CancelFl
     if matches!(error, gen_core::core_llm::Error::Canceled) || cancel.is_cancelled() {
         WorkerError::Canceled(CANCEL_MESSAGE.to_owned())
     } else {
-        WorkerError::Engine(error.to_string())
+        crate::llm_admission_refusal("", &error)
+            .unwrap_or_else(|| WorkerError::Engine(error.to_string()))
     }
 }
 
