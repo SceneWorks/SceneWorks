@@ -3607,6 +3607,7 @@ const Z_IMAGE_CONTRACT_FACTS: gen_core::MemoryArchitectureFacts =
         vae_spatial_scale: Some(8),
         vae_temporal_scale: None,
         activation_dtype_width: Some(2),
+        attention_score_budget_elements: None,
     };
 
 /// The staged phase peaks of the retained sc-15859 q4 record (1024x1024, deferred
@@ -6435,6 +6436,7 @@ fn sc_22667_contract(tier: &Value) -> gen_core::MemoryProviderContract {
         vae_spatial_scale: sc_22667_opt_u32(&facts["vaeSpatialScale"]),
         vae_temporal_scale: sc_22667_opt_u32(&facts["vaeTemporalScale"]),
         activation_dtype_width: sc_22667_opt_u32(&facts["activationDtypeWidth"]),
+        attention_score_budget_elements: None,
     };
     for capability in recorded["strategies"].as_array().unwrap() {
         let strategy = sc_22667_strategy(capability["strategy"].as_str().unwrap());

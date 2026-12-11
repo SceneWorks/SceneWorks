@@ -1370,6 +1370,9 @@ pub(crate) fn architecture_facts_from_contract(
         vae_spatial_scale,
         vae_temporal_scale,
         activation_dtype_width,
+        // A statement about attention growth, not a byte or geometry axis: the anchor law's
+        // scaling facts do not carry it (the resident growth reads it off the contract).
+        attention_score_budget_elements: _,
     } = &contract.architecture_facts;
     sceneworks_core::memory_anchor::ArchitectureFacts {
         attention_heads,
