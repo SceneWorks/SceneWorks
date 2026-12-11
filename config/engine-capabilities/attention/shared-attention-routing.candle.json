@@ -202,6 +202,17 @@
         "reason": "has 256-wide attention heads: the INT8 kernel is compiled for head dim 64 / 128 and Sol-Attn for 128, and a wider head cannot be zero-padded down"
       }
     },
+    "ideogram_4_6_dev": {
+      "routing": "shared_helpers",
+      "int8": {
+        "served": false,
+        "reason": "has 256-wide attention heads: the INT8 kernel is compiled for head dim 64 / 128 and Sol-Attn for 128, and a wider head cannot be zero-padded down"
+      },
+      "sol": {
+        "served": false,
+        "reason": "has 256-wide attention heads: the INT8 kernel is compiled for head dim 64 / 128 and Sol-Attn for 128, and a wider head cannot be zero-padded down"
+      }
+    },
     "ideogram_4_turbo": {
       "routing": "shared_helpers",
       "int8": {

@@ -578,6 +578,9 @@ pub enum AnchorRegime {
     Optimized,
     /// The base composition with one LoRA installed through `LoadSpec::adapters`.
     Lora,
+    /// The resident composition at a strictly larger geometry than its cell's: the second measured
+    /// size the image law fits resident activation growth from.
+    ResidentLarge,
 }
 
 impl AnchorRegime {
@@ -586,6 +589,7 @@ impl AnchorRegime {
             Self::Resident => "resident",
             Self::Optimized => "optimized",
             Self::Lora => "lora",
+            Self::ResidentLarge => "resident_large",
         }
     }
 }

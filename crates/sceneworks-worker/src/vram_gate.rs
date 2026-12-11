@@ -170,6 +170,9 @@ pub(crate) enum KreaTurboFit {
         /// budget (`ladder_reserve_gb`, sc-22667) — what the lane quotes as its need.
         needed_gb: f64,
         selection: gen_core::MemorySelection,
+        /// What priced the resident rung: the measured manifest row inside the curve envelope, or
+        /// the cell's measured resident regime anchor scaled through the image law outside it.
+        basis: crate::memory_strategy::CandidateBasis,
         /// The selector's own admission figures (sc-22667, E7 telemetry).
         admitted: crate::candle_memory_strategy::AdmittedBudget,
     },

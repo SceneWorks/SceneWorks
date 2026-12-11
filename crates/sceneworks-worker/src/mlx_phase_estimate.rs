@@ -420,6 +420,7 @@ mod tests {
                 resident_bytes: 2,
                 stacks: vec![vec![2, 2]],
             }),
+            autoencoder: None,
             decoder_workspace: None,
             native_quant: None,
         });

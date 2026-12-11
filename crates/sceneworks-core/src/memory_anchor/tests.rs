@@ -6610,3 +6610,293 @@ fn sw7423_validate_audio_anchors_rejects_inconsistent_bounds() {
     capped_valid.fixed_floor_bytes = Some(4_000_000_000);
     assert!(validate_audio_anchors(&make_store(capped_valid)).is_ok());
 }
+
+// -------------------------------------------------------------------------------------
+// Two-size resident growth (`resident_large`).
+// -------------------------------------------------------------------------------------
+
+const GIB: u64 = 1 << 30;
+
+/// An unbounded, unstaged still resident render of Krea Turbo at `edge`² with the given per-phase
+/// peaks, at `tier`, in `regime`'s slot.
+fn resident_render(
+    tier: &str,
+    edge: u32,
+    peaks_gib: [u64; 3],
+    regime: Option<AnchorRegime>,
+) -> MemoryAnchor {
+    let mut anchor = krea_candle_anchor().clone();
+    anchor.id = format!("synthetic:resident:{tier}:{edge}");
+    anchor.tier = tier.to_owned();
+    anchor.regime = regime;
+    anchor.anchor_role = None;
+    anchor.underived_reason = None;
+    anchor.measured_regime = AnchorMeasuredRegime {
+        staged: false,
+        decode_tiled: false,
+        attention_chunked: false,
+        transformer_windowed: false,
+    };
+    anchor.geometry = AnchorGeometry {
+        width: edge,
+        height: edge,
+        frames: 1,
+        fps: None,
+    };
+    anchor.phase_active_peak_bytes = AnchorPhaseBytes {
+        conditioning: peaks_gib[0] * GIB,
+        denoise: peaks_gib[1] * GIB,
+        decode: peaks_gib[2] * GIB,
+    };
+    anchor
+}
+
+fn growth_store(
+    anchors: Vec<MemoryAnchor>,
+    regime_anchors: Vec<MemoryAnchor>,
+) -> MemoryAnchorStore {
+    MemoryAnchorStore {
+        schema_version: MEMORY_ANCHOR_SCHEMA_VERSION,
+        anchors,
+        analytic_only: Vec::new(),
+        component_deltas: Vec::new(),
+        exceeded_bounds: Vec::new(),
+        regime_anchors,
+        observed_operating_envelopes: Vec::new(),
+        training_anchors: Vec::new(),
+        llm_vlm_anchors: Vec::new(),
+        audio_anchors: Vec::new(),
+    }
+}
+
+/// The measured line prices every size between the two renders, reproduces both measurements,
+/// never credits a request below the smaller one, and is only extended past the larger one when
+/// the caller vouches for bounded attention.
+#[test]
+fn resident_growth_prices_between_and_past_its_two_measured_sizes() {
+    let small = resident_render("q8", 1024, [20, 24, 26], Some(AnchorRegime::Resident));
+    let large = resident_render("q8", 2048, [20, 30, 29], Some(AnchorRegime::ResidentLarge));
+    let growth = ResidentGrowth::from_pair(&small, &large).expect("a complete pair");
+    assert_eq!(growth.small_pixels, 1024 * 1024);
+    assert_eq!(growth.large_pixels, 2048 * 2048);
+
+    let at = |edge: u32, extrapolate: bool| growth.price(&small, edge, edge, 1, None, extrapolate);
+    let small_peaks = at(1024, false).expect("the small size");
+    assert_eq!(
+        (
+            small_peaks.conditioning,
+            small_peaks.denoise,
+            small_peaks.decode
+        ),
+        (20 * GIB, 24 * GIB, 26 * GIB)
+    );
+    let large_peaks = at(2048, false).expect("the large size");
+    assert_eq!(
+        (
+            large_peaks.conditioning,
+            large_peaks.denoise,
+            large_peaks.decode
+        ),
+        (20 * GIB, 30 * GIB, 29 * GIB)
+    );
+    // Below the measured size: the measurement, never less.
+    assert_eq!(at(512, false), Some(small_peaks));
+    // Halfway in pixels prices halfway in bytes.
+    let mid_pixels = (1024 * 1024 + 2048 * 2048) / 2;
+    let mid = growth
+        .price(&small, mid_pixels / 1024, 1024, 1, None, false)
+        .expect("between the measurements");
+    assert_eq!(mid.denoise, 27 * GIB);
+    // Past the larger size only on bounded attention, and then on the same line.
+    assert_eq!(at(4096, false), None);
+    let past = at(4096, true).expect("extrapolated");
+    assert_eq!(past.denoise, 24 * GIB + 6 * GIB * 5);
+    assert_eq!(past.decode, 26 * GIB + 3 * GIB * 5);
+    // Batch multiplies the rendered pixels.
+    assert_eq!(
+        growth.price(&small, 1024, 1024, 4, None, false),
+        Some(large_peaks)
+    );
+    // A prompt longer than the measured default is not priced.
+    assert_eq!(
+        growth.price(
+            &small,
+            1024,
+            1024,
+            1,
+            Some(DEFAULT_CONDITIONING_TOKENS + 1),
+            false
+        ),
+        None
+    );
+}
+
+/// One measured pair prices every tier: the request tier keeps its own intercept and borrows the
+/// pair's slope.
+#[test]
+fn resident_growth_borrows_the_slope_onto_another_tiers_intercept() {
+    let q8 = resident_render("q8", 1024, [20, 24, 26], Some(AnchorRegime::Resident));
+    let q8_large = resident_render("q8", 2048, [20, 30, 29], Some(AnchorRegime::ResidentLarge));
+    let bf16 = resident_render("bf16", 768, [32, 33, 39], Some(AnchorRegime::Resident));
+    let store = growth_store(Vec::new(), vec![q8.clone(), q8_large.clone(), bf16.clone()]);
+
+    let growth = store
+        .resident_growth("krea_2_turbo", AnchorBackend::Candle)
+        .expect("the q8 pair");
+    let priced = growth
+        .price(&bf16, 2048, 2048, 1, None, false)
+        .expect("bf16 at the large size");
+    let extra = 2048 * 2048 - 768 * 768;
+    let span = 2048 * 2048 - 1024 * 1024;
+    assert_eq!(priced.denoise, 33 * GIB + (6 * GIB * extra).div_ceil(span));
+    assert_eq!(priced.decode, 39 * GIB + (3 * GIB * extra).div_ceil(span));
+
+    // The second size never stands in for the cell's resident (or any minimum) anchor, even
+    // with no explicit role.
+    let cell = store.anchors_for_model_quant(&ModelQuantKey::image(
+        "krea_2_turbo",
+        AnchorBackend::Candle,
+        "q8",
+    ));
+    assert_eq!(
+        cell.resident.map(|anchor| anchor.id.as_str()),
+        Some(q8.id.as_str())
+    );
+    assert_eq!(
+        cell.resident_large.map(|anchor| anchor.id.as_str()),
+        Some(q8_large.id.as_str())
+    );
+    let lonely = growth_store(Vec::new(), vec![q8_large]);
+    let cell = lonely.anchors_for_model_quant(&ModelQuantKey::image(
+        "krea_2_turbo",
+        AnchorBackend::Candle,
+        "q8",
+    ));
+    assert!(cell.resident.is_none() && cell.optimized.is_none());
+    assert!(lonely
+        .resident_growth("krea_2_turbo", AnchorBackend::Candle)
+        .is_none());
+}
+
+/// A pair is one model, backend and tier; two unbounded, equally staged still renders; the large
+/// one in the `resident_large` slot and strictly larger.
+#[test]
+fn resident_growth_refuses_a_pair_that_is_not_two_resident_sizes_of_one_cell() {
+    let small = resident_render("q8", 1024, [20, 24, 26], Some(AnchorRegime::Resident));
+    let large = resident_render("q8", 2048, [20, 30, 29], Some(AnchorRegime::ResidentLarge));
+    assert!(ResidentGrowth::from_pair(&small, &large).is_some());
+
+    let mut not_large_slot = large.clone();
+    not_large_slot.regime = Some(AnchorRegime::Resident);
+    assert!(ResidentGrowth::from_pair(&small, &not_large_slot).is_none());
+
+    let not_larger = resident_render("q8", 1024, [20, 30, 29], Some(AnchorRegime::ResidentLarge));
+    assert!(ResidentGrowth::from_pair(&small, &not_larger).is_none());
+
+    let other_tier = resident_render("q4", 2048, [20, 30, 29], Some(AnchorRegime::ResidentLarge));
+    assert!(ResidentGrowth::from_pair(&small, &other_tier).is_none());
+
+    let mut tiled = large.clone();
+    tiled.measured_regime.decode_tiled = true;
+    assert!(ResidentGrowth::from_pair(&small, &tiled).is_none());
+
+    let mut staged_small = small.clone();
+    staged_small.measured_regime.staged = true;
+    assert!(ResidentGrowth::from_pair(&staged_small, &large).is_none());
+
+    // A noisy smaller second measurement grows nothing; it never shrinks the price.
+    let noisy = resident_render("q8", 2048, [19, 23, 25], Some(AnchorRegime::ResidentLarge));
+    let flat = ResidentGrowth::from_pair(&small, &noisy).expect("pair");
+    assert_eq!(
+        flat.price(&small, 2048, 2048, 1, None, false)
+            .map(|p| p.denoise),
+        Some(24 * GIB)
+    );
+}
+
+/// Every measured second resident size in the PACKAGED store pairs with its cell's resident
+/// anchor, and the pair reproduces both of its own measurements: at the small size it prices the
+/// resident anchor's peaks, at the large size it prices at least what was measured there (the
+/// growth is floored at zero per phase, so a phase that measured lower is held at the small
+/// peak). A second size that pairs with nothing would ship a measurement no lane can use.
+#[test]
+fn every_packaged_resident_large_anchor_pairs_and_reproduces_its_measurements() {
+    let store = packaged_memory_anchors().expect("the packaged anchor store");
+    let larges: Vec<&MemoryAnchor> = store
+        .regime_anchors
+        .iter()
+        .filter(|anchor| anchor.regime == Some(AnchorRegime::ResidentLarge))
+        .collect();
+    assert!(
+        !larges.is_empty(),
+        "the packaged store carries resident_large anchors"
+    );
+    for large in larges {
+        let label = format!("{}:{}:{:?}", large.model_id, large.tier, large.backend);
+        let growth = store
+            .resident_growth(&large.model_id, large.backend)
+            .unwrap_or_else(|| panic!("{label}: resident_large pairs with no resident anchor"));
+        let small = store
+            .anchors_for_model_quant(&ModelQuantKey::image(
+                &large.model_id,
+                large.backend,
+                &large.tier,
+            ))
+            .resident
+            .expect("paired above");
+        let at_small = growth
+            .price(
+                small,
+                small.geometry.width,
+                small.geometry.height,
+                1,
+                None,
+                false,
+            )
+            .unwrap_or_else(|| panic!("{label}: the pair prices its own small size"));
+        let at_large = growth
+            .price(
+                small,
+                large.geometry.width,
+                large.geometry.height,
+                1,
+                None,
+                false,
+            )
+            .unwrap_or_else(|| panic!("{label}: the pair prices its own large size"));
+        for (phase, (priced_small, priced_large, measured_small, measured_large)) in [
+            (
+                "conditioning",
+                at_small.conditioning,
+                at_large.conditioning,
+                small.phase_active_peak_bytes.conditioning,
+                large.phase_active_peak_bytes.conditioning,
+            ),
+            (
+                "denoise",
+                at_small.denoise,
+                at_large.denoise,
+                small.phase_active_peak_bytes.denoise,
+                large.phase_active_peak_bytes.denoise,
+            ),
+            (
+                "decode",
+                at_small.decode,
+                at_large.decode,
+                small.phase_active_peak_bytes.decode,
+                large.phase_active_peak_bytes.decode,
+            ),
+        ]
+        .map(|(p, a, b, c, d)| (p, (a, b, c, d)))
+        {
+            assert!(
+                priced_small >= measured_small,
+                "{label} {phase}: priced {priced_small} under the small measurement {measured_small}"
+            );
+            assert!(
+                priced_large >= measured_large,
+                "{label} {phase}: priced {priced_large} under the large measurement {measured_large}"
+            );
+        }
+    }
+}

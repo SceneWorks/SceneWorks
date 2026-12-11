@@ -20869,6 +20869,78 @@
       }
     },
     {
+      "id": "regime:flux2_dev:candle:q8:base:base:resident_large:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-5544df4ab1f2c49bb0ab",
+      "modelQuantId": "flux2_dev:candle:q8",
+      "modelId": "flux2_dev",
+      "modelFamily": "flux2-dev",
+      "route": "flux2_dev",
+      "provider": "flux2_dev",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident_large",
+      "anchorRole": "interim",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-resident-large/flux2-dev-q8-candle-resident-large-evidence.json",
+        "sha256": "f1d2581be86798cdfddcb26a16842f6240ceda6db09524f20d2863913066ad83",
+        "recordId": "imc-5544df4ab1f2c49bb0ab",
+        "calibrationFingerprint": "flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3",
+        "loaderClosureDigest": "59ea4e37875e4df64ff5bed7cd8e1cce8d2a1fccd47519c2ca92be0a948c16a5"
+      },
+      "geometry": {
+        "width": 2048,
+        "height": 2048,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 63711477760,
+        "denoise": 83775979520,
+        "decode": 93275029504
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 63711477760,
+        "denoise": 83775979520,
+        "decode": 93275029504
+      },
+      "overallAllocatorEnvelopeBytes": 93275029504,
+      "componentBytes": {
+        "conditioning": 25539565935,
+        "transformer": 35268924386,
+        "decoder": 335544320
+      },
+      "modeComponentBytes": {
+        "character_image": 167772160,
+        "edit_image": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 48,
+        "headDim": 128,
+        "transformerBlocks": 56,
+        "patchSize": 2,
+        "latentChannels": 32,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
       "id": "regime:flux2_dev:mlx:q4:base:base:optimized:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-977bcb6a598a5554f4f7",
       "modelQuantId": "flux2_dev:mlx:q4",
       "modelId": "flux2_dev",
@@ -21432,6 +21504,79 @@
         "decode": 47805628416
       },
       "overallAllocatorEnvelopeBytes": 47805628416,
+      "componentBytes": {
+        "conditioning": 12161724418,
+        "transformer": 13714284983,
+        "decoder": 335544320
+      },
+      "modeComponentBytes": {
+        "character_image": 167772160,
+        "edit_image": 167772160,
+        "image_to_image": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 32,
+        "headDim": 128,
+        "transformerBlocks": 32,
+        "patchSize": 2,
+        "latentChannels": 32,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
+      "id": "regime:flux2_klein_9b:candle:q8:base:base:resident_large:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-5187b1838d791ca69575",
+      "modelQuantId": "flux2_klein_9b:candle:q8",
+      "modelId": "flux2_klein_9b",
+      "modelFamily": "flux2-klein",
+      "route": "flux2_klein_9b",
+      "provider": "flux2_klein_9b",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident_large",
+      "anchorRole": "interim",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-resident-large/flux2-klein-9b-q8-candle-resident-large-evidence.json",
+        "sha256": "298f98190738e19fe97503a7a6d11f5514a62a828dfc716b63baa7ae72fa23b4",
+        "recordId": "imc-5187b1838d791ca69575",
+        "calibrationFingerprint": "flux2-klein-cuda-shared-ladder-provider-abi-v2",
+        "loaderClosureDigest": "cd9bc056b2e12847f8ce91c7d13c60a619a3b0fac8afa0c2e41fb9e170cb8b3a"
+      },
+      "geometry": {
+        "width": 2048,
+        "height": 2048,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 34415312896,
+        "denoise": 49684676608,
+        "decode": 65556971520
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 34415312896,
+        "denoise": 49684676608,
+        "decode": 65556971520
+      },
+      "overallAllocatorEnvelopeBytes": 65556971520,
       "componentBytes": {
         "conditioning": 12161724418,
         "transformer": 13714284983,
@@ -22761,6 +22906,77 @@
       }
     },
     {
+      "id": "regime:flux_dev:candle:q8:base:base:resident_large:flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1:imc-a91d10d151e68dcbe9b6",
+      "modelQuantId": "flux_dev:candle:q8",
+      "modelId": "flux_dev",
+      "modelFamily": "flux",
+      "route": "flux1_dev",
+      "provider": "flux1_dev",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident_large",
+      "anchorRole": "interim",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-resident-large/flux-dev-q8-candle-resident-large-evidence.json",
+        "sha256": "cb2fb84cb047ebfb8cfb07fa9cdbcbc9eb8e3bfcb6cd8bd621b07bfa7f8d0879",
+        "recordId": "imc-a91d10d151e68dcbe9b6",
+        "calibrationFingerprint": "flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1",
+        "loaderClosureDigest": "2b0ee541b1ef573c70d35b02e785696217dda4f63979311dab1392fa5dc9ad63"
+      },
+      "geometry": {
+        "width": 2048,
+        "height": 2048,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 18877513728,
+        "denoise": 21194866688,
+        "decode": 29482811392
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 18877513728,
+        "denoise": 21194866688,
+        "decode": 29482811392
+      },
+      "overallAllocatorEnvelopeBytes": 29482811392,
+      "componentBytes": {
+        "conditioning": 6066317547,
+        "transformer": 11775792886,
+        "decoder": 167772160
+      },
+      "modeComponentBytes": {
+        "character_image": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 57,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:flux_dev:mlx:bf16:base:base:optimized:flux1-dev-bf16-mlx-shared-ladder-v1:imc-e813720430eed8a9c8dc",
       "modelQuantId": "flux_dev:mlx:bf16",
       "modelId": "flux_dev",
@@ -23369,6 +23585,74 @@
         "decode": 24887951360
       },
       "overallAllocatorEnvelopeBytes": 24887951360,
+      "componentBytes": {
+        "conditioning": 6062613314,
+        "transformer": 11768602315,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 57,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:flux_schnell:candle:q8:base:base:resident_large:flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1:imc-344635ac80b0e446e3a1",
+      "modelQuantId": "flux_schnell:candle:q8",
+      "modelId": "flux_schnell",
+      "modelFamily": "flux",
+      "route": "flux1_schnell",
+      "provider": "flux1_schnell",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident_large",
+      "anchorRole": "interim",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-resident-large/flux-schnell-q8-candle-resident-large-evidence.json",
+        "sha256": "52a909325b47ff5b88ea4a00982b6c84a798458c1508127eeb39c21bfe9a0da5",
+        "recordId": "imc-344635ac80b0e446e3a1",
+        "calibrationFingerprint": "flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1",
+        "loaderClosureDigest": "342f48b3f28e6fd53d04433913d7d88f7fc522d756acdbe60afaf55736e2aafa"
+      },
+      "geometry": {
+        "width": 2048,
+        "height": 2048,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 18874368000,
+        "denoise": 20961034240,
+        "decode": 30185357312
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 18874368000,
+        "denoise": 20961034240,
+        "decode": 30185357312
+      },
+      "overallAllocatorEnvelopeBytes": 30185357312,
       "componentBytes": {
         "conditioning": 6062613314,
         "transformer": 11768602315,
@@ -26011,6 +26295,77 @@
       }
     },
     {
+      "id": "regime:krea_2_raw:candle:q8:base:base:resident_large:krea-2-raw-q8-cuda-staged-residency-v1:imc-6e6abdbd42f75bcd9862",
+      "modelQuantId": "krea_2_raw:candle:q8",
+      "modelId": "krea_2_raw",
+      "modelFamily": "krea_2",
+      "route": "krea_2_raw",
+      "provider": "krea_2_raw",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident_large",
+      "anchorRole": "interim",
+      "implementedMeasures": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-resident-large/krea-2-raw-q8-candle-resident-large-evidence.json",
+        "sha256": "0f2396e6038e9947b183bad1d6932d0072961548cf95a03602372a0b373f111f",
+        "recordId": "imc-6e6abdbd42f75bcd9862",
+        "calibrationFingerprint": "krea-2-raw-q8-cuda-staged-residency-v1",
+        "loaderClosureDigest": "7061fb282aa29c13aa54b061b0b07af1ac85966cc4e658fd880136dd13d5c9c6"
+      },
+      "geometry": {
+        "width": 2048,
+        "height": 2048,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 19468910592,
+        "denoise": 24029167616,
+        "decode": 32044482560
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 19468910592,
+        "denoise": 24029167616,
+        "decode": 32044482560
+      },
+      "overallAllocatorEnvelopeBytes": 32044482560,
+      "componentBytes": {
+        "conditioning": 4281212473,
+        "transformer": 16105513591,
+        "decoder": 167772160
+      },
+      "modeComponentBytes": {
+        "edit_image": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 48,
+        "headDim": 128,
+        "transformerBlocks": 28,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:krea_2_raw:mlx:bf16:base:base:optimized:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-348becc191ee4cc27622",
       "modelQuantId": "krea_2_raw:mlx:bf16",
       "modelId": "krea_2_raw",
@@ -26634,6 +26989,77 @@
         "decode": 26867662848
       },
       "overallAllocatorEnvelopeBytes": 26867662848,
+      "componentBytes": {
+        "conditioning": 4281212473,
+        "transformer": 16105513590,
+        "decoder": 167772160
+      },
+      "modeComponentBytes": {
+        "edit_image": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 48,
+        "headDim": 128,
+        "transformerBlocks": 28,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:krea_2_turbo:candle:q8:base:base:resident_large:krea-2-turbo-q8-cuda-phase-curves-v1:imc-fb53835f2a2ea4655332",
+      "modelQuantId": "krea_2_turbo:candle:q8",
+      "modelId": "krea_2_turbo",
+      "modelFamily": "krea_2",
+      "route": "krea_2_turbo",
+      "provider": "krea_2_turbo",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident_large",
+      "anchorRole": "interim",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-resident-large/krea-2-turbo-q8-candle-resident-large-evidence.json",
+        "sha256": "7a5ed73301810688c8180bf2042c4c31db12a31a3d9f32b0af63aeda0b1b07e3",
+        "recordId": "imc-fb53835f2a2ea4655332",
+        "calibrationFingerprint": "krea-2-turbo-q8-cuda-phase-curves-v1",
+        "loaderClosureDigest": "86c16632b5506f0349de512864c05a0fd1375c2191cd88bf21a5c030e3b0a012"
+      },
+      "geometry": {
+        "width": 2048,
+        "height": 2048,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 19493027840,
+        "denoise": 24071110656,
+        "decode": 28902948864
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 19493027840,
+        "denoise": 24071110656,
+        "decode": 28902948864
+      },
+      "overallAllocatorEnvelopeBytes": 28902948864,
       "componentBytes": {
         "conditioning": 4281212473,
         "transformer": 16105513590,
@@ -28829,6 +29255,74 @@
       }
     },
     {
+      "id": "regime:qwen_image:candle:q8:base:base:resident_large:qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-ffc4fb3b0ca9cb3ec107",
+      "modelQuantId": "qwen_image:candle:q8",
+      "modelId": "qwen_image",
+      "modelFamily": "qwen-image",
+      "route": "qwen_image",
+      "provider": "qwen_image",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident_large",
+      "anchorRole": "interim",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-resident-large/qwen-image-q8-candle-resident-large-evidence.json",
+        "sha256": "e759a078c7332421f3040c7ec6e48f399cbda0572b5ccbbe7233bd988678bb39",
+        "recordId": "imc-ffc4fb3b0ca9cb3ec107",
+        "calibrationFingerprint": "qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
+        "loaderClosureDigest": "67dd5ce823192481cd126af700f7cb964db96eeee14cfb3194e7e10b61873aaf"
+      },
+      "geometry": {
+        "width": 2048,
+        "height": 2048,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 51293192192,
+        "denoise": 53476327424,
+        "decode": 61462282240
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 51293192192,
+        "denoise": 53476327424,
+        "decode": 61462282240
+      },
+      "overallAllocatorEnvelopeBytes": 61462282240,
+      "componentBytes": {
+        "conditioning": 13409744486,
+        "transformer": 24903811189,
+        "decoder": 254000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 60,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:qwen_image_2_1:candle:bf16:base:base:resident:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-17b73ba2139cf652cebf",
       "modelQuantId": "qwen_image_2_1:candle:bf16",
       "modelId": "qwen_image_2_1",
@@ -30106,6 +30600,77 @@
         "decode": 65119715328
       },
       "overallAllocatorEnvelopeBytes": 65119715328,
+      "componentBytes": {
+        "conditioning": 13415298023,
+        "transformer": 24914124901,
+        "decoder": 254000000
+      },
+      "modeComponentBytes": {
+        "character_image": 650000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 60,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:qwen_image_edit_2511:candle:q8:base:base:resident_large:qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-5ace4952a2545d3931b0",
+      "modelQuantId": "qwen_image_edit_2511:candle:q8",
+      "modelId": "qwen_image_edit_2511",
+      "modelFamily": "qwen-image",
+      "route": "qwen_image_edit",
+      "provider": "qwen_image_edit",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident_large",
+      "anchorRole": "interim",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "edit_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-resident-large/qwen-image-edit-2511-q8-candle-resident-large-evidence.json",
+        "sha256": "dbc20df953bcb8b855f5d6e136a9b7c055428fc1660ee443ffa6aa3c496c2dd6",
+        "recordId": "imc-5ace4952a2545d3931b0",
+        "calibrationFingerprint": "qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
+        "loaderClosureDigest": "5adcf6fa8ca63af93b750220fa594c8c9b5ef9cda9bbbe5d339c5a44e80cea81"
+      },
+      "geometry": {
+        "width": 2048,
+        "height": 2048,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 55053385728,
+        "denoise": 56831770624,
+        "decode": 64871202816
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 55053385728,
+        "denoise": 56831770624,
+        "decode": 64871202816
+      },
+      "overallAllocatorEnvelopeBytes": 64871202816,
       "componentBytes": {
         "conditioning": 13415298023,
         "transformer": 24914124901,
@@ -33901,6 +34466,140 @@
       }
     },
     {
+      "id": "regime:sensenova_u1_8b:candle:q8:base:base:resident_large:sensenova-u1-quality-q8-candle-request-memory-ladder-v1:imc-b9bd7735821a5661388d",
+      "modelQuantId": "sensenova_u1_8b:candle:q8",
+      "modelId": "sensenova_u1_8b",
+      "modelFamily": "sensenova-u1",
+      "route": "sensenova_u1_8b",
+      "provider": "sensenova_u1_8b",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident_large",
+      "anchorRole": "interim",
+      "implementedMeasures": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-resident-large/sensenova-u1-8b-q8-candle-resident-large-evidence.json",
+        "sha256": "068845ce4de16fa44ec5a488bb9402e0d758d73a72e34933ae1e59e5a1fd7fe9",
+        "recordId": "imc-b9bd7735821a5661388d",
+        "calibrationFingerprint": "sensenova-u1-quality-q8-candle-request-memory-ladder-v1",
+        "loaderClosureDigest": "d007a3307d364accc89a4418977d34b64323126f8a802ded0e9466a89e1bf5f8"
+      },
+      "geometry": {
+        "width": 2048,
+        "height": 2048,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 28845277184,
+        "denoise": 28845277184,
+        "decode": 20958937088
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 28845277184,
+        "denoise": 28845277184,
+        "decode": 20958937088
+      },
+      "overallAllocatorEnvelopeBytes": 28845277184,
+      "componentBytes": {
+        "conditioning": 0,
+        "transformer": 19927712542,
+        "decoder": 0
+      },
+      "architectureFacts": {
+        "attentionHeads": 32,
+        "headDim": 128,
+        "transformerBlocks": 42,
+        "patchSize": 16,
+        "activationDtypeWidth": 2
+      },
+      "stagedResidencyStructurallyNotApplicable": true
+    },
+    {
+      "id": "regime:sensenova_u1_8b_fast:candle:q8:base:base:resident_large:sensenova-u1-fast-q8-candle-request-memory-ladder-v1:imc-3296895094e1a1fc0ea8",
+      "modelQuantId": "sensenova_u1_8b_fast:candle:q8",
+      "modelId": "sensenova_u1_8b_fast",
+      "modelFamily": "sensenova-u1",
+      "route": "sensenova_u1_8b_fast",
+      "provider": "sensenova_u1_8b_fast",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident_large",
+      "anchorRole": "interim",
+      "implementedMeasures": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-resident-large/sensenova-u1-8b-fast-q8-candle-resident-large-evidence.json",
+        "sha256": "1706f7dcd8c45f3476b16e1646cfa7389c352217b15e38ea92a35eac98f4a4e9",
+        "recordId": "imc-3296895094e1a1fc0ea8",
+        "calibrationFingerprint": "sensenova-u1-fast-q8-candle-request-memory-ladder-v1",
+        "loaderClosureDigest": "0ddb36d9e6239e19f9d943f8d89a6fb1bb1741b5fcd2abd077bd7d59aee83c11"
+      },
+      "geometry": {
+        "width": 2048,
+        "height": 2048,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 28807528448,
+        "denoise": 28807528448,
+        "decode": 20955791360
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 28807528448,
+        "denoise": 28807528448,
+        "decode": 20955791360
+      },
+      "overallAllocatorEnvelopeBytes": 28807528448,
+      "componentBytes": {
+        "conditioning": 0,
+        "transformer": 19927712732,
+        "decoder": 0
+      },
+      "architectureFacts": {
+        "attentionHeads": 32,
+        "headDim": 128,
+        "transformerBlocks": 42,
+        "patchSize": 16,
+        "activationDtypeWidth": 2
+      },
+      "stagedResidencyStructurallyNotApplicable": true
+    },
+    {
       "id": "regime:supra2_img:candle:bf16:base:base:resident:supra2-img-candle-resident-v1:imc-720c45380d2ce4058aa0",
       "modelQuantId": "supra2_img:candle:bf16",
       "modelId": "supra2_img",
@@ -34839,6 +35538,74 @@
       }
     },
     {
+      "id": "regime:z_image:candle:q8:base:base:resident_large:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-98da899817db724d014b",
+      "modelQuantId": "z_image:candle:q8",
+      "modelId": "z_image",
+      "modelFamily": "z-image",
+      "route": "z_image",
+      "provider": "z_image",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident_large",
+      "anchorRole": "interim",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-resident-large/z-image-q8-candle-resident-large-evidence.json",
+        "sha256": "79c43adff327d05f067e1d5fc854363b12c372b741d4bc8d4143899553107d20",
+        "recordId": "imc-98da899817db724d014b",
+        "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
+        "loaderClosureDigest": "0067458155d5dfcbcbfad5fb67b8c84b42984112e124a02d8e21ace937465aa0"
+      },
+      "geometry": {
+        "width": 2048,
+        "height": 2048,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 12438208512,
+        "denoise": 14827913216,
+        "decode": 23073914880
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 12438208512,
+        "denoise": 14827913216,
+        "decode": 23073914880
+      },
+      "overallAllocatorEnvelopeBytes": 23073914880,
+      "componentBytes": {
+        "conditioning": 4226211031,
+        "transformer": 6610227509,
+        "decoder": 160000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 30,
+        "headDim": 128,
+        "transformerBlocks": 30,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:z_image:mlx:bf16:base:base:optimized:z-image-mlx-independent-materialization-v4:imc-09e85d470f81660d00ce",
       "modelQuantId": "z_image:mlx:bf16",
       "modelId": "z_image",
@@ -35401,7 +36168,7 @@
       }
     },
     {
-      "id": "regime:z_image_edit:candle:q8:base:base:resident:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-9d9503af20f4136fa0df",
+      "id": "regime:z_image_edit:candle:q8:base:base:resident:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-657880b439ea1cd49cb6",
       "modelQuantId": "z_image_edit:candle:q8",
       "modelId": "z_image_edit",
       "modelFamily": "z-image",
@@ -35430,11 +36197,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sw-f398/z-image-edit-q8-candle-resident-evidence.json",
-        "sha256": "e111d4dc8a4c089f7d86330e4386075ed0bc815c87663077e3f4355ec25b1af7",
-        "recordId": "imc-9d9503af20f4136fa0df",
+        "path": "docs/calibration/sw-resident-large/z-image-edit-q8-candle-resident-evidence.json",
+        "sha256": "1fa8f07c72dee0bcc3a6eb727b58bf920bb55f22a73c6398c18ea6b0892525dd",
+        "recordId": "imc-657880b439ea1cd49cb6",
         "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
-        "loaderClosureDigest": "612bd3983e80a301fed7461e147828d300866f1098cd2e22f9dc29be4281b793"
+        "loaderClosureDigest": "3cdea99ec69bcd1d49ef5262c022663e95ef326954d27cbf74ba1c60eae12d75"
       },
       "geometry": {
         "width": 1024,
@@ -35443,16 +36210,87 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 24418189312,
-        "denoise": 24418189312,
-        "decode": 24418189312
+        "conditioning": 12191793152,
+        "denoise": 12764315648,
+        "decode": 20347617280
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 24418189312,
-        "denoise": 24418189312,
-        "decode": 24418189312
+        "conditioning": 12191793152,
+        "denoise": 12764315648,
+        "decode": 20347617280
       },
-      "overallAllocatorEnvelopeBytes": 24418189312,
+      "overallAllocatorEnvelopeBytes": 20347617280,
+      "componentBytes": {
+        "conditioning": 4227024230,
+        "transformer": 6611499436,
+        "decoder": 160000000
+      },
+      "modeComponentBytes": {
+        "image_to_image": 160000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 30,
+        "headDim": 128,
+        "transformerBlocks": 30,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:z_image_edit:candle:q8:base:base:resident_large:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-72f646321e94074e5c1d",
+      "modelQuantId": "z_image_edit:candle:q8",
+      "modelId": "z_image_edit",
+      "modelFamily": "z-image",
+      "route": "z_image_turbo",
+      "provider": "z_image_turbo",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident_large",
+      "anchorRole": "interim",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "edit_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-resident-large/z-image-edit-q8-candle-resident-large-evidence.json",
+        "sha256": "c0994078be026cea1069d4807f31eb4f03cf56de7b5de119f1583bbaa7b4f3b1",
+        "recordId": "imc-72f646321e94074e5c1d",
+        "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
+        "loaderClosureDigest": "3cdea99ec69bcd1d49ef5262c022663e95ef326954d27cbf74ba1c60eae12d75"
+      },
+      "geometry": {
+        "width": 2048,
+        "height": 2048,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 10612637696,
+        "denoise": 11366563840,
+        "decode": 19654508544
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 10612637696,
+        "denoise": 11366563840,
+        "decode": 19654508544
+      },
+      "overallAllocatorEnvelopeBytes": 19654508544,
       "componentBytes": {
         "conditioning": 4227024230,
         "transformer": 6611499436,
@@ -36080,6 +36918,74 @@
         "decode": 18411945984
       },
       "overallAllocatorEnvelopeBytes": 18411945984,
+      "componentBytes": {
+        "conditioning": 4227024230,
+        "transformer": 6611499436,
+        "decoder": 160000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 30,
+        "headDim": 128,
+        "transformerBlocks": 30,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:z_image_turbo:candle:q8:base:base:resident_large:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-ee30ea5bb02b8cbf8e2a",
+      "modelQuantId": "z_image_turbo:candle:q8",
+      "modelId": "z_image_turbo",
+      "modelFamily": "z-image",
+      "route": "z_image_turbo",
+      "provider": "z_image_turbo",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident_large",
+      "anchorRole": "interim",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-resident-large/z-image-turbo-q8-candle-resident-large-evidence.json",
+        "sha256": "ed51e5845c99bcd943e11c52d4e1fd9fb42044ad852dfd7b530be1540641cb75",
+        "recordId": "imc-ee30ea5bb02b8cbf8e2a",
+        "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
+        "loaderClosureDigest": "d1a95bda3976ed980963a23b1400af53823829035115d89c0cc77281bd4f0c0c"
+      },
+      "geometry": {
+        "width": 2048,
+        "height": 2048,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 12438208512,
+        "denoise": 14789115904,
+        "decode": 23077060608
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 12438208512,
+        "denoise": 14789115904,
+        "decode": 23077060608
+      },
+      "overallAllocatorEnvelopeBytes": 23077060608,
       "componentBytes": {
         "conditioning": 4227024230,
         "transformer": 6611499436,

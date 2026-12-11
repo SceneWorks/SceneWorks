@@ -3230,6 +3230,7 @@ fn a_rung_whose_prerequisite_is_unmet_is_not_offered() {
             resident_bytes: 0,
             stacks: vec![vec![GIB; 16]],
         }),
+        autoencoder: None,
         decoder_workspace: None,
         native_quant: None,
     });
@@ -6004,6 +6005,7 @@ fn native_quant_contract(lane: VideoLane, activation_width: u64) -> MemoryProvid
         architecture: None,
         staged_weights: gen_core::StagedWeightSchedule::ThreeStage,
         transformer_stream: None,
+        autoencoder: None,
         decoder_workspace: None,
         native_quant: Some(NativeAllocationFacts {
             conditioning: None,

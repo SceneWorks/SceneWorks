@@ -5770,6 +5770,31 @@ test("fit admission: a co-tenant whose memory leaves too little free refuses wit
   assert.match(coTenantAdmission(holding, { bytes: null, source: "none" }).reasons[0], new RegExp(`no requirement estimate .* > ${CO_TENANT_UNKNOWN_REQUIREMENT_MAX_USED_MIB} MiB`));
 });
 
+test("fit admission: a cell's own measurement above the whole card does not block its re-measurement", () => {
+  // A stale anchor envelope above the card cannot be met by waiting; it must not block its own
+  // re-measurement on an idle card, and it is held to the no-estimate near-empty rule.
+  const stale = { bytes: 200 * GiB, source: "packaged minimax_h3_image:q8:candle:resident anchor envelope", remeasure: true };
+  const idle = coTenantAdmission(census(), stale);
+  assert.equal(idle.admitted, true);
+  assert.equal(idle.requiredMiB, null);
+  const holding = census({ usedMiB: 72_000, freeMiB: 25_887, coTenants: [{ ...IDLE_APP_CENSUS.coTenants[0], usedMiB: 71_500 }] });
+  const refused = coTenantAdmission(holding, stale);
+  assert.equal(refused.admitted, false);
+  assert.match(refused.reasons[0], /estimate .* exceeds the \d+ MiB card, so the card must be near empty/);
+  // Any other figure above the card still refuses: a cell that can never fit is not attempted.
+  assert.equal(coTenantAdmission(census(), { bytes: 200 * GiB, source: "manifest" }).admitted, false);
+});
+
+test("capture requirement: a resident_large cell is sized from its own resident anchor and re-measures", () => {
+  const anchor = (regime, anchorRole, gib) => ({ modelId: "m", tier: "q8", backend: "candle", regime, anchorRole, overallAllocatorEnvelopeBytes: gib * GiB });
+  const store = { anchors: [anchor(undefined, "interim", 70)], regimeAnchors: [anchor("resident", "resident", 40), anchor("optimized", "optimized", 4)] };
+  const large = captureRequirement({ key: "m:q8:candle:resident_large" }, { store, models: [] });
+  assert.equal(large.bytes, 40 * GiB);
+  assert.equal(large.remeasure, true);
+  const resident = captureRequirement({ key: "m:q8:candle:resident" }, { store, models: [] });
+  assert.equal(resident.remeasure, true);
+});
+
 test("fit admission: the reserve is the Candle lane's dedicated-VRAM slack, read as GiB", async () => {
   const rust = await readFile(path.join(ROOT, "crates/sceneworks-core/src/memory_anchor.rs"), "utf8");
   const gb = Number(/pub const DEDICATED_VRAM_ALLOCATOR_SLACK_GB: f64 = ([0-9.]+);/.exec(rust)[1]);
@@ -5783,7 +5808,7 @@ test("fit admission: the requirement is the cell's own packaged envelope, then t
     { modelId: "krea_2_turbo", tier: "bf16", backend: "mlx", overallAllocatorEnvelopeBytes: 90 * GiB },
   ] };
   const models = [{ id: "wan_2_2_t2v_14b", candle: { minMemoryGb: 24, vramGbByTier: { q4: 22.13 } } }, { id: "lonely", candle: { minMemoryGb: 12 } }];
-  assert.deepEqual(captureRequirement({ key: "krea_2_turbo:bf16:candle" }, { store, models }), { bytes: 34 * GiB, source: "packaged krea_2_turbo:bf16:candle anchor envelope" });
+  assert.deepEqual(captureRequirement({ key: "krea_2_turbo:bf16:candle" }, { store, models }), { bytes: 34 * GiB, source: "packaged krea_2_turbo:bf16:candle anchor envelope", remeasure: true });
   assert.deepEqual(captureRequirement({ key: "wan_2_2_t2v_14b:q4:candle" }, { store, models }), { bytes: 22_130_000_000, source: "manifest candle.vramGbByTier.q4" });
   assert.deepEqual(captureRequirement({ key: "lonely:q8:candle" }, { store, models }), { bytes: 12e9, source: "manifest candle.minMemoryGb" });
   assert.equal(captureRequirement({ key: "absent:q4:candle" }, { store, models }).bytes, null);
@@ -5798,15 +5823,15 @@ test("fit admission: the requirement is the cell's own packaged envelope, then t
   };
   assert.deepEqual(
     captureRequirement({ key: "minimax_h3_image:q8:candle:optimized" }, { store: regimeStore, models }),
-    { bytes: 4 * GiB, source: "packaged minimax_h3_image:q8:candle:optimized anchor envelope" },
+    { bytes: 4 * GiB, source: "packaged minimax_h3_image:q8:candle:optimized anchor envelope", remeasure: true },
   );
   assert.deepEqual(
     captureRequirement({ key: "minimax_h3_image:q8:candle:resident" }, { store: regimeStore, models }),
-    { bytes: 96 * GiB, source: "packaged minimax_h3_image:q8:candle:resident anchor envelope" },
+    { bytes: 96 * GiB, source: "packaged minimax_h3_image:q8:candle:resident anchor envelope", remeasure: true },
   );
   assert.deepEqual(
     captureRequirement({ key: "minimax_h3_image:q8:candle" }, { store: regimeStore, models }),
-    { bytes: 70 * GiB, source: "packaged minimax_h3_image:q8:candle anchor envelope" },
+    { bytes: 70 * GiB, source: "packaged minimax_h3_image:q8:candle anchor envelope", remeasure: true },
   );
 });
 

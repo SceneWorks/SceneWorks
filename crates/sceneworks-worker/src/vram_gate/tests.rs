@@ -1554,8 +1554,11 @@ fn krea_turbo_fit_is_tier_and_resolution_aware_and_never_guesses() {
             ..
         })
     ));
+    // Without a measured resident growth pair nothing prices 2048x2048 on this fixture manifest.
     assert!(matches!(
-        krea_turbo_fit(&manifest, "q4", 2048, 2048, budget, true),
+        with_injected_anchor_store(krea_packaged_anchor_store_without_resident_growth(), || {
+            krea_turbo_fit(&manifest, "q4", 2048, 2048, budget, true)
+        }),
         Some(KreaTurboFit::Unverified { .. })
     ));
     assert_eq!(
@@ -2228,31 +2231,35 @@ fn historical_builtin_krea_q4_curves_select_24_16_and_12_gb_rungs() {
         })
     ));
     assert!(matches!(
-        krea_turbo_fit(
-            &manifest,
-            "q4",
-            2048,
-            2048,
-            Some(VramBudget {
-                free_gb: 12.0,
-                total_gb: 12.0,
-            }),
-            true,
-        ),
+        with_injected_anchor_store(krea_packaged_anchor_store_without_resident_growth(), || {
+            krea_turbo_fit(
+                &manifest,
+                "q4",
+                2048,
+                2048,
+                Some(VramBudget {
+                    free_gb: 12.0,
+                    total_gb: 12.0,
+                }),
+                true,
+            )
+        }),
         Some(KreaTurboFit::Unverified { .. })
     ));
     assert!(matches!(
-        krea_turbo_fit(
-            &manifest,
-            "q4",
-            2048,
-            2048,
-            Some(VramBudget {
-                free_gb: 17.0,
-                total_gb: 17.0,
-            }),
-            true,
-        ),
+        with_injected_anchor_store(krea_packaged_anchor_store_without_resident_growth(), || {
+            krea_turbo_fit(
+                &manifest,
+                "q4",
+                2048,
+                2048,
+                Some(VramBudget {
+                    free_gb: 17.0,
+                    total_gb: 17.0,
+                }),
+                true,
+            )
+        }),
         Some(KreaTurboFit::Unverified { .. })
     ));
 }
@@ -4440,6 +4447,24 @@ fn with_injected_anchor_store<T>(
 /// the pin's. sc-22738 removed that conjunct: the runtime always behaves as if the measurement
 /// were valid, so a row's recorded closure no longer decides whether it prices anything and
 /// the only precondition these tests need is that the row exists.
+/// The packaged store with Krea Turbo's measured resident GROWTH pair removed (its
+/// `resident_large` regime anchor): the store as it was before a second resident size was
+/// measured. Out of the curve envelope the lane then has no priced resident candidate, which is
+/// the premise of every test below that grades the bounded rungs there; the growth-priced
+/// resident path is graded on the unmodified store by
+/// `an_out_of_envelope_bf16_request_stays_resident_when_the_resident_anchor_fits`.
+fn krea_packaged_anchor_store_without_resident_growth(
+) -> sceneworks_core::memory_anchor::MemoryAnchorStore {
+    let mut store = krea_packaged_anchor_store();
+    store.regime_anchors.retain(|anchor| {
+        !(anchor.model_id == "krea_2_turbo"
+            && anchor.backend == sceneworks_core::memory_anchor::AnchorBackend::Candle
+            && anchor.regime
+                == Some(sceneworks_core::memory_calibration::AnchorRegime::ResidentLarge))
+    });
+    store
+}
+
 fn krea_packaged_anchor_store() -> sceneworks_core::memory_anchor::MemoryAnchorStore {
     let store = sceneworks_core::memory_anchor::packaged_memory_anchors()
         .expect("the packaged anchor store");
@@ -4606,18 +4631,19 @@ fn an_unmeasured_krea_geometry_admits_on_the_anchor_derivation() {
         total_gb: free_gb,
     });
     let reserve_gb = reserve_for(budget);
-    let fit = with_injected_anchor_store(krea_packaged_anchor_store(), || {
-        krea_turbo_fit_with_runtime(
-            &manifest,
-            "q4",
-            width,
-            height,
-            budget,
-            reserve_for(budget),
-            true,
-            Some(&runtime),
-        )
-    });
+    let fit =
+        with_injected_anchor_store(krea_packaged_anchor_store_without_resident_growth(), || {
+            krea_turbo_fit_with_runtime(
+                &manifest,
+                "q4",
+                width,
+                height,
+                budget,
+                reserve_for(budget),
+                true,
+                Some(&runtime),
+            )
+        });
     let Some(KreaTurboFit::Fits {
         phases,
         needed_gb,
@@ -4676,7 +4702,7 @@ fn without_a_usable_anchor_the_same_unmeasured_geometry_is_still_out_of_envelope
         total_gb: free_gb,
     });
     assert_eq!(
-        with_injected_anchor_store(krea_packaged_anchor_store(), || {
+        with_injected_anchor_store(krea_packaged_anchor_store_without_resident_growth(), || {
             krea_turbo_fit_with_runtime(
                 &manifest,
                 "q4",
@@ -4698,24 +4724,25 @@ fn without_a_usable_anchor_the_same_unmeasured_geometry_is_still_out_of_envelope
     // loader closure is driven to a value that cannot be any pin's, and the request must be
     // priced by exactly the same anchor derivation as the unmodified store — same variant,
     // same phases, same quoted need.
-    let unmodified = with_injected_anchor_store(krea_packaged_anchor_store(), || {
-        krea_turbo_fit_with_runtime(
-            &manifest,
-            "q4",
-            1280,
-            1280,
-            budget,
-            reserve_for(budget),
-            true,
-            Some(&runtime),
-        )
-    });
+    let unmodified =
+        with_injected_anchor_store(krea_packaged_anchor_store_without_resident_growth(), || {
+            krea_turbo_fit_with_runtime(
+                &manifest,
+                "q4",
+                1280,
+                1280,
+                budget,
+                reserve_for(budget),
+                true,
+                Some(&runtime),
+            )
+        });
     assert!(
         matches!(unmodified, Some(KreaTurboFit::Fits { .. })),
         "control point: the unmodified store must price this geometry from the anchor, or the \
              equality below proves nothing: {unmodified:?}"
     );
-    let mut moved = krea_packaged_anchor_store();
+    let mut moved = krea_packaged_anchor_store_without_resident_growth();
     for anchor in &mut moved.anchors {
         if anchor.model_id == "krea_2_turbo"
             && anchor.backend == sceneworks_core::memory_anchor::AnchorBackend::Candle
@@ -4759,16 +4786,29 @@ fn without_a_usable_anchor_the_same_unmeasured_geometry_is_still_out_of_envelope
             true,
             Some(&runtime)
         ),
-        unmodified,
+        with_injected_anchor_store(krea_packaged_anchor_store(), || {
+            krea_turbo_fit_with_runtime(
+                &manifest,
+                "q4",
+                1280,
+                1280,
+                budget,
+                reserve_for(budget),
+                true,
+                Some(&runtime),
+            )
+        }),
         "the shipped anchor prices this geometry the same way the injected packaged store does"
     );
 }
 
 /// sc-22509 review (blocker): the hull-refusal bypass is narrowed to ANCHOR-DERIVED rungs. The
 /// resident rung is priced by `candle.vramGbByTier[tier]` — a scalar measured at 1024x1024 that
-/// does not scale with geometry — and the anchor cannot re-price it (the derivation refuses a
-/// whole-model-resident composition). So outside the measured hull the resident candidate is not
-/// emitted at all.
+/// does not scale with geometry — and outside the measured hull that scalar never prices it. The
+/// only out-of-envelope resident price is the tier's resident anchor grown by the measured
+/// two-size resident slope
+/// (`an_out_of_envelope_bf16_request_stays_resident_when_the_resident_anchor_fits`); this test
+/// grades the store without that pair, where the resident candidate is not emitted at all.
 ///
 /// The card is sized BETWEEN the resident row (25.7 GiB + reserve) and the true 2048x2048 need,
 /// which is the only band where the two answers differ: before the fix this request admitted
@@ -4821,18 +4861,19 @@ fn an_out_of_envelope_request_does_not_admit_resident_on_the_geometry_free_row()
 
     // Graded against a CURRENT anchor: the claim is that the anchor declines to re-price a
     // whole-model-resident composition, which a stale (absent) anchor would satisfy vacuously.
-    let fit = with_injected_anchor_store(krea_packaged_anchor_store(), || {
-        krea_turbo_fit_with_runtime(
-            &manifest,
-            "q4",
-            width,
-            height,
-            budget,
-            reserve_for(budget),
-            true,
-            Some(&runtime),
-        )
-    });
+    let fit =
+        with_injected_anchor_store(krea_packaged_anchor_store_without_resident_growth(), || {
+            krea_turbo_fit_with_runtime(
+                &manifest,
+                "q4",
+                width,
+                height,
+                budget,
+                reserve_for(budget),
+                true,
+                Some(&runtime),
+            )
+        });
     assert!(
             !matches!(
                 fit,
@@ -4878,6 +4919,132 @@ fn a_measured_krea_geometry_still_admits_on_its_measured_curve() {
              derivation ({derived_peak_gb})",
         phases.peak_gb()
     );
+}
+
+/// The resident rung's out-of-envelope price, straight from the packaged resident anchor grown by
+/// the packaged two-size resident slope — the same call the gate makes, so the expectation is not
+/// a transcription.
+fn krea_resident_grown_peak_gb(tier: &str, width: u32, height: u32) -> f64 {
+    let contract = krea_test_provider_contract(tier);
+    let anchor = krea_store_resident_anchor(tier, true)
+        .unwrap_or_else(|| panic!("the packaged krea_2_turbo:{tier}:candle resident anchor"));
+    let growth = krea_resident_growth().expect("the packaged krea_2_turbo resident_large pair");
+    growth
+        .price(
+            anchor,
+            width,
+            height,
+            1,
+            None,
+            crate::candle_memory_strategy::resident_growth_extrapolates(contract, &growth),
+        )
+        .expect("the resident growth prices this request")
+        .peak_bytes() as f64
+        / BYTES_PER_GIB
+}
+
+/// The reported production regression (2026-12-11): base Krea 2 Turbo bf16 at 2048x2048 on a
+/// 96 GB card ran `BoundedDecode` + staged residency on every job, dropping and reloading the text
+/// encoder and DiT each time (~20 s of a ~49 s job at a 29 GiB peak), while an imported Krea
+/// fine-tune at the same size stayed resident. Outside the 1024x1024 curve envelope the lane
+/// emitted no resident candidate at all. With the tier's measured resident anchor grown by the
+/// measured two-size resident slope it now prices `Resident` and keeps the model loaded when the
+/// card holds it.
+///
+/// Graded on the SHIPPED manifest and the PACKAGED store, unpatched. MUTATION: drop the
+/// `out_of_envelope` resident-anchor block in `krea_turbo_fit_priced_with_pag` and this reds
+/// (the lane falls back to a staged rung, which the control below pins).
+#[test]
+fn an_out_of_envelope_bf16_request_stays_resident_when_the_resident_anchor_fits() {
+    let manifest = builtin_krea_turbo_manifest_at_live_closure();
+    let (width, height) = (2048u32, 2048u32);
+    let max_pixels = manifest["candle"]["turboFit"]["maxMeasuredPixels"]
+        .as_u64()
+        .expect("maxMeasuredPixels");
+    assert!(u64::from(width) * u64::from(height) > max_pixels);
+    let derived_peak_gb = krea_resident_grown_peak_gb("bf16", width, height);
+    // The user's card as the worker probed it: an RTX PRO 6000 with ~94.5 GiB free.
+    let budget = Some(VramBudget {
+        free_gb: 94.5,
+        total_gb: 95.6,
+    });
+    assert!(
+        derived_peak_gb < 94.5 - KREA_FIXTURE_RESERVE_GB,
+        "the resident 2048x2048 bf16 working set ({derived_peak_gb:.1} GiB) must fit this card, \
+         or the test below grades the budget rather than the rung"
+    );
+    let fit = krea_turbo_fit(&manifest, "bf16", width, height, budget, true);
+    let Some(KreaTurboFit::Resident {
+        peak_gb,
+        selection,
+        basis,
+        ..
+    }) = fit
+    else {
+        panic!("a 96 GB card holds bf16 2048x2048 resident and must keep it loaded, got {fit:?}");
+    };
+    assert_eq!(selection.strategy, MemoryStrategy::Resident);
+    assert!(
+        (peak_gb - derived_peak_gb).abs() < 0.001,
+        "the resident rung must be priced by the resident growth ({derived_peak_gb} GiB), not the \
+         1024x1024 row, got {peak_gb}"
+    );
+    assert!(
+        matches!(
+            basis,
+            crate::memory_strategy::CandidateBasis::EstimateAnchorDerived { .. }
+        ),
+        "an out-of-envelope resident price is an anchor-derived estimate, got {basis:?}"
+    );
+
+    // CONTROL: the same request without the measured resident growth pair is the pre-fix
+    // behaviour — a staged rung — so the assertion above is about the measurement, not the budget.
+    let mut without = sceneworks_core::memory_anchor::packaged_memory_anchors()
+        .expect("the packaged anchor store")
+        .clone();
+    without.regime_anchors.retain(|anchor| {
+        !(anchor.model_id == "krea_2_turbo"
+            && anchor.backend == sceneworks_core::memory_anchor::AnchorBackend::Candle
+            && anchor.regime
+                == Some(sceneworks_core::memory_calibration::AnchorRegime::ResidentLarge))
+    });
+    let staged = with_injected_anchor_store(without, || {
+        krea_turbo_fit(&manifest, "bf16", width, height, budget, true)
+    });
+    assert!(
+        !matches!(staged, Some(KreaTurboFit::Resident { .. })),
+        "without the resident growth pair nothing prices Resident out of the envelope, got \
+         {staged:?}"
+    );
+
+    // The growth prices Resident, it does not force it: a card that cannot hold the measured
+    // resident working set is never handed it.
+    let small = Some(VramBudget {
+        free_gb: derived_peak_gb - 4.0,
+        total_gb: derived_peak_gb - 2.0,
+    });
+    let on_small = krea_turbo_fit(&manifest, "bf16", width, height, small, true);
+    assert!(
+        !matches!(on_small, Some(KreaTurboFit::Resident { .. })),
+        "a card below the measured resident need must not admit Resident, got {on_small:?}"
+    );
+
+    // Past the larger measured size the line extends only once attention reached its score cap.
+    let contract = krea_test_provider_contract("bf16");
+    let at_4k = krea_turbo_fit(&manifest, "bf16", 4096, 4096, budget, true);
+    let growth = krea_resident_growth().expect("the packaged krea_2_turbo resident_large pair");
+    if crate::candle_memory_strategy::resident_growth_extrapolates(contract, &growth) {
+        let grown = krea_resident_grown_peak_gb("bf16", 4096, 4096);
+        assert!(
+            matches!(at_4k, Some(KreaTurboFit::Resident { peak_gb, .. }) if (peak_gb - grown).abs() < 0.001),
+            "bounded attention extends the measured line to 4096x4096 ({grown:.1} GiB), got {at_4k:?}"
+        );
+    } else {
+        assert!(
+            !matches!(at_4k, Some(KreaTurboFit::Resident { .. })),
+            "without declared bounded attention 4096x4096 is past the measured line, got {at_4k:?}"
+        );
+    }
 }
 /// sc-22667 (epic 22657 feature-end round, E3/E4): OUT of the measured envelope the Krea lane
 /// prices every rung through the law with the rung's OWN regime and the contract's facts. With
@@ -4981,19 +5148,20 @@ fn an_out_of_envelope_krea_request_prices_the_bounded_rungs_below_the_staged_one
         free_gb,
         total_gb: free_gb,
     });
-    let fit = with_injected_anchor_store(krea_packaged_anchor_store(), || {
-        krea_turbo_fit_priced(
-            &manifest,
-            "q4",
-            width,
-            height,
-            budget,
-            reserve_for(budget),
-            true,
-            Some(&runtime),
-            Some(KREA_2_FACTS),
-        )
-    });
+    let fit =
+        with_injected_anchor_store(krea_packaged_anchor_store_without_resident_growth(), || {
+            krea_turbo_fit_priced(
+                &manifest,
+                "q4",
+                width,
+                height,
+                budget,
+                reserve_for(budget),
+                true,
+                Some(&runtime),
+                Some(KREA_2_FACTS),
+            )
+        });
     let Some(KreaTurboFit::Fits {
         phases,
         selection,
@@ -5046,18 +5214,19 @@ fn an_out_of_envelope_krea_request_charges_the_ladder_reserve_once() {
         (reserve_gb - HEADROOM_GB).abs() < 1e-9,
         "a 3 GB idle baseline caps the reserve at the legacy ceiling"
     );
-    let fit = with_injected_anchor_store(krea_packaged_anchor_store(), || {
-        krea_turbo_fit_with_runtime(
-            &manifest,
-            "q4",
-            1280,
-            1280,
-            budget,
-            reserve_gb,
-            true,
-            Some(&runtime),
-        )
-    });
+    let fit =
+        with_injected_anchor_store(krea_packaged_anchor_store_without_resident_growth(), || {
+            krea_turbo_fit_with_runtime(
+                &manifest,
+                "q4",
+                1280,
+                1280,
+                budget,
+                reserve_gb,
+                true,
+                Some(&runtime),
+            )
+        });
     let Some(KreaTurboFit::Fits {
         phases,
         needed_gb,
@@ -5093,18 +5262,19 @@ fn an_out_of_envelope_krea_request_charges_the_ladder_reserve_once() {
     });
     let bare_reserve = reserve_for(bare);
     assert!(bare_reserve < HEADROOM_GB);
-    let bare_fit = with_injected_anchor_store(krea_packaged_anchor_store(), || {
-        krea_turbo_fit_with_runtime(
-            &manifest,
-            "q4",
-            1280,
-            1280,
-            bare,
-            bare_reserve,
-            true,
-            Some(&runtime),
-        )
-    });
+    let bare_fit =
+        with_injected_anchor_store(krea_packaged_anchor_store_without_resident_growth(), || {
+            krea_turbo_fit_with_runtime(
+                &manifest,
+                "q4",
+                1280,
+                1280,
+                bare,
+                bare_reserve,
+                true,
+                Some(&runtime),
+            )
+        });
     let Some(KreaTurboFit::Fits { admitted, .. }) = bare_fit else {
         panic!("{bare_fit:?}");
     };
@@ -5338,4 +5508,41 @@ fn pag_workspace_bytes_preserves_inert_krea_fit_and_charges_active_pag_denoise_h
         ),
         Some(KreaTurboFit::Reject { .. })
     ));
+}
+
+/// Codex review on inference#1598: a line through two resident sizes bounds a larger request only
+/// once the score workspace stopped growing. Below the published cap scores are still quadratic,
+/// so extrapolation needs the cap AND both the denoiser and the autoencoder saturated at the larger
+/// measured size; a provider that publishes no cap never extrapolates.
+#[test]
+fn resident_growth_extrapolates_only_from_a_saturated_score_cap() {
+    use sceneworks_core::memory_anchor::{AnchorPhaseBytes, ResidentGrowth};
+    let mut contract = krea_test_provider_contract("bf16").clone();
+    contract.architecture_facts.attention_heads = Some(24);
+    contract.architecture_facts.patch_size = Some(2);
+    contract.architecture_facts.vae_spatial_scale = Some(8);
+    let growth_to = |edge: u64| ResidentGrowth {
+        small_pixels: 1024 * 1024,
+        large_pixels: edge * edge,
+        growth: AnchorPhaseBytes {
+            conditioning: 0,
+            denoise: 1,
+            decode: 1,
+        },
+    };
+    let extrapolates = |contract: &gen_core::MemoryProviderContract, edge: u64| {
+        crate::candle_memory_strategy::resident_growth_extrapolates(contract, &growth_to(edge))
+    };
+    contract.architecture_facts.attention_score_budget_elements = Some(1_000_000_000);
+    // 2048²: 16 384 DiT tokens x 24 heads = 6.4e9 scores, 65 536 latent tokens = 4.3e9: saturated.
+    assert!(extrapolates(&contract, 2048));
+    // 1024²: 4 096 DiT tokens x 24 heads = 4.0e8 < 1e9: the line through it is not a bound.
+    assert!(!extrapolates(&contract, 1024));
+    // No published cap: never.
+    contract.architecture_facts.attention_score_budget_elements = None;
+    assert!(!extrapolates(&contract, 2048));
+    // A missing geometry fact refuses rather than guessing.
+    contract.architecture_facts.attention_score_budget_elements = Some(1_000_000_000);
+    contract.architecture_facts.patch_size = None;
+    assert!(!extrapolates(&contract, 2048));
 }

@@ -3607,6 +3607,7 @@ const Z_IMAGE_CONTRACT_FACTS: gen_core::MemoryArchitectureFacts =
         vae_spatial_scale: Some(8),
         vae_temporal_scale: None,
         activation_dtype_width: Some(2),
+        attention_score_budget_elements: None,
     };
 
 /// The staged phase peaks of the retained sc-15859 q4 record (1024x1024, deferred
@@ -6435,6 +6436,7 @@ fn sc_22667_contract(tier: &Value) -> gen_core::MemoryProviderContract {
         vae_spatial_scale: sc_22667_opt_u32(&facts["vaeSpatialScale"]),
         vae_temporal_scale: sc_22667_opt_u32(&facts["vaeTemporalScale"]),
         activation_dtype_width: sc_22667_opt_u32(&facts["activationDtypeWidth"]),
+        attention_score_budget_elements: None,
     };
     for capability in recorded["strategies"].as_array().unwrap() {
         let strategy = sc_22667_strategy(capability["strategy"].as_str().unwrap());
@@ -6922,5 +6924,150 @@ fn pag_workspace_bytes_is_zero_delta_when_inert_and_charges_active_pag_with_lora
     assert!(
         eval_at(borderline_free_gb, pag_surcharge).is_err(),
         "active PAG workspace surcharge must push borderline staged + LoRA request over VRAM budget ({borderline_free_gb:.2} GiB)"
+    );
+}
+
+/// A z_image_turbo q4 store holding its staged anchor plus a measured resident pair: the
+/// resident composition at 1024x1024 (10 / 14 / 18 GiB) and again at 2048x2048 (10 / 16 / 26 GiB).
+fn z_image_resident_growth_store() -> sceneworks_core::memory_anchor::MemoryAnchorStore {
+    use sceneworks_core::memory_anchor::AnchorPhaseBytes;
+    use sceneworks_core::memory_calibration::AnchorRegime;
+    let gib = |value: u64| value * (1 << 30);
+    let resident_at = |edge: u32, regime: AnchorRegime, peaks: AnchorPhaseBytes| {
+        let mut anchor = z_image_q4_anchor();
+        anchor.id = format!("z_image_turbo:candle:q4:{edge}:{regime:?}");
+        anchor.regime = Some(regime);
+        anchor.measured_regime.staged = false;
+        anchor.geometry.width = edge;
+        anchor.geometry.height = edge;
+        anchor.phase_active_peak_bytes = peaks;
+        anchor.overall_allocator_envelope_bytes = peaks.decode;
+        anchor
+    };
+    let mut store = z_image_q4_store();
+    store.regime_anchors = vec![
+        resident_at(
+            1024,
+            AnchorRegime::Resident,
+            AnchorPhaseBytes {
+                conditioning: gib(10),
+                denoise: gib(14),
+                decode: gib(18),
+            },
+        ),
+        resident_at(
+            2048,
+            AnchorRegime::ResidentLarge,
+            AnchorPhaseBytes {
+                conditioning: gib(10),
+                denoise: gib(16),
+                decode: gib(26),
+            },
+        ),
+    ];
+    store
+}
+
+/// The shared ladder prices a large Resident request from the measured two-size growth, and
+/// that price is an anchor-derived ESTIMATE that carries the request's adapters:
+/// * at 2048x2048 the resident peak is the grown 26 GiB decode plus the manifest headroom, not
+///   the 18.4 GiB row, and reports `EstimateAnchorDerived { Image }`;
+/// * a 3 GiB runtime adapter stack raises that price by exactly 3 GiB (it was absorbed by the
+///   row's max before);
+/// * on a card between the raw grown price and that price plus the image law's recapture
+///   allowance, Resident is NOT admitted; just above the allowance it is.
+///
+/// MUTATION: leaving the basis `Measured` charges no allowance, so the boundary card admits
+/// Resident (third block reds); dropping the overlay term from the grown price makes the
+/// adapter delta zero (second block reds).
+#[test]
+fn a_grown_resident_price_is_an_adapter_charged_anchor_derived_estimate() {
+    let store = z_image_resident_growth_store();
+    let spec = LoadSpec::new(WeightsSource::Dir(PathBuf::from("must-not-be-opened")));
+    let geometry = MemoryGeometry {
+        width: 2048,
+        height: 2048,
+        ..Z_IMAGE_FIXTURE_GEOMETRY
+    };
+    let evaluate = |free_gb: f64, overlay_bytes: u64| {
+        let budget = VramBudget {
+            free_gb,
+            total_gb: 128.0,
+        };
+        evaluate_shared_image_inner_priced_with_resources(
+            "z_image_turbo",
+            "z_image_turbo",
+            &spec,
+            true,
+            &z_image_fixture_manifest(),
+            "q4",
+            "text_to_image",
+            None,
+            None,
+            geometry,
+            false,
+            false,
+            false,
+            false,
+            Some(budget),
+            reserve_for(Some(budget)),
+            Some(18.4 + crate::vram_gate::HEADROOM_GB + overlay_bytes as f64 / BYTES_PER_GIB),
+            overlay_bytes,
+            MemoryCacheState::Cold,
+            None,
+            Some(z_image_fixture_contract()),
+            None,
+            Some(z_image_ladder_anchors(&store)),
+            None,
+            None,
+            0,
+            0,
+            None,
+        )
+    };
+    let headroom = (crate::vram_gate::HEADROOM_GB * BYTES_PER_GIB).ceil() as u64;
+    let grown_bytes = 26 * (1_u64 << 30) + headroom;
+
+    // 1. The roomy card selects Resident, priced from the grown decode and labeled an estimate.
+    let roomy = evaluate(120.0, 0).unwrap().unwrap();
+    assert_eq!(roomy.context.selection.strategy, MemoryStrategy::Resident);
+    assert_eq!(
+        roomy.basis,
+        crate::memory_strategy::CandidateBasis::EstimateAnchorDerived {
+            lane: crate::memory_strategy::AnchorDerivationLane::Image,
+        }
+    );
+    assert_eq!(roomy.context.predicted_peak_bytes, grown_bytes);
+
+    // 2. The adapter stack is charged on top of the grown working set.
+    let adapters = 3 * (1_u64 << 30);
+    let with_lora = evaluate(120.0, adapters).unwrap().unwrap();
+    assert_eq!(
+        with_lora.context.selection.strategy,
+        MemoryStrategy::Resident
+    );
+    assert_eq!(
+        with_lora.context.predicted_peak_bytes,
+        grown_bytes + adapters
+    );
+
+    // 3. The estimate pays the image law's recapture allowance at the budget boundary.
+    let grown_gb = grown_bytes as f64 / BYTES_PER_GIB;
+    let spread = crate::ladder_margin_policy::CANDLE_RECAPTURE_SPREAD;
+    let inside_allowance = evaluate(grown_gb * (1.0 + spread / 2.0), 0)
+        .ok()
+        .flatten()
+        .map(|evaluation| evaluation.context.selection.strategy);
+    assert_ne!(
+        inside_allowance,
+        Some(MemoryStrategy::Resident),
+        "a card below the grown price plus its allowance must not admit Resident"
+    );
+    let past_allowance = evaluate(grown_gb * (1.0 + spread * 1.5), 0)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        past_allowance.context.selection.strategy,
+        MemoryStrategy::Resident
     );
 }

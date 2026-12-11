@@ -2083,6 +2083,7 @@ async fn generate_candle_registry_stream_using(
             needed_gb,
             selection,
             admitted,
+            ..
         },
     ) = shared_krea_fit
     {

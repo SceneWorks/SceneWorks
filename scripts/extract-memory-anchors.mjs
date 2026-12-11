@@ -657,7 +657,7 @@ const anchorId = (candidate) =>
  * set of `packages/schemas/memory-anchor-plan.schema.json`'s plan keys, and `AnchorRegime` in
  * `crates/sceneworks-core/src/memory_calibration.rs`.
  */
-export const ANCHOR_REGIMES = Object.freeze(["resident", "optimized", "lora"]);
+export const ANCHOR_REGIMES = Object.freeze(["resident", "optimized", "lora", "resident_large"]);
 
 /**
  * The anchor's CURRENCY KEY — CARRIED FORWARD from the checked-in store, deliberately.
@@ -770,7 +770,9 @@ export function implementedMeasuresByLane(resolvedMatrix, byRegimeIdentity = new
  *   regime capture).
  * - `resident_and_optimized`: both conditions hold (a lane with no memory-saving measures beyond
  *   its least-optimized composition).
- * - `interim`: a partly optimized composition or an overlay witness (`regime: "lora"`).
+ * - `interim`: a partly optimized composition, an overlay witness (`regime: "lora"`), or the
+ *   second resident size (`regime: "resident_large"`), which scales the resident anchor and is never
+ *   a minimum anchor itself.
  */
 export function classifyAnchorRole({
   measuredRegime,
@@ -778,7 +780,7 @@ export function classifyAnchorRole({
   implementedMeasures = [],
   stagedResidencyUnconditional = false,
 }) {
-  if (regime === "lora") return "interim";
+  if (regime === "lora" || regime === "resident_large") return "interim";
   const r = measuredRegime ?? {};
   const engaged = new Set();
   if (r.staged) engaged.add("staged_residency");
