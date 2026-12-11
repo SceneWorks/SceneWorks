@@ -2230,7 +2230,7 @@ export function providerFamily(provider, modelId, families = PROVIDER_FAMILIES) 
 export function anchorParts(key) {
   // SW-F363: the optional fourth segment names one of the cell's regime anchors (`resident`,
   // `optimized`, `lora`); see `parseAnchorKey` in memory-calibration-harness.mjs.
-  const match = /^([a-z][a-z0-9_]*):(q4|q8|bf16|fp8r|nvfp4):(mlx|candle)(?::(resident|optimized|lora))?$/.exec(key);
+  const match = /^([a-z][a-z0-9_]*):(q4|q8|bf16|fp8r|nvfp4):(mlx|candle)(?::(resident|optimized|lora|resident_large))?$/.exec(key);
   if (!match) fail(`not an anchor key: ${key}`);
   return { modelId: match[1], tier: match[2], backend: match[3], regime: match[4] ?? null };
 }

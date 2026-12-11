@@ -1211,10 +1211,10 @@ test("the anchor plan schema cannot express a duplicate cell or any sweep", asyn
   //    that triple. A duplicate key is not a rejected document; it is not a document at all.
   assert.equal(ANCHOR_PLAN_SCHEMA.properties.anchors.type, "object");
   // SW-F363: the optional fourth segment is a CLOSED regime enum — the cell's resident, fully
-  // optimized and LoRA anchors — never a free name.
+  // optimized and LoRA anchors, plus the second resident size — never a free name.
   assert.equal(
     ANCHOR_PLAN_SCHEMA.properties.anchors.propertyNames.pattern,
-    "^[a-z][a-z0-9_]*:(q4|q8|bf16|fp8r|nvfp4):(mlx|candle)(:(resident|optimized|lora))?$",
+    "^[a-z][a-z0-9_]*:(q4|q8|bf16|fp8r|nvfp4):(mlx|candle)(:(resident|optimized|lora|resident_large))?$",
   );
   const keys = Object.keys(plan.anchors);
   assert.equal(new Set(keys).size, keys.length);
@@ -1301,7 +1301,7 @@ test("a regime row is held to its base row and to its regime", () => {
     }
     return fixture;
   };
-  assert.deepEqual(ANCHOR_REGIMES, ["resident", "optimized", "lora"]);
+  assert.deepEqual(ANCHOR_REGIMES, ["resident", "optimized", "lora", "resident_large"]);
   assert.equal(baseAnchorKey(`${base}:lora`), base);
   assert.deepEqual(parseAnchorKey(`${base}:optimized`), { modelId: "fixture_model", tier: "q4", backend: "candle", regime: "optimized" });
   assert.equal(parseAnchorKey(base).regime, null);
@@ -1310,8 +1310,17 @@ test("a regime row is held to its base row and to its regime", () => {
     resident: { strategy: { rung: "resident", engagedRungs: ["resident"] } },
     optimized: { strategy: optimized, loadShape: "deferred_materialization" },
     lora: { overlay: "lora" },
+    resident_large: {
+      strategy: { rung: "resident", engagedRungs: ["resident"] },
+      geometry: { width: 2048, height: 2048, batch: 1, frames: 1 },
+    },
   });
   assert.equal(validatePlan(good), good);
+  // The one regime whose request differs from its cell's: a larger still, rendered resident.
+  const large = planAnchor(good, `${base}:resident_large`);
+  assert.equal(large.target.anchorRegime, "resident_large");
+  assert.deepEqual(large.target.geometry, { width: 2048, height: 2048, batch: 1, frames: 1 });
+  assert.deepEqual(large.strategy, { rung: "resident", engagedRungs: ["resident"], parameters: {} });
   const planned = planAnchor(good, `${base}:optimized`);
   assert.equal(planned.target.anchorRegime, "optimized");
   assert.deepEqual(planned.strategy, optimized);
@@ -1319,7 +1328,7 @@ test("a regime row is held to its base row and to its regime", () => {
   assert.deepEqual(planAnchor(good, `${base}:lora`).strategy, planAnchor(good, base).strategy);
   // A base row's case identity is untouched by the axis: no `anchorRegime` key at all.
   assert.equal(Object.hasOwn(planAnchor(good, base).target, "anchorRegime"), false);
-  assert.equal(new Set(planAnchors(good).map((row) => row.logicalCaseId)).size, 4);
+  assert.equal(new Set(planAnchors(good).map((row) => row.logicalCaseId)).size, 5);
 
   const refusals = [
     [{ optimized: { strategy: optimized } }, null, "needs its base row", (fixture) => delete fixture.anchors[base]],
@@ -1334,6 +1343,12 @@ test("a regime row is held to its base row and to its regime", () => {
     [{ optimized: { strategy: { ...optimized, parameters: { ...parameters, stageResidency: undefined } } } }, null, "stageResidency"],
     [{ lora: {} }, null, "overlay \"lora\""],
     [{ lora: { overlay: "lora", strategy: { rung: "resident", engagedRungs: ["resident"] } } }, null, "base row"],
+    // resident_large: strictly more pixels, same batch, still, resident alone; nothing else may move.
+    [{ resident_large: { strategy: { rung: "resident", engagedRungs: ["resident"] } } }, null, "strictly more pixels"],
+    [{ resident_large: { strategy: { rung: "resident", engagedRungs: ["resident"] }, geometry: { width: 512, height: 512, batch: 1, frames: 1 } } }, null, "strictly more pixels"],
+    [{ resident_large: { strategy: { rung: "resident", engagedRungs: ["resident"] }, geometry: { width: 2048, height: 2048, batch: 2, frames: 1 } } }, null, "geometry.batch"],
+    [{ resident_large: { strategy: { rung: "staged_residency", engagedRungs: ["resident", "staged_residency"] }, geometry: { width: 2048, height: 2048, batch: 1, frames: 1 } } }, null, "resident rung alone"],
+    [{ resident_large: { strategy: { rung: "resident", engagedRungs: ["resident"] }, geometry: { width: 2048, height: 2048, batch: 1, frames: 1 }, mode: "edit_image" } }, null, "mode must equal"],
   ];
   for (const [rows, rekey, needle, mutate] of refusals) {
     let fixture = plan(JSON.parse(JSON.stringify(rows)));

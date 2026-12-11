@@ -5491,7 +5491,9 @@ fn validate_anchor_with_sources(
                     ));
                 }
             }
-            AnchorRegime::Lora => {
+            // Never promoted: an overlay witness and a second resident size are only ever explicit
+            // `target.anchorRegime` captures.
+            AnchorRegime::Lora | AnchorRegime::ResidentLarge => {
                 return Err(format!(
                     "memory anchor {} identity disagrees with its source record {}",
                     anchor.id, anchor.source.record_id
