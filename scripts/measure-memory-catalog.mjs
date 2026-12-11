@@ -3247,6 +3247,34 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
         reason: `${family.repo} snapshot ${snapshot} is missing ${missingSnapshot.join(", ")}, which the ${backend} arm opens beside the load root`,
       };
     }
+    // Check the nested tier directory (`distilled/<tier>`) inside the resolved tier snapshot: a
+    // snapshot that already carries `distilled/q4` exists on disk, so probing only the snapshot
+    // root falsely marks `q8` or `bf16` runnable and prevents `--download-missing` from fetching
+    // the missing tier.
+    const tierBase = tierArtifact?.root ?? snapshot;
+    const tierRepo = tierArtifact?.repository ?? family.repo;
+    const tierDir = path.join(tierBase, "distilled", parts.tier);
+    if (!(await firstExistingDirectory([tierDir])) || !(await directoryHasFiles(tierDir))) {
+      return {
+        ...row, status: "weights_missing",
+        reason: `${tierRepo} snapshot ${tierBase} is missing distilled/${parts.tier}, which the ${backend} arm opens as this tier's weights`,
+      };
+    }
+    const missingLtx25Shards = await missingIndexedShards(tierDir);
+    if (missingLtx25Shards.length > 0) {
+      return {
+        ...row, status: "weights_missing",
+        reason: `${tierRepo} snapshot ${tierBase} is missing ${missingLtx25Shards.join(", ")}, which its own safetensors shard index names beside it; the mirror is partial and --download-missing resumes it`,
+      };
+    }
+    const corruptLtx25Weights = await corruptSafetensorsInTree(tierDir);
+    if (corruptLtx25Weights.length > 0) {
+      return {
+        ...row, status: "weights_missing",
+        corruptFiles: corruptLtx25Weights.map((entry) => entry.absolute),
+        reason: `${tierRepo} snapshot ${tierBase} has corrupt safetensors weights in distilled/${parts.tier}: ${corruptLtx25Weights.map((entry) => `${entry.relative} (${entry.reason})`).join(", ")}; --download-missing unlinks and re-fetches corrupt blobs`,
+      };
+    }
     row.ltx25SnapshotRoot = snapshot;
     if (tierArtifact) row.ltx25TierSnapshotRoot = tierArtifact.root;
     row.sourceCapture = backend === "mlx" && family.sourceCapture === true;

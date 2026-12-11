@@ -333,13 +333,19 @@ async function stageMinimaxFiles(hub, tier, { omit = [] } = {}) {
  * The two artifacts the LTX-2.5 arms open BESIDE `<variant>/<tier>` (sc-22738), staged into the
  * snapshot root. `omit` names the one a test wants absent.
  */
-async function stageLtx25SnapshotEntries(hub, { omit = [] } = {}) {
+async function stageLtx25SnapshotEntries(hub, { omit = [], tiers = ["q4", "q8", "bf16"] } = {}) {
   const snapshot = snapshotPath(hub, LTX25_REPOSITORY, REVISION);
   if (!omit.includes(LTX25_DEV_REFINEMENT_LORA)) {
     await mkdir(path.join(snapshot, path.dirname(LTX25_DEV_REFINEMENT_LORA)), { recursive: true });
     await writeFile(path.join(snapshot, LTX25_DEV_REFINEMENT_LORA), "lora");
   }
   if (!omit.includes(LTX25_ENHANCER_DIR)) await mkdir(path.join(snapshot, LTX25_ENHANCER_DIR), { recursive: true });
+  for (const tier of tiers) {
+    if (omit.includes(`distilled/${tier}`)) continue;
+    const tierDir = path.join(snapshot, "distilled", tier);
+    await mkdir(tierDir, { recursive: true });
+    await writeFile(path.join(tierDir, "weights.safetensors"), tinySafetensors());
+  }
 }
 
 /** The pinned Lightning distill LoRA file inside its already-staged snapshot (sc-22738). */
@@ -1407,6 +1413,15 @@ test("an LTX-2.5 snapshot missing what the arm opens beside the load root is wei
   assert.match(mlx.reason, /enhancer/);
   const candle = await classifyAnchor("ltx_2_5:q4:candle", { provider: "ltx_2_5_distilled" }, context(noEnhancer, "candle"));
   assert.equal(candle.status, "runnable", "the Candle arm never opens the enhancer, so it must not be required of it");
+
+  // A snapshot carrying only `distilled/q4` must classify `q8` and `bf16` as `weights_missing`
+  // so `--download-missing` fetches the missing tier instead of booking a doomed capture.
+  const onlyQ4 = await fakeHub([[LTX25_REPOSITORY, REVISION, "distilled"]]);
+  await stageLtx25SnapshotEntries(onlyQ4, { tiers: ["q4"] });
+  assert.equal((await classifyAnchor("ltx_2_5:q4:candle", { provider: "ltx_2_5_distilled" }, context(onlyQ4, "candle"))).status, "runnable");
+  const missingBf16 = await classifyAnchor("ltx_2_5:bf16:candle", { provider: "ltx_2_5_distilled" }, context(onlyQ4, "candle"));
+  assert.equal(missingBf16.status, "weights_missing");
+  assert.match(missingBf16.reason, /is missing distilled\/bf16/);
 });
 
 /** Stage the three main tensors `candle-gen-sdxl` opens in one SDXL tier root (sc-22738). */
