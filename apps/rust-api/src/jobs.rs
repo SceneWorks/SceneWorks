@@ -343,8 +343,13 @@ pub(crate) async fn create_job(
     // SW-7417 (MMA-1 / E4): compute the catalog-only minimum against host capacity BEFORE
     // `capture_portable_model_binding` touches any installed model file. Never refuses; emits a
     // warning on the created job when the minimum exceeds capacity.
-    let memory_warning =
-        evaluate_submit_memory_warning(&state, &payload.job_type, &payload.payload).await?;
+    let memory_warning = evaluate_submit_memory_warning(
+        &state,
+        &payload.job_type,
+        &payload.payload,
+        &payload.requested_gpu,
+    )
+    .await?;
     let portable_binding = crate::portable_admission::capture_portable_model_binding(
         &state,
         &payload.job_type,
@@ -5350,6 +5355,7 @@ pub(crate) async fn evaluate_submit_memory_warning(
     state: &AppState,
     job_type: &JobType,
     payload: &JsonObject,
+    requested_gpu: &str,
 ) -> Result<Option<sceneworks_core::admission::MemoryWarning>, ApiError> {
     let backend = crate::generation::enqueue_backend(state);
     let visible_devices =
@@ -5358,7 +5364,13 @@ pub(crate) async fn evaluate_submit_memory_warning(
             sceneworks_core::training::iris::curricula::max_worker_devices(
                 workers
                     .iter()
-                    .filter(|worker| !matches!(worker.status, WorkerStatus::Offline))
+                    .filter(|worker| {
+                        !matches!(worker.status, WorkerStatus::Offline)
+                            && sceneworks_core::jobs_store::worker_matches_requested_gpu(
+                                worker,
+                                requested_gpu,
+                            )
+                    })
                     .map(|worker| worker.gpu_id.as_str()),
             )
         } else {
@@ -5373,7 +5385,9 @@ pub(crate) async fn evaluate_submit_memory_warning(
     else {
         return Ok(None);
     };
-    let capacity = resolve_submit_host_capacity_for_domain(state, backend, minimum.domain).await?;
+    let capacity =
+        resolve_submit_host_capacity_for_domain(state, backend, minimum.domain, requested_gpu)
+            .await?;
     Ok(
         sceneworks_core::admission::evaluate_submit_capacity_with_minimum(minimum, capacity)
             .into_warning(),
@@ -5431,36 +5445,48 @@ async fn resolve_submit_host_capacity_for_domain(
     state: &AppState,
     backend: &str,
     domain: sceneworks_core::admission::BudgetDomain,
+    requested_gpu: &str,
 ) -> Result<Option<sceneworks_core::admission::HostCapacity>, ApiError> {
     if domain == sceneworks_core::admission::BudgetDomain::HostRam {
         return Ok(sceneworks_core::host_capacity::probe_local_host_ram_total_capacity().ok());
     }
-    resolve_submit_host_capacity(state, backend).await
+    resolve_submit_host_capacity(state, backend, requested_gpu).await
 }
 
 /// Resolve the target machine's usable memory capacity for submit-time admission (`E4`).
 ///
 /// - On a co-located MLX host (macOS): reads local unified memory (honouring
-///   `SCENEWORKS_MLX_MEMORY_CAP_GB`) less the SW-F352 unified reserve.
+///   `SCENEWORKS_MLX_MEMORY_CAP_GB`) less the SW-F352 unified reserve when `requested_gpu` matches
+///   `"auto"` or `"mlx"`.
 /// - Otherwise (remote worker or Candle host): uses `SCENEWORKS_CUDA_VRAM_CAP_GB` when set, else
-///   the largest `utilization.memory_total_mb` reported by compatible registered workers (mirroring
-///   `workers::host_capabilities`), with SW-F352's 2.0 GiB dedicated-VRAM allocator slack, or
-///   `None` when none is known.
+///   the largest `utilization.memory_total_mb` reported by compatible registered workers eligible
+///   for `requested_gpu` (sharing `jobs_store::worker_matches_requested_gpu`), with SW-F352's
+///   2.0 GiB dedicated-VRAM allocator slack, or `None` when none is known.
 async fn resolve_submit_host_capacity(
     state: &AppState,
     backend: &str,
+    requested_gpu: &str,
 ) -> Result<Option<sceneworks_core::admission::HostCapacity>, ApiError> {
     use sceneworks_core::admission::{BudgetDomain, HostCapacity};
 
     const BYTES_PER_MIB: u64 = 1024 * 1024;
     if backend == "mlx" {
-        if let Ok(capacity) = sceneworks_core::host_capacity::probe_mlx_total_unified_capacity() {
-            return Ok(Some(capacity));
+        if requested_gpu == "auto" || requested_gpu.eq_ignore_ascii_case("mlx") {
+            if let Ok(capacity) = sceneworks_core::host_capacity::probe_mlx_total_unified_capacity()
+            {
+                return Ok(Some(capacity));
+            }
         }
         let workers = store_call(state.clone(), |store, _timeout| store.list_workers()).await?;
         let max_mb = workers
             .iter()
-            .filter(|worker| worker.gpu_id == "mlx")
+            .filter(|worker| {
+                worker.gpu_id == "mlx"
+                    && sceneworks_core::jobs_store::worker_matches_requested_gpu(
+                        worker,
+                        requested_gpu,
+                    )
+            })
             .filter_map(|worker| worker.utilization.as_ref()?.memory_total_mb)
             .max();
         return Ok(max_mb.map(|mb| {
@@ -5479,7 +5505,11 @@ async fn resolve_submit_host_capacity(
     let workers = store_call(state.clone(), |store, _timeout| store.list_workers()).await?;
     let max_mb = workers
         .iter()
-        .filter(|worker| worker.gpu_id != "mlx" && worker.gpu_id != "cpu")
+        .filter(|worker| {
+            worker.gpu_id != "mlx"
+                && worker.gpu_id != "cpu"
+                && sceneworks_core::jobs_store::worker_matches_requested_gpu(worker, requested_gpu)
+        })
         .filter_map(|worker| worker.utilization.as_ref()?.memory_total_mb)
         .max();
     Ok(max_mb.map(|mb| candle_submit_host_capacity(mb.saturating_mul(BYTES_PER_MIB))))
@@ -6723,6 +6753,94 @@ mod submit_minimum_warning_tests {
         assert!(
             above.is_none(),
             "one byte above adjusted imported SDXL minimum must not warn at submit"
+        );
+    }
+
+    /// Codex PR #3665 P2 finding (`#4890744981`): on a multi-GPU Candle host with differently
+    /// sized cards (8 GiB GPU 0 and 24 GiB GPU 1), a request explicitly pinned to the smaller
+    /// card must evaluate submit-time capacity against that card alone rather than taking the
+    /// maximum across cards that cannot claim the job.
+    #[tokio::test]
+    async fn submit_warning_honors_pinned_requested_gpu_on_multi_gpu_candle_host() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut settings = crate::tests::support::test_settings(&dir);
+        settings.candle_required = true;
+        let (_app, state) = crate::create_app_with_state(settings).expect("create app with state");
+
+        let register = |worker_id: &str, gpu_id: &str, total_mb: u64| {
+            sceneworks_core::jobs_store::RegisterWorker {
+                worker_id: worker_id.to_owned(),
+                gpu_id: gpu_id.to_owned(),
+                gpu_name: Some(format!("CUDA GPU {gpu_id}")),
+                capabilities: vec![
+                    sceneworks_core::contracts::WorkerCapability::Gpu,
+                    sceneworks_core::contracts::WorkerCapability::ImageGenerate,
+                ],
+                loaded_models: Vec::new(),
+                utilization: Some(sceneworks_core::contracts::WorkerUtilizationSnapshot {
+                    memory_total_mb: Some(total_mb),
+                    memory_used_mb: Some(0),
+                    memory_free_mb: Some(total_mb),
+                    gpu_load_percent: Some(0.0),
+                }),
+            }
+        };
+        let store = state.jobs_store.clone();
+        store
+            .register_worker(register("worker-small", "0", 8 * 1024))
+            .expect("register 8 GiB GPU 0");
+        store
+            .register_worker(register("worker-large", "1", 24 * 1024))
+            .expect("register 24 GiB GPU 1");
+
+        // `krea_2_turbo` Candle `bf16` 1024x1024 minimum (~8.0 GiB) exceeds GPU 0's 6 GiB usable
+        // capacity (8 GiB - 2 GiB reserve) but fits GPU 1's 22 GiB usable capacity (24 - 2 GiB).
+        let payload = json!({
+            "model": "krea_2_turbo",
+            "width": 1024,
+            "height": 1024,
+            "variant": "bf16",
+            "count": 1
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+
+        let auto_warning =
+            evaluate_submit_memory_warning(&state, &JobType::ImageGenerate, &payload, "auto")
+                .await
+                .expect("evaluate auto submit warning");
+        assert!(
+            auto_warning.is_none(),
+            "auto routing can claim 24 GiB GPU 1, so no submit warning should be emitted: {auto_warning:?}"
+        );
+
+        let pinned_small_warning =
+            evaluate_submit_memory_warning(&state, &JobType::ImageGenerate, &payload, "0")
+                .await
+                .expect("evaluate GPU 0 pinned submit warning")
+                .expect("pinning to 8 GiB GPU 0 must emit a submit memory warning");
+        assert_eq!(pinned_small_warning.phase, MemoryWarningPhase::Submit);
+        assert_eq!(pinned_small_warning.domain, BudgetDomain::DeviceVram.into());
+        assert_eq!(
+            pinned_small_warning.budget_bytes,
+            6 * GIB,
+            "usable capacity must reflect GPU 0 (8 GiB - 2 GiB reserve), not GPU 1"
+        );
+        assert!(
+            pinned_small_warning.minimum_bytes > pinned_small_warning.budget_bytes,
+            "warning minimum ({}) must exceed GPU 0 usable capacity ({})",
+            pinned_small_warning.minimum_bytes,
+            pinned_small_warning.budget_bytes
+        );
+
+        let pinned_large_warning =
+            evaluate_submit_memory_warning(&state, &JobType::ImageGenerate, &payload, "1")
+                .await
+                .expect("evaluate GPU 1 pinned submit warning");
+        assert!(
+            pinned_large_warning.is_none(),
+            "pinning to 24 GiB GPU 1 covers the minimum and must not warn: {pinned_large_warning:?}"
         );
     }
 }

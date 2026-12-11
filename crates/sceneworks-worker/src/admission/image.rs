@@ -1522,13 +1522,85 @@ fn sync_candle_execution_from_admitted_plan(
     }
 }
 
-/// Apply a `D4` / `E6` minimum-memory optimized composition override to a Candle image request's
-/// mutable execution controls when the live VRAM budget covers `minimum` but a legacy lane
-/// estimate would otherwise refuse (`SW-7419` / `MMA-3`).
+/// Request-specific memory-strategy constraints that minimum-memory overrides must honor
+/// (`SW-7419`).
 ///
-/// Returns the resulting `use_sequential` flag (`true` only when `sequential_capable` and the
-/// optimized composition engages `stage_residency`). Clamps `stream_transformer_blocks = false`
-/// when `w4a8_active` is true (W4A8 forbids block streaming).
+/// For example, Krea Turbo with any non-empty LoRA adapter stack disables block streaming
+/// (`krea_streamed_blocks_adapter_evidence`) because the provider retains adapter residuals, and
+/// Candle W4A8 likewise forbids block streaming (`refuse_w4a8_block_streaming`). When a request
+/// forbids the strategy a cell's packaged optimized minimum relies on (such as
+/// [`MemoryStrategy::BoundedTransformerResidency`]), that minimum cannot be used to override a
+/// refusal or engage the forbidden composition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+pub(crate) struct AllowedMemoryStrategies {
+    pub(crate) allow_staged_residency: bool,
+    pub(crate) allow_streamed_blocks: bool,
+}
+
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+impl AllowedMemoryStrategies {
+    pub(crate) const ALL: Self = Self {
+        allow_staged_residency: true,
+        allow_streamed_blocks: true,
+    };
+
+    pub(crate) fn for_candle_image(sequential_capable: bool, allow_streamed_blocks: bool) -> Self {
+        Self {
+            allow_staged_residency: sequential_capable,
+            allow_streamed_blocks,
+        }
+    }
+
+    pub(crate) fn allows(self, strategy: MemoryStrategy) -> bool {
+        match strategy {
+            MemoryStrategy::Resident => true,
+            MemoryStrategy::StagedResidency
+            | MemoryStrategy::BoundedDecode
+            | MemoryStrategy::BoundedAttention => true,
+            MemoryStrategy::BoundedTransformerResidency => self.allow_streamed_blocks,
+        }
+    }
+
+    /// Whether `minimum`'s optimized composition is executable for this request.
+    pub(crate) fn allows_minimum(self, minimum: &ComputedMinimum) -> bool {
+        self.allows(minimum.optimized_strategy)
+    }
+}
+
+/// Filter a cell's [`ComputedMinimum`] to only those executable under `allowed` and eligible to
+/// override a legacy refusal when the live VRAM budget covers `minimum.minimum_bytes` (`SW-7419`).
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+pub(crate) fn select_candle_minimum_override(
+    cell_minimum: Option<&ComputedMinimum>,
+    live_budget_bytes: Option<u64>,
+    exact_replay_pinned: bool,
+    allowed: AllowedMemoryStrategies,
+) -> Option<&ComputedMinimum> {
+    cell_minimum.filter(|min| {
+        !exact_replay_pinned
+            && !min.exact_replay_pinned
+            && allowed.allows_minimum(min)
+            && live_budget_bytes.is_some_and(|avail| avail >= min.minimum_bytes)
+    })
+}
+
+/// Apply a `D4` / `E6` minimum-memory optimized composition override to a Candle image request's
+/// mutable execution controls when the live VRAM budget covers `minimum` and `allowed` permits
+/// `minimum.optimized_strategy` (`SW-7419` / `MMA-3`).
+///
+/// Returns `None` without mutating any output when `allowed` forbids `minimum.optimized_strategy`
+/// (e.g., Krea Turbo with a LoRA stack or W4A8 forbidding `BoundedTransformerResidency`), so the
+/// caller preserves its existing refusal. Otherwise returns `Some(use_sequential)`.
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(
     not(all(not(target_os = "macos"), feature = "backend-candle")),
@@ -1536,19 +1608,21 @@ fn sync_candle_execution_from_admitted_plan(
 )]
 pub(crate) fn apply_candle_minimum_override(
     minimum: &ComputedMinimum,
-    sequential_capable: bool,
-    w4a8_active: bool,
+    allowed: AllowedMemoryStrategies,
     generation_memory: &mut Option<GenerationMemory>,
     adapted_peak_gb: &mut Option<f64>,
     admitted_peak_bytes: &mut Option<u64>,
     peak_includes_reserve: &mut bool,
-) -> bool {
+) -> Option<bool> {
+    if !allowed.allows_minimum(minimum) {
+        return None;
+    }
     let mut mem =
         generation_memory_for_strategy(minimum.optimized_strategy, minimum.optimized_parameters);
-    if !sequential_capable {
+    if !allowed.allow_staged_residency {
         mem.stage_residency = false;
     }
-    if w4a8_active {
+    if !allowed.allow_streamed_blocks {
         mem.stream_transformer_blocks = false;
         mem.transformer_window_size = None;
     }
@@ -1576,7 +1650,7 @@ pub(crate) fn apply_candle_minimum_override(
         basis = minimum.basis.as_key(),
         "live Candle VRAM budget covers cell minimum; selecting optimized composition instead of legacy refusal (D4)"
     );
-    use_sequential
+    Some(use_sequential)
 }
 
 /// Compute the live effective Candle VRAM budget in bytes for comparing against a [`ComputedMinimum`].
@@ -1746,10 +1820,20 @@ pub(crate) fn admit_candle_image_plan_passes(
     refinement_params: &CandleImageAdmissionParams<'_>,
     first_pass_params: Option<&CandleImageAdmissionParams<'_>>,
 ) -> WorkerResult<AdmittedCandleImagePasses> {
-    admit_candle_image_plan_passes_with_minimum(refinement_params, first_pass_params, None, None)
+    admit_candle_image_plan_passes_with_minimum(
+        refinement_params,
+        first_pass_params,
+        None,
+        None,
+        AllowedMemoryStrategies::ALL,
+    )
 }
 
 /// Minimum-aware multi-pass Candle `Plan` admission (`SW-7419` / `MMA-3`).
+///
+/// Filters each pass's [`ComputedMinimum`] through `allowed` so a request with restricted
+/// compositions (such as Krea Turbo with LoRA adapters or W4A8 forbidding block streaming) cannot
+/// override a refusal or upgrade into a disallowed composition.
 #[cfg_attr(
     not(all(not(target_os = "macos"), feature = "backend-candle")),
     allow(dead_code)
@@ -1759,12 +1843,17 @@ pub(crate) fn admit_candle_image_plan_passes_with_minimum(
     first_pass_params: Option<&CandleImageAdmissionParams<'_>>,
     refinement_minimum: Option<&ComputedMinimum>,
     first_pass_minimum: Option<&ComputedMinimum>,
+    allowed: AllowedMemoryStrategies,
 ) -> WorkerResult<AdmittedCandleImagePasses> {
+    let refinement_minimum = refinement_minimum.filter(|min| allowed.allows_minimum(min));
+    let first_pass_minimum = first_pass_minimum
+        .or(refinement_minimum)
+        .filter(|min| allowed.allows_minimum(min));
     let refinement = admit_candle_image_plan_with_minimum(refinement_params, refinement_minimum)?;
     let first_pass = match first_pass_params {
         Some(params) => Some(admit_candle_image_plan_with_minimum(
             params,
-            first_pass_minimum.or(refinement_minimum),
+            first_pass_minimum,
         )?),
         None => None,
     };
@@ -1793,10 +1882,14 @@ pub(crate) fn admit_candle_image_run_passes(
         first_pass,
         None,
         None,
+        AllowedMemoryStrategies::ALL,
     )
 }
 
 /// Minimum-aware multi-pass Candle `Run` admission (`SW-7419` / `MMA-3`).
+///
+/// Filters each pass's [`ComputedMinimum`] through `allowed` to preserve request-specific
+/// composition restrictions across Plan-to-Run revalidation.
 #[cfg_attr(
     not(all(not(target_os = "macos"), feature = "backend-candle")),
     allow(dead_code)
@@ -1807,7 +1900,12 @@ pub(crate) fn admit_candle_image_run_passes_with_minimum(
     first_pass: Option<(&AdmittedPlan, &CandleImageAdmissionParams<'_>)>,
     refinement_minimum: Option<&ComputedMinimum>,
     first_pass_minimum: Option<&ComputedMinimum>,
+    allowed: AllowedMemoryStrategies,
 ) -> WorkerResult<AdmittedCandleImagePasses> {
+    let refinement_minimum = refinement_minimum.filter(|min| allowed.allows_minimum(min));
+    let first_pass_minimum = first_pass_minimum
+        .or(refinement_minimum)
+        .filter(|min| allowed.allows_minimum(min));
     let refinement = admit_candle_image_run_with_minimum(
         refinement_plan,
         refinement_params,
@@ -1817,7 +1915,7 @@ pub(crate) fn admit_candle_image_run_passes_with_minimum(
         Some((plan, params)) => Some(admit_candle_image_run_with_minimum(
             plan,
             params,
-            first_pass_minimum.or(refinement_minimum),
+            first_pass_minimum,
         )?),
         None => None,
     };

@@ -253,7 +253,8 @@ pub(crate) async fn iris_plan_check(
     });
     let memory_warning = match plan_warning_payload.as_object() {
         Some(obj) => {
-            crate::jobs::evaluate_submit_memory_warning(&state, &JobType::LoraTrain, obj).await?
+            crate::jobs::evaluate_submit_memory_warning(&state, &JobType::LoraTrain, obj, "auto")
+                .await?
         }
         None => None,
     };

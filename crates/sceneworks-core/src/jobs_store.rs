@@ -7439,6 +7439,15 @@ fn derive_job_title(job_type: &JobType, payload: &Map<String, Value>) -> Option<
     }
 }
 
+/// Whether `worker` satisfies a job's `requested_gpu` routing constraint (`"auto"` matches any
+/// worker; any other value requires an exact `gpu_id` match).
+///
+/// Shared by portable-claim worker discovery and submit-time host capacity resolution so pinned
+/// jobs only inspect GPUs eligible to claim them.
+pub fn worker_matches_requested_gpu(worker: &WorkerSnapshot, requested_gpu: &str) -> bool {
+    requested_gpu == "auto" || requested_gpu == worker.gpu_id
+}
+
 /// Live, non-unhealthy workers on `platform` that serve `backend` (and `requested_gpu`, and the
 /// job's routing facts when given): the workers whose private claim sets can authorize a portable
 /// route. Reads only the snapshot columns; callers fetch the claim column for the survivors.
@@ -7468,7 +7477,7 @@ fn portable_claim_route_workers(
                 _ => false,
             };
             backend_matches
-                && (requested_gpu == "auto" || requested_gpu == worker.gpu_id)
+                && worker_matches_requested_gpu(worker, requested_gpu)
                 && !facts.is_some_and(|facts| !worker_supports_claim_routing_facts(worker, facts))
         })
         .collect())

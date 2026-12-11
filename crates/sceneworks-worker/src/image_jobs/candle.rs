@@ -975,6 +975,13 @@ async fn generate_candle_registry_stream_using(
     );
     let (krea_allow_streamed_blocks, krea_adapter_bytes) =
         krea_streamed_blocks_adapter_evidence(&adapters);
+    let candle_allow_streamed_blocks =
+        w4a8.is_none() && (!engine_id.starts_with("krea_2_") || krea_allow_streamed_blocks);
+    let candle_allowed_strategies =
+        crate::admission::image::AllowedMemoryStrategies::for_candle_image(
+            sequential_capable,
+            candle_allow_streamed_blocks,
+        );
     if adapter_count > 0 && krea_adapter_bytes.is_none() {
         return Err(WorkerError::InvalidPayload(format!(
             "{} includes {adapter_count} adapter(s), but their resident bytes are unavailable; \
@@ -1352,6 +1359,7 @@ async fn generate_candle_registry_stream_using(
                     downtier_mode,
                     downtier_exact_replay,
                 )
+                .filter(|m| candle_allowed_strategies.allows_minimum(m))
                 .map(|m| m.minimum_bytes);
                 (*candidate, min_bytes)
             })
@@ -1728,19 +1736,23 @@ async fn generate_candle_registry_stream_using(
         shared_admission_mode,
         exact_replay_pin.is_some(),
     );
+    let request_cell_minimum = cell_minimum
+        .as_ref()
+        .filter(|min| candle_allowed_strategies.allows_minimum(min));
     let candle_live_budget_bytes = budget.map(|b| {
         let free_b = crate::admission::budget::gib_to_bytes_rounded(b.free_gb);
         let default_reserve = crate::admission::budget::gib_to_bytes_rounded(shared_reserve_gb);
-        let effective_reserve = cell_minimum.as_ref().map_or(default_reserve, |m| {
+        let effective_reserve = request_cell_minimum.map_or(default_reserve, |m| {
             m.reserve_rule.resolve_reserve_bytes(default_reserve)
         });
         free_b.saturating_sub(effective_reserve)
     });
-    let candle_minimum_override_target = cell_minimum.as_ref().filter(|min| {
-        exact_replay_pin.is_none()
-            && !min.exact_replay_pinned
-            && candle_live_budget_bytes.is_some_and(|avail| avail >= min.minimum_bytes)
-    });
+    let candle_minimum_override_target = crate::admission::image::select_candle_minimum_override(
+        cell_minimum.as_ref(),
+        candle_live_budget_bytes,
+        exact_replay_pin.is_some(),
+        candle_allowed_strategies,
+    );
     let shared_memory = if let Some(references) = flux3_references.as_ref() {
         crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag_and_minimum(
             engine_id,
@@ -1783,7 +1795,7 @@ async fn generate_candle_registry_stream_using(
             Some(&references.resources),
             pag_workspace_bytes,
             sdxl_endpoints,
-            cell_minimum.as_ref(),
+            request_cell_minimum,
         )
     } else {
         crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag_and_minimum(
@@ -1827,7 +1839,7 @@ async fn generate_candle_registry_stream_using(
             None,
             pag_workspace_bytes,
             sdxl_endpoints,
-            cell_minimum.as_ref(),
+            request_cell_minimum,
         )
     }?;
     if flux3_references.is_some() && shared_memory.is_none() {
@@ -1873,7 +1885,7 @@ async fn generate_candle_registry_stream_using(
             None,
             0,
             None,
-            cell_minimum.as_ref(),
+            request_cell_minimum,
         )?
     } else {
         None
@@ -2216,17 +2228,17 @@ async fn generate_candle_registry_stream_using(
                             true
                         }
                         Some(crate::vram_gate::KreaTurboFit::Reject { phases, needed_gb }) => {
-                            if let Some(min) = candle_minimum_override_target {
-                                minimum_override_use_sequential =
-                                    Some(crate::admission::image::apply_candle_minimum_override(
-                                        min,
-                                        sequential_capable,
-                                        w4a8.is_some(),
-                                        &mut generation_memory,
-                                        &mut adapted_peak_gb,
-                                        &mut candle_admitted_peak_bytes,
-                                        &mut candle_peak_includes_reserve,
-                                    ));
+                            if let Some(use_seq) = candle_minimum_override_target.and_then(|min| {
+                                crate::admission::image::apply_candle_minimum_override(
+                                    min,
+                                    candle_allowed_strategies,
+                                    &mut generation_memory,
+                                    &mut adapted_peak_gb,
+                                    &mut candle_admitted_peak_bytes,
+                                    &mut candle_peak_includes_reserve,
+                                )
+                            }) {
+                                minimum_override_use_sequential = Some(use_seq);
                                 true
                             } else {
                                 let installed_smaller: Vec<&'static str> =
@@ -2346,17 +2358,17 @@ async fn generate_candle_registry_stream_using(
                 if minimum_override_use_sequential.is_none()
                     && rejects_unverified_shared_memory_fallback(engine_id, shared_memory_selected)
                 {
-                    if let Some(min) = candle_minimum_override_target {
-                        minimum_override_use_sequential =
-                            Some(crate::admission::image::apply_candle_minimum_override(
-                                min,
-                                sequential_capable,
-                                w4a8.is_some(),
-                                &mut generation_memory,
-                                &mut adapted_peak_gb,
-                                &mut candle_admitted_peak_bytes,
-                                &mut candle_peak_includes_reserve,
-                            ));
+                    if let Some(use_seq) = candle_minimum_override_target.and_then(|min| {
+                        crate::admission::image::apply_candle_minimum_override(
+                            min,
+                            candle_allowed_strategies,
+                            &mut generation_memory,
+                            &mut adapted_peak_gb,
+                            &mut candle_admitted_peak_bytes,
+                            &mut candle_peak_includes_reserve,
+                        )
+                    }) {
+                        minimum_override_use_sequential = Some(use_seq);
                     } else {
                         let family = verified_only_memory_family_label(engine_id)
                             .expect("verified-only rejection is restricted to a named family");
@@ -2386,17 +2398,17 @@ async fn generate_candle_registry_stream_using(
                     if let Some(seq_gb) =
                         crate::vram_gate::sequential_overflow_gb(sequential_needed, budget)
                     {
-                        if let Some(min) = candle_minimum_override_target {
-                            minimum_override_use_sequential =
-                                Some(crate::admission::image::apply_candle_minimum_override(
-                                    min,
-                                    sequential_capable,
-                                    w4a8.is_some(),
-                                    &mut generation_memory,
-                                    &mut adapted_peak_gb,
-                                    &mut candle_admitted_peak_bytes,
-                                    &mut candle_peak_includes_reserve,
-                                ));
+                        if let Some(use_seq) = candle_minimum_override_target.and_then(|min| {
+                            crate::admission::image::apply_candle_minimum_override(
+                                min,
+                                candle_allowed_strategies,
+                                &mut generation_memory,
+                                &mut adapted_peak_gb,
+                                &mut candle_admitted_peak_bytes,
+                                &mut candle_peak_includes_reserve,
+                            )
+                        }) {
+                            minimum_override_use_sequential = Some(use_seq);
                         } else {
                             let installed_smaller: Vec<&'static str> =
                                 installed_tier_keys(request, settings)
@@ -2437,16 +2449,17 @@ async fn generate_candle_registry_stream_using(
                 needed_gb,
                 available_gb,
             } => {
-                if let Some(min) = candle_minimum_override_target {
+                if let Some(use_seq) = candle_minimum_override_target.and_then(|min| {
                     crate::admission::image::apply_candle_minimum_override(
                         min,
-                        sequential_capable,
-                        w4a8.is_some(),
+                        candle_allowed_strategies,
                         &mut generation_memory,
                         &mut adapted_peak_gb,
                         &mut candle_admitted_peak_bytes,
                         &mut candle_peak_includes_reserve,
                     )
+                }) {
+                    use_seq
                 } else {
                     let installed_smaller: Vec<&'static str> =
                         installed_tier_keys(request, settings)
@@ -2636,7 +2649,7 @@ async fn generate_candle_registry_stream_using(
             });
         }
     }
-    if w4a8.is_some() {
+    if !candle_allow_streamed_blocks {
         candle_equivalent_candidates.retain(|cand| {
             !cand
                 .generation_memory
@@ -2694,6 +2707,7 @@ async fn generate_candle_registry_stream_using(
         hires_first_pass_plan_params.as_ref(),
         cell_minimum.as_ref(),
         cell_minimum.as_ref(),
+        candle_allowed_strategies,
     )?;
     if let Some(warning) = candle_plan_passes.refinement.warning.as_ref().or_else(|| {
         candle_plan_passes
@@ -3255,6 +3269,7 @@ async fn generate_candle_registry_stream_using(
                         .map(|(plan, params)| (*plan, params)),
                     cell_minimum.as_ref(),
                     cell_minimum.as_ref(),
+                    candle_allowed_strategies,
                 )?;
             if let Some(warning) = admitted_passes
                 .refinement

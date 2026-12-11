@@ -933,6 +933,7 @@ pub(crate) async fn create_training_dataset_caption_job(
         &state,
         &JobType::TrainingCaption,
         &job_payload,
+        &requested_gpu,
     )
     .await?;
     let portable_binding = portable_training_binding(
@@ -1660,6 +1661,7 @@ pub(crate) async fn create_training_dataset_subject_mask_job(
         &state,
         &JobType::DatasetSubjectMask,
         &job_payload,
+        &requested_gpu,
     )
     .await?;
     let portable_binding = portable_training_binding(
@@ -1839,6 +1841,7 @@ pub(crate) async fn create_training_dataset_batch_describe_job(
         &state,
         &JobType::DatasetBatchDescribe,
         &job_payload,
+        &requested_gpu,
     )
     .await?;
     // Freeze the exact source each worker route loads (for a tiered describer, that tier's row on
@@ -2379,9 +2382,13 @@ pub(crate) async fn create_training_dataset_upscale_job(
         &mut job_payload,
     )
     .await?;
-    let memory_warning =
-        crate::jobs::evaluate_submit_memory_warning(&state, &JobType::DatasetUpscale, &job_payload)
-            .await?;
+    let memory_warning = crate::jobs::evaluate_submit_memory_warning(
+        &state,
+        &JobType::DatasetUpscale,
+        &job_payload,
+        &requested_gpu,
+    )
+    .await?;
     let portable_binding = portable_training_binding(
         &state,
         &JobType::DatasetUpscale,
@@ -3493,9 +3500,13 @@ async fn enqueue_training_submission(
         training_job_type,
         source_job_id,
     } = prepared;
-    let memory_warning =
-        crate::jobs::evaluate_submit_memory_warning(&state, &training_job_type, &job_payload)
-            .await?;
+    let memory_warning = crate::jobs::evaluate_submit_memory_warning(
+        &state,
+        &training_job_type,
+        &job_payload,
+        &requested_gpu,
+    )
+    .await?;
     let portable_binding =
         portable_training_binding(&state, &training_job_type, &job_payload, &requested_gpu).await?;
     let job = store_call(state.clone(), move |store, _timeout| {

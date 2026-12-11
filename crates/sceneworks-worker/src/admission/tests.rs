@@ -4424,3 +4424,208 @@ fn request_overlay_bytes_for_minimum_includes_unsized_adapters_in_mixed_stacks()
     // 5. Mixed stack without a LoadSpec still preserves the known request-level sizes.
     assert_eq!(request_overlay_bytes_for_minimum(&mixed, None), 1_024);
 }
+
+/// Codex PR #3665 P1 finding (`#4890744969`): a Candle Krea Turbo request with a LoRA forbids
+/// transformer block streaming (`krea_streamed_blocks_adapter_evidence` -> `allow_streamed_blocks
+/// = false`). When the live VRAM budget lies between the packaged streamed-blocks cell minimum and
+/// the supported resident/staged peak, the shared minimum-selection path must preserve the adapter
+/// composition restriction instead of overriding the refusal with `BoundedTransformerResidency`.
+#[test]
+fn krea_turbo_lora_minimum_override_preserves_adapter_composition_restriction() {
+    use super::image::{
+        admit_candle_image_plan_passes_with_minimum, apply_candle_minimum_override,
+        select_candle_minimum_override, AllowedMemoryStrategies,
+    };
+    use sceneworks_core::admission::{
+        compute_image_cell_minimum, ImageCellMinimumRequest, MinimumResolution,
+    };
+    use sceneworks_core::memory_anchor::packaged_memory_anchors;
+
+    let store = packaged_memory_anchors().expect("packaged memory anchors");
+    let lora_adapter_bytes: u64 = 512 * 1024 * 1024; // 0.5 GiB LoRA residual
+    let MinimumResolution::Resolved(krea_minimum) = compute_image_cell_minimum(
+        &ImageCellMinimumRequest {
+            model_id: "krea_2_turbo",
+            imported_family: None,
+            imported_weight_bytes: None,
+            imported_transformer_only: false,
+            backend: "candle",
+            tier: "q4",
+            width: 1024,
+            height: 1024,
+            batch: 1,
+            reference_count: 0,
+            overlay_bytes: lora_adapter_bytes,
+            mode: "text_to_image",
+            exact_replay_pinned: false,
+            unpriced_overlay: false,
+        },
+        store,
+    ) else {
+        panic!("packaged store must resolve a krea_2_turbo:candle:q4 cell minimum");
+    };
+    assert_eq!(
+        krea_minimum.optimized_strategy,
+        MemoryStrategy::BoundedTransformerResidency,
+        "krea_2_turbo:candle:q4 optimized anchor uses streamed transformer blocks"
+    );
+
+    // Choose a live budget strictly between the streamed cell minimum (+ reserve) and the
+    // supported non-streamed staged/resident peak.
+    let streamed_min_gb = krea_minimum.minimum_bytes as f64 / crate::fit_gate::BYTES_PER_GIB;
+    let reserve_gb = 2.0;
+    let supported_staged_peak_gb = streamed_min_gb + 5.0;
+    let between_free_gb = streamed_min_gb + reserve_gb + 1.0; // effective = streamed_min + 1 GiB < supported_staged_peak_gb
+    let between_budget = crate::fit_gate::VramBudget {
+        free_gb: between_free_gb,
+        total_gb: 24.0,
+    };
+    let between_live_budget_bytes =
+        crate::admission::budget::gib_to_bytes_rounded(between_free_gb - reserve_gb);
+    assert!(between_live_budget_bytes >= krea_minimum.minimum_bytes);
+    assert!(between_free_gb - reserve_gb < supported_staged_peak_gb);
+
+    // 1. Krea Turbo + LoRA (`allow_streamed_blocks = false`): the streamed-blocks cell minimum is
+    //    NOT executable and must NOT override the refusal.
+    let lora_allowed = AllowedMemoryStrategies::for_candle_image(true, false);
+    assert!(!lora_allowed.allows_minimum(&krea_minimum));
+    assert!(
+        select_candle_minimum_override(
+            Some(&krea_minimum),
+            Some(between_live_budget_bytes),
+            false,
+            lora_allowed,
+        )
+        .is_none(),
+        "disallowed BoundedTransformerResidency minimum must not be selected for Krea + LoRA"
+    );
+    let mut gen_mem: Option<GenerationMemory> = None;
+    let mut adapted_peak_gb: Option<f64> = None;
+    let mut admitted_peak_bytes: Option<u64> = None;
+    let mut peak_includes_reserve = true;
+    assert_eq!(
+        apply_candle_minimum_override(
+            &krea_minimum,
+            lora_allowed,
+            &mut gen_mem,
+            &mut adapted_peak_gb,
+            &mut admitted_peak_bytes,
+            &mut peak_includes_reserve,
+        ),
+        None,
+        "apply_candle_minimum_override must decline when BoundedTransformerResidency is disallowed"
+    );
+    assert!(
+        gen_mem.is_none(),
+        "declined override must not enable stream_transformer_blocks"
+    );
+
+    let staged_mem = GenerationMemory {
+        stage_residency: true,
+        ..GenerationMemory::default()
+    };
+    let between_params = CandleImageAdmissionParams {
+        engine_id: "krea_2_turbo",
+        tier: "q4",
+        use_sequential: true,
+        generation_memory: Some(staged_mem),
+        context: None,
+        predicted_peak_gb: Some(supported_staged_peak_gb),
+        admitted_peak_bytes: Some(crate::admission::budget::gib_to_bytes_rounded(
+            supported_staged_peak_gb,
+        )),
+        peak_includes_reserve: false,
+        raw_budget: Some(between_budget),
+        credited_budget: Some(between_budget),
+        reclaimable_gb: 0.0,
+        reserve_gb,
+        cache_state: MemoryCacheState::Cold,
+        exact_replay: None,
+        equivalent_candidates: &[],
+    };
+    let lora_plan_err = admit_candle_image_plan_passes_with_minimum(
+        &between_params,
+        None,
+        Some(&krea_minimum),
+        None,
+        lora_allowed,
+    )
+    .expect_err(
+        "Krea Turbo + LoRA with budget between streamed minimum and supported staged peak must refuse",
+    );
+    assert!(
+        matches!(
+            lora_plan_err,
+            crate::error::WorkerError::AdmissionRefused(ref refusal)
+                if refusal.reason_code == "insufficient_memory"
+        ),
+        "expected typed insufficient_memory admission refusal, got: {lora_plan_err:?}"
+    );
+
+    // 2. Without a LoRA (`allow_streamed_blocks = true`): the exact same budget covers the allowed
+    //    BoundedTransformerResidency cell minimum and admits it cleanly (preserving D4).
+    let no_lora_allowed = AllowedMemoryStrategies::for_candle_image(true, true);
+    assert!(select_candle_minimum_override(
+        Some(&krea_minimum),
+        Some(between_live_budget_bytes),
+        false,
+        no_lora_allowed,
+    )
+    .is_some());
+    let no_lora_override = apply_candle_minimum_override(
+        &krea_minimum,
+        no_lora_allowed,
+        &mut gen_mem,
+        &mut adapted_peak_gb,
+        &mut admitted_peak_bytes,
+        &mut peak_includes_reserve,
+    );
+    assert_eq!(no_lora_override, Some(true));
+    assert!(
+        gen_mem.is_some_and(|m| m.stream_transformer_blocks),
+        "adapter-free Krea override engages streamed transformer blocks"
+    );
+    let no_lora_admitted = admit_candle_image_plan_passes_with_minimum(
+        &between_params,
+        None,
+        Some(&krea_minimum),
+        None,
+        no_lora_allowed,
+    )
+    .expect("adapter-free Krea at the same budget must admit BoundedTransformerResidency");
+    assert_eq!(
+        no_lora_admitted.refinement.admitted_plan.strategy,
+        MemoryStrategy::BoundedTransformerResidency
+    );
+
+    // 3. Krea Turbo + LoRA with budget covering the supported staged peak admits StagedResidency
+    //    without engaging block streaming.
+    let fitting_budget = crate::fit_gate::VramBudget {
+        free_gb: supported_staged_peak_gb + reserve_gb + 1.0,
+        total_gb: 24.0,
+    };
+    let fitting_params = CandleImageAdmissionParams {
+        raw_budget: Some(fitting_budget),
+        credited_budget: Some(fitting_budget),
+        ..between_params
+    };
+    let lora_fitting = admit_candle_image_plan_passes_with_minimum(
+        &fitting_params,
+        None,
+        Some(&krea_minimum),
+        None,
+        lora_allowed,
+    )
+    .expect("Krea Turbo + LoRA covering its supported staged peak must admit");
+    assert_eq!(
+        lora_fitting.refinement.admitted_plan.strategy,
+        MemoryStrategy::StagedResidency
+    );
+    assert!(
+        !lora_fitting
+            .refinement
+            .generation_memory
+            .is_some_and(|m| m.stream_transformer_blocks),
+        "admitted Krea + LoRA run must not enable block streaming"
+    );
+}

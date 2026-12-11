@@ -1577,8 +1577,17 @@ pub(crate) fn evaluate_shared_image_inner_priced_with_resources_and_minimum(
         // so (and the request is not exact-replay pinned), admit the optimized composition instead
         // of rejecting.
         if matches!(selected, Selection::Reject { .. }) {
+            let allow_streamed_blocks =
+                !(engine_id == "krea_2_turbo" && provider_overlay.is_some());
+            let allowed_strategies =
+                crate::admission::image::AllowedMemoryStrategies::for_candle_image(
+                    true,
+                    allow_streamed_blocks,
+                );
             if let Some(min) = minimum.filter(|min| {
-                !min.exact_replay_pinned && min.domain == crate::admission::BudgetDomain::DeviceVram
+                !min.exact_replay_pinned
+                    && min.domain == crate::admission::BudgetDomain::DeviceVram
+                    && allowed_strategies.allows_minimum(min)
             }) {
                 let default_reserve = crate::admission::budget::gib_to_bytes_rounded(reserve_gb);
                 let effective_reserve = min.reserve_rule.resolve_reserve_bytes(default_reserve);
