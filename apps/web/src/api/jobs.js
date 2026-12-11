@@ -16,28 +16,14 @@ export const JOB_PATHS = Object.freeze({
 });
 const submitWarningListeners = new Set();
 
-const BYTES_PER_GIB = 1024 ** 3;
-
 export function formatMemoryWarning(warning) {
-  if (!warning || typeof warning !== "object") return null;
-  if (typeof warning.message === "string" && warning.message.trim()) {
-    return warning.message.trim();
-  }
-  const minBytes = Number(warning.minimumBytes);
-  const budgetBytes = Number(warning.budgetBytes);
-  if (!Number.isFinite(minBytes) || !Number.isFinite(budgetBytes)) return null;
-  const minGib = (minBytes / BYTES_PER_GIB).toFixed(1);
-  const budgetGib = (budgetBytes / BYTES_PER_GIB).toFixed(1);
-  const basis = warning.basis ? ` (${warning.basis})` : "";
-  const budgetLabel = warning.phase === "submit" ? "capacity" : "available memory";
-  const subject = warning.model
-    ? (warning.tier ? `${warning.model} (${warning.tier})` : warning.model)
-    : "This job";
-  const isMacUnified = warning.domain === "unified_memory" || String(warning.backend ?? "").toLowerCase() === "mlx";
-  if (isMacUnified) {
-    return `${subject} needs at least ${minGib} GiB${basis}, above this Mac's ${budgetLabel} of ${budgetGib} GiB. It may run out of memory and slow the machine before the memory guard stops it.`;
-  }
-  return `${subject} needs at least ${minGib} GiB${basis}, above the ${budgetLabel} of ${budgetGib} GiB. It may run out of memory.`;
+  const message = typeof warning?.message === "string" ? warning.message.trim() : "";
+  if (message) return message;
+  const min = Number(warning?.minimumBytes);
+  const avail = Number(warning?.budgetBytes ?? warning?.availableBytes);
+  return Number.isFinite(min) && Number.isFinite(avail)
+    ? `Needs at least ${(min / 1073741824).toFixed(1)} GiB (${(avail / 1073741824).toFixed(1)} GiB available).`
+    : null;
 }
 
 export function jobMemoryWarning(job) {

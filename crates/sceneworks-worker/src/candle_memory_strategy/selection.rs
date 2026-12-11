@@ -350,10 +350,12 @@ pub(crate) fn evaluate_shared_image_priced_with_resources_and_pag_and_minimum(
         reference_workspace_bytes,
         pag_workspace_bytes,
         sdxl_endpoints,
+        minimum,
     )
 }
 
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn evaluate_shared_image(
     engine_id: &'static str,
     model_id: &str,
@@ -398,6 +400,7 @@ pub(crate) fn evaluate_shared_image(
         0,
         0,
         None,
+        None,
     )
 }
 
@@ -426,6 +429,7 @@ pub(crate) fn evaluate_shared_image_dispatch(
     reference_workspace_bytes: u64,
     pag_workspace_bytes: u64,
     sdxl_endpoints: Option<&SdxlCudaMemoryEndpoints>,
+    minimum: Option<&crate::admission::ComputedMinimum>,
 ) -> WorkerResult<Option<CandleMemoryEvaluation>> {
     let (contract_override, provider_overlay_override, provider_mode_override) =
         if spec.load_shape_declaration_result == gen_core::LoadShapeDeclarationResult::Eligible {

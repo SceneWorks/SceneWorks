@@ -4314,3 +4314,95 @@ fn only_memory_refusals_become_typed_admission_refusals() {
         );
     }
 }
+
+#[test]
+fn request_overlay_bytes_for_minimum_includes_unsized_adapters_in_mixed_stacks() {
+    use crate::admission::image::request_overlay_bytes_for_minimum;
+    use gen_core::{AdapterKind, AdapterSpec, LoadSpec, WeightsSource};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let sized_path = dir.path().join("sized.safetensors");
+    let legacy_path = dir.path().join("legacy.safetensors");
+    std::fs::write(&sized_path, vec![0_u8; 1_024]).expect("write sized adapter");
+    std::fs::write(&legacy_path, vec![0_u8; 2_560]).expect("write legacy adapter");
+
+    let mut spec = LoadSpec::new(WeightsSource::Dir(dir.path().to_path_buf()));
+    spec.adapters = vec![
+        AdapterSpec {
+            path: sized_path.clone(),
+            scale: 1.0,
+            kind: AdapterKind::Lora,
+            pass_scales: None,
+            moe_expert: None,
+        },
+        AdapterSpec {
+            path: legacy_path.clone(),
+            scale: 1.0,
+            kind: AdapterKind::Lora,
+            pass_scales: None,
+            moe_expert: None,
+        },
+    ];
+
+    // 1. All-sized stack uses request metadata directly without touching spec.
+    let all_sized = vec![
+        serde_json::json!({ "id": "a", "sizeBytes": 4_096 }),
+        serde_json::json!({ "id": "b", "fileSizeBytes": 8_192 }),
+    ];
+    assert_eq!(
+        request_overlay_bytes_for_minimum(&all_sized, Some(&spec)),
+        4_096 + 8_192
+    );
+
+    // 2. Mixed stack: first entry has sizeBytes, second legacy entry omits size metadata.
+    //    Must include BOTH the sized adapter and the legacy adapter from LoadSpec.
+    let mixed = vec![
+        serde_json::json!({ "id": "sized", "sizeBytes": 1_024 }),
+        serde_json::json!({ "id": "legacy" }),
+    ];
+    assert_eq!(
+        request_overlay_bytes_for_minimum(&mixed, Some(&spec)),
+        1_024 + 2_560
+    );
+
+    // 3. Mixed stack where the sized entry is not on disk (only request metadata knows its size)
+    //    while the second entry is a legacy adapter resolved from LoadSpec.
+    let mut partial_spec = LoadSpec::new(WeightsSource::Dir(dir.path().to_path_buf()));
+    partial_spec.adapters = vec![
+        AdapterSpec {
+            path: dir.path().join("missing.safetensors"),
+            scale: 1.0,
+            kind: AdapterKind::Lora,
+            pass_scales: None,
+            moe_expert: None,
+        },
+        AdapterSpec {
+            path: legacy_path,
+            scale: 1.0,
+            kind: AdapterKind::Lora,
+            pass_scales: None,
+            moe_expert: None,
+        },
+    ];
+    let mixed_with_metadata_only_first = vec![
+        serde_json::json!({ "id": "catalog", "sizeBytes": 4_096 }),
+        serde_json::json!({ "id": "legacy" }),
+    ];
+    assert_eq!(
+        request_overlay_bytes_for_minimum(&mixed_with_metadata_only_first, Some(&partial_spec)),
+        4_096 + 2_560
+    );
+
+    // 4. All-unsized legacy stack falls back to full LoadSpec adapter total.
+    let all_unsized = vec![
+        serde_json::json!({ "id": "a" }),
+        serde_json::json!({ "id": "b" }),
+    ];
+    assert_eq!(
+        request_overlay_bytes_for_minimum(&all_unsized, Some(&spec)),
+        1_024 + 2_560
+    );
+
+    // 5. Mixed stack without a LoadSpec still preserves the known request-level sizes.
+    assert_eq!(request_overlay_bytes_for_minimum(&mixed, None), 1_024);
+}

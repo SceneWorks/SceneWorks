@@ -506,10 +506,9 @@ export function App() {
   // Back-compat: the existing setError(msg)/setError("") call sites map onto the
   // "general" notice kind — a truthy message replaces it, "" dismisses only it.
   const setError = useCallback((message) => pushNotice("general", message), [pushNotice]);
-  const pushMemoryWarning = useCallback((message) => pushNotice("memory-warning", message), [pushNotice]);
   useEffect(
-    () => subscribeJobSubmitWarnings((_warning, _job, text) => pushMemoryWarning(text)),
-    [pushMemoryWarning],
+    () => subscribeJobSubmitWarnings((_warning, _job, text) => pushNotice("memory-warning", text)),
+    [pushNotice],
   );
   const [studioSettingsRefusal, setStudioSettingsRefusal] = useState(null);
   // Domain loaders and mutations own separate notice slots. A successful Models
@@ -1059,7 +1058,7 @@ export function App() {
   const backgroundSimpleImageBatch = useBatchController({ activeProject, jobs, jobAction, cancelJobs });
 
   const { createVideoJob, context: jobCreatorsContext } = useJobCreators({
-    token, activeProject, requestedGpu, setJobs, setError, onWarning: pushMemoryWarning, setActiveView, activeViewRef, confirmWorkflowEmbeddingBeforeGeneration
+    token, activeProject, requestedGpu, setJobs, setError, setActiveView, activeViewRef, confirmWorkflowEmbeddingBeforeGeneration
   });
 
   const { setCharacters, refreshCharacters, context: charactersContext } = useCharacters({

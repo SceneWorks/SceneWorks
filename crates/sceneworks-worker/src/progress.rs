@@ -1353,6 +1353,10 @@ pub(crate) async fn report_memory_warning(
 
 /// Non-blocking spawn helper for reporting a `Run`-phase [`sceneworks_core::admission::MemoryWarning`]
 /// from inside a synchronous generator-cache closure (`SW-7419`, `E5`).
+///
+/// Captures and scopes the caller's [`crate::load_progress::Context`] so active attempt
+/// credentials (`attemptId` / `attemptToken`) and load-progress state propagate into the spawned
+/// progress request instead of being rejected with `attempt_credentials_required`.
 #[cfg_attr(not(native_lane), allow(dead_code))]
 pub(crate) fn spawn_report_memory_warning(
     runtime: &tokio::runtime::Handle,
@@ -1361,9 +1365,10 @@ pub(crate) fn spawn_report_memory_warning(
     job_id: String,
     warning: sceneworks_core::admission::MemoryWarning,
 ) {
-    runtime.spawn(async move {
+    let context = crate::load_progress::Context::capture();
+    runtime.spawn(context.scope(async move {
         report_memory_warning(&api, &settings, &job_id, &warning).await;
-    });
+    }));
 }
 
 pub(crate) fn number_from_f64(value: f64) -> ContractNumber {
@@ -1594,5 +1599,232 @@ mod shutdown_flag_tests {
             .await;
         assert_eq!(keep_res.expect("keep_ok preserves Ok"), "finished");
         let _ = session_keep.finish();
+    }
+
+    #[tokio::test]
+    async fn spawn_report_memory_warning_propagates_active_attempt_credentials() {
+        use axum::{
+            extract::{Path, State},
+            http::StatusCode,
+            response::IntoResponse,
+            routing::post,
+            Json, Router,
+        };
+        use sceneworks_core::admission::{
+            BudgetDomain, EvidenceBasis, MemoryWarning, MemoryWarningPhase,
+        };
+        use sceneworks_core::attempt_staging::{
+            ATTEMPT_ID_KEY, ATTEMPT_TOKEN_KEY, FINALIZATION_KEY_KEY,
+        };
+        use sceneworks_core::contracts::{ProgressRequest, WorkerCapability};
+        use sceneworks_core::jobs_store::{
+            AttemptProgressBinding, CreateJob, JobsStore, ProgressUpdate, RegisterWorker,
+        };
+        use std::sync::{Arc, Mutex};
+        use tokio::sync::Notify;
+
+        #[derive(Clone)]
+        struct WarningApiState {
+            store: Arc<JobsStore>,
+            posts: Arc<Mutex<Vec<(StatusCode, serde_json::Value)>>>,
+            changed: Arc<Notify>,
+        }
+
+        async fn claimed_progress(
+            State(state): State<WarningApiState>,
+            Path(job_id): Path<String>,
+            Json(body): Json<serde_json::Value>,
+        ) -> impl IntoResponse {
+            let parsed: ProgressRequest =
+                serde_json::from_value(body.clone()).expect("valid progress request");
+            let attempt_id = parsed.extra.get(ATTEMPT_ID_KEY).and_then(Value::as_str);
+            let attempt_token = parsed.extra.get(ATTEMPT_TOKEN_KEY).and_then(Value::as_str);
+            let finalization_key = parsed
+                .extra
+                .get(FINALIZATION_KEY_KEY)
+                .and_then(Value::as_str);
+            let binding = AttemptProgressBinding {
+                attempt_id,
+                attempt_token,
+                finalization_key,
+            };
+            let update = ProgressUpdate {
+                status: parsed.status,
+                stage: parsed.stage,
+                progress: parsed.progress.as_f64().unwrap_or(0.0),
+                message: parsed.message,
+                error: parsed.error,
+                result: parsed.result,
+                eta_seconds: parsed.eta_seconds.as_ref().and_then(|n| n.as_f64()),
+                peak_gpu_memory_pct: parsed.peak_gpu_memory_pct.as_ref().and_then(|n| n.as_f64()),
+                peak_gpu_load_pct: parsed.peak_gpu_load_pct.as_ref().and_then(|n| n.as_f64()),
+                backend: parsed.backend,
+                worker_id: parsed.worker_id,
+            };
+            let response = match state
+                .store
+                .update_job_progress_for_attempt_with_memory_warning(
+                    &job_id,
+                    update,
+                    Some(&binding),
+                    None,
+                    None,
+                    parsed.memory_warning.as_ref(),
+                ) {
+                Ok(outcome) => (
+                    StatusCode::OK,
+                    Json(serde_json::to_value(&outcome.job).unwrap()),
+                ),
+                Err(error) => (
+                    StatusCode::CONFLICT,
+                    Json(serde_json::json!({ "error": error.to_string() })),
+                ),
+            };
+            state.posts.lock().unwrap().push((response.0, body));
+            state.changed.notify_waiters();
+            response
+        }
+
+        let temp = tempfile::tempdir().unwrap();
+        let store = Arc::new(JobsStore::new(temp.path().join("jobs.sqlite")));
+        store.initialize().unwrap();
+        store
+            .register_worker(RegisterWorker {
+                worker_id: "worker-warning-test".into(),
+                gpu_id: "cpu".into(),
+                gpu_name: None,
+                capabilities: vec![WorkerCapability::ModelImport],
+                loaded_models: vec![],
+                utilization: None,
+            })
+            .unwrap();
+        let created = store
+            .create_job(CreateJob {
+                job_type: JobType::ModelImport,
+                project_id: None,
+                project_name: None,
+                payload: serde_json::json!({ "modelId": "z_image" })
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+                requested_gpu: "auto".into(),
+                source_job_id: None,
+                duplicate_of_job_id: None,
+                attempts: 1,
+                initial_status: None,
+                memory_warning: None,
+            })
+            .unwrap();
+        let claimed = store
+            .claim_next_job("worker-warning-test")
+            .unwrap()
+            .expect("worker claims queued job");
+        assert_eq!(claimed.id, created.id);
+        let attempt_claim = store
+            .active_attempt_claim(&claimed.id, "worker-warning-test")
+            .unwrap()
+            .expect("claimed job must hold attemptId and attemptToken");
+
+        let state = WarningApiState {
+            store: store.clone(),
+            posts: Arc::new(Mutex::new(Vec::new())),
+            changed: Arc::new(Notify::new()),
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let app = Router::new()
+            .route("/api/v1/jobs/:job_id/progress", post(claimed_progress))
+            .with_state(state.clone());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let mut settings = crate::tests::test_settings("http://unused".to_owned(), None);
+        settings.api_url = format!("http://{addr}");
+        settings.worker_id = "worker-warning-test".to_owned();
+        let api = ApiClient::new(&settings);
+        let job_id = claimed.id.clone();
+        let warning = MemoryWarning::below_minimum(
+            Some("z_image".to_owned()),
+            Some("q4".to_owned()),
+            Some("mlx".to_owned()),
+            BudgetDomain::UnifiedMemory,
+            12 * (1_u64 << 30),
+            EvidenceBasis::Measured,
+            8 * (1_u64 << 30),
+            MemoryWarningPhase::Run,
+        );
+
+        let attempt_ctx = crate::generation_lane::staging::AttemptContext::from_claim(
+            Some(attempt_claim.attempt_id.clone()),
+            Some(attempt_claim.attempt_token.clone()),
+        );
+        let runtime = tokio::runtime::Handle::current();
+        with_active_attempt(Some(attempt_ctx), async {
+            let api_for_blocking = api.clone();
+            let settings_for_blocking = settings.clone();
+            let job_id_for_blocking = job_id.clone();
+            let warning_for_blocking = warning.clone();
+            // Simulate a synchronous generator-cache closure running on a blocking thread with
+            // `load_progress::spawn_blocking` (which propagates `load_progress::Context`).
+            crate::load_progress::spawn_blocking(move || {
+                spawn_report_memory_warning(
+                    &runtime,
+                    api_for_blocking,
+                    settings_for_blocking,
+                    job_id_for_blocking,
+                    warning_for_blocking,
+                );
+            })
+            .await
+            .expect("blocking closure completed");
+
+            tokio::time::timeout(Duration::from_secs(2), async {
+                loop {
+                    let notified = state.changed.notified();
+                    if !state.posts.lock().unwrap().is_empty() {
+                        break;
+                    }
+                    notified.await;
+                }
+            })
+            .await
+            .expect("warning progress post observed");
+        })
+        .await;
+
+        {
+            let posts = state.posts.lock().unwrap();
+            assert_eq!(posts.len(), 1);
+            assert_eq!(
+                posts[0].0,
+                StatusCode::OK,
+                "token-bound claimed job must accept Run-phase warning update: {:?}",
+                posts[0].1
+            );
+            assert_eq!(
+                posts[0].1.get(ATTEMPT_ID_KEY).and_then(Value::as_str),
+                Some(attempt_claim.attempt_id.as_str())
+            );
+            assert_eq!(
+                posts[0].1.get(ATTEMPT_TOKEN_KEY).and_then(Value::as_str),
+                Some(attempt_claim.attempt_token.as_str())
+            );
+            assert_eq!(
+                posts[0]
+                    .1
+                    .pointer("/memoryWarning/phase")
+                    .and_then(Value::as_str),
+                Some("run")
+            );
+        }
+
+        let persisted = store.get_job(&job_id).expect("persisted job");
+        let saved_warning = persisted
+            .memory_warning
+            .expect("Run-phase memory_warning must be persisted on claimed job");
+        assert_eq!(saved_warning.phase, MemoryWarningPhase::Run);
+        assert_eq!(saved_warning.minimum_bytes, 12 * (1_u64 << 30));
+        assert_eq!(saved_warning.budget_bytes, 8 * (1_u64 << 30));
+
+        server.abort();
     }
 }

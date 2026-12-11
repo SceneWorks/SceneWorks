@@ -3228,7 +3228,7 @@ pub(crate) async fn run_training_execution_with_admission(
 /// memory floor + data walk, base/component resolution), the blocking drive, the progress/cancel
 /// consumer and the completion result are the production code; only the engine is injectable, so a
 /// test pins exactly what reaches `Trainer::train` and what the job API sees, without weights.
-#[cfg(all(native_lane, test))]
+#[cfg(all(native_lane, any(test, feature = "test-support")))]
 pub(crate) async fn run_training_execution_using(
     api: &ApiClient,
     settings: &Settings,
@@ -3253,7 +3253,7 @@ pub(crate) async fn run_training_execution_using(
 /// run that asks for more than one rank never loads a trainer in this process — the worker becomes
 /// the coordinator of `world_size` rank processes ([`crate::iris_dist::drive_rank_fleet`]) whose
 /// rank-0 events feed the very same consumer below. Tests inject fake rank processes here.
-#[cfg(all(native_lane, test))]
+#[cfg(all(native_lane, any(test, feature = "test-support")))]
 pub(crate) async fn run_training_execution_drive(
     api: &ApiClient,
     settings: &Settings,

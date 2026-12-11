@@ -979,7 +979,7 @@ pub(super) async fn generate_candle_krea_control_stream(
         });
         free_b.saturating_sub(res)
     });
-    let mut krea_below_minimum_warning: Option<sceneworks_core::admission::MemoryWarning> = None;
+    let krea_below_minimum_warning;
     let (mut offload_policy, mut tile_vae_decode, mut chunk_attention) = match fit {
         // Big-card fast path (or no signal): monolithic full-speed decode, unchunked attention.
         crate::krea_control_fit::KreaControlFit::Unknown

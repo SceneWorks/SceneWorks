@@ -867,7 +867,7 @@ pub(super) fn candle_video_offload_policy(engine_id: &str) -> OffloadPolicy {
 /// `budget` arrives resolved so this stays free of the GPU probe and is unit-testable without CUDA. No
 /// budget signal (or an exempt engine) ⇒ admits. `Err` is the actionable pre-load rejection.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-#[cfg_attr(not(test), allow(dead_code))]
+#[allow(dead_code)]
 pub(super) fn wan_vram_preflight(
     engine_id: &str,
     manifest_entry: &JsonObject,
@@ -1696,7 +1696,7 @@ async fn execute_candle_registry_video_route(
                 None,
                 None,
                 user_adapter_bytes,
-                exact_replay_pinned,
+                sceneworks_core::admission::payload_has_exact_replay_memory_pin(&job.payload),
             );
             // Final pre-load gate: keep the early base-only check above so a hopeless card still avoids
             // downloads, then re-read live VRAM after adapters resolve and charge their exact residual.
@@ -1809,7 +1809,7 @@ async fn execute_candle_registry_video_route(
             input.memory_transformer_variant,
             input.memory_decoder,
             0,
-            exact_replay_pinned,
+            sceneworks_core::admission::payload_has_exact_replay_memory_pin(&job.payload),
         );
         admit_candle_ltx(
             input.engine_id,

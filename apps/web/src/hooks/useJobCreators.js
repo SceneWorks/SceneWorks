@@ -8,7 +8,7 @@ import { upsertJobNewest } from "../sorters.js";
 
 // F-189: extracted from App along its existing concern boundary.
 export function useJobCreators({
-  token, activeProject, requestedGpu, setJobs, setError, onWarning, setActiveView, activeViewRef, confirmWorkflowEmbeddingBeforeGeneration
+  token, activeProject, requestedGpu, setJobs, setError, setActiveView, activeViewRef, confirmWorkflowEmbeddingBeforeGeneration
 }) {
   // sc-4194: defined here (above the data hooks) because useTimelines takes it as a
   // dependency; a stable identity keeps the timeline hook's queue action stable too.
@@ -21,14 +21,13 @@ export function useJobCreators({
         requestedGpu,
         setJobs,
         setError,
-        onWarning,
         afterCreate: (_job, _payload, { navigateToQueue = false } = {}) => {
           if (navigateToQueue) {
             setActiveView("Queue");
           }
         },
       }),
-    [token, activeProject, requestedGpu, setJobs, setError, onWarning, setActiveView],
+    [token, activeProject, requestedGpu, setJobs, setError, setActiveView],
   );
 
   // SceneWorks Audio Studio (epic 13400 / sc-13404): the audio analogue of createVideoJob. POSTs to
@@ -44,9 +43,8 @@ export function useJobCreators({
         requestedGpu,
         setJobs,
         setError,
-        onWarning,
       }),
-    [token, activeProject, requestedGpu, setJobs, setError, onWarning],
+    [token, activeProject, requestedGpu, setJobs, setError],
   );
 
   const createPlaceholderJob = useCallback(
@@ -66,15 +64,14 @@ export function useJobCreators({
             },
           }),
         });
-        const warned = notifyJobSubmitWarning(job);
-        if (warned) onWarning?.(warned.text, job);
+        notifyJobSubmitWarning(job);
         setActiveView("Queue");
         setError("");
       } catch (err) {
         setError(err.message);
       }
     },
-    [token, activeProject?.id, activeProject?.name, requestedGpu, activeViewRef, setActiveView, setError, onWarning],
+    [token, activeProject?.id, activeProject?.name, requestedGpu, activeViewRef, setActiveView, setError],
   );
 
   const createImageJob = useMemo(
@@ -86,22 +83,21 @@ export function useJobCreators({
         requestedGpu,
         setJobs,
         setError,
-        onWarning,
         // Every image-producing studio shares this preflight. The first undecided request waits
         // here, before the POST, until the recipe-sharing choice is durably saved.
         beforeCreate: confirmWorkflowEmbeddingBeforeGeneration,
       }),
-    [token, activeProject, requestedGpu, setJobs, setError, onWarning, confirmWorkflowEmbeddingBeforeGeneration],
+    [token, activeProject, requestedGpu, setJobs, setError, confirmWorkflowEmbeddingBeforeGeneration],
   );
 
   const createVectorJob = useMemo(
-    () => makeCreateJob({ definition: CREATE_JOB_DEFINITIONS.vector, token, project: activeProject, requestedGpu, setJobs, setError, onWarning }),
-    [token, activeProject, requestedGpu, setJobs, setError, onWarning],
+    () => makeCreateJob({ definition: CREATE_JOB_DEFINITIONS.vector, token, project: activeProject, requestedGpu, setJobs, setError }),
+    [token, activeProject, requestedGpu, setJobs, setError],
   );
 
   const createVectorPromptWorkflow = useMemo(
-    () => makeCreateJob({ definition: CREATE_JOB_DEFINITIONS.vectorPrompt, token, project: activeProject, requestedGpu, setJobs, setError, onWarning }),
-    [token, activeProject, requestedGpu, setJobs, setError, onWarning],
+    () => makeCreateJob({ definition: CREATE_JOB_DEFINITIONS.vectorPrompt, token, project: activeProject, requestedGpu, setJobs, setError }),
+    [token, activeProject, requestedGpu, setJobs, setError],
   );
 
   // Standalone video upscale (epic 4811 / sc-4816): the net-new `video_upscale` job runs
@@ -116,9 +112,8 @@ export function useJobCreators({
         requestedGpu,
         setJobs,
         setError,
-        onWarning,
       }),
-    [token, activeProject, requestedGpu, setJobs, setError, onWarning],
+    [token, activeProject, requestedGpu, setJobs, setError],
   );
 
   const createVqaJob = useMemo(
@@ -130,9 +125,8 @@ export function useJobCreators({
         requestedGpu,
         setJobs,
         setError,
-        onWarning,
       }),
-    [token, activeProject, requestedGpu, setJobs, setError, onWarning],
+    [token, activeProject, requestedGpu, setJobs, setError],
   );
 
   const createInterleaveJob = useMemo(
@@ -144,9 +138,8 @@ export function useJobCreators({
         requestedGpu,
         setJobs,
         setError,
-        onWarning,
       }),
-    [token, activeProject, requestedGpu, setJobs, setError, onWarning],
+    [token, activeProject, requestedGpu, setJobs, setError],
   );
   // MiniMax-H3 RefMod creation (SW-6056, SW-6057): queues a `ref_mod_create` job for the ordered
   // inputs (assets, datasets, folders), optional masks, load caps and the full recipe. The job joins
@@ -163,12 +156,11 @@ export function useJobCreators({
         method: "POST",
         body: JSON.stringify(body),
       });
-      const warned = notifyJobSubmitWarning(job);
-      if (warned) onWarning?.(warned.text, job);
+      notifyJobSubmitWarning(job);
       setJobs((items) => upsertJobNewest(items, job));
       return job;
     },
-    [token, activeProject?.id, requestedGpu, setJobs, onWarning],
+    [token, activeProject?.id, requestedGpu, setJobs],
   );
   // SW-6061: one `ref_mod_batch_create` job for several training datasets (one RefMod each).
   const createRefModBatchJob = useCallback(
@@ -177,12 +169,11 @@ export function useJobCreators({
         method: "POST",
         body: JSON.stringify({ ...body, requestedGpu }),
       });
-      const warned = notifyJobSubmitWarning(job);
-      if (warned) onWarning?.(warned.text, job);
+      notifyJobSubmitWarning(job);
       setJobs((items) => upsertJobNewest(items, job));
       return job;
     },
-    [token, activeProject?.id, requestedGpu, setJobs, onWarning],
+    [token, activeProject?.id, requestedGpu, setJobs],
   );
   const context = useAppDomainValue({
     createRefModJob,

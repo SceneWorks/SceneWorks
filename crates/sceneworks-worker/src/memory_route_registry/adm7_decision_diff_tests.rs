@@ -3100,6 +3100,7 @@ fn adm7_candle_evaluate_shared_image_dispatch_decision_diff_across_routes_tiers_
                     0,
                     0,
                     None,
+                    None,
                 )
                 .expect("evaluate_shared_image_dispatch must not fail")
             };

@@ -20,11 +20,11 @@ use crate::dataset_batch_describe::{tiered_describer, JOYCAPTION_REPO, VISION_CA
 use crate::image_request::ordered_image_reference_ids_for_model;
 use crate::loop_utility;
 use crate::memory_anchor::{
-    gib_to_bytes, inference_canvas, AnchorBackend, AudioAnchorKey, MemoryAnchorStore,
-    ModelQuantKey, OptimizedAudioScaleRequest, OptimizedImageScaleRequest,
-    OptimizedLlmVlmScaleRequest, OptimizedTrainingScaleRequest, OptimizedVideoScaleRequest,
-    RequestRegime, TrainingAnchorKey, TrainingAnchorMode, DEDICATED_VRAM_ALLOCATOR_SLACK_GB,
-    MLX_OS_APP_RESERVE_GB,
+    gib_to_bytes, inference_canvas, windowed_transformer_bytes, AnchorBackend, AnchorDerivedPhases,
+    ArchitectureFacts, AudioAnchorKey, ComponentBytes, MemoryAnchorStore, ModelQuantKey,
+    OptimizedAudioScaleRequest, OptimizedImageScaleRequest, OptimizedLlmVlmScaleRequest,
+    OptimizedTrainingScaleRequest, OptimizedVideoScaleRequest, RequestRegime, TrainingAnchorKey,
+    TrainingAnchorMode, DEDICATED_VRAM_ALLOCATOR_SLACK_GB, MLX_OS_APP_RESERVE_GB,
 };
 use crate::memory_calibration::{Ltx25Decoder, Ltx25TransformerVariant};
 use crate::model_artifacts::artifact_selection::requested_runtime_variant_typed;
@@ -360,22 +360,128 @@ pub fn canonical_anchor_model_for_family(family: &str) -> Option<&'static str> {
     }
 }
 
-/// Adjust a family cell's minimum bytes by the difference between an imported checkpoint's
-/// recorded weight bytes and the family anchor's corresponding component bytes (`E2`).
-fn adjust_minimum_by_import_weight_delta(
-    family_minimum_bytes: u64,
-    import_weight_bytes: u64,
-    family_component_bytes: u64,
+fn apply_signed_weight_delta(
+    phase_bytes: u64,
+    new_weight_bytes: u64,
+    old_weight_bytes: u64,
 ) -> u64 {
-    if family_component_bytes == 0 || import_weight_bytes == 0 {
-        return family_minimum_bytes;
-    }
-    if import_weight_bytes >= family_component_bytes {
-        family_minimum_bytes.saturating_add(import_weight_bytes - family_component_bytes)
+    if new_weight_bytes >= old_weight_bytes {
+        phase_bytes.saturating_add(new_weight_bytes - old_weight_bytes)
     } else {
-        family_minimum_bytes
-            .saturating_sub(family_component_bytes - import_weight_bytes)
+        phase_bytes
+            .saturating_sub(old_weight_bytes - new_weight_bytes)
             .max(1)
+    }
+}
+
+/// Adjust per-phase derived peaks for an imported checkpoint's recorded weight bytes before taking
+/// the phase maximum (`E2`).
+///
+/// For transformer-only imports, only the phases that hold the transformer shift, scaled by the
+/// active transformer residency window ([`windowed_transformer_bytes`]). In staged regimes,
+/// conditioning and decode peaks remain untouched so a smaller transformer can never discount an
+/// unchanged decoder or conditioning peak.
+fn adjust_phases_by_import_weight_delta(
+    phases: AnchorDerivedPhases,
+    import_weight_bytes: u64,
+    components: ComponentBytes,
+    transformer_only: bool,
+    regime: RequestRegime,
+    facts: ArchitectureFacts,
+) -> AnchorDerivedPhases {
+    if import_weight_bytes == 0 {
+        return phases;
+    }
+    if transformer_only {
+        if components.transformer == 0 {
+            return phases;
+        }
+        let old_tx = windowed_transformer_bytes(
+            components.transformer,
+            regime.transformer_window,
+            facts.transformer_blocks,
+        );
+        let new_tx = windowed_transformer_bytes(
+            import_weight_bytes,
+            regime.transformer_window,
+            facts.transformer_blocks,
+        );
+        if regime.staged {
+            AnchorDerivedPhases {
+                conditioning: phases.conditioning,
+                denoise: apply_signed_weight_delta(phases.denoise, new_tx, old_tx),
+                decode: phases.decode,
+            }
+        } else {
+            AnchorDerivedPhases {
+                conditioning: apply_signed_weight_delta(phases.conditioning, new_tx, old_tx),
+                denoise: apply_signed_weight_delta(phases.denoise, new_tx, old_tx),
+                decode: apply_signed_weight_delta(phases.decode, new_tx, old_tx),
+            }
+        }
+    } else {
+        let family_total = components.total();
+        if family_total == 0 {
+            return phases;
+        }
+        if !regime.staged && regime.transformer_window.is_none() {
+            return AnchorDerivedPhases {
+                conditioning: apply_signed_weight_delta(
+                    phases.conditioning,
+                    import_weight_bytes,
+                    family_total,
+                ),
+                denoise: apply_signed_weight_delta(
+                    phases.denoise,
+                    import_weight_bytes,
+                    family_total,
+                ),
+                decode: apply_signed_weight_delta(phases.decode, import_weight_bytes, family_total),
+            };
+        }
+        let scale_share = |part: u64| -> u64 {
+            if part == 0 {
+                return 0;
+            }
+            let num = u128::from(part) * u128::from(import_weight_bytes);
+            let den = u128::from(family_total);
+            u64::try_from(num.div_ceil(den)).unwrap_or(u64::MAX)
+        };
+        let new_cond = scale_share(components.conditioning);
+        let new_tx_full = scale_share(components.transformer);
+        let new_dec = scale_share(components.decoder);
+        let old_tx = windowed_transformer_bytes(
+            components.transformer,
+            regime.transformer_window,
+            facts.transformer_blocks,
+        );
+        let new_tx = windowed_transformer_bytes(
+            new_tx_full,
+            regime.transformer_window,
+            facts.transformer_blocks,
+        );
+        if regime.staged {
+            AnchorDerivedPhases {
+                conditioning: apply_signed_weight_delta(
+                    phases.conditioning,
+                    new_cond,
+                    components.conditioning,
+                ),
+                denoise: apply_signed_weight_delta(phases.denoise, new_tx, old_tx),
+                decode: apply_signed_weight_delta(phases.decode, new_dec, components.decoder),
+            }
+        } else {
+            let old_all = components
+                .conditioning
+                .saturating_add(old_tx)
+                .saturating_add(components.decoder);
+            let new_all = new_cond.saturating_add(new_tx).saturating_add(new_dec);
+            AnchorDerivedPhases {
+                conditioning: apply_signed_weight_delta(phases.conditioning, new_all, old_all),
+                denoise: apply_signed_weight_delta(phases.denoise, new_all, old_all),
+                decode: apply_signed_weight_delta(phases.decode, new_all, old_all),
+            }
+        }
     }
 }
 
@@ -465,9 +571,9 @@ pub fn compute_image_cell_minimum(
                 reason: format!("optimized anchor {} could not scale request", opt.id),
             };
         };
-        let (optimized_strategy, optimized_parameters) =
-            optimized_composition_from_regime(opt.optimized_request_regime());
-        let mut minimum_bytes = derived.peak_bytes();
+        let regime = opt.optimized_request_regime();
+        let (optimized_strategy, optimized_parameters) = optimized_composition_from_regime(regime);
+        let mut phases = derived;
         let mut basis = {
             let req_canvas = inference_canvas(&opt.provider, request.width, request.height);
             let anc_canvas =
@@ -490,15 +596,17 @@ pub fn compute_image_cell_minimum(
                 request.imported_weight_bytes,
                 opt.resolved_component_bytes(),
             ) {
-                let family_ref = if request.imported_transformer_only {
-                    components.transformer
-                } else {
-                    components.total()
-                };
-                minimum_bytes =
-                    adjust_minimum_by_import_weight_delta(minimum_bytes, import_bytes, family_ref);
+                phases = adjust_phases_by_import_weight_delta(
+                    phases,
+                    import_bytes,
+                    components,
+                    request.imported_transformer_only,
+                    regime,
+                    facts,
+                );
             }
         }
+        let minimum_bytes = phases.peak_bytes();
         return MinimumResolution::Resolved(ComputedMinimum {
             job_kind: MinimumJobKind::Image,
             model_id: request.model_id.to_owned(),
@@ -526,23 +634,23 @@ pub fn compute_image_cell_minimum(
             if let Some(derived) =
                 base.derive_d5_interim_image_minimum(&scale_req, components, facts)
             {
+                let regime = base.optimized_request_regime();
                 let (optimized_strategy, optimized_parameters) =
-                    optimized_composition_from_regime(base.optimized_request_regime());
-                let mut minimum_bytes = derived.peak_bytes();
+                    optimized_composition_from_regime(regime);
+                let mut phases = derived;
                 if imported_from_family {
                     if let Some(import_bytes) = request.imported_weight_bytes {
-                        let family_ref = if request.imported_transformer_only {
-                            components.transformer
-                        } else {
-                            components.total()
-                        };
-                        minimum_bytes = adjust_minimum_by_import_weight_delta(
-                            minimum_bytes,
+                        phases = adjust_phases_by_import_weight_delta(
+                            phases,
                             import_bytes,
-                            family_ref,
+                            components,
+                            request.imported_transformer_only,
+                            regime,
+                            facts,
                         );
                     }
                 }
+                let minimum_bytes = phases.peak_bytes();
                 return MinimumResolution::Resolved(ComputedMinimum {
                     job_kind: MinimumJobKind::Image,
                     model_id: request.model_id.to_owned(),
@@ -6785,5 +6893,158 @@ mod tests {
             .expect("ImageDetail resolves sdxl minimum")
             .clone();
         assert!(detail_min.minimum_bytes > 0);
+    }
+
+    #[test]
+    fn imported_smaller_transformer_preserves_unchanged_decoder_peak_on_staged_windowed_anchor() {
+        let store = packaged_memory_anchors().expect("packaged anchors");
+        let registry = MinimumRegistry::default_providers();
+
+        let z_anchors = store.anchors_for_model_quant(&ModelQuantKey::image(
+            "z_image",
+            AnchorBackend::Mlx,
+            "q4",
+        ));
+        let opt = z_anchors
+            .optimized
+            .expect("z_image mlx q4 packaged optimized anchor");
+        let components = opt
+            .resolved_component_bytes()
+            .expect("z_image mlx q4 component bytes");
+        let facts = opt
+            .resolved_architecture_facts()
+            .expect("z_image mlx q4 architecture facts");
+        assert!(
+            opt.optimized_request_regime().staged
+                && opt.optimized_request_regime().transformer_window.is_some(),
+            "z_image mlx q4 must be staged and transformer-windowed"
+        );
+        assert!(
+            opt.phase_active_peak_bytes.decode > opt.phase_active_peak_bytes.denoise,
+            "z_image mlx q4 optimized anchor must be decode-dominated"
+        );
+
+        let base = compute_image_cell_minimum(
+            &ImageCellMinimumRequest {
+                model_id: "z_image",
+                imported_family: None,
+                imported_weight_bytes: None,
+                imported_transformer_only: false,
+                backend: "mlx",
+                tier: "q4",
+                width: opt.geometry.width,
+                height: opt.geometry.height,
+                batch: 1,
+                reference_count: 0,
+                overlay_bytes: 0,
+                mode: "image_generation",
+                exact_replay_pinned: false,
+                unpriced_overlay: false,
+            },
+            store,
+        )
+        .resolved()
+        .expect("z_image mlx q4 base minimum")
+        .clone();
+        assert_eq!(base.minimum_bytes, opt.phase_active_peak_bytes.decode);
+
+        // 1. A much smaller transformer-only import (-2 GiB vs family transformer) must NOT
+        //    discount the unchanged decode peak on a staged/windowed anchor.
+        let smaller_tx_bytes = components.transformer.saturating_sub(2 * BYTES_PER_GIB);
+        assert!(smaller_tx_bytes > 0);
+        let smaller_payload = json_obj(json!({
+            "model": "imported_z_image_pruned_dit",
+            "width": opt.geometry.width,
+            "height": opt.geometry.height,
+            "variant": "q4",
+            "modelManifestEntry": {
+                "id": "imported_z_image_pruned_dit",
+                "modelFamily": "z_image",
+                "importSourceShape": "transformer_file",
+                "sizeBytes": smaller_tx_bytes
+            }
+        }));
+        let smaller_min = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::ImageGenerate,
+                &smaller_payload,
+                "mlx",
+                Some(store),
+            ))
+            .resolved()
+            .expect("smaller z_image transformer-only minimum")
+            .clone();
+        assert_eq!(
+            smaller_min.minimum_bytes, opt.phase_active_peak_bytes.decode,
+            "smaller transformer-only import must leave unchanged decoder peak intact"
+        );
+        assert_eq!(smaller_min.basis, EvidenceBasis::AnchorDerived);
+
+        // 2. A moderately larger transformer-only import (+3 GiB total => ~100 MiB windowed at
+        //    1/30 blocks) still stays below the decode peak, whereas a large enough increase whose
+        //    windowed share pushes denoise past decode overtakes the peak cleanly.
+        let blocks = u64::from(
+            facts
+                .transformer_blocks
+                .expect("z_image transformer blocks"),
+        );
+        let moderate_payload = json_obj(json!({
+            "model": "imported_z_image_moderate_dit",
+            "width": opt.geometry.width,
+            "height": opt.geometry.height,
+            "variant": "q4",
+            "modelManifestEntry": {
+                "id": "imported_z_image_moderate_dit",
+                "modelFamily": "z_image",
+                "importSourceShape": "transformer_file",
+                "sizeBytes": components.transformer + 3 * BYTES_PER_GIB
+            }
+        }));
+        let moderate_min = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::ImageGenerate,
+                &moderate_payload,
+                "mlx",
+                Some(store),
+            ))
+            .resolved()
+            .expect("moderate z_image transformer-only minimum")
+            .clone();
+        assert_eq!(
+            moderate_min.minimum_bytes, opt.phase_active_peak_bytes.decode,
+            "windowed transformer increase still below decode peak must keep decode as maximum"
+        );
+
+        let huge_tx_bytes = components.transformer + 60 * BYTES_PER_GIB;
+        let huge_payload = json_obj(json!({
+            "model": "imported_z_image_huge_dit",
+            "width": opt.geometry.width,
+            "height": opt.geometry.height,
+            "variant": "q4",
+            "modelManifestEntry": {
+                "id": "imported_z_image_huge_dit",
+                "modelFamily": "z_image",
+                "importSourceShape": "transformer_file",
+                "sizeBytes": huge_tx_bytes
+            }
+        }));
+        let huge_min = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::ImageGenerate,
+                &huge_payload,
+                "mlx",
+                Some(store),
+            ))
+            .resolved()
+            .expect("huge z_image transformer-only minimum")
+            .clone();
+        let expected_window_delta =
+            windowed_transformer_bytes(huge_tx_bytes, Some(1), Some(blocks as u32))
+                - windowed_transformer_bytes(components.transformer, Some(1), Some(blocks as u32));
+        assert_eq!(
+            huge_min.minimum_bytes,
+            opt.phase_active_peak_bytes.denoise + expected_window_delta,
+            "windowed transformer growth pushing denoise above decode must govern the new maximum"
+        );
     }
 }

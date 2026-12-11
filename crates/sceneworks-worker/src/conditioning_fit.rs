@@ -265,6 +265,7 @@ pub(crate) enum ConditioningFit {
 
 /// The pure conditioning admission decision. Both "no signal" arms admit and are DISTINGUISHED (rather
 /// than collapsed into one `Unknown`) so the caller's log line names which evidence was missing.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn decide(
     footprint: &ConditioningFootprint,
     budget: Option<VramBudget>,

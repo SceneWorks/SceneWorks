@@ -447,43 +447,62 @@ fn build_optimized_minimum_admitted_plan(
     }
 }
 
+fn request_lora_size_bytes(lora: &serde_json::Value) -> Option<u64> {
+    lora.get("sizeBytes")
+        .or_else(|| lora.get("fileSizeBytes"))
+        .or_else(|| lora.pointer("/source/sizeBytes"))
+        .and_then(serde_json::Value::as_u64)
+        .filter(|&b| b > 0)
+}
+
 /// Compute request LoRA/overlay bytes for cell-minimum sizing (`SW-7419`).
 ///
 /// Mirrors `sceneworks_core::admission::minimum::extract_image_overlay_bytes` (checking
-/// `sizeBytes`, `fileSizeBytes`, and `/source/sizeBytes` on each `request.loras` entry) and falls
-/// back to prepared adapter pin sizes already in `LoadSpec` (zero extra disk reads) when a
-/// request-level LoRA record omits its size field.
+/// `sizeBytes`, `fileSizeBytes`, and `/source/sizeBytes` on each `request.loras` entry). When all
+/// requested LoRAs carry request-level sizes, returns their sum with zero extra disk reads; when
+/// any entry omits its size (for example, a mixed stack combining catalog-sized and legacy unsized
+/// adapters), resolves missing adapters from `LoadSpec`'s prepared file pins (falling back to
+/// `safetensors_path_bytes`) so unsized adapters are never dropped.
+#[cfg_attr(not(native_lane), allow(dead_code))]
 pub(crate) fn request_overlay_bytes_for_minimum(
     loras: &[serde_json::Value],
     spec: Option<&gen_core::LoadSpec>,
 ) -> u64 {
     let mut from_request: u64 = 0;
+    let mut missing_request_size = false;
     for lora in loras {
-        if let Some(size) = lora
-            .get("sizeBytes")
-            .or_else(|| lora.get("fileSizeBytes"))
-            .or_else(|| lora.pointer("/source/sizeBytes"))
-            .and_then(serde_json::Value::as_u64)
-            .filter(|&b| b > 0)
-        {
+        if let Some(size) = request_lora_size_bytes(lora) {
             from_request = from_request.saturating_add(size);
+        } else {
+            missing_request_size = true;
         }
     }
-    if from_request > 0 {
+    if !loras.is_empty() && !missing_request_size {
         return from_request;
     }
     let Some(spec) = spec else {
-        return 0;
+        return from_request;
+    };
+    let adapter_bytes = |adapter: &gen_core::AdapterSpec| -> u64 {
+        if let Ok(Some(pin)) = spec.prepared_file_pin_for(&adapter.path) {
+            pin.target_fingerprint().size
+        } else {
+            gen_core::safetensors_path_bytes(&adapter.path)
+        }
     };
     let mut from_spec: u64 = 0;
     for adapter in &spec.adapters {
-        if let Ok(Some(pin)) = spec.prepared_file_pin_for(&adapter.path) {
-            from_spec = from_spec.saturating_add(pin.target_fingerprint().size);
-        } else {
-            from_spec = from_spec.saturating_add(gen_core::safetensors_path_bytes(&adapter.path));
-        }
+        from_spec = from_spec.saturating_add(adapter_bytes(adapter));
     }
-    from_spec
+    if loras.len() == spec.adapters.len() {
+        let mut merged: u64 = 0;
+        for (lora, adapter) in loras.iter().zip(&spec.adapters) {
+            let size = request_lora_size_bytes(lora).unwrap_or_else(|| adapter_bytes(adapter));
+            merged = merged.saturating_add(size);
+        }
+        return merged.max(from_spec);
+    }
+    from_spec.max(from_request)
 }
 
 /// Emit a below-minimum `Run`-phase [`MemoryWarning`] when a completed MLX request evaluation ran
@@ -1580,10 +1599,7 @@ pub(crate) fn candle_effective_live_budget_bytes(
 
 /// Route Candle image pre-load (`Plan`) admission through [`AdmissionPipeline::admit_plan`],
 /// returning synchronized execution controls for the Plan-admitted rung.
-#[cfg_attr(
-    not(all(not(target_os = "macos"), feature = "backend-candle")),
-    allow(dead_code)
-)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn admit_candle_image_plan(
     params: &CandleImageAdmissionParams<'_>,
 ) -> WorkerResult<AdmittedCandleImageExecution> {
@@ -1647,10 +1663,7 @@ pub(crate) fn admit_candle_image_plan_with_minimum(
 
 /// Route Candle image in-cache (`Run`) admission through [`AdmissionPipeline::admit_run`],
 /// returning precisely the admitted execution controls and plan.
-#[cfg_attr(
-    not(all(not(target_os = "macos"), feature = "backend-candle")),
-    allow(dead_code)
-)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn admit_candle_image_run(
     plan_admitted: &AdmittedPlan,
     params: &CandleImageAdmissionParams<'_>,
@@ -1728,10 +1741,7 @@ pub(crate) struct AdmittedCandleImagePasses {
 
 /// Admit a Candle image job's refinement (or single) pass and, when present, its independently
 /// priced Hires.fix first pass at `Plan` phase before loading weights.
-#[cfg_attr(
-    not(all(not(target_os = "macos"), feature = "backend-candle")),
-    allow(dead_code)
-)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn admit_candle_image_plan_passes(
     refinement_params: &CandleImageAdmissionParams<'_>,
     first_pass_params: Option<&CandleImageAdmissionParams<'_>>,
@@ -1771,10 +1781,7 @@ pub(crate) fn admit_candle_image_plan_passes_with_minimum(
 /// Ensures Plan-to-Run tightening cannot admit a cheaper refinement rung while leaving an
 /// independently selected first-pass rung stale and over-budget: both passes are revalidated and
 /// synchronized, or either pass refuses cleanly before rendering begins.
-#[cfg_attr(
-    not(all(not(target_os = "macos"), feature = "backend-candle")),
-    allow(dead_code)
-)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn admit_candle_image_run_passes(
     refinement_plan: &AdmittedPlan,
     refinement_params: &CandleImageAdmissionParams<'_>,

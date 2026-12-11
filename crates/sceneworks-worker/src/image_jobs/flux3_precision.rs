@@ -312,6 +312,7 @@ mod native {
 /// The verified derived package of `tier` on `platform`: the catalog row's
 /// `localDerivation` location, which must match its pinned weights. A tier that is not derived
 /// yet (or no longer verifies) is a typed "install the tier" refusal, never another package.
+#[cfg_attr(not(native_lane), allow(dead_code))]
 pub(crate) fn flux3_derived_tier_dir(
     data_dir: &Path,
     manifest_entry: &JsonObject,
@@ -334,6 +335,7 @@ pub(crate) fn flux3_derived_tier_dir(
 /// Containment is checked on canonical paths: a publisher variant directory, and the encoder
 /// directory, must not be a link out of the snapshot (a Hub snapshot links each FILE to its
 /// blob, which is followed; a linked DIRECTORY would let the package escape and is refused).
+#[cfg_attr(not(native_lane), allow(dead_code))]
 pub(crate) fn resolve_flux3_package(
     tier: Flux3Tier,
     snapshot_root: &Path,
