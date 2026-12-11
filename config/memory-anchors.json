@@ -21525,6 +21525,79 @@
       }
     },
     {
+      "id": "regime:flux2_klein_9b:candle:q8:base:base:resident_large:flux2-klein-cuda-shared-ladder-provider-abi-v2:imc-5187b1838d791ca69575",
+      "modelQuantId": "flux2_klein_9b:candle:q8",
+      "modelId": "flux2_klein_9b",
+      "modelFamily": "flux2-klein",
+      "route": "flux2_klein_9b",
+      "provider": "flux2_klein_9b",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident_large",
+      "anchorRole": "interim",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-resident-large/flux2-klein-9b-q8-candle-resident-large-evidence.json",
+        "sha256": "298f98190738e19fe97503a7a6d11f5514a62a828dfc716b63baa7ae72fa23b4",
+        "recordId": "imc-5187b1838d791ca69575",
+        "calibrationFingerprint": "flux2-klein-cuda-shared-ladder-provider-abi-v2",
+        "loaderClosureDigest": "cd9bc056b2e12847f8ce91c7d13c60a619a3b0fac8afa0c2e41fb9e170cb8b3a"
+      },
+      "geometry": {
+        "width": 2048,
+        "height": 2048,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 34415312896,
+        "denoise": 49684676608,
+        "decode": 65556971520
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 34415312896,
+        "denoise": 49684676608,
+        "decode": 65556971520
+      },
+      "overallAllocatorEnvelopeBytes": 65556971520,
+      "componentBytes": {
+        "conditioning": 12161724418,
+        "transformer": 13714284983,
+        "decoder": 335544320
+      },
+      "modeComponentBytes": {
+        "character_image": 167772160,
+        "edit_image": 167772160,
+        "image_to_image": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 32,
+        "headDim": 128,
+        "transformerBlocks": 32,
+        "patchSize": 2,
+        "latentChannels": 32,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
       "id": "regime:flux2_klein_9b:mlx:bf16:base:base:optimized:flux2-klein-9b-bf16-mlx-shared-ladder-rehost-t2i-v1:imc-282df34bcb968467f004",
       "modelQuantId": "flux2_klein_9b:mlx:bf16",
       "modelId": "flux2_klein_9b",
