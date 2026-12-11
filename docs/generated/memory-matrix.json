@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:f916b72994724af175d14145cd55b8b00213b2feeefcedabd6c0c6fc8614a27c",
+    "sceneWorksRevision": "source-tree:6ebc0834f74315e584d979902fecfb8029c8392ad1a686f3e042db64128c5a17",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "06e1e9f984c3dbd707c60ad5b4c2b78102a60d151498d970b78830ecd7204f34"
+        "sha256": "cc6255f3ea72aafd3849d41efbbca44185eae0dfa57a0d3209ed4288174193bf"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "694c27829fc20d6b56bca402a8c403c7838630bb95e81f129f6887e6ab0baf19"
+        "sha256": "d3ece985d5a3d4e632cea27c21477ec73073426d03474205069f2ae878824054"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -267488,13 +267488,13 @@
       "tier": "q8",
       "transformerVariant": "distilled",
       "decoder": "conv",
-      "residentAnchorId": "regime:ltx_2_5:candle:q8:distilled:conv:resident:sc-18797-ltx-2-5-candle-ladder-v1:imc-dc4ac6f6d8e504429cb2",
-      "residentPeakBytes": 69463965696,
+      "residentAnchorId": "regime:ltx_2_5:candle:q8:distilled:conv:resident:sc-18797-ltx-2-5-candle-ladder-v1:imc-e4b045f71e4e65c2ba80",
+      "residentPeakBytes": 37705744384,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
       "minimumBytes": 15093000000,
       "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#regime:ltx_2_5:candle:q8:distilled:conv:resident:sc-18797-ltx-2-5-candle-ladder-v1:imc-dc4ac6f6d8e504429cb2",
+      "minimumSource": "config/memory-anchors.json#regime:ltx_2_5:candle:q8:distilled:conv:resident:sc-18797-ltx-2-5-candle-ladder-v1:imc-e4b045f71e4e65c2ba80",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
