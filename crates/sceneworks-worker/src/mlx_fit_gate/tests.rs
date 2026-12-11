@@ -3631,6 +3631,7 @@ fn full_ladder_generator() -> RequestGenerator {
                 FULL_LADDER_FIXTURE_BLOCKS as usize
             ]],
         }),
+        autoencoder: None,
         decoder_workspace: None,
         native_quant: None,
     });
@@ -5454,6 +5455,7 @@ fn fitted_estimates_honor_the_measured_binding_phase_constraint() {
         architecture: Some(gen_core::ImagePipelineArchitecture::SdxlUnetWithDualClip),
         staged_weights: gen_core::StagedWeightSchedule::TwoStage,
         transformer_stream: None,
+        autoencoder: None,
         decoder_workspace: None,
         native_quant: None,
     });

@@ -2155,6 +2155,7 @@ fn empty_phase_facts() -> MemoryPhaseFacts {
         staged_weights: StagedWeightSchedule::ThreeStage,
         architecture: None,
         transformer_stream: None,
+        autoencoder: None,
         decoder_workspace: None,
         native_quant: None,
     }
