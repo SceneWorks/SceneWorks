@@ -1022,6 +1022,29 @@ pub(crate) fn format_loop_refusal(tier: &str, needed_gb: f64, available_gb: f64)
     )
 }
 
+/// Per-GPU Candle BF16 TP=2 floor (GiB) when `(job_type, payload, backend)` is a Candle BF16
+/// tiered-describer request that supports tensor parallelism (`SW-7363` / Codex PR #3665 P1
+/// `#4891474655`), or `None` otherwise.
+///
+/// Shares [`TieredDescriber::candle_bf16_tp2_per_gpu_gb`] with
+/// `batch_describe_jobs::resolve_bf16_tp2_plan` so pre-guard topology checks stay in lockstep with
+/// the describer's TP=2 resolver.
+pub(crate) fn candle_bf16_tp2_per_gpu_floor_gb(
+    job_type: &JobType,
+    payload: &JsonObject,
+    backend: &str,
+) -> Option<f64> {
+    if backend != "candle" {
+        return None;
+    }
+    match classify_llm_vlm_catalog_refusal(job_type, payload)? {
+        LlmVlmCatalogRefusalKind::TieredDescriber(describer, "bf16") => {
+            describer.candle_bf16_tp2_per_gpu_gb()
+        }
+        _ => None,
+    }
+}
+
 /// Today's-refusal-rule provider for all LLM and vision-language lanes (`SW-7421` / `MMA-5`,
 /// `E3`, `D8`, `E10`).
 ///
@@ -1076,6 +1099,23 @@ impl RefusalRuleProvider for LlmVlmRefusalRuleProvider {
                 let needed_gb =
                     llm_vlm_catalog_floor_gb(ctx.payload, describer.model_id, backend, tier);
                 let available_gb = ctx.total_capacity_bytes.map(bytes_to_gib);
+                // SW-7363 / Codex PR #3665 P1 (#4891474655): Candle BF16 tiered describers with a
+                // measured TP=2 per-GPU floor (Qwen3.8-27B @ 30 GiB, Qwen4-35B-A3B @ 40 GiB) can
+                // run across two GPUs via `batch_describe_jobs::resolve_candle_bf16_tp2_admission`
+                // even when a single card cannot hold the single-GPU BF16 floor. When 2+ eligible
+                // GPUs are present and their per-card capacity covers `per_gpu_gb`, defer to the
+                // TP=2 resolver instead of refusing pre-guard on the single-GPU floor.
+                if backend == "candle"
+                    && tier == "bf16"
+                    && ctx.visible_devices >= 2
+                    && describer
+                        .candle_bf16_tp2_per_gpu_gb()
+                        .is_some_and(|per_gpu_gb| {
+                            available_gb.is_some_and(|avail| avail >= per_gpu_gb)
+                        })
+                {
+                    return LegacyRefusalVerdict::Allow;
+                }
                 let decision = with_refusal_message(
                     admit_tiered_describer(backend, describer, tier, needed_gb, available_gb),
                     |_| {

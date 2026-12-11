@@ -4023,7 +4023,12 @@ fn ltx23_packed_training_status(snapshots: &[PathBuf]) -> TrainingBaseStatus {
 /// its Gemma-4 text encoder. Pin the same complete component set the generation worker requires so
 /// a partial nested install cannot pass the training gate.
 fn ltx25_packed_tier_files_present(snapshot: &FsPath, tier: &str) -> bool {
-    let dir = snapshot.join("dev").join(tier);
+    let Some(subdirectory) =
+        sceneworks_core::training_paths::ltx25_training_tier_subdirectory_for(tier)
+    else {
+        return false;
+    };
+    let dir = snapshot.join(subdirectory);
     [
         "split_model.json",
         "transformer.safetensors",
@@ -4615,8 +4620,12 @@ pub(crate) fn resolve_qlora_packed_base_dir_for_os(
 
         for snapshot in &snapshots {
             if target.base_model == "ltx_2_5" {
-                if ltx25_packed_tier_files_present(snapshot, tier) {
-                    return Some((tier, snapshot.join("dev").join(tier)));
+                if let Some(subdirectory) =
+                    sceneworks_core::training_paths::ltx25_training_tier_subdirectory_for(tier)
+                {
+                    if ltx25_packed_tier_files_present(snapshot, tier) {
+                        return Some((tier, snapshot.join(subdirectory)));
+                    }
                 }
             } else if target.kernel == "ltx_mlx_lora" {
                 let gemma_ready = ltx_gemma_co_requisite_present(&snapshots, snapshot)

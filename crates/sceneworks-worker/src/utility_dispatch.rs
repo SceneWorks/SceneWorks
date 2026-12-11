@@ -557,6 +557,34 @@ struct PreGuardOutcome {
     training_admission: crate::admission::training::TrainingExecutionAdmission,
 }
 
+/// Resolve the effective visible-device count for a Candle BF16 tiered-describer pre-guard check
+/// (`SW-7363` / Codex PR #3665 P1 `#4891474655`).
+///
+/// Matches `batch_describe_jobs::resolve_bf16_tp2_plan`: when a 2-GPU CUDA pair is visible and
+/// both cards' total capacity covers `describer.candle_bf16_tp2_per_gpu_gb()`, promotes
+/// `visible_devices` to at least `2` so both automatic TP=2 (`gpu_id = "0"` on a dual-GPU host)
+/// and explicit TP=2 (`gpu_id = "0,1"`) defer to `resolve_candle_bf16_tp2_admission` instead of
+/// refusing pre-guard on the single-GPU BF16 floor. When no qualifying 2-GPU pair is present
+/// (single GPU, dual 24 GiB, or asymmetric 32+16 GiB), returns `1` so the pre-guard refuses before
+/// touching model files.
+pub(crate) fn resolve_pre_guard_visible_devices_for_describer_tp2(
+    job_type: &JobType,
+    payload: &JsonObject,
+    backend: &str,
+    base_visible_devices: u64,
+    pair_total_gb: Option<[f64; 2]>,
+) -> u64 {
+    let Some(per_gpu_needed_gb) =
+        crate::admission::utility::candle_bf16_tp2_per_gpu_floor_gb(job_type, payload, backend)
+    else {
+        return base_visible_devices;
+    };
+    match pair_total_gb {
+        Some([t0, t1]) if t0.min(t1) >= per_gpu_needed_gb => base_visible_devices.max(2),
+        _ => 1,
+    }
+}
+
 /// Pre-source-guard minimum-memory check (`SW-7417`, `E3`, `E5`).
 ///
 /// Computes the catalog-only minimum FIRST (so unrouted utility/download/CLIP jobs never run a
@@ -582,9 +610,31 @@ async fn evaluate_worker_pre_guard_minimum(
     } else {
         runtime_backend
     };
-    let visible_devices = crate::iris_dist::visible_training_devices(settings);
-    let store = sceneworks_core::memory_anchor::packaged_memory_anchors();
+    let mut visible_devices = crate::iris_dist::visible_training_devices(settings);
     let gpu_id = settings.gpu_id.as_str();
+    if crate::admission::utility::candle_bf16_tp2_per_gpu_floor_gb(
+        &job.job_type,
+        &job.payload,
+        backend,
+    )
+    .is_some()
+    {
+        #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+        let pair_total_gb =
+            Box::pin(crate::admission::budget::probe_candle_tp2_pair_budgets_fresh(gpu_id))
+                .await
+                .map(|[a, b]| [a.total_gb, b.total_gb]);
+        #[cfg(not(all(not(target_os = "macos"), feature = "backend-candle")))]
+        let pair_total_gb: Option<[f64; 2]> = None;
+        visible_devices = resolve_pre_guard_visible_devices_for_describer_tp2(
+            &job.job_type,
+            &job.payload,
+            backend,
+            visible_devices,
+            pair_total_gb,
+        );
+    }
+    let store = sceneworks_core::memory_anchor::packaged_memory_anchors();
     let decision = Box::pin(evaluate_worker_pre_guard_minimum_with_domain_probe(
         &job.job_type,
         &job.payload,
@@ -5444,4 +5494,162 @@ async fn memory_admission_refusal_records_admission_refusal_and_other_errors_do_
         posts[1]
     );
     assert!(recovery.can_claim(), "a refusal never poisons the worker");
+}
+
+/// Codex PR #3665 P1 finding (`#4891474655`): on a dual-32-GiB Candle host, Qwen3.8-27B BF16
+/// supports TP=2 with a 30 GiB per-GPU floor (`resolve_candle_bf16_tp2_admission`) even though a
+/// single 32 GiB card cannot hold the ~60 GiB single-GPU BF16 floor. The pre-guard must preserve
+/// both automatic (`gpu_id = "0"`) and explicit (`gpu_id = "0,1"`) TP=2 admission while still
+/// refusing single-32-GiB, dual-24-GiB, and asymmetric 32+16-GiB hosts before touching model files.
+#[test]
+fn candle_bf16_tp2_dual_32gib_describer_is_not_refused_by_pre_guard() {
+    use gen_core::MemoryCacheState;
+    use sceneworks_core::admission::{
+        BudgetDomain, DomainBudget, MemoryBudgetSnapshot, PreGuardDecision,
+    };
+    use sceneworks_core::dataset_batch_describe::{
+        QWEN38_27B_DESCRIBER_MODEL_ID, QWEN38_27B_DESCRIBER_REPO,
+    };
+
+    const GIB: u64 = 1024 * 1024 * 1024;
+    let payload: JsonObject = json!({
+        "model": QWEN38_27B_DESCRIBER_REPO,
+        "variant": "bf16",
+        "modelManifestEntry": {
+            "id": QWEN38_27B_DESCRIBER_MODEL_ID,
+            "candle": {
+                "minMemoryGbByTier": {
+                    "q4": 20.0,
+                    "q8": 34.0,
+                    "bf16": 60.0
+                }
+            }
+        }
+    })
+    .as_object()
+    .cloned()
+    .unwrap();
+    let store = sceneworks_core::memory_anchor::packaged_memory_anchors();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+
+    let snap_for_gib = |gib: u64| {
+        Ok(MemoryBudgetSnapshot::single_domain(
+            DomainBudget::new(BudgetDomain::DeviceVram, gib * GIB, GIB, 0, 2 * GIB),
+            MemoryCacheState::Cold,
+        ))
+    };
+
+    // 1. Automatic TP=2 (gpu_id = "0" -> base_visible_devices = 1) on dual 32 GiB GPUs:
+    //    pair satisfies 30 GiB per-GPU floor -> promoted to 2 -> pre-guard defers (Warn, not Refuse).
+    let auto_tp2_devices = resolve_pre_guard_visible_devices_for_describer_tp2(
+        &JobType::DatasetBatchDescribe,
+        &payload,
+        "candle",
+        1,
+        Some([32.0, 32.0]),
+    );
+    assert_eq!(auto_tp2_devices, 2);
+    let auto_decision = rt.block_on(evaluate_worker_pre_guard_minimum_with_domain_probe(
+        &JobType::DatasetBatchDescribe,
+        &payload,
+        "candle",
+        auto_tp2_devices,
+        store,
+        |_| async { snap_for_gib(32) },
+    ));
+    assert!(
+        matches!(auto_decision, PreGuardDecision::Warn { .. }),
+        "dual-32-GiB automatic TP=2 Qwen3.8-27B BF16 must not be refused pre-guard: {auto_decision:?}"
+    );
+
+    // 2. Explicit TP=2 (gpu_id = "0,1" -> base_visible_devices = 2) on dual 32 GiB GPUs:
+    let explicit_tp2_devices = resolve_pre_guard_visible_devices_for_describer_tp2(
+        &JobType::DatasetBatchDescribe,
+        &payload,
+        "candle",
+        2,
+        Some([32.0, 32.0]),
+    );
+    assert_eq!(explicit_tp2_devices, 2);
+    let explicit_decision = rt.block_on(evaluate_worker_pre_guard_minimum_with_domain_probe(
+        &JobType::DatasetBatchDescribe,
+        &payload,
+        "candle",
+        explicit_tp2_devices,
+        store,
+        |_| async { snap_for_gib(32) },
+    ));
+    assert!(
+        matches!(explicit_decision, PreGuardDecision::Warn { .. }),
+        "dual-32-GiB explicit TP=2 Qwen3.8-27B BF16 must not be refused pre-guard: {explicit_decision:?}"
+    );
+
+    // 3. Single 32 GiB GPU (pair_total_gb = None) must still refuse pre-guard before downloads.
+    let single_32_devices = resolve_pre_guard_visible_devices_for_describer_tp2(
+        &JobType::DatasetBatchDescribe,
+        &payload,
+        "candle",
+        1,
+        None,
+    );
+    assert_eq!(single_32_devices, 1);
+    let single_decision = rt.block_on(evaluate_worker_pre_guard_minimum_with_domain_probe(
+        &JobType::DatasetBatchDescribe,
+        &payload,
+        "candle",
+        single_32_devices,
+        store,
+        |_| async { snap_for_gib(32) },
+    ));
+    assert!(
+        matches!(single_decision, PreGuardDecision::Refuse { .. }),
+        "single-32-GiB Qwen3.8-27B BF16 must still refuse pre-guard: {single_decision:?}"
+    );
+
+    // 4. Dual 24 GiB GPUs (24 < 30 GiB TP=2 per-GPU floor) must still refuse pre-guard.
+    let dual_24_devices = resolve_pre_guard_visible_devices_for_describer_tp2(
+        &JobType::DatasetBatchDescribe,
+        &payload,
+        "candle",
+        2,
+        Some([24.0, 24.0]),
+    );
+    assert_eq!(dual_24_devices, 1);
+    let dual_24_decision = rt.block_on(evaluate_worker_pre_guard_minimum_with_domain_probe(
+        &JobType::DatasetBatchDescribe,
+        &payload,
+        "candle",
+        dual_24_devices,
+        store,
+        |_| async { snap_for_gib(24) },
+    ));
+    assert!(
+        matches!(dual_24_decision, PreGuardDecision::Refuse { .. }),
+        "dual-24-GiB Qwen3.8-27B BF16 cannot satisfy 30 GiB TP=2 floor and must refuse pre-guard: {dual_24_decision:?}"
+    );
+
+    // 5. Asymmetric 32 GiB + 16 GiB host (min = 16 < 30 GiB) must still refuse pre-guard.
+    let asym_devices = resolve_pre_guard_visible_devices_for_describer_tp2(
+        &JobType::DatasetBatchDescribe,
+        &payload,
+        "candle",
+        2,
+        Some([32.0, 16.0]),
+    );
+    assert_eq!(asym_devices, 1);
+    let asym_decision = rt.block_on(evaluate_worker_pre_guard_minimum_with_domain_probe(
+        &JobType::DatasetBatchDescribe,
+        &payload,
+        "candle",
+        asym_devices,
+        store,
+        |_| async { snap_for_gib(32) },
+    ));
+    assert!(
+        matches!(asym_decision, PreGuardDecision::Refuse { .. }),
+        "asymmetric 32+16 GiB Qwen3.8-27B BF16 cannot satisfy 30 GiB TP=2 floor and must refuse pre-guard: {asym_decision:?}"
+    );
 }

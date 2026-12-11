@@ -9743,6 +9743,158 @@ async fn sw7436_qlora_submit_freezes_tier_into_portable_binding_and_worker_guard
     }
 }
 
+/// Codex PR #3665 P1 finding (`#4891474646`): when QLoRA is enabled and a complete LTX-2.5 Q8
+/// bundle (`dev/q8/`) is installed, submission selects and freezes `baseTier = "q8"` into the
+/// portable binding (for both `auto` / omitted and explicit `q8`), and the worker source guard
+/// must honor `dev/q8` rather than requiring `q4` / `dev/q4`.
+#[tokio::test]
+async fn sw7436_ltx25_q8_qlora_submit_freezes_tier_into_portable_binding_and_worker_guard_accepts()
+{
+    let _env = isolate_hf_cache();
+    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let settings = test_settings(&temp_dir);
+    let (app, state) = crate::create_app_with_state(settings.clone()).expect("app creates");
+    let (_, project) =
+        crate::tests::support::create_project_with_request(app.clone(), &"LTX25 Q8 QLoRA", request)
+            .await;
+    let project_id = project["id"].as_str().expect("project id").to_owned();
+    let assets = upload_distinct_assets(&app, &project_id, "Scene", 1).await;
+    let (_, dataset) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/projects/{project_id}/training/datasets"),
+        json!({
+            "name": "LTX-2.5 Q8 set",
+            "items": [{ "assetId": assets[0], "caption": { "text": "cinematic scene" } }]
+        }),
+    )
+    .await;
+    let dataset_id = dataset["id"].as_str().expect("dataset id").to_owned();
+
+    let (_, registry) = request(app.clone(), "GET", "/api/v1/training/targets", Value::Null).await;
+    let target = registry["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|target| target["id"] == "ltx_2_5_video_lora")
+        .expect("ltx_2_5_video_lora target");
+    let entry = sceneworks_core::builtin_manifests::builtin_model_entry("ltx_2_5")
+        .expect("ltx_2_5 builtin entry");
+    let os = std::env::consts::OS;
+    let q8_row = entry["downloads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| {
+            row["variant"] == "q8"
+                && row["platforms"]
+                    .as_array()
+                    .is_some_and(|platforms| platforms.iter().any(|p| p == os))
+        })
+        .expect("OS-matched q8 row for ltx_2_5");
+    let q8_repo = q8_row["repo"].as_str().expect("q8 repo").to_owned();
+    let q8_rev = q8_row["revision"].as_str().expect("q8 revision").to_owned();
+
+    let components = [
+        "audio_vae.safetensors",
+        "connector.safetensors",
+        "diffusion_vae_encoder.safetensors",
+        "duration_head.safetensors",
+        "spatial_upsampler.safetensors",
+        "split_model.json",
+        "temporal_upsampler.safetensors",
+        "text_encoder.safetensors",
+        "transformer.safetensors",
+        "vae_decoder.safetensors",
+        "vae_diffusion_decoder.safetensors",
+        "vae_encoder.safetensors",
+        "vocoder.safetensors",
+    ];
+    let rehost = seed_hf_snapshot(&settings.data_dir, &q8_repo, &q8_rev);
+    let dev_q8_dir = rehost.join(
+        sceneworks_core::training_paths::ltx25_training_tier_subdirectory_for("q8")
+            .expect("q8 subdir"),
+    );
+    std::fs::create_dir_all(&dev_q8_dir).unwrap();
+    for file in components {
+        std::fs::write(dev_q8_dir.join(file), b"{}").unwrap();
+    }
+
+    let expected_repo = q8_repo.clone();
+    *state.test_hooks.pinned_metadata_override.lock() = Some(std::sync::Arc::new(
+        move |repo: &str, revision: &str, selectors: &[String]| {
+            if repo == expected_repo {
+                let sha = format!("sha256:{}", sceneworks_core::hashing::sha256_bytes(b"{}"));
+                return components
+                    .into_iter()
+                    .map(|file| {
+                        sceneworks_core::model_artifacts::portable_binding::PortableArtifactFile {
+                            relative_path: format!("dev/q8/{file}").into(),
+                            size_bytes: 2,
+                            sha256: sha.clone(),
+                        }
+                    })
+                    .collect();
+            }
+            crate::portable_admission::test_network::offline_pinned_files(repo, revision, selectors)
+                .expect("offline ledger")
+        },
+    ));
+
+    let jobs_path = format!("/api/v1/projects/{project_id}/training/jobs");
+    for requested_tier in [None, Some("q8")] {
+        let mut config = target["defaults"].clone();
+        config["advanced"]["qloraQuantizedBase"] = json!(true);
+        if let Some(tier) = requested_tier {
+            config["advanced"]["baseTier"] = json!(tier);
+        }
+        let (status, job) = request(
+            app.clone(),
+            "POST",
+            &jobs_path,
+            json!({
+                "targetId": "ltx_2_5_video_lora",
+                "datasetId": dataset_id,
+                "config": config,
+                "outputName": "QLoRA LTX-2.5 Q8",
+                "dryRun": false,
+                "licenseAcknowledged": true
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{requested_tier:?}: {job}");
+        let stored = state
+            .jobs_store
+            .get_job(job["id"].as_str().unwrap())
+            .expect("job reads");
+        let plan = &stored.payload["plan"];
+        assert_eq!(
+            plan["config"]["advanced"]["baseTier"], "q8",
+            "resolved LTX-2.5 Q8 QLoRA tier must be frozen into plan.config.advanced.baseTier: {plan}"
+        );
+        assert_eq!(
+            std::fs::canonicalize(plan["target"]["baseModelPath"].as_str().unwrap()).unwrap(),
+            std::fs::canonicalize(&dev_q8_dir).unwrap(),
+            "{plan}"
+        );
+        let binding = state
+            .jobs_store
+            .portable_model_binding(&stored.id)
+            .expect("binding reads")
+            .expect("LTX-2.5 Q8 QLoRA training job is bound");
+        assert_eq!(
+            crate::tests::minimax_h3_image_jobs::assert_worker_guard_accepts(
+                &stored.job_type,
+                &stored.payload,
+                &binding,
+                "ltx_2_5"
+            ),
+            "q8",
+            "worker source guard must accept the bound q8 tier for {requested_tier:?}"
+        );
+    }
+}
+
 /// SW-7436 (OPT-9 / B4): when `qloraQuantizedBase = true` and `baseTier` explicitly requests a
 /// packed tier (`"q4"` or `"q8"`) that is missing on disk, real-run submission must return
 /// `400 Bad Request` naming the missing packed tier even when dense `bf16` IS installed — never
