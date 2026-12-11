@@ -1001,11 +1001,11 @@ pub(crate) fn select_tp2_pair_budgets_for_visible(
 
 /// Apple-Silicon unified-memory + GPU-load snapshot for the `mlx` worker, shaped
 /// like the nvidia path. Total = the machine's unified RAM (`sysctl hw.memsize`).
-/// Used = **system-wide** memory pressure from `vm_stat` (App + Wired + Compressed,
-/// the same figure Activity Monitor shows as "Memory Used") — on unified memory the
-/// GPU draws from this whole pool, so the IOAccelerator "In use system memory" stat
-/// (GPU-resident only) badly under-reports it (it stays ~5-7% while the machine is
-/// half-full). Load = IOKit's `IOAccelerator` "Device Utilization %" (`ioreg`,
+/// Used = **system-wide** memory pressure from `vm_stat` and the kernel's pageable internal
+/// page count (App + Wired + Compressed, the same figure Activity Monitor shows as
+/// "Memory Used") — on unified memory the GPU draws from this whole pool, so the
+/// IOAccelerator "In use system memory" stat (GPU-resident only) badly under-reports
+/// it (it stays ~5-7% while the machine is half-full). Load = IOKit's `IOAccelerator` "Device Utilization %" (`ioreg`,
 /// unprivileged). Returns `None` only when no probe yields anything.
 #[cfg(target_os = "macos")]
 pub(crate) async fn query_mlx_utilization() -> Option<WorkerUtilizationSnapshot> {
@@ -1191,22 +1191,46 @@ async fn ioreg_gpu_load() -> Option<f64> {
         .map(|value| *value as f64)
 }
 
-/// System-wide used memory (bytes) from `vm_stat`, i.e. Activity Monitor's
-/// "Memory Used" = App Memory + Wired + Compressed. Returns `None` when the
-/// page size or the required counters can't be read.
+/// System-wide used memory (bytes), i.e. Activity Monitor's "Memory Used" = App
+/// Memory + Wired + Compressed. App Memory comes from the kernel's
+/// `vm.page_pageable_internal_count`; wired, compressor, purgeable and the page size
+/// come from `vm_stat`. Returns `None` when either probe or a required counter fails.
 #[cfg(target_os = "macos")]
 async fn vm_stat_used_bytes() -> Option<u64> {
-    let output = run_bounded_command(Command::new("vm_stat"), Duration::from_secs(2))
-        .await
+    let mut sysctl = Command::new("sysctl");
+    sysctl.args(["-n", "vm.page_pageable_internal_count"]);
+    // Boxed: the two bounded-command futures joined inline would enlarge every future that
+    // awaits this probe (the utility-job dispatcher included) and overflowed a 2 MiB test stack.
+    let (vm_stat, internal) = Box::pin(async {
+        tokio::join!(
+            run_bounded_command(Command::new("vm_stat"), Duration::from_secs(2)),
+            run_bounded_command(sysctl, Duration::from_secs(2)),
+        )
+    })
+    .await;
+    let pageable_internal_pages = String::from_utf8_lossy(&internal.ok()?.stdout)
+        .trim()
+        .parse::<u64>()
         .ok()?;
-    system_used_bytes_from_vm_stat(&String::from_utf8_lossy(&output.stdout))
+    system_used_bytes_from_vm_stat(
+        &String::from_utf8_lossy(&vm_stat.ok()?.stdout),
+        pageable_internal_pages,
+    )
 }
 
 /// Physical capacity still available for a new request, including reclaimable file cache.
 #[cfg(target_os = "macos")]
 pub(crate) async fn available_unified_memory_bytes() -> Option<u64> {
     let used = vm_stat_used_bytes().await?;
-    total_unified_memory_bytes()?.checked_sub(used)
+    available_unified_memory_from_used(total_unified_memory_bytes()?, used)
+}
+
+/// Physical memory minus system-wide used memory. `None` when the used reading exceeds
+/// physical memory: that reading is inconsistent, and admission reports it as a typed
+/// unavailable host-RAM budget rather than a zero or wrapped budget.
+#[cfg(target_os = "macos")]
+pub(crate) fn available_unified_memory_from_used(total: u64, used: u64) -> Option<u64> {
+    total.checked_sub(used)
 }
 
 /// The page size (bytes) from the `vm_stat` header `(page size of N bytes)`.
@@ -1238,18 +1262,24 @@ fn parse_vm_stat_counts(output: &str) -> BTreeMap<String, u64> {
 }
 
 /// Compute Activity Monitor's "Memory Used" (App + Wired + Compressed) in bytes from
-/// raw `vm_stat` output. App Memory = anonymous pages minus the purgeable (cache)
-/// pages that can be reclaimed. `None` if the page size or any required counter is
-/// absent.
+/// raw `vm_stat` output and the kernel's pageable internal (anonymous) page count.
+/// App Memory = pageable internal pages minus the purgeable (cache) pages that can be
+/// reclaimed. `vm_stat`'s own "Anonymous pages" line is deliberately ignored: on
+/// macOS 27 it can exceed physical memory under load (8.64M pages on an 8.39M-page
+/// Mac, while `vm.page_pageable_internal_count` read 5.14M and Activity Monitor
+/// agreed with the latter, SW-7512). `None` if the page size or any required counter
+/// is absent.
 #[cfg(target_os = "macos")]
-fn system_used_bytes_from_vm_stat(output: &str) -> Option<u64> {
+pub(crate) fn system_used_bytes_from_vm_stat(
+    output: &str,
+    pageable_internal_pages: u64,
+) -> Option<u64> {
     let page_size = parse_vm_stat_page_size(output)?;
     let counts = parse_vm_stat_counts(output);
-    let anonymous = counts.get("Anonymous pages").copied()?;
     let wired = counts.get("Pages wired down").copied()?;
     let compressed = counts.get("Pages occupied by compressor").copied()?;
     let purgeable = counts.get("Pages purgeable").copied().unwrap_or(0);
-    let app_pages = anonymous.saturating_sub(purgeable);
+    let app_pages = pageable_internal_pages.saturating_sub(purgeable);
     app_pages
         .checked_add(wired)?
         .checked_add(compressed)?
@@ -1584,6 +1614,21 @@ Pages stored in compressor:                  3915548.
 Pages occupied by compressor:                2483449.
 ";
 
+    // Trimmed `vm_stat` output from a loaded macOS 27.0.1 Mac with 8,388,608 physical pages.
+    const MACOS27_LOADED_VM_STAT_SAMPLE: &str =
+        "Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                                   345690.
+Pages active:                                3066332.
+Pages inactive:                              6548014.
+Pages speculative:                             22181.
+Pages wired down:                             819290.
+Pages purgeable:                               40067.
+File-backed pages:                            995858.
+Anonymous pages:                             8640669.
+Pages stored in compressor:                  1998241.
+Pages occupied by compressor:                1002015.
+";
+
     #[test]
     fn ioreg_parser_extracts_load_and_skips_string_values() {
         let stats = parse_ioreg_accelerator_stats(IOREG_SAMPLE);
@@ -1613,8 +1658,9 @@ Pages occupied by compressor:                2483449.
 
     #[test]
     fn vm_stat_used_is_app_plus_wired_plus_compressed() {
-        let used = system_used_bytes_from_vm_stat(VM_STAT_SAMPLE).expect("used computed");
-        // App (anonymous - purgeable) + wired + compressed, in 16 KB pages.
+        let used =
+            system_used_bytes_from_vm_stat(VM_STAT_SAMPLE, 3_033_035).expect("used computed");
+        // App (pageable internal - purgeable) + wired + compressed, in 16 KB pages.
         let expected = (3_033_035u64 - 18_353 + 1_655_232 + 2_483_449) * 16_384;
         assert_eq!(used, expected);
         // ~109 GB on this sample — system-wide, not the ~few-GB GPU-resident figure.
@@ -1626,8 +1672,34 @@ Pages occupied by compressor:                2483449.
 
     #[test]
     fn vm_stat_used_is_none_without_required_counters() {
-        assert!(system_used_bytes_from_vm_stat("Pages free: 10.\n").is_none());
-        assert!(system_used_bytes_from_vm_stat("garbage").is_none());
+        assert!(system_used_bytes_from_vm_stat("Pages free: 10.\n", 1).is_none());
+        assert!(system_used_bytes_from_vm_stat("garbage", 1).is_none());
+    }
+
+    /// SW-7512: recorded on a loaded 128 GiB M5 Max under macOS 27.0.1. `vm_stat`'s
+    /// "Anonymous pages" (8,640,669) exceeds the 8,388,608 physical pages, so the old
+    /// anonymous-based figure (170.8 GB) underflowed `physical - used`. The kernel's
+    /// `vm.page_pageable_internal_count` read 5,143,848 at the same moment, and
+    /// Activity Monitor's Memory Used agreed with the figure built from it.
+    #[test]
+    fn vm_stat_used_ignores_anonymous_pages_that_exceed_physical_memory() {
+        const PHYSICAL: u64 = 137_438_953_472;
+        let used = system_used_bytes_from_vm_stat(MACOS27_LOADED_VM_STAT_SAMPLE, 5_143_848)
+            .expect("used computed");
+        assert_eq!(used, (5_143_848u64 - 40_067 + 819_290 + 1_002_015) * 16_384);
+        assert!(used < PHYSICAL);
+        let old_anonymous_based = (8_640_669u64 - 40_067 + 819_290 + 1_002_015) * 16_384;
+        assert!(old_anonymous_based > PHYSICAL);
+
+        assert_eq!(
+            available_unified_memory_from_used(PHYSICAL, used),
+            Some(PHYSICAL - used)
+        );
+        // An inconsistent reading above physical memory is unavailable, never wrapped.
+        assert_eq!(
+            available_unified_memory_from_used(PHYSICAL, old_anonymous_based),
+            None
+        );
     }
 
     #[test]
