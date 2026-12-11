@@ -2392,8 +2392,10 @@ mod job_tests {
             "degradation": {"use_hflip": false}, "critic_dtype": "fp32", "init": "parent",
             "num_epochs": 3, "nan_loss_tolerance": 5, "keep_last_checkpoints": 1,
             "milestone_steps": [2], "export_weights": "raw", "export_dtype": "bf16",
-            "preview_weights": "ema", "lora_init": "kaiming"
+            "preview_weights": "ema"
         });
+        // No `lora_init`: this run trains a LoKr adapter, which ignores it, so the options check
+        // refuses the pair (SW-7507). The options crate covers `lora_init` on a LoRA adapter.
         let plan = task_plan(
             &data,
             "iris_3b_restore",
