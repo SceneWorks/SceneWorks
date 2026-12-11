@@ -30046,6 +30046,78 @@
       }
     },
     {
+      "id": "regime:qwen_image_edit_2511:mlx:q8:base:base:optimized:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-866adf2ed53f31b2246a",
+      "modelQuantId": "qwen_image_edit_2511:mlx:q8",
+      "modelId": "qwen_image_edit_2511",
+      "modelFamily": "qwen-image",
+      "route": "qwen_image_edit",
+      "provider": "qwen_image_edit",
+      "backend": "mlx",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "edit_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/qwen-image-edit-2511-q8-mlx-optimized-evidence.json",
+        "sha256": "77173ec564c034f29bb2572507ee1b2a40de8a9d506cbca4001da1bb0ff72083",
+        "recordId": "imc-866adf2ed53f31b2246a",
+        "calibrationFingerprint": "qwen-image-mlx-shared-ladder-2026-08-01-v1",
+        "loaderClosureDigest": "42af5192e3ecd13049d79731e61f5db5b364f8985035be0e62830e5f0ec07d7c"
+      },
+      "geometry": {
+        "width": 768,
+        "height": 768,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 38986072802,
+        "denoise": 39727664270,
+        "decode": 39989161098
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 41298696754,
+        "denoise": 48920255502,
+        "decode": 39989161098
+      },
+      "overallAllocatorEnvelopeBytes": 49181752330,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 13415371429,
+        "transformer": 24914261226,
+        "decoder": 254000000
+      },
+      "modeComponentBytes": {
+        "character_image": 650000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 60,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:qwen_image_edit_2511_lightning:candle:bf16:base:base:resident:qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-fbce2517a837fcbd91fe",
       "modelQuantId": "qwen_image_edit_2511_lightning:candle:bf16",
       "modelId": "qwen_image_edit_2511_lightning",
