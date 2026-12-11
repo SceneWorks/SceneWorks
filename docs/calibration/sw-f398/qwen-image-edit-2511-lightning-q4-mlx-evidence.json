@@ -1,0 +1,201 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "SceneWorks/qwen-image-edit-2511-mlx",
+        "resolvedRevision": "0dfbf3a018bcee42d77de14494c35f97a7531def",
+        "variant": "q4"
+      },
+      "backend": "mlx",
+      "calibrationFingerprint": "qwen-image-mlx-shared-ladder-2026-08-01-v1",
+      "capturedAt": "2026-12-11T03:53:48Z",
+      "diagnostics": {
+        "adapter": "memory-mlx-adapter:qwen-edit-lightning-shared-ladder",
+        "blockers": [],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "conditioningActivePeak",
+            "unit": "bytes",
+            "value": 29623012900
+          },
+          {
+            "name": "denoiseActivePeak",
+            "unit": "bytes",
+            "value": 30371457364
+          },
+          {
+            "name": "decodeActivePeak",
+            "unit": "bytes",
+            "value": 33281735776
+          },
+          {
+            "name": "overallAllocatorEnvelope",
+            "unit": "bytes",
+            "value": 42579585204
+          },
+          {
+            "name": "referenceImages",
+            "unit": "count",
+            "value": 1
+          },
+          {
+            "name": "builtInAdapters",
+            "unit": "count",
+            "value": 1
+          }
+        ]
+      },
+      "evidenceScope": "candidate",
+      "fixture": "qwen-edit-lightning-mlx-q4-seed16353-step4",
+      "hardware": {
+        "chip": "Apple M5 Max",
+        "memoryBytes": 137438953472,
+        "metalDevice": "Apple M5 Max",
+        "mlxMemoryLimitBytes": 130567005798,
+        "model": "Mac17,6",
+        "osVersion": "27.2.1",
+        "probe": "sysctl + sw_vers + system_profiler + mlx_rs::memory::get_memory_limit; wired=mlx_default_memory_limit/1.5",
+        "wiredLimitBytes": 87044670532
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-c440699d39e246d84774",
+      "loadShape": "deferred_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "SceneWorks/qwen-image-edit-2511-mlx@0dfbf3a018bcee42d77de14494c35f97a7531def:q4",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-b9f153460076c2e5650e",
+      "negativeMutation": {
+        "maximumError": 0.7529411764705882,
+        "meanError": 0.2694637345676593,
+        "measured": true,
+        "parameters": {},
+        "result": "failed_as_expected"
+      },
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 29623012900,
+          "allocatorBytes": 31804171636,
+          "reclaimableBytes": 2181158736
+        },
+        "decode": {
+          "activeBytes": 33281735776,
+          "allocatorBytes": 33281735776,
+          "reclaimableBytes": 0
+        },
+        "denoise": {
+          "activeBytes": 30371457364,
+          "allocatorBytes": 39669306792,
+          "reclaimableBytes": 9297849428
+        },
+        "overall": {
+          "activeBytes": 33281735776,
+          "allocatorBytes": 42579585204,
+          "reclaimableBytes": 9297849428
+        }
+      },
+      "predictedPeakBytes": {
+        "conditioning": 33420214272,
+        "decode": 34963718144,
+        "denoise": 41674604544,
+        "overall": 44761612288
+      },
+      "quality": {
+        "contract": "same seed, reference, prompt, sampling, precision, and loaded provider; selected rung versus unselected request",
+        "identicalInputs": true,
+        "identicalLatents": false,
+        "maximumError": 0,
+        "maximumErrorThreshold": 0.18823529411764706,
+        "meanError": 0,
+        "meanErrorThreshold": 0.00196078431372549,
+        "result": "passed"
+      },
+      "repositories": {
+        "inference": {
+          "dirty": false,
+          "revision": "1e49f2be61536a84ba6ed9b57c32284b5a4329b8"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:17fca9ce328c03d276bbf5a069ae1f7adf92727c8d4ac684caabaf57d203386a",
+          "revision": "8c2893a5336cfc81a2b0af48d0647c12df125be9"
+        }
+      },
+      "scenarios": [
+        {
+          "effectiveBudgetBytes": 44761612288,
+          "name": "exact_fit",
+          "predictedBytes": 44761612288,
+          "result": "passed"
+        },
+        {
+          "name": "unknown_budget",
+          "result": "passed"
+        },
+        {
+          "name": "stale_evidence",
+          "result": "passed"
+        },
+        {
+          "name": "warm_repeat",
+          "result": "passed"
+        },
+        {
+          "cleanupVerified": true,
+          "name": "cancel",
+          "result": "passed",
+          "warmFollowUpPassed": true
+        },
+        {
+          "cleanupVerified": true,
+          "name": "error",
+          "result": "passed",
+          "warmFollowUpPassed": true
+        },
+        {
+          "name": "loadability",
+          "result": "passed"
+        },
+        {
+          "name": "overlay",
+          "reason": "the built-in lightx2v Lightning distill LoRA was folded into the MMDiT at load and participated in every measured render",
+          "result": "passed"
+        }
+      ],
+      "status": "complete",
+      "strategy": {
+        "engagedRungs": [
+          "resident"
+        ],
+        "parameters": {},
+        "rung": "resident"
+      },
+      "sweep": {
+        "axes": [],
+        "cases": [
+          {
+            "parameters": {},
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": true
+      },
+      "target": {
+        "geometry": {
+          "batch": 1,
+          "frames": 1,
+          "height": 768,
+          "width": 768
+        },
+        "mode": "edit_image",
+        "modelId": "qwen_image_edit_2511_lightning",
+        "overlay": "lora",
+        "provider": "qwen_image_edit",
+        "tier": "q4"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}

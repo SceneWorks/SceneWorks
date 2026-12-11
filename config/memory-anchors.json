@@ -17893,9 +17893,20 @@
       "route": "qwen_image_edit",
       "backend": "mlx",
       "tier": "q4",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
+      "basis": "measured_envelope",
+      "reason": "every retained render for this cell ran under the 'lora' overlay (the largest is on provider 'qwen_image_edit'), which measures a different resident set, so it bounds the envelope without anchoring this cell",
+      "evidence": {
+        "repo": null,
+        "revision": null,
+        "path": "docs/calibration/sw-f398/qwen-image-edit-2511-lightning-q4-mlx-evidence.json",
+        "sha256": "d3ad312497815fa75d5dcdad76c9a081d8ba384613928c5b8a672f932de53dac",
+        "recordId": "imc-c440699d39e246d84774",
+        "envelopeBytes": 42579585204,
+        "values": {
+          "provider": "qwen_image_edit",
+          "overlay": "lora"
+        }
+      }
     },
     {
       "id": "analytic:qwen_image_edit_2511_lightning:mlx:q8",
