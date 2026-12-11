@@ -1890,6 +1890,8 @@ export const PROVIDER_FAMILIES = Object.freeze({
     upstream: {
       env: "MINIMAX_H3_IMAGE_UPSTREAM", repo: "MiniMaxAI/MiniMax-H3-Image",
       requiredFiles: ["vae_diffusers/config.json", "tokenizer/tokenizer.json"],
+      // The engine loads from this snapshot root; a q8/q4 tier contributes its DiT as a component.
+      rootsLoad: "transformer_diffusers",
     },
     components: [
       {
@@ -3512,6 +3514,14 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
     row.env[`SCENEWORKS_${family.upstream.env}_REPOSITORY`] = family.upstream.repo;
     row.env[`SCENEWORKS_${family.upstream.env}_REVISION`] = upstream.revision;
     row.env[`SCENEWORKS_${family.upstream.env}_ROOT`] = upstreamRoot;
+    // A family whose engine loads FROM the upstream snapshot and takes the tier's DiT as a staged
+    // component (MiniMax-H3-Image, as the worker's `image_jobs::minimax_h3_image` re-roots it):
+    // the load root is the upstream snapshot and the tier directory's DiT is the component.
+    if (family.upstream.rootsLoad && row.tierRoot && path.resolve(row.tierRoot) !== path.resolve(upstreamRoot)) {
+      row.env.SCENEWORKS_ADAPTER_WEIGHTS_ROOT = upstreamRoot;
+      const ditComponent = family.upstream.rootsLoad;
+      row.env[`SCENEWORKS_ADAPTER_COMPONENT_${ditComponent.toUpperCase()}`] = path.join(row.tierRoot, ditComponent);
+    }
   }
   // sc-22729: the caller-staged SDXL components. Their revisions come from the model's own
   // corequisite downloads, which are exactly the revisions `candle-gen-sdxl` validates against.
