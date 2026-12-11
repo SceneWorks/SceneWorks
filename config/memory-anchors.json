@@ -20869,6 +20869,78 @@
       }
     },
     {
+      "id": "regime:flux2_dev:candle:q8:base:base:resident_large:flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3:imc-5544df4ab1f2c49bb0ab",
+      "modelQuantId": "flux2_dev:candle:q8",
+      "modelId": "flux2_dev",
+      "modelFamily": "flux2-dev",
+      "route": "flux2_dev",
+      "provider": "flux2_dev",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident_large",
+      "anchorRole": "interim",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-resident-large/flux2-dev-q8-candle-resident-large-evidence.json",
+        "sha256": "f1d2581be86798cdfddcb26a16842f6240ceda6db09524f20d2863913066ad83",
+        "recordId": "imc-5544df4ab1f2c49bb0ab",
+        "calibrationFingerprint": "flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3",
+        "loaderClosureDigest": "59ea4e37875e4df64ff5bed7cd8e1cce8d2a1fccd47519c2ca92be0a948c16a5"
+      },
+      "geometry": {
+        "width": 2048,
+        "height": 2048,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 63711477760,
+        "denoise": 83775979520,
+        "decode": 93275029504
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 63711477760,
+        "denoise": 83775979520,
+        "decode": 93275029504
+      },
+      "overallAllocatorEnvelopeBytes": 93275029504,
+      "componentBytes": {
+        "conditioning": 25539565935,
+        "transformer": 35268924386,
+        "decoder": 335544320
+      },
+      "modeComponentBytes": {
+        "character_image": 167772160,
+        "edit_image": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 48,
+        "headDim": 128,
+        "transformerBlocks": 56,
+        "patchSize": 2,
+        "latentChannels": 32,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 4
+      }
+    },
+    {
       "id": "regime:flux2_dev:mlx:q4:base:base:optimized:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-977bcb6a598a5554f4f7",
       "modelQuantId": "flux2_dev:mlx:q4",
       "modelId": "flux2_dev",
