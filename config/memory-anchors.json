@@ -13197,7 +13197,7 @@
       "stagedResidencyStructurallyNotApplicable": true
     },
     {
-      "id": "sensenova_u1_8b:mlx:bf16:base:base:sensenova-u1-quality-bf16-mlx-shared-ladder-v1:imc-989847820f3a5dcbe171",
+      "id": "sensenova_u1_8b:mlx:bf16:base:base:sensenova-u1-quality-bf16-mlx-shared-ladder-v1:imc-22f1a2dfcf7edb2ba213",
       "modelQuantId": "sensenova_u1_8b:mlx:bf16",
       "modelId": "sensenova_u1_8b",
       "modelFamily": "sensenova-u1",
@@ -13225,11 +13225,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/sensenova-u1-8b-bf16-mlx-evidence.json",
-        "sha256": "c54d97446a17c429f029d00e2ca51ade3937c5fe53fa027884c6b0da6ec50b08",
-        "recordId": "imc-989847820f3a5dcbe171",
+        "path": "docs/calibration/sw-f398/sensenova-u1-8b-bf16-mlx-evidence.json",
+        "sha256": "ee49e195d131c2bb85fbdfc0430c76d7ecc3b508745bdd0934e99ff95bad57ae",
+        "recordId": "imc-22f1a2dfcf7edb2ba213",
         "calibrationFingerprint": "sensenova-u1-quality-bf16-mlx-shared-ladder-v1",
-        "loaderClosureDigest": "41d74b46cd3781e343a7a5925a7433079ad646a7ad4ea91f43d09275124dd044"
+        "loaderClosureDigest": "fe27a256455cd0df261e184b76edff9d6da707decd7b5671448507ff150fb021"
       },
       "geometry": {
         "width": 1024,
@@ -13238,16 +13238,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 23620312,
-        "denoise": 35621743708,
-        "decode": 33518691240
+        "conditioning": 35127099444,
+        "denoise": 37403244764,
+        "decode": 35167596584
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 23620372,
-        "denoise": 39506784812,
-        "decode": 37623933328
+        "conditioning": 35127099504,
+        "denoise": 41312209048,
+        "decode": 39402061804
       },
-      "overallAllocatorEnvelopeBytes": 39726985796,
+      "overallAllocatorEnvelopeBytes": 41637709984,
       "componentBytes": {
         "conditioning": 0,
         "transformer": 35121691427,
@@ -13263,7 +13263,7 @@
       "stagedResidencyStructurallyNotApplicable": true
     },
     {
-      "id": "sensenova_u1_8b:mlx:q4:base:base:sensenova-u1-quality-q4-mlx-shared-ladder-v1:imc-623341bc53f0139b199a",
+      "id": "sensenova_u1_8b:mlx:q4:base:base:sensenova-u1-quality-q4-mlx-shared-ladder-v1:imc-57e7f0af3ba60fb1a2a8",
       "modelQuantId": "sensenova_u1_8b:mlx:q4",
       "modelId": "sensenova_u1_8b",
       "modelFamily": "sensenova-u1",
@@ -13291,11 +13291,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/sensenova-u1-8b-q4-mlx-evidence.json",
-        "sha256": "c0c750616b50b17627025a387db1e1dbd03bc7e2aadd2e94c984dd3007758cbf",
-        "recordId": "imc-623341bc53f0139b199a",
+        "path": "docs/calibration/sw-f398/sensenova-u1-8b-q4-mlx-evidence.json",
+        "sha256": "6d2cd99205c1af0f5e6dfb5c40a7896573de18eed09decdd5d469a4ea37e2510",
+        "recordId": "imc-57e7f0af3ba60fb1a2a8",
         "calibrationFingerprint": "sensenova-u1-quality-q4-mlx-shared-ladder-v1",
-        "loaderClosureDigest": "41d74b46cd3781e343a7a5925a7433079ad646a7ad4ea91f43d09275124dd044"
+        "loaderClosureDigest": "fe27a256455cd0df261e184b76edff9d6da707decd7b5671448507ff150fb021"
       },
       "geometry": {
         "width": 1024,
@@ -13304,16 +13304,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 23620312,
-        "denoise": 12139424880,
-        "decode": 10491175720
+        "conditioning": 11829837876,
+        "denoise": 13676830516,
+        "decode": 11870335016
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 23620372,
-        "denoise": 14910913600,
-        "decode": 13482898192
+        "conditioning": 11829837936,
+        "denoise": 17061802608,
+        "decode": 15580857196
       },
-      "overallAllocatorEnvelopeBytes": 15131147352,
+      "overallAllocatorEnvelopeBytes": 17387352696,
       "componentBytes": {
         "conditioning": 0,
         "transformer": 11824472971,
@@ -13329,7 +13329,7 @@
       "stagedResidencyStructurallyNotApplicable": true
     },
     {
-      "id": "sensenova_u1_8b:mlx:q8:base:base:sensenova-u1-quality-q8-mlx-shared-ladder-2026-08-03-v1:imc-f566f917d492c14376d3",
+      "id": "sensenova_u1_8b:mlx:q8:base:base:sensenova-u1-quality-q8-mlx-shared-ladder-2026-08-03-v1:imc-cd0cde96b39703a6c87e",
       "modelQuantId": "sensenova_u1_8b:mlx:q8",
       "modelId": "sensenova_u1_8b",
       "modelFamily": "sensenova-u1",
@@ -13357,11 +13357,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/sensenova-u1-8b-q8-mlx-evidence.json",
-        "sha256": "0880c68d95f954ec7e2868cb091904009dd4dae94de015beacdaa88abcbf4b91",
-        "recordId": "imc-f566f917d492c14376d3",
+        "path": "docs/calibration/sw-f398/sensenova-u1-8b-q8-mlx-evidence.json",
+        "sha256": "8bd729a89769a0eede315721f6bb3e0ff742ff9318d61f8699d4f94ee4f01e81",
+        "recordId": "imc-cd0cde96b39703a6c87e",
         "calibrationFingerprint": "sensenova-u1-quality-q8-mlx-shared-ladder-2026-08-03-v1",
-        "loaderClosureDigest": "41d74b46cd3781e343a7a5925a7433079ad646a7ad4ea91f43d09275124dd044"
+        "loaderClosureDigest": "fe27a256455cd0df261e184b76edff9d6da707decd7b5671448507ff150fb021"
       },
       "geometry": {
         "width": 1024,
@@ -13370,16 +13370,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 23620312,
-        "denoise": 19988770928,
-        "decode": 18502362920
+        "conditioning": 19933233204,
+        "denoise": 21782290484,
+        "decode": 19973730344
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 23620372,
-        "denoise": 22421075776,
-        "decode": 21154901520
+        "conditioning": 19933233264,
+        "denoise": 25121378288,
+        "decode": 23638368236
       },
-      "overallAllocatorEnvelopeBytes": 22641309528,
+      "overallAllocatorEnvelopeBytes": 25446928376,
       "componentBytes": {
         "conditioning": 0,
         "transformer": 19927870461,
@@ -13593,7 +13593,7 @@
       "stagedResidencyStructurallyNotApplicable": true
     },
     {
-      "id": "sensenova_u1_8b_fast:mlx:bf16:base:base:sensenova-u1-fast-bf16-mlx-shared-ladder-v1:imc-6104367f39ad6d83794c",
+      "id": "sensenova_u1_8b_fast:mlx:bf16:base:base:sensenova-u1-fast-bf16-mlx-shared-ladder-v1:imc-f5662452ee137e0c10b1",
       "modelQuantId": "sensenova_u1_8b_fast:mlx:bf16",
       "modelId": "sensenova_u1_8b_fast",
       "modelFamily": "sensenova-u1",
@@ -13621,11 +13621,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/sensenova-u1-8b-fast-bf16-mlx-evidence.json",
-        "sha256": "ddbf40d1e3d10957e4d7364cc2e187d2147e597efeacbb1dbb69287f1203acae",
-        "recordId": "imc-6104367f39ad6d83794c",
+        "path": "docs/calibration/sw-f398/sensenova-u1-8b-fast-bf16-mlx-evidence.json",
+        "sha256": "54c8c2d4a6832645356c9cc4b2d68d18a2ab69478685b3f8e3d2bfc46c410db0",
+        "recordId": "imc-f5662452ee137e0c10b1",
         "calibrationFingerprint": "sensenova-u1-fast-bf16-mlx-shared-ladder-v1",
-        "loaderClosureDigest": "5a589a88a5b70168fda35dcfda7a72883d58e265e46bfc148a53ae4a4ebf3be3"
+        "loaderClosureDigest": "80a0b4d09e55f8dd15f9a30a7c17ee754a29a70e136907647b655c0ace6f8a97"
       },
       "geometry": {
         "width": 1024,
@@ -13634,16 +13634,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 18847436,
-        "denoise": 35488173004,
-        "decode": 33518683944
+        "conditioning": 35122841710,
+        "denoise": 37248857652,
+        "decode": 35167596584
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 18847496,
-        "denoise": 38689068392,
-        "decode": 36984918228
+        "conditioning": 35122841770,
+        "denoise": 40413261946,
+        "decode": 38564670070
       },
-      "overallAllocatorEnvelopeBytes": 38954407288,
+      "overallAllocatorEnvelopeBytes": 40645931138,
       "componentBytes": {
         "conditioning": 0,
         "transformer": 35121579949,
@@ -13659,7 +13659,7 @@
       "stagedResidencyStructurallyNotApplicable": true
     },
     {
-      "id": "sensenova_u1_8b_fast:mlx:q4:base:base:sensenova-u1-fast-q4-mlx-shared-ladder-v1:imc-60410f7ac6d53e120530",
+      "id": "sensenova_u1_8b_fast:mlx:q4:base:base:sensenova-u1-fast-q4-mlx-shared-ladder-v1:imc-807f3cf1ea0f71a0731e",
       "modelQuantId": "sensenova_u1_8b_fast:mlx:q4",
       "modelId": "sensenova_u1_8b_fast",
       "modelFamily": "sensenova-u1",
@@ -13687,11 +13687,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/sensenova-u1-8b-fast-q4-mlx-evidence.json",
-        "sha256": "c0d2e418d7028688e7597d77875ceacba25acbbd41937520d14a8851e6694c49",
-        "recordId": "imc-60410f7ac6d53e120530",
+        "path": "docs/calibration/sw-f398/sensenova-u1-8b-fast-q4-mlx-evidence.json",
+        "sha256": "7b46514c8bb89ab992046d4ab7e9454722d3227d70cb1ecf14ae937ad241e903",
+        "recordId": "imc-807f3cf1ea0f71a0731e",
         "calibrationFingerprint": "sensenova-u1-fast-q4-mlx-shared-ladder-v1",
-        "loaderClosureDigest": "5a589a88a5b70168fda35dcfda7a72883d58e265e46bfc148a53ae4a4ebf3be3"
+        "loaderClosureDigest": "80a0b4d09e55f8dd15f9a30a7c17ee754a29a70e136907647b655c0ace6f8a97"
       },
       "geometry": {
         "width": 1024,
@@ -13700,16 +13700,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 18847436,
-        "denoise": 12158292432,
-        "decode": 10491103016
+        "conditioning": 11825580142,
+        "denoise": 13567959760,
+        "decode": 11870335016
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 18847496,
-        "denoise": 14417290092,
-        "decode": 13015374036
+        "conditioning": 11825580202,
+        "denoise": 16319720726,
+        "decode": 14854732406
       },
-      "overallAllocatorEnvelopeBytes": 14682563452,
+      "overallAllocatorEnvelopeBytes": 16552357150,
       "componentBytes": {
         "conditioning": 0,
         "transformer": 11824473055,
@@ -13725,7 +13725,7 @@
       "stagedResidencyStructurallyNotApplicable": true
     },
     {
-      "id": "sensenova_u1_8b_fast:mlx:q8:base:base:sensenova-u1-fast-q8-mlx-shared-ladder-2026-08-03-v1:imc-3ba3344d1f1c67531151",
+      "id": "sensenova_u1_8b_fast:mlx:q8:base:base:sensenova-u1-fast-q8-mlx-shared-ladder-2026-08-03-v1:imc-92701bcfb4a1dfddd8ec",
       "modelQuantId": "sensenova_u1_8b_fast:mlx:q8",
       "modelId": "sensenova_u1_8b_fast",
       "modelFamily": "sensenova-u1",
@@ -13753,11 +13753,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/sensenova-u1-8b-fast-q8-mlx-evidence.json",
-        "sha256": "e86acd22a7e5d0616d452e2303d361f57ad280cfdd632b919446cb9a478673da",
-        "recordId": "imc-3ba3344d1f1c67531151",
+        "path": "docs/calibration/sw-f398/sensenova-u1-8b-fast-q8-mlx-evidence.json",
+        "sha256": "5423c1bd1c7d2699e108f9ac252c9568b4bcf46fdd7f3e9c00f57644e7fbdc03",
+        "recordId": "imc-92701bcfb4a1dfddd8ec",
         "calibrationFingerprint": "sensenova-u1-fast-q8-mlx-shared-ladder-2026-08-03-v1",
-        "loaderClosureDigest": "5a589a88a5b70168fda35dcfda7a72883d58e265e46bfc148a53ae4a4ebf3be3"
+        "loaderClosureDigest": "80a0b4d09e55f8dd15f9a30a7c17ee754a29a70e136907647b655c0ace6f8a97"
       },
       "geometry": {
         "width": 1024,
@@ -13766,16 +13766,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 18847436,
-        "denoise": 19961919952,
-        "decode": 18502403880
+        "conditioning": 19928975470,
+        "denoise": 21603055820,
+        "decode": 19973730344
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 18847496,
-        "denoise": 21884619628,
-        "decode": 20623251668
+        "conditioning": 19928975530,
+        "denoise": 24322966290,
+        "decode": 22926277238
       },
-      "overallAllocatorEnvelopeBytes": 22082767740,
+      "overallAllocatorEnvelopeBytes": 24555602714,
       "componentBytes": {
         "conditioning": 0,
         "transformer": 19927870497,
@@ -13989,7 +13989,7 @@
       "stagedResidencyStructurallyNotApplicable": true
     },
     {
-      "id": "sensenova_u1_8b_infographic_v2:mlx:bf16:base:base:sensenova-u1-infographic-v2-bf16-mlx-shared-ladder-v1:imc-f3714df49f7065bc00ce",
+      "id": "sensenova_u1_8b_infographic_v2:mlx:bf16:base:base:sensenova-u1-infographic2-bf16-mlx-shared-ladder-v1:imc-1f25f88b33819babcece",
       "modelQuantId": "sensenova_u1_8b_infographic_v2:mlx:bf16",
       "modelId": "sensenova_u1_8b_infographic_v2",
       "modelFamily": "sensenova-u1",
@@ -14017,11 +14017,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-bf16-mlx-evidence.json",
-        "sha256": "e5aec783d3b82ff6cd8d4fb9338741be598a32e3d6ec8d5f52c0439e18d4682b",
-        "recordId": "imc-f3714df49f7065bc00ce",
-        "calibrationFingerprint": "sensenova-u1-infographic-v2-bf16-mlx-shared-ladder-v1",
-        "loaderClosureDigest": "c40accb0a94b6ed013625acedf6bd92b8224249fca4ec7e33dcfaa91bf4cebb9"
+        "path": "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-bf16-mlx-evidence.json",
+        "sha256": "fb8760b19218a0334ea62a69e303c342393b0e99d3aa1d350db507a7738e3fa7",
+        "recordId": "imc-1f25f88b33819babcece",
+        "calibrationFingerprint": "sensenova-u1-infographic2-bf16-mlx-shared-ladder-v1",
+        "loaderClosureDigest": "d9d862a467129d52edd6efda95347a126a6aa18b020546ab4a8c0315127881b9"
       },
       "geometry": {
         "width": 1024,
@@ -14030,16 +14030,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 23620312,
-        "denoise": 35621742556,
-        "decode": 33518690088
+        "conditioning": 35127099444,
+        "denoise": 37403244764,
+        "decode": 35167596584
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 23620372,
-        "denoise": 39506783660,
-        "decode": 37623932176
+        "conditioning": 35127099504,
+        "denoise": 41379325080,
+        "decode": 39469177836
       },
-      "overallAllocatorEnvelopeBytes": 39726984644,
+      "overallAllocatorEnvelopeBytes": 41704826016,
       "componentBytes": {
         "conditioning": 0,
         "transformer": 35121744859,
@@ -14055,7 +14055,7 @@
       "stagedResidencyStructurallyNotApplicable": true
     },
     {
-      "id": "sensenova_u1_8b_infographic_v2:mlx:q4:base:base:sensenova-u1-infographic-v2-q4-mlx-shared-ladder-v1:imc-852f997f7beb80fe9b9a",
+      "id": "sensenova_u1_8b_infographic_v2:mlx:q4:base:base:sensenova-u1-infographic2-q4-mlx-shared-ladder-v1:imc-7056f868f7ee75af178a",
       "modelQuantId": "sensenova_u1_8b_infographic_v2:mlx:q4",
       "modelId": "sensenova_u1_8b_infographic_v2",
       "modelFamily": "sensenova-u1",
@@ -14083,11 +14083,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-q4-mlx-evidence.json",
-        "sha256": "f5b56b97ec9238eb9c6cec97eefdc29ab340f6e3dba1929034c26ff44aedcebe",
-        "recordId": "imc-852f997f7beb80fe9b9a",
-        "calibrationFingerprint": "sensenova-u1-infographic-v2-q4-mlx-shared-ladder-v1",
-        "loaderClosureDigest": "c40accb0a94b6ed013625acedf6bd92b8224249fca4ec7e33dcfaa91bf4cebb9"
+        "path": "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-q4-mlx-evidence.json",
+        "sha256": "93080b6f7c368175890273534d79bee365dae0571af8e9f4b6834f97f305cf8b",
+        "recordId": "imc-7056f868f7ee75af178a",
+        "calibrationFingerprint": "sensenova-u1-infographic2-q4-mlx-shared-ladder-v1",
+        "loaderClosureDigest": "d9d862a467129d52edd6efda95347a126a6aa18b020546ab4a8c0315127881b9"
       },
       "geometry": {
         "width": 1024,
@@ -14096,16 +14096,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 23620312,
-        "denoise": 12139393136,
-        "decode": 10491143976
+        "conditioning": 11829837876,
+        "denoise": 13676830516,
+        "decode": 11870335016
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 23620372,
-        "denoise": 14910865216,
-        "decode": 13482849808
+        "conditioning": 11829837936,
+        "denoise": 17061790832,
+        "decode": 15580845420
       },
-      "overallAllocatorEnvelopeBytes": 15131098968,
+      "overallAllocatorEnvelopeBytes": 17387340920,
       "componentBytes": {
         "conditioning": 0,
         "transformer": 11824526363,
@@ -14121,7 +14121,7 @@
       "stagedResidencyStructurallyNotApplicable": true
     },
     {
-      "id": "sensenova_u1_8b_infographic_v2:mlx:q8:base:base:sensenova-u1-infographic-v2-q8-mlx-shared-ladder-v1:imc-1213768545368ed01c10",
+      "id": "sensenova_u1_8b_infographic_v2:mlx:q8:base:base:sensenova-u1-infographic2-q8-mlx-shared-ladder-v1:imc-38e953a70ed67cbd8cfe",
       "modelQuantId": "sensenova_u1_8b_infographic_v2:mlx:q8",
       "modelId": "sensenova_u1_8b_infographic_v2",
       "modelFamily": "sensenova-u1",
@@ -14149,11 +14149,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-q8-mlx-evidence.json",
-        "sha256": "585c7af21ef98ff17e33b04b872e0c4d3fac78c94d8fe99d08638ec79bf42904",
-        "recordId": "imc-1213768545368ed01c10",
-        "calibrationFingerprint": "sensenova-u1-infographic-v2-q8-mlx-shared-ladder-v1",
-        "loaderClosureDigest": "c40accb0a94b6ed013625acedf6bd92b8224249fca4ec7e33dcfaa91bf4cebb9"
+        "path": "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-q8-mlx-evidence.json",
+        "sha256": "cb3b3ab2627ef784efdfed23de917a9830dabc040d35c0bd94e896d003080b8c",
+        "recordId": "imc-38e953a70ed67cbd8cfe",
+        "calibrationFingerprint": "sensenova-u1-infographic2-q8-mlx-shared-ladder-v1",
+        "loaderClosureDigest": "d9d862a467129d52edd6efda95347a126a6aa18b020546ab4a8c0315127881b9"
       },
       "geometry": {
         "width": 1024,
@@ -14162,16 +14162,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 23620312,
-        "denoise": 19988705392,
-        "decode": 18502297384
+        "conditioning": 19933233204,
+        "denoise": 21782290484,
+        "decode": 19973730344
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 23620372,
-        "denoise": 22421045056,
-        "decode": 21154870800
+        "conditioning": 19933233264,
+        "denoise": 25121378288,
+        "decode": 23638368236
       },
-      "overallAllocatorEnvelopeBytes": 22641278808,
+      "overallAllocatorEnvelopeBytes": 25446928376,
       "componentBytes": {
         "conditioning": 0,
         "transformer": 19927923905,

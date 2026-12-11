@@ -2931,20 +2931,44 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         include_str!("../../../docs/calibration/sw-f398/sensenova-u1-8b-bf16-candle-evidence.json"),
     ),
     (
+        "docs/calibration/sw-f398/sensenova-u1-8b-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sensenova-u1-8b-bf16-mlx-evidence.json"),
+    ),
+    (
         "docs/calibration/sw-f398/sensenova-u1-8b-fast-bf16-candle-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/sensenova-u1-8b-fast-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sensenova-u1-8b-fast-bf16-mlx-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/sensenova-u1-8b-fast-bf16-mlx-evidence.json"
+        ),
     ),
     (
         "docs/calibration/sw-f398/sensenova-u1-8b-fast-q4-candle-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/sensenova-u1-8b-fast-q4-candle-evidence.json"),
     ),
     (
+        "docs/calibration/sw-f398/sensenova-u1-8b-fast-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sensenova-u1-8b-fast-q4-mlx-evidence.json"),
+    ),
+    (
         "docs/calibration/sw-f398/sensenova-u1-8b-fast-q8-candle-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/sensenova-u1-8b-fast-q8-candle-evidence.json"),
     ),
     (
+        "docs/calibration/sw-f398/sensenova-u1-8b-fast-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sensenova-u1-8b-fast-q8-mlx-evidence.json"),
+    ),
+    (
         "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-bf16-candle-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-bf16-mlx-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-bf16-mlx-evidence.json"
+        ),
     ),
     (
         "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-fast-bf16-candle-evidence.json",
@@ -2963,8 +2987,20 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         include_str!("../../../docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-q4-candle-evidence.json"),
     ),
     (
+        "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-q4-mlx-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-q4-mlx-evidence.json"
+        ),
+    ),
+    (
         "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-q8-candle-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-q8-mlx-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-q8-mlx-evidence.json"
+        ),
     ),
     (
         "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v3-bf16-candle-evidence.json",
@@ -2995,8 +3031,16 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         include_str!("../../../docs/calibration/sw-f398/sensenova-u1-8b-q4-candle-evidence.json"),
     ),
     (
+        "docs/calibration/sw-f398/sensenova-u1-8b-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sensenova-u1-8b-q4-mlx-evidence.json"),
+    ),
+    (
         "docs/calibration/sw-f398/sensenova-u1-8b-q8-candle-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/sensenova-u1-8b-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sensenova-u1-8b-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sensenova-u1-8b-q8-mlx-evidence.json"),
     ),
     (
         "docs/calibration/sw-f398/supra2-img-bf16-candle-evidence.json",
