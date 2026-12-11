@@ -525,7 +525,7 @@ jobs:
       # Only the input NAMES moved (krea_revision -> provision_revision, krea_repository ->
       # provision_repository), so a five-rung dispatch is rejected under exactly the same
       # conditions as before.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_five_rung_reference }}
         with:
           node-version: 22
@@ -823,7 +823,7 @@ jobs:
       # The selector also exports a listener-owned CANDLE_FLASH_ATTN_BUILD_DIR, so the
       # FlashAttention nvcc objects survive the post-job target cleanup (sc-28031).
       - name: Set up Node for Cargo cache selection
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: Check Windows bounded CPU metadata before compilation
@@ -1330,7 +1330,7 @@ jobs:
       - name: Set up the pinned terminal Node runtime
         id: terminal_node
         continue-on-error: true
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: ${{ always() && !inputs.capability_facts_only && github.event_name == 'workflow_dispatch' && inputs.run_epic_20738_terminal_cuda }}
         with:
           node-version: 22
@@ -1541,7 +1541,7 @@ jobs:
           Add-Content -Path $env:GITHUB_ENV -Value 'RUSTC_WRAPPER='
           Remove-Item Env:RUSTC_WRAPPER -ErrorAction SilentlyContinue
       - name: Set up Node for Cargo cache selection
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: Isolate Cargo dependency checkout for the imported NVFP4 smoke
@@ -1636,7 +1636,7 @@ jobs:
           Add-Content -Path $env:GITHUB_ENV -Value 'RUSTC_WRAPPER='
           Remove-Item Env:RUSTC_WRAPPER -ErrorAction SilentlyContinue
       - name: Set up Node for the YuE2 terminal harnesses
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: Isolate Cargo dependency checkout for the YuE2 terminal build
@@ -1829,7 +1829,7 @@ jobs:
           Add-Content -Path $env:GITHUB_ENV -Value 'RUSTC_WRAPPER='
           Remove-Item Env:RUSTC_WRAPPER -ErrorAction SilentlyContinue
       - name: Set up Node for Cargo cache selection
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       # SC-25690: the two-card smoke puts one rank on EACH card, so both must be free before
@@ -1980,7 +1980,7 @@ jobs:
         run: |
           Add-Content -Path $env:GITHUB_ENV -Value 'RUSTC_WRAPPER='
           Remove-Item Env:RUSTC_WRAPPER -ErrorAction SilentlyContinue
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: Isolate Cargo dependency checkout
@@ -2046,7 +2046,7 @@ jobs:
           Add-Content -Path $env:GITHUB_ENV -Value 'RUSTC_WRAPPER='
           Remove-Item Env:RUSTC_WRAPPER -ErrorAction SilentlyContinue
       - name: Set up Node for Cargo cache selection
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: Isolate Cargo dependency checkout for the Supra2 worker smoke
@@ -2121,7 +2121,7 @@ jobs:
         run: |
           Add-Content -Path $env:GITHUB_ENV -Value 'RUSTC_WRAPPER='
           Remove-Item Env:RUSTC_WRAPPER -ErrorAction SilentlyContinue
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: Select isolated persistent Cargo cache
