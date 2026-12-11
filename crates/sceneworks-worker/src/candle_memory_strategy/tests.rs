@@ -6523,6 +6523,8 @@ fn sc_22667_derived(
                 && a.tier == "q4"
                 && a.overlay.is_none()
         }) {
+            row.geometry.width = 1024;
+            row.geometry.height = 1024;
             row.phase_active_peak_bytes.conditioning = cond;
             row.phase_active_peak_bytes.denoise = den;
             row.phase_active_peak_bytes.decode = dec;

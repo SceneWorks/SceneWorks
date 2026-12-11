@@ -732,13 +732,28 @@ impl MinimumProvider for ImageMinimumProvider {
         };
 
         let (width, height) = extract_image_dimensions(ctx.payload, &model_id);
-        let batch = ctx
+        let count = ctx
             .payload
             .get("count")
             .and_then(Value::as_u64)
             .and_then(|v| u32::try_from(v).ok())
             .unwrap_or(1)
             .max(1);
+        let prompt_count = ctx
+            .payload
+            .get(crate::image_sampling_controls::PROMPTS_KEY)
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        let manifest_entry = ctx
+            .payload
+            .get("modelManifestEntry")
+            .and_then(Value::as_object)
+            .or_else(|| crate::builtin_manifests::builtin_model_entry(&model_id));
+        let batch = crate::image_sampling_controls::effective_execution_batch(
+            prompt_count,
+            count,
+            manifest_entry,
+        );
         let reference_count = extract_image_reference_count(&model_id, ctx.payload);
         let (overlay_bytes, unpriced_overlay) = extract_image_overlay_bytes(ctx.payload);
         let exact_replay_pinned = has_exact_replay_memory_pin(ctx.payload);
@@ -4375,7 +4390,9 @@ mod tests {
             "model": "minimax_h3_image",
             "width": 4096,
             "height": 4096,
-            "count": 2,
+            "prompt": "a",
+            "prompts": ["a", "b"],
+            "count": 1,
             "variant": "q4",
         }));
         let edit_payload = json_obj(json!({
@@ -7045,6 +7062,115 @@ mod tests {
             huge_min.minimum_bytes,
             opt.phase_active_peak_bytes.denoise + expected_window_delta,
             "windowed transformer growth pushing denoise above decode must govern the new maximum"
+        );
+    }
+
+    /// Codex PR #3665 P2 regression: `ImageMinimumProvider` must price the simultaneously resident
+    /// execution batch (`effective_execution_batch`), never sequential output `count`:
+    /// - ordinary single-prompt job with `count: 4` on a non-`nativeCountBatch` model (e.g.
+    ///   `realvisxl`) executes 1 image at a time -> same minimum as `count: 1`;
+    /// - native prompt batch (`prompts: ["a", "b"], count: 2`) executes 4 images at once -> strictly
+    ///   higher minimum than batch 1;
+    /// - model declaring `image.nativeCountBatch: true` with `count: 3` executes 3 images at once
+    ///   -> strictly higher minimum than batch 1.
+    #[test]
+    fn image_minimum_prices_execution_batch_not_sequential_output_count() {
+        let store = packaged_memory_anchors().expect("packaged anchors");
+        let registry = MinimumRegistry::default_providers();
+
+        // 1. Sequential `count > 1` on untiled `realvisxl:candle:bf16` (no `nativeCountBatch`):
+        //    must stay at execution batch 1 (never 4x untiled decoder workspace).
+        let single_payload = json_obj(json!({
+            "model": "realvisxl",
+            "width": 1024,
+            "height": 1024,
+            "variant": "bf16",
+            "count": 1
+        }));
+        let sequential_four_payload = json_obj(json!({
+            "model": "realvisxl",
+            "width": 1024,
+            "height": 1024,
+            "variant": "bf16",
+            "count": 4
+        }));
+        let single_min = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::ImageGenerate,
+                &single_payload,
+                "candle",
+                Some(store),
+            ))
+            .resolved()
+            .expect("realvisxl count=1 minimum")
+            .minimum_bytes;
+        let sequential_four_min = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::ImageGenerate,
+                &sequential_four_payload,
+                "candle",
+                Some(store),
+            ))
+            .resolved()
+            .expect("realvisxl count=4 minimum")
+            .minimum_bytes;
+        assert_eq!(
+            sequential_four_min, single_min,
+            "sequential count=4 without nativeCountBatch must price execution batch 1, not 4"
+        );
+
+        // 2. Native multi-prompt batch (`prompts: ["a", "b"], count: 2` => 4 resident images):
+        //    must price strictly above batch 1.
+        let prompt_batch_payload = json_obj(json!({
+            "model": "realvisxl",
+            "width": 1024,
+            "height": 1024,
+            "variant": "bf16",
+            "prompt": "a",
+            "prompts": ["a", "b"],
+            "count": 2
+        }));
+        let prompt_batch_min = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::ImageGenerate,
+                &prompt_batch_payload,
+                "candle",
+                Some(store),
+            ))
+            .resolved()
+            .expect("realvisxl prompt batch minimum")
+            .minimum_bytes;
+        assert!(
+            prompt_batch_min > single_min,
+            "native prompt batch (2 prompts x count 2 = batch 4) must exceed single-image minimum ({prompt_batch_min} vs {single_min})"
+        );
+
+        // 3. Native count batch (`image.nativeCountBatch: true`, count: 3 => 3 resident images):
+        //    must price strictly above batch 1.
+        let native_count_payload = json_obj(json!({
+            "model": "realvisxl",
+            "width": 1024,
+            "height": 1024,
+            "variant": "bf16",
+            "count": 3,
+            "modelManifestEntry": {
+                "id": "realvisxl",
+                "image": { "nativeCountBatch": true }
+            }
+        }));
+        let native_count_min = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::ImageGenerate,
+                &native_count_payload,
+                "candle",
+                Some(store),
+            ))
+            .resolved()
+            .expect("nativeCountBatch count=3 minimum")
+            .minimum_bytes;
+        assert!(
+            native_count_min > single_min,
+            "nativeCountBatch=true count=3 must price batch 3 above single-image minimum ({native_count_min} vs {single_min})"
         );
     }
 }

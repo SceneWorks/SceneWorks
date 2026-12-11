@@ -5775,6 +5775,89 @@ fn derive_between_anchors_brackets_krea_2_turbo_candle_q4_five_rung_batch() {
     }
 }
 
+/// Codex PR #3665 P1 regression: LTX-2.5 video scaling must reuse `derive_video_phase_estimates_raw`'s
+/// fitted token-workspace scaling (preserving the anchor's measured regime) rather than scaling
+/// only raw latent/token buffers and leaving >3 GB of denoiser workspace unaccounted for.
+#[test]
+fn ltx25_optimized_video_anchor_scales_denoiser_workspace_via_established_estimator() {
+    let packaged = store();
+    let key = ModelQuantKey::video(
+        "ltx_2_5",
+        AnchorBackend::Mlx,
+        "q8",
+        Some(Ltx25TransformerVariant::Dev),
+        Some(Ltx25Decoder::Conv),
+    );
+    let pair = packaged.anchors_for_model_quant(&key);
+    let anchor = pair
+        .optimized
+        .expect("packaged ltx_2_5:mlx:q8:dev:conv optimized anchor");
+    let facts = anchor
+        .resolved_architecture_facts()
+        .expect("ltx_2_5 architecture facts");
+
+    // Exact anchor geometry (512x768x145): returns exact measured phase peaks.
+    let at_anchor = anchor
+        .scale_optimized_video_peak(&OptimizedVideoScaleRequest::new(512, 768, 145), facts)
+        .expect("anchor geometry scale");
+    assert_eq!(at_anchor.denoise, anchor.phase_active_peak_bytes.denoise);
+    assert_eq!(
+        at_anchor.conditioning,
+        anchor.phase_active_peak_bytes.conditioning
+    );
+    assert_eq!(at_anchor.decode, anchor.phase_active_peak_bytes.decode);
+
+    // Larger geometry (1280x704x145): denoise peak must match `derive_video_phase_estimates_raw`
+    // byte-for-byte (37,589,912,844 B before margins).
+    let raw = anchor
+        .derive_video_phase_estimates_raw(AnchorDeriveRequest {
+            width: 1280,
+            height: 704,
+            frames: 145,
+            deferred_materialization: anchor.load_shape == AnchorLoadShape::DeferredMaterialization,
+            transformer_windowed: anchor.measured_regime.transformer_windowed,
+            decode_tiled: anchor.measured_regime.decode_tiled,
+        })
+        .expect("raw fitted LTX-2.5 video estimate");
+    let expected_denoise = u64::try_from(raw.denoise.bytes).unwrap();
+    let at_large = anchor
+        .scale_optimized_video_peak(&OptimizedVideoScaleRequest::new(1280, 704, 145), facts)
+        .expect("1280x704x145 scale");
+    assert_eq!(
+        at_large.denoise, expected_denoise,
+        "1280x704x145 LTX-2.5 denoise peak must match derive_video_phase_estimates_raw ({expected_denoise}, got {})",
+        at_large.denoise
+    );
+    assert!(
+        at_large.denoise > 37_000_000_000,
+        "1280x704x145 LTX-2.5 denoise must include full token workspace (> 37 GB), got {}",
+        at_large.denoise
+    );
+
+    // End-to-end through `resolve_video_minimum_from_store`: minimum must cover `expected_denoise`.
+    let resolved = crate::admission::resolve_video_minimum_from_store(
+        packaged,
+        &crate::admission::VideoMinimumQuery {
+            model_id: "ltx_2_5",
+            backend: AnchorBackend::Mlx,
+            tier: "q8",
+            width: 1280,
+            height: 704,
+            frames: 145,
+            mode: "text_to_video",
+            transformer_variant: Some(Ltx25TransformerVariant::Dev),
+            decoder: Some(Ltx25Decoder::Conv),
+            overlay_bytes: 0,
+        },
+    )
+    .expect("resolve_video_minimum_from_store for ltx_2_5 1280x704x145");
+    assert!(
+        resolved.minimum_bytes >= expected_denoise,
+        "resolve_video_minimum_from_store ({}) must cover fitted denoise peak ({expected_denoise})",
+        resolved.minimum_bytes
+    );
+}
+
 /// Codex PR #3665 P1 regression: an untiled `resident_and_optimized` anchor (`decodeTiled: false`)
 /// must scale its untiled decoder activation workspace with request area × batch (matching
 /// `derive_phase_peaks`'s untiled activation-residue scaling) rather than holding the decoder

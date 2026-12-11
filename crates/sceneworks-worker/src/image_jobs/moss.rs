@@ -1422,7 +1422,8 @@ pub(super) async fn generate_moss_stream_with_runtime(
     };
     let exact_replay_pin = request.exact_replay_memory_pin();
     let overlay_bytes =
-        crate::admission::image::request_overlay_bytes_for_minimum(&request.loras, Some(&spec));
+        crate::admission::image::request_overlay_bytes_for_minimum(&request.loras, Some(&spec))
+            .saturating_add(moss_pag_workspace_bytes);
     let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
         &request.model,
         &request.model_manifest_entry,

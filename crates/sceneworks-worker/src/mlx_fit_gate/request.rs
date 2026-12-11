@@ -695,6 +695,7 @@ fn build_minimum_override_mlx_evaluation(
     calibration_abi: u32,
     calibration_fingerprint: Option<&str>,
     minimum: &crate::admission::ComputedMinimum,
+    effective_minimum_bytes: u64,
 ) -> MlxRequestEvaluation {
     // 1. Prefer the anchor's declared optimized composition if the contract validates it directly.
     let anchor_candidate = MemorySelection {
@@ -785,7 +786,7 @@ fn build_minimum_override_mlx_evaluation(
     };
     MlxRequestEvaluation {
         memory,
-        admitted_peak_bytes: minimum.minimum_bytes,
+        admitted_peak_bytes: effective_minimum_bytes,
         prefix_kv_cache: None,
         process_limit_bytes: None,
         decode_quality_decisions: Vec::new(),
@@ -804,7 +805,7 @@ fn build_minimum_override_mlx_evaluation(
             reference_resources: inputs.reference_resources.clone(),
             overlay: inputs.overlay.clone(),
             budget,
-            predicted_peak_bytes: minimum.minimum_bytes,
+            predicted_peak_bytes: effective_minimum_bytes,
             cache_state,
             evidence_revision: minimum
                 .source_anchor_id
@@ -1371,11 +1372,14 @@ pub(crate) fn select_request_with_budget_using_bundle_and_minimum(
         }
         if evidence.is_empty() {
             if exact_replay.is_none() {
-                if let Some(min) = minimum.filter(|m| {
-                    !m.exact_replay_pinned
-                        && m.domain == crate::admission::BudgetDomain::UnifiedMemory
-                        && minimum_live_budget_bytes >= m.minimum_bytes
-                }) {
+                if let Some((min, effective_minimum_bytes)) = minimum
+                    .filter(|m| {
+                        !m.exact_replay_pinned
+                            && m.domain == crate::admission::BudgetDomain::UnifiedMemory
+                    })
+                    .map(|m| (m, m.minimum_bytes.saturating_add(request_workspace_bytes)))
+                    .filter(|(_, required)| minimum_live_budget_bytes >= *required)
+                {
                     let mut override_budget = budget;
                     override_budget.reserved_headroom_bytes = min
                         .reserve_rule
@@ -1392,13 +1396,14 @@ pub(crate) fn select_request_with_budget_using_bundle_and_minimum(
                         calibration_abi,
                         calibration_fingerprint,
                         min,
+                        effective_minimum_bytes,
                     );
                     tracing::info!(
                         event = "mlx_request_minimum_override_admitted",
                         route = plan.engine_id,
                         model = %plan.model_id,
                         strategy = ?eval.context.selection.strategy,
-                        minimum_bytes = min.minimum_bytes,
+                        minimum_bytes = effective_minimum_bytes,
                         live_budget_bytes = minimum_live_budget_bytes,
                         basis = min.basis.as_key(),
                         "live MLX budget covers cell minimum; admitting optimized composition instead of refusing (D4)"
@@ -1775,11 +1780,14 @@ pub(crate) fn select_request_with_budget_using_bundle_and_minimum(
             available_gb,
         } => {
             if exact_replay.is_none() {
-                if let Some(min) = minimum.filter(|m| {
-                    !m.exact_replay_pinned
-                        && m.domain == crate::admission::BudgetDomain::UnifiedMemory
-                        && minimum_live_budget_bytes >= m.minimum_bytes
-                }) {
+                if let Some((min, effective_minimum_bytes)) = minimum
+                    .filter(|m| {
+                        !m.exact_replay_pinned
+                            && m.domain == crate::admission::BudgetDomain::UnifiedMemory
+                    })
+                    .map(|m| (m, m.minimum_bytes.saturating_add(request_workspace_bytes)))
+                    .filter(|(_, required)| minimum_live_budget_bytes >= *required)
+                {
                     let mut override_budget = budget;
                     override_budget.reserved_headroom_bytes = min
                         .reserve_rule
@@ -1796,13 +1804,14 @@ pub(crate) fn select_request_with_budget_using_bundle_and_minimum(
                         calibration_abi,
                         calibration_fingerprint,
                         min,
+                        effective_minimum_bytes,
                     );
                     tracing::info!(
                         event = "mlx_request_minimum_override_admitted",
                         route = plan.engine_id,
                         model = %plan.model_id,
                         strategy = ?eval.context.selection.strategy,
-                        minimum_bytes = min.minimum_bytes,
+                        minimum_bytes = effective_minimum_bytes,
                         live_budget_bytes = minimum_live_budget_bytes,
                         basis = min.basis.as_key(),
                         "live MLX budget covers cell minimum; admitting optimized composition instead of legacy reject (D4)"

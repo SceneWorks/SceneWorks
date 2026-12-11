@@ -708,9 +708,7 @@ pub(crate) struct NativePromptBatch {
 impl NativePromptBatch {
     /// The images the one engine call returns.
     pub(crate) fn images(&self) -> u32 {
-        u32::try_from(self.prompts.len())
-            .unwrap_or(u32::MAX)
-            .saturating_mul(self.count)
+        controls::effective_execution_batch(self.prompts.len(), self.count, None)
     }
 }
 

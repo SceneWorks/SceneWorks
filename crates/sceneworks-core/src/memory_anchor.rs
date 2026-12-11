@@ -7792,15 +7792,59 @@ impl MemoryAnchor {
             u64::try_from(adjusted).unwrap_or(u64::MAX)
         };
 
-        let conditioning = self
-            .phase_active_peak_bytes
-            .conditioning
+        // Reuse the established fitted video phase estimator (`derive_video_phase_estimates_raw`)
+        // when this anchor carries LTX-2.5 pipeline axes (`transformer_variant`, `decoder`),
+        // preserving `self.load_shape` and `self.measured_regime`. For anchored phases, this yields
+        // the exact measured peak at anchor geometry and scales token/voxel workspace with the
+        // fitted per-token / per-voxel slopes (e.g. `DENOISE_PER_TOKEN_BYTES`).
+        let raw_video = if self.transformer_variant.is_some() && self.decoder.is_some() {
+            self.derive_video_phase_estimates_raw(AnchorDeriveRequest {
+                width: request.width,
+                height: request.height,
+                frames: request.frames,
+                deferred_materialization: self.load_shape
+                    == AnchorLoadShape::DeferredMaterialization,
+                transformer_windowed: self.measured_regime.transformer_windowed,
+                decode_tiled: self.measured_regime.decode_tiled,
+            })
+        } else {
+            None
+        };
+
+        let base_conditioning = raw_video
+            .filter(|raw| raw.conditioning.anchored)
+            .and_then(|raw| positive(raw.conditioning.bytes))
+            .unwrap_or(self.phase_active_peak_bytes.conditioning);
+        let conditioning = base_conditioning
             .saturating_add(mode_extra_bytes)
             .saturating_add(mode_activation_bytes);
-        let denoise = apply_delta(self.phase_active_peak_bytes.denoise, req_den, anc_den)
-            .saturating_add(request.overlay_bytes);
+        let bounded_denoise = apply_delta(self.phase_active_peak_bytes.denoise, req_den, anc_den);
+        let base_denoise = if let Some(raw) = raw_video {
+            if raw.denoise.anchored {
+                positive(raw.denoise.bytes).unwrap_or(bounded_denoise)
+            } else {
+                // Windowed LTX-2.5 anchor: preserve exact measured peak at anchor geometry and
+                // scale token workspace with the established `DENOISE_PER_TOKEN_BYTES` slope.
+                let anchor_tokens = latent_tokens(
+                    self.geometry.width,
+                    self.geometry.height,
+                    self.geometry.frames,
+                );
+                let req_tokens = latent_tokens(request.width, request.height, request.frames);
+                positive(
+                    i128::from(self.phase_active_peak_bytes.denoise)
+                        + DENOISE_PER_TOKEN_BYTES * (req_tokens - anchor_tokens),
+                )
+                .unwrap_or(bounded_denoise)
+            }
+        } else {
+            bounded_denoise
+        };
+        let denoise = base_denoise.saturating_add(request.overlay_bytes);
         let bounded_decode = apply_delta(self.phase_active_peak_bytes.decode, req_dec, anc_dec);
-        let decode = if self.measured_regime.decode_tiled {
+        let decode = if let Some(raw) = raw_video.filter(|raw| raw.decode.anchored) {
+            positive(raw.decode.bytes).unwrap_or(bounded_decode)
+        } else if self.measured_regime.decode_tiled {
             bounded_decode
         } else if let Some(components) = self.component_bytes {
             let resident_dec = if self.measured_regime.staged {
