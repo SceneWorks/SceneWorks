@@ -3183,6 +3183,10 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         include_str!("../../../docs/calibration/sw-f398/wan-2-2-q8-candle-resident-evidence.json"),
     ),
     (
+        "docs/calibration/sw-f398/wan-2-2-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/wan-2-2-q8-mlx-evidence.json"),
+    ),
+    (
         "docs/calibration/sw-f398/z-image-bf16-candle-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/z-image-bf16-candle-evidence.json"),
     ),
