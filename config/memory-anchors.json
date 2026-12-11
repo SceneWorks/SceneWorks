@@ -2539,6 +2539,51 @@
       "overallAllocatorEnvelopeBytes": 41629515776
     },
     {
+      "id": "ideogram_4_6_dev:candle:fp8:base:base:ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-fp8:imc-c744423a6deed93133a1",
+      "modelId": "ideogram_4_6_dev",
+      "modelFamily": "ideogram-4-6-dev",
+      "route": "ideogram_4_6_dev",
+      "provider": "ideogram_4_6_dev",
+      "backend": "candle",
+      "tier": "fp8",
+      "transformerVariant": null,
+      "decoder": null,
+      "mode": "edit_image",
+      "overlay": null,
+      "referenceCount": 1,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-7490/ideogram-4-6-dev-fp8-candle-evidence.json",
+        "sha256": "ce8caa4f2e13d6586c58fdddf71c4124a3d7de175151c537a393f734bab546df",
+        "recordId": "imc-c744423a6deed93133a1",
+        "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-fp8",
+        "loaderClosureDigest": "4d7829315c597bd502f9a2e1a110768fc6261a6ef4fda54859325e93497d0fe1"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 25392316416,
+        "denoise": 19453181952,
+        "decode": 24385683456
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 25392316416,
+        "denoise": 19453181952,
+        "decode": 24385683456
+      },
+      "overallAllocatorEnvelopeBytes": 25392316416
+    },
+    {
       "id": "ideogram_4_6_dev:candle:int8-convrot:base:base:ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-int8-convrot:imc-5a93c30653e429e1d441",
       "modelId": "ideogram_4_6_dev",
       "modelFamily": "ideogram-4-6-dev",
@@ -2672,6 +2717,51 @@
         "decode": 18278776832
       },
       "overallAllocatorEnvelopeBytes": 19651362816
+    },
+    {
+      "id": "ideogram_4_6_dev:candle:q8:base:base:ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-q8:imc-e1cdb40f7064c5a372ea",
+      "modelId": "ideogram_4_6_dev",
+      "modelFamily": "ideogram-4-6-dev",
+      "route": "ideogram_4_6_dev",
+      "provider": "ideogram_4_6_dev",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "mode": "edit_image",
+      "overlay": null,
+      "referenceCount": 1,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-7490/ideogram-4-6-dev-q8-candle-evidence.json",
+        "sha256": "483a6c16c63eac1b6013ba5b6e12f78b952043ae29aaa2a80de03b61d4ec2f84",
+        "recordId": "imc-e1cdb40f7064c5a372ea",
+        "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-q8",
+        "loaderClosureDigest": "4d7829315c597bd502f9a2e1a110768fc6261a6ef4fda54859325e93497d0fe1"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 27877441536,
+        "denoise": 22109224960,
+        "decode": 26571964416
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 27877441536,
+        "denoise": 22109224960,
+        "decode": 26571964416
+      },
+      "overallAllocatorEnvelopeBytes": 27877441536
     },
     {
       "id": "ideogram_4_6_dev:mlx:bf16:base:base:ideogram-4-6-dev-bf16-mlx-shared-ladder-v1:imc-f0a6845bc60c78c03923",
@@ -10976,28 +11066,6 @@
       "modelFamily": "flux3",
       "route": "flux3_klein_base",
       "backend": "mlx",
-      "tier": "q8",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
-    },
-    {
-      "id": "analytic:ideogram_4_6_dev:candle:fp8",
-      "modelId": "ideogram_4_6_dev",
-      "modelFamily": "ideogram-4-6-dev",
-      "route": "ideogram_4_6_dev",
-      "backend": "candle",
-      "tier": "fp8",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
-    },
-    {
-      "id": "analytic:ideogram_4_6_dev:candle:q8",
-      "modelId": "ideogram_4_6_dev",
-      "modelFamily": "ideogram-4-6-dev",
-      "route": "ideogram_4_6_dev",
-      "backend": "candle",
       "tier": "q8",
       "basis": "no_retained_evidence",
       "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
