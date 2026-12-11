@@ -7081,7 +7081,7 @@
       }
     },
     {
-      "id": "ltx_2_5:candle:q8:distilled:conv:sc-18797-ltx-2-5-candle-ladder-v1:imc-dc4ac6f6d8e504429cb2",
+      "id": "ltx_2_5:candle:q8:distilled:conv:sc-18797-ltx-2-5-candle-ladder-v1:imc-22e0857efde1c871df6a",
       "modelQuantId": "ltx_2_5:candle:q8:distilled:conv",
       "modelId": "ltx_2_5",
       "modelFamily": "ltx-video",
@@ -7091,7 +7091,7 @@
       "tier": "q8",
       "transformerVariant": "distilled",
       "decoder": "conv",
-      "anchorRole": "resident",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
         "transformerWindowed": true,
@@ -7105,15 +7105,15 @@
       "measuredRegime": {
         "decodeTiled": false,
         "transformerWindowed": false,
-        "staged": false,
+        "staged": true,
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/ltx-2-5-q8-candle-evidence.json",
-        "sha256": "2768e918b5e548f0c2586ebb07164b639fdd9cc3508a31527c1c6fa89f82f0e2",
-        "recordId": "imc-dc4ac6f6d8e504429cb2",
+        "path": "docs/calibration/sw-f398/ltx-2-5-q8-candle-evidence.json",
+        "sha256": "fee2b7cdf6cb39e4100a27495d6069a2b988e6d4c7583d8bde350d61d70c1096",
+        "recordId": "imc-22e0857efde1c871df6a",
         "calibrationFingerprint": "sc-18797-ltx-2-5-candle-ladder-v1",
-        "loaderClosureDigest": "4ed7a1f0a83c848bd5df40ea97cfc59f87259a54246022863344168e52a9dd41"
+        "loaderClosureDigest": "5e2539177f24ae11307456ba4ea0d75f51f20b4492cd330f2cf00ccc7feea265"
       },
       "geometry": {
         "width": 768,
@@ -7122,16 +7122,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 56274976768,
-        "denoise": 60370714624,
-        "decode": 69463965696
+        "conditioning": 24317526016,
+        "denoise": 37705744384,
+        "decode": 17707302912
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 56274976768,
-        "denoise": 60370714624,
-        "decode": 69463965696
+        "conditioning": 24317526016,
+        "denoise": 37705744384,
+        "decode": 17707302912
       },
-      "overallAllocatorEnvelopeBytes": 69463965696,
+      "overallAllocatorEnvelopeBytes": 37705744384,
       "componentBytes": {
         "conditioning": 17106426703,
         "transformer": 20612173140,
@@ -27138,6 +27138,81 @@
         "video_to_video": 637919580,
         "extend_clip": 637919580,
         "video_bridge": 637919580
+      },
+      "architectureFacts": {
+        "attentionHeads": 32,
+        "headDim": 128,
+        "transformerBlocks": 48,
+        "latentChannels": 128,
+        "vaeSpatialScale": 32,
+        "vaeTemporalScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:ltx_2_5:candle:q8:distilled:conv:resident:sc-18797-ltx-2-5-candle-ladder-v1:imc-dc4ac6f6d8e504429cb2",
+      "modelQuantId": "ltx_2_5:candle:q8:distilled:conv",
+      "modelId": "ltx_2_5",
+      "modelFamily": "ltx-video",
+      "route": "ltx_2_5_distilled",
+      "provider": "ltx_2_5_distilled",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": "distilled",
+      "decoder": "conv",
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": false,
+        "attentionChunked": true
+      },
+      "mode": "text_to_video",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sc-22738/ltx-2-5-q8-candle-evidence.json",
+        "sha256": "2768e918b5e548f0c2586ebb07164b639fdd9cc3508a31527c1c6fa89f82f0e2",
+        "recordId": "imc-dc4ac6f6d8e504429cb2",
+        "calibrationFingerprint": "sc-18797-ltx-2-5-candle-ladder-v1",
+        "loaderClosureDigest": "4ed7a1f0a83c848bd5df40ea97cfc59f87259a54246022863344168e52a9dd41"
+      },
+      "geometry": {
+        "width": 768,
+        "height": 512,
+        "frames": 145,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 56274976768,
+        "denoise": 60370714624,
+        "decode": 69463965696
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 56274976768,
+        "denoise": 60370714624,
+        "decode": 69463965696
+      },
+      "overallAllocatorEnvelopeBytes": 69463965696,
+      "componentBytes": {
+        "conditioning": 17106426703,
+        "transformer": 20612173140,
+        "decoder": 814384925
+      },
+      "modeComponentBytes": {
+        "image_to_video": 637919550,
+        "first_last_frame": 637919550,
+        "video_to_video": 637919550,
+        "extend_clip": 637919550,
+        "video_bridge": 637919550
       },
       "architectureFacts": {
         "attentionHeads": 32,
