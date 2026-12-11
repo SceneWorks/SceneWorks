@@ -404,6 +404,17 @@ fn prompt_encoding_completion_does_not_close_or_invent_memory_phases() {
             sensenova_phase_peaks(SENSENOVA_BASE_ARM, &observed, DECODE),
             sensenova_phase_peaks(SENSENOVA_BASE_ARM, &baseline, DECODE),
         );
+
+        let with_encoding_phase: Vec<_> =
+            std::iter::once(Progress::Loading(LoadPhase::EncodingPrompt))
+                .chain(stream.iter().copied())
+                .collect();
+        let (encoded, encoded_closes) = fold(&with_encoding_phase);
+        assert_eq!(encoded_closes, baseline_closes);
+        assert_eq!(
+            sensenova_phase_peaks(SENSENOVA_BASE_ARM, &encoded, DECODE),
+            sensenova_phase_peaks(SENSENOVA_BASE_ARM, &baseline, DECODE),
+        );
     }
 }
 

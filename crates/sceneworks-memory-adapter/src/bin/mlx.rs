@@ -3092,6 +3092,10 @@ impl SenseNovaPhases {
                     self.denoise = Some(close_phase());
                 }
             }
+            // `mlx-gen-sensenova` opens prompt encoding with `LoadPhase::EncodingPrompt` before
+            // `LoadPhase::Renderer` closes conditioning; treat it as an in-phase marker like
+            // `PromptEncodingComplete`, while still refusing unexpected `Loading(_)` phases.
+            Progress::Loading(LoadPhase::EncodingPrompt) => {}
             Progress::Loading(_) => self.other_loading_boundaries += 1,
             Progress::Step { .. } => {}
             Progress::PromptEncodingComplete
