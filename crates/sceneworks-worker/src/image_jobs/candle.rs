@@ -731,7 +731,7 @@ async fn generate_candle_registry_stream_using(
     let total = work.len();
     // The single-reference + mask slots and the registry editors' ordered `edit_refs`, resolved once
     // — see `resolve_candle_lane_inputs`, which is also what the sc-24110 live-path test drives.
-    let (edit_reference, edit_mask, edit_refs, edit_ref_alpha) = match &mut dev_inputs {
+    let (edit_reference, edit_mask, mut edit_refs, edit_ref_alpha) = match &mut dev_inputs {
         Some(inputs) => (None, None, std::mem::take(&mut inputs.images), Vec::new()),
         None => resolve_candle_lane_inputs(request, settings, project_path, is_ideogram)?,
     };
@@ -1701,15 +1701,45 @@ async fn generate_candle_registry_stream_using(
         .map(|r| &r.resources)
         .or(dev_reference_resources.as_ref());
     let ideogram_demand = if let Some(inputs) = &dev_inputs {
-        crate::memory_strategy::ideogram46::Demand::new(
+        use crate::memory_strategy::ideogram46::{magic_edit_peak, Demand};
+        let magic_edit = enhance.enabled
+            && !edit_refs.is_empty()
+            && !sceneworks_core::image_request::ideogram46_authored_caption(&prompt);
+        let mut demand = Demand::new(
             &inputs.geometry,
             super::ideogram46::tier(request)?,
             &prompt,
-            enhance.enabled,
+            enhance.enabled && !magic_edit,
             native_batch
                 .as_ref()
                 .map_or(1, lane_controls::NativePromptBatch::images),
-        )
+        );
+        if let Some(estimate) = demand.as_mut().filter(|_| magic_edit) {
+            let mut caption_request = gen_core::GenerationRequest {
+                prompt: prompt.clone(),
+                width: inputs.geometry.canvas.0,
+                height: inputs.geometry.canvas.1,
+                conditioning: vec![gen_core::Conditioning::MultiReference {
+                    images: std::mem::take(&mut edit_refs),
+                }],
+                ..Default::default()
+            };
+            enhance.apply(
+                &mut caption_request,
+                gen_core::PromptEnhancementSink::default(),
+            );
+            let peak = magic_edit_peak(&weights_dir, &caption_request);
+            let Some(gen_core::Conditioning::MultiReference { images }) =
+                caption_request.conditioning.pop()
+            else {
+                unreachable!("the caption request owns the edit references");
+            };
+            edit_refs = images;
+            estimate.set_magic_peak(peak.map_err(|error| {
+                crate::generation_error("Ideogram 4.6 Magic Prompt admission failed", error)
+            })?);
+        }
+        demand
     } else {
         None
     };

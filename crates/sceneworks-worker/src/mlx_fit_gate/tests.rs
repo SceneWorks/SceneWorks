@@ -13146,6 +13146,7 @@ fn engine_engages_staged_residency_is_derived_from_the_registered_capability() {
         "chroma1_hd",
         "ideogram_4",
         "ideogram_4_turbo",
+        "ideogram_4_6_dev",
         "kolors",
         "anima_base",
         "anima_aesthetic",

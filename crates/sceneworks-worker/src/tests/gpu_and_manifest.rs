@@ -451,6 +451,8 @@ fn model_table_rows_resolve_and_flags_match_descriptor() {
         // (supports_guidance=false), no negative prompt. Requires the mlx-gen pin to include the
         // `ideogram_4_turbo` engine (PR #489) for this row to resolve through the registry.
         ("ideogram_4_turbo", false, false),
+        // Dev exposes conditioned guidance only when a compatible adapter is loaded.
+        ("ideogram_4_6_dev", false, false),
         ("z_image_edit", true, true),
         ("flux_schnell", false, false),
         ("flux_dev", true, false),

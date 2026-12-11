@@ -460,6 +460,39 @@ fn vae_workspace(canvas: Size, tile: Option<u32>, scores: u128, backend: AnchorB
     assembled + conv.max(attention)
 }
 
+/// Candle processes images and guidance branches serially. An additive projection can hold
+/// three FP32 output buffers, or an FP32 input, rank projection and output.
+pub fn candle_lora_workspace_bytes(geometry: Geometry<'_>, factor_bytes: u64) -> u64 {
+    let text = u128::from(geometry.text_tokens);
+    let references: u128 = geometry
+        .references
+        .iter()
+        .map(|reference| pixels(reference.snapped) / 1024)
+        .sum();
+    let rows = pixels(geometry.canvas) / 256 + text + references;
+    // The narrowest input/output sum is the 128-channel patch embedding. The native
+    // receipt prices source factors at F32, bounding the rank of any one projection.
+    let rank = u128::from(factor_bytes) / (F32 * (128 + HIDDEN));
+    let projection = |rows: u128, input: u128, output: u128| {
+        F32 * rows
+            * (input + rank + output)
+                .max(input + 2 * output)
+                .max(3 * output)
+    };
+    [
+        projection(rows, HIDDEN, 3 * HIDDEN),
+        projection(rows, HIDDEN, 12_288),
+        projection(rows, 12_288, HIDDEN),
+        projection(text, 13 * 4096, HIDDEN),
+        projection(references, 512, HIDDEN),
+        projection(1, 512, 4 * HIDDEN),
+    ]
+    .into_iter()
+    .max()
+    .unwrap_or_default()
+    .min(u128::from(u64::MAX)) as u64
+}
+
 pub fn price(
     geometry: Geometry<'_>,
     backend: AnchorBackend,

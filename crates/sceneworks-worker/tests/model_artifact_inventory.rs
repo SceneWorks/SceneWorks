@@ -87,6 +87,7 @@ pub const PRODUCTION_MODEL_CONSUMERS: &[ModelConsumerInventoryEntry] = &[
             "crates/sceneworks-worker/src/image_jobs/flux2_comfyui_candle.rs",
             "crates/sceneworks-worker/src/image_jobs/flux2_control_candle.rs",
             "crates/sceneworks-worker/src/image_jobs/flux_ipadapter.rs",
+            "crates/sceneworks-worker/src/image_jobs/ideogram46.rs",
             "crates/sceneworks-worker/src/image_jobs/instantid.rs",
             "crates/sceneworks-worker/src/image_jobs/kolors.rs",
             "crates/sceneworks-worker/src/image_jobs/kolors_control.rs",

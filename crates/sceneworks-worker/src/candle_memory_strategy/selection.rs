@@ -270,16 +270,19 @@ pub(crate) fn evaluate_shared_image_priced_with_resources_and_pag(
     ideogram_demand: Option<&crate::memory_strategy::ideogram46::Demand>,
     sdxl_endpoints: Option<&SdxlCudaMemoryEndpoints>,
 ) -> WorkerResult<Option<CandleMemoryEvaluation>> {
-    let dev_contract =
-        if ideogram_demand.is_some() && overlay.is_none() && !request_has_phases && !use_pid {
-            crate::inference_runtime::media()
-                .memory_strategy_contract(engine_id, spec)
-                .map_err(|error| {
-                    crate::generation_error("Ideogram 4.6 memory contract failed", error)
-                })?
-        } else {
-            None
-        };
+    let dev_contract = if ideogram_demand.is_some()
+        && matches!(overlay, None | Some("lora"))
+        && !request_has_phases
+        && !use_pid
+    {
+        crate::inference_runtime::media()
+            .memory_strategy_contract(engine_id, spec)
+            .map_err(|error| {
+                crate::generation_error("Ideogram 4.6 memory contract failed", error)
+            })?
+    } else {
+        None
+    };
     let dev_pricing = ideogram_demand
         .zip(dev_contract.as_ref())
         .and_then(|(demand, contract)| {
@@ -935,6 +938,8 @@ pub(crate) fn evaluate_shared_image_inner_priced_with_resources(
     } else if is_ideogram(engine_id) {
         validate_ideogram_asset_facts(engine_id, &contract, use_pid, &mode.mode, worker_multipass)?;
         ideogram_provider_overlay_identity(engine_id, &contract, provider_overlay)?
+    } else if dev_pricing.is_some() {
+        ideogram_provider_overlay_identity(engine_id, &contract, provider_overlay)?
     } else if is_sana(engine_id) {
         validate_sana_asset_facts(engine_id, &contract)?;
         if provider_overlay.is_some() {
@@ -1154,9 +1159,14 @@ pub(crate) fn evaluate_shared_image_inner_priced_with_resources(
                 .base_bytes
                 .saturating_add(reference_workspace_bytes);
             let headroom = (crate::vram_gate::HEADROOM_GB * BYTES_PER_GIB) as u64;
+            // A split factor on a fused QKV host can be padded to three output slices.
+            // The loader keeps the transposed factors and their contiguous prepared copies.
+            let adapter_peak = contract.asset_facts.overlay_bytes.saturating_mul(6);
             resident.predicted_peak_bytes = resident
                 .predicted_peak_bytes
                 .max(encoder_peak)
+                .saturating_add(adapter_peak)
+                .max(pricing.magic_peak_bytes())
                 .saturating_add(headroom);
         }
         resident_basis = dev_basis;
