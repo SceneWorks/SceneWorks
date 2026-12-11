@@ -1,12 +1,13 @@
 //! Bind a real Dev request and selected native contract to the verified endpoint pair.
-use gen_core::{LoadSpec, MemoryProviderContract, MemorySelection};
+#[cfg(native_lane)]
+use gen_core::LoadSpec;
+use gen_core::{MemoryProviderContract, MemorySelection};
+#[cfg(native_lane)]
+use sceneworks_core::memory_anchor::ideogram46::{ArtifactIdentity, PHYSICAL_DIGEST_PREFIX};
 use sceneworks_core::{
     image_request::{ideogram46, ideogram46_authored_caption},
     memory_anchor::{
-        ideogram46::{
-            ArtifactIdentity, PackagedEndpoints, RequestGeometry, WorkingSet,
-            PHYSICAL_DIGEST_PREFIX,
-        },
+        ideogram46::{price, PackagedEndpoints, RequestGeometry, WorkingSet},
         AnchorBackend, AnchorPhaseBytes,
     },
 };
@@ -58,6 +59,27 @@ impl Demand {
         spec: &LoadSpec,
         contract: &MemoryProviderContract,
     ) -> Option<Pricing<'a>> {
+        self.bind_with_tokens(backend, spec, contract, || {
+            u32::try_from(
+                crate::inference_runtime::memory_helpers::ideogram::prompt_token_count(
+                    spec,
+                    &self.prompt,
+                    !self.geometry.references.is_empty(),
+                )
+                .ok()?,
+            )
+            .ok()
+        })
+    }
+
+    #[cfg(native_lane)]
+    pub(crate) fn bind_with_tokens<'a>(
+        &'a self,
+        backend: AnchorBackend,
+        spec: &LoadSpec,
+        contract: &MemoryProviderContract,
+        text_tokens: impl FnOnce() -> Option<u32>,
+    ) -> Option<Pricing<'a>> {
         if contract.provider_id != ideogram46::ID
             || contract.asset_facts.overlay_bytes != 0
             || !spec.adapters.is_empty()
@@ -108,17 +130,14 @@ impl Demand {
                 revision: &self.revision,
                 native_inventory_sha256: digest,
             },
-        )?;
-        let tokens = crate::inference_runtime::memory_helpers::ideogram::prompt_token_count(
-            spec,
-            &self.prompt,
-            !self.geometry.references.is_empty(),
-        )
-        .ok()?;
+        );
+        if endpoints.is_none() && backend != AnchorBackend::Candle {
+            return None;
+        }
         Some(Pricing {
             demand: self,
             endpoints,
-            text_tokens: u32::try_from(tokens).ok()?,
+            text_tokens: text_tokens()?,
             working_set: WorkingSet {
                 text: assets.conditioning_bytes,
                 transformer: assets.transformer_bytes,
@@ -133,12 +152,16 @@ impl Demand {
 
 pub(crate) struct Pricing<'a> {
     demand: &'a Demand,
-    endpoints: PackagedEndpoints<'static>,
+    endpoints: Option<PackagedEndpoints<'static>>,
     text_tokens: u32,
     working_set: WorkingSet,
 }
 
 impl Pricing<'_> {
+    pub(crate) fn has_anchors(&self) -> bool {
+        self.endpoints.is_some()
+    }
+
     pub(crate) fn phases(
         &self,
         contract: &MemoryProviderContract,
@@ -148,13 +171,18 @@ impl Pricing<'_> {
         let engaged = contract.engaged_composition_for_selection(selection);
         let regime =
             sceneworks_core::memory_contracts::request_regime(&engaged, &selection.parameters);
-        let estimate = self.endpoints.estimate(
-            self.working_set,
-            self.demand
-                .geometry
-                .priced(self.text_tokens, self.demand.images),
-            regime,
-        )?;
+        let geometry = self
+            .demand
+            .geometry
+            .priced(self.text_tokens, self.demand.images);
+        let Some(endpoints) = &self.endpoints else {
+            if selection.strategy != gen_core::MemoryStrategy::Resident {
+                return None;
+            }
+            return price(geometry, AnchorBackend::Candle, self.working_set, regime)
+                .map(|estimate| estimate.device);
+        };
+        let estimate = endpoints.estimate(self.working_set, geometry, regime)?;
         tracing::debug!(
             model = ideogram46::ID,
             tier = self.demand.tier,

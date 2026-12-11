@@ -291,7 +291,10 @@ pub(crate) fn evaluate_shared_image_priced_with_resources_and_pag(
         });
     // Resolve the backend-owned bound before contract derivation or any fit decision. A provider
     // with references but no pricer is a typed refusal, never a zero-priced legacy fallthrough.
-    let reference_workspace_bytes = if dev_pricing.is_some() {
+    let reference_workspace_bytes = if dev_pricing
+        .as_ref()
+        .is_some_and(|pricing| pricing.has_anchors())
+    {
         0
     } else {
         crate::memory_strategy::reference_workspace_bytes(engine_id, spec, reference_resources)?
@@ -465,6 +468,10 @@ pub(crate) fn evaluate_shared_image_dispatch(
         .then(|| sdxl_provider_overlay(spec))
         .flatten();
     let provider_overlay = exact_sdxl_overlay.as_deref().or(provider_overlay);
+    let contract_override = match dev_pricing {
+        Some((pricing, contract)) if !pricing.has_anchors() => Some(contract.clone()),
+        dev => contract_override.or_else(|| dev.map(|(_, contract)| contract.clone())),
+    };
     evaluate_shared_image_inner_priced_with_resources(
         engine_id,
         model_id,
@@ -486,7 +493,7 @@ pub(crate) fn evaluate_shared_image_dispatch(
         runtime_overlay_bytes,
         cache_state,
         provider_mode_override.as_deref(),
-        contract_override.or_else(|| dev_pricing.map(|(_, contract)| contract.clone())),
+        contract_override,
         None,
         None,
         prefix_kv_cache_surcharge,
@@ -1114,8 +1121,13 @@ pub(crate) fn evaluate_shared_image_inner_priced_with_resources(
             pair.resident_load_peak_bytes,
         )
     });
-    let dev_basis = crate::memory_strategy::CandidateBasis::EstimateAnchorDerived {
-        lane: crate::memory_strategy::AnchorDerivationLane::Image,
+    let dev_resident_floor = dev_pricing.is_some_and(|pricing| !pricing.has_anchors());
+    let dev_basis = if dev_resident_floor {
+        crate::memory_strategy::CandidateBasis::EstimateFloor
+    } else {
+        crate::memory_strategy::CandidateBasis::EstimateAnchorDerived {
+            lane: crate::memory_strategy::AnchorDerivationLane::Image,
+        }
     };
     let mut resident_basis = resident_endpoint.as_ref().map_or(
         crate::memory_strategy::CandidateBasis::Measured,
@@ -1131,9 +1143,22 @@ pub(crate) fn evaluate_shared_image_inner_priced_with_resources(
                 .peak(&contract, &resident_selection)
                 .ok_or_else(|| {
                     WorkerError::InvalidPayload(
-                        "The Ideogram 4.6 endpoints could not price this resident request".into(),
+                        "The Ideogram 4.6 provider could not price this resident request".into(),
                     )
                 })?;
+        if dev_resident_floor {
+            // The reference encoder's provider bound includes convolution and normalization
+            // scratch. Compare it with the phase model while retaining the whole weight set.
+            let encoder_peak = contract
+                .asset_facts
+                .base_bytes
+                .saturating_add(reference_workspace_bytes);
+            let headroom = (crate::vram_gate::HEADROOM_GB * BYTES_PER_GIB) as u64;
+            resident.predicted_peak_bytes = resident
+                .predicted_peak_bytes
+                .max(encoder_peak)
+                .saturating_add(headroom);
+        }
         resident_basis = dev_basis;
     }
     if let Some(exact) = verified.first() {
@@ -1221,7 +1246,11 @@ pub(crate) fn evaluate_shared_image_inner_priced_with_resources(
     // every complete candidate exactly once, after receipt overlay normalization and phase-law
     // synthesis but BEFORE selector grading. Keeping the source evidence objects charged also
     // keeps selected-context and warm-alternative peak reporting identical to the demand graded.
-    let extra_workspace_bytes = reference_workspace_bytes.saturating_add(pag_workspace_bytes);
+    let extra_workspace_bytes = if dev_resident_floor {
+        pag_workspace_bytes
+    } else {
+        reference_workspace_bytes.saturating_add(pag_workspace_bytes)
+    };
     account_for_runtime_overlay_bytes(std::slice::from_mut(&mut resident), extra_workspace_bytes);
     account_for_runtime_overlay_bytes(&mut verified, extra_workspace_bytes);
     for candidate in &mut synthesized {
@@ -1416,6 +1445,45 @@ pub(crate) fn evaluate_shared_image_inner_priced_with_resources(
         available_gb,
     } = selected
     else {
+        let shortfall = match selected {
+            Selection::Reject {
+                needed_gb,
+                available_gb,
+            } if dev_pricing.is_some() => Some((needed_gb, available_gb)),
+            // An unpriced optimized rung can make the shared selector return Unverified even
+            // though the backed resident candidate has a concrete numeric shortfall.
+            Selection::Unverified { .. } if dev_resident_floor => candidates
+                .iter()
+                .find(|candidate| {
+                    candidate.selection == resident_selection
+                        && crate::memory_strategy::candidate_is_eligible(
+                            request_scope,
+                            &contract,
+                            candidate,
+                        )
+                })
+                .and_then(|candidate| {
+                    let needed_gb = crate::memory_strategy::candidate_admitted_peak_bytes(
+                        contract.backend.backend_kind(),
+                        candidate,
+                        0,
+                        0,
+                    ) as f64
+                        / BYTES_PER_GIB;
+                    let available_gb = budget.free_gb.min(budget.total_gb);
+                    (needed_gb > available_gb).then_some((needed_gb, available_gb))
+                }),
+            _ => None,
+        };
+        if let Some((needed_gb, available_gb)) = shortfall {
+            return Err(crate::admission::memory_refusal_gb(
+                crate::admission::BudgetDomain::DeviceVram,
+                "image_peak",
+                needed_gb,
+                available_gb,
+                format!("{model_id}/{tier_key} needs about {needed_gb:.1} GiB of VRAM with {available_gb:.1} GiB available."),
+            ));
+        }
         if receipt_priced {
             return Err(WorkerError::InvalidPayload(format!(
                 "{engine_id} has no exact resident or staged strategy that fits the sealed provider receipt"
