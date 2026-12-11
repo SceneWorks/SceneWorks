@@ -2103,6 +2103,16 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         include_str!("../../../docs/calibration/sw-f398/ltx-2-3-q8-mlx-optimized-evidence.json"),
     ),
     (
+        "docs/calibration/sw-f398/ltx-2-5-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ltx-2-5-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ltx-2-5-bf16-candle-resident-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/ltx-2-5-bf16-candle-resident-evidence.json"
+        ),
+    ),
+    (
         "docs/calibration/sw-f398/ltx-2-5-bf16-mlx-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/ltx-2-5-bf16-mlx-evidence.json"),
     ),
@@ -2125,6 +2135,14 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
     (
         "docs/calibration/sw-f398/ltx-2-5-q4-mlx-optimized-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/ltx-2-5-q4-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ltx-2-5-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ltx-2-5-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ltx-2-5-q8-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ltx-2-5-q8-candle-resident-evidence.json"),
     ),
     (
         "docs/calibration/sw-f398/ltx-2-5-q8-mlx-evidence.json",
