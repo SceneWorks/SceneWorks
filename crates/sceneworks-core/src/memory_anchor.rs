@@ -1195,6 +1195,12 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         include_str!("../../../docs/calibration/sw-7490/ideogram-4-6-dev-fp8-candle-evidence.json"),
     ),
     (
+        "docs/calibration/sw-7490/ideogram-4-6-dev-fp8-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7490/ideogram-4-6-dev-fp8-candle-optimized-evidence.json"
+        ),
+    ),
+    (
         "docs/calibration/sw-7490/ideogram-4-6-dev-int8-convrot-candle-evidence.json",
         include_str!(
             "../../../docs/calibration/sw-7490/ideogram-4-6-dev-int8-convrot-candle-evidence.json"
