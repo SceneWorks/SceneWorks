@@ -482,11 +482,11 @@ mod tests {
         adapters: Vec<gen_core::AdapterSpec>,
         /// Every memory-strategy context the arm opened a request scope under, in order.
         contexts: Arc<Mutex<Vec<gen_core::MemoryRunContext>>>,
-        /// The contract the REAL engine publishes for the spec this probe was loaded with. The
-        /// MLX arm grades the loaded request against the generator's own contract, so a probe
-        /// without one would be graded on the resident baseline alone and never offered the
-        /// optimized rungs the pre-load gate priced.
-        #[cfg(target_os = "macos")]
+        /// The contract the REAL engine publishes for the spec this probe was loaded with. Both
+        /// MLX and Candle arms grade loaded requests against the generator's real contract, so a
+        /// probe without one falls back to `probe_compatibility_contract` and rejects engine-declared
+        /// parameters (such as Candle Iris-3B's `BoundedAttention` chunk size).
+        #[cfg(native_lane)]
         contract: Option<gen_core::MemoryProviderContract>,
     }
 
@@ -495,7 +495,7 @@ mod tests {
             &self.descriptor
         }
 
-        #[cfg(target_os = "macos")]
+        #[cfg(native_lane)]
         fn memory_strategy_contract(&self) -> Option<&gen_core::MemoryProviderContract> {
             self.contract.as_ref()
         }
@@ -518,12 +518,12 @@ mod tests {
                 ArmBehavior::UnderAdmits => context.geometry.batch.saturating_sub(1),
                 _ => context.geometry.batch,
             };
-            #[cfg(target_os = "macos")]
+            #[cfg(native_lane)]
             let contract = self
                 .contract
                 .clone()
                 .unwrap_or_else(|| probe_compatibility_contract(self.descriptor.id));
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(not(native_lane))]
             let contract = probe_compatibility_contract(self.descriptor.id);
             let execution = gen_core::PreparedMemoryExecution::from_contract(&contract, context)?;
             let guard = gen_core::FnExecutionGuard::with_hooks(
@@ -962,7 +962,7 @@ mod tests {
                 let loader_shape = Arc::clone(&loaded_shape);
                 let loader_quant = Arc::clone(&loaded_quant);
                 let loader = move |_engine: &str, spec: &LoadSpec| {
-                    #[cfg(target_os = "macos")]
+                    #[cfg(native_lane)]
                     let contract = crate::inference_runtime::media()
                         .memory_strategy_contract(_engine, spec)?;
                     *loader_loads.lock().unwrap() += 1;
@@ -978,7 +978,7 @@ mod tests {
                         stopped_on_cancel: loader_stopped,
                         contexts: Arc::clone(&loader_contexts),
                         adapters: spec.adapters.clone(),
-                        #[cfg(target_os = "macos")]
+                        #[cfg(native_lane)]
                         contract,
                     }) as Box<dyn Generator>)
                 };
@@ -1812,9 +1812,23 @@ mod tests {
             Some(gen_core::OffloadPolicy::Sequential),
             "a 16 GB card loads staged"
         );
+        // SW-F398 measured Iris-3B bf16 staged peak at 9.23 GB on CUDA, so a 12 GB card
+        // (10 GiB effective after 2 GiB reserve) now fits via minimum-memory admission (`D4`),
+        // whereas 8 GB (6 GiB < 9.23 GB) and 2048x2048 on 16 GB must still be refused before load.
+        let fitted_12gb = run_iris_arm_with_memory_cap(
+            ArmBehavior::Fails,
+            false,
+            json!({ "width": 1024, "height": 1024 }),
+            "12",
+        );
+        assert_eq!(
+            fitted_12gb.load_calls, 1,
+            "1024x1024 on a 12 GB card fits the measured 9.23 GB minimum: {:?}",
+            fitted_12gb.outcome
+        );
         for (extra, cap) in [
             (json!({ "width": 2048, "height": 2048 }), "16"),
-            (json!({ "width": 1024, "height": 1024 }), "12"),
+            (json!({ "width": 1024, "height": 1024 }), "8"),
         ] {
             let run = run_iris_arm_with_memory_cap(ArmBehavior::Fails, false, extra.clone(), cap);
             assert_iris_memory_refusal(&run.outcome, &format!("{extra} on a {cap} GB card"));
@@ -1999,48 +2013,65 @@ mod tests {
                     continue;
                 };
                 assert!(!memory.tile_vae_decode, "{id} {strategy:?}: {memory:?}");
-                assert!(
-                    !memory.stream_transformer_blocks,
+                assert_eq!(
+                    memory.stream_transformer_blocks,
+                    strategy == MemoryStrategy::BoundedTransformerResidency,
                     "{id} {strategy:?}: {memory:?}"
                 );
                 assert_eq!(memory.decode_tile_edge, None, "{id} {strategy:?}");
-                assert_eq!(memory.transformer_window_size, None, "{id} {strategy:?}");
+                if strategy == MemoryStrategy::BoundedTransformerResidency {
+                    let window = memory
+                        .transformer_window_size
+                        .expect("a bounded-residency request must name its window");
+                    assert!(window > 0, "{id}: the transformer window is nonzero");
+                    assert_eq!(Some(window), selection.parameters.transformer_window_size);
+                } else {
+                    assert_eq!(memory.transformer_window_size, None, "{id} {strategy:?}");
+                }
+                let expects_chunked_attention = matches!(
+                    strategy,
+                    MemoryStrategy::BoundedAttention | MemoryStrategy::BoundedTransformerResidency
+                );
                 assert_eq!(
                     memory.chunk_attention,
-                    strategy == MemoryStrategy::BoundedAttention,
-                    "{id} {strategy:?}: only the bounded-attention rung chunks attention"
+                    expects_chunked_attention,
+                    "{id} {strategy:?}: bounded-attention and bounded-residency rungs chunk attention"
                 );
-                if strategy == MemoryStrategy::BoundedAttention {
-                    assert!(
-                        matches!(
-                            id,
-                            "iris_3b"
-                                | gen_core_iris::DEPTH_MODEL_ID
-                                | crate::iris_restore::IRIS_RESTORE_MODEL_ID
-                        ),
-                        "unexpected bounded-attention task: {id}"
-                    );
+                if expects_chunked_attention {
+                    if strategy == MemoryStrategy::BoundedAttention {
+                        assert!(
+                            matches!(
+                                id,
+                                "iris_3b"
+                                    | gen_core_iris::DEPTH_MODEL_ID
+                                    | crate::iris_restore::IRIS_RESTORE_MODEL_ID
+                            ),
+                            "unexpected bounded-attention task: {id}"
+                        );
+                    }
                     let budget = memory
                         .attention_chunk_size
                         .expect("a bounded-attention request must name its budget");
                     assert!(budget > 0, "{id}: the attention budget is nonzero");
                     assert_eq!(Some(budget), selection.parameters.attention_chunk_size);
-                    assert_eq!(
-                        contract
-                            .capability(MemoryStrategy::BoundedAttention)
-                            .unwrap()
-                            .parameters
-                            .attention_chunk_sizes,
-                        [budget],
-                        "{id}: the request carries the engine's one declared budget"
-                    );
-                    for invalid_budget in [None, Some(budget / 2)] {
-                        let mut invalid = selection;
-                        invalid.parameters.attention_chunk_size = invalid_budget;
-                        assert!(
-                            contract.validate_selection(&invalid).is_err(),
-                            "{id}: a missing or undeclared budget {invalid_budget:?} must be refused"
+                    if strategy == MemoryStrategy::BoundedAttention {
+                        assert_eq!(
+                            contract
+                                .capability(MemoryStrategy::BoundedAttention)
+                                .unwrap()
+                                .parameters
+                                .attention_chunk_sizes,
+                            [budget],
+                            "{id}: the request carries the engine's one declared budget"
                         );
+                        for invalid_budget in [None, Some(budget / 2)] {
+                            let mut invalid = selection;
+                            invalid.parameters.attention_chunk_size = invalid_budget;
+                            assert!(
+                                contract.validate_selection(&invalid).is_err(),
+                                "{id}: a missing or undeclared budget {invalid_budget:?} must be refused"
+                            );
+                        }
                     }
                 } else {
                     assert_eq!(memory.attention_chunk_size, None, "{id} {strategy:?}");
@@ -2054,7 +2085,7 @@ mod tests {
                 MemoryStrategy::StagedResidency,
                 MemoryStrategy::BoundedAttention,
             ],
-            "both native generation ladders retain all three implemented rungs"
+            "both native generation ladders retain all three eager-load implemented rungs"
         );
     }
 

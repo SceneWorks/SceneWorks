@@ -672,6 +672,7 @@ pub(super) fn explicit_sampling_request(request: &ImageRequest) -> gen_core::Gen
         ..Default::default()
     };
     req.features.pag = request.resolved_pag().ok().flatten();
+    req.step_cache = request.resolved_step_cache().ok().flatten();
     if let Some(bound) = request
         .resolved_advanced
         .as_ref()
@@ -710,6 +711,33 @@ pub(super) fn resolve_bespoke_pag_with_capability(
     request
         .resolved_pag_with_capability(capability)
         .map_err(crate::WorkerError::InvalidPayload)
+}
+
+/// Validate `advanced.stepCache` for a bespoke worker lane before weight loading, returning the
+/// resolved [`gen_core::StepCacheConfig`] (`None` when omitted/off) or a typed `InvalidPayload`
+/// refusal so unsupported or distilled routes fail closed instead of silently dropping the opt-in.
+#[cfg(any(native_lane, test))]
+pub(super) fn resolve_bespoke_step_cache(
+    request: &ImageRequest,
+) -> WorkerResult<Option<gen_core::StepCacheConfig>> {
+    request
+        .resolved_step_cache()
+        .map_err(crate::WorkerError::InvalidPayload)
+}
+
+/// Fail closed when a bespoke lane cannot forward `advanced.stepCache` to its engine request
+/// struct (e.g., Candle FLUX.2-dev edit / strict-control routes).
+#[cfg(any(all(not(target_os = "macos"), feature = "backend-candle"), test))]
+pub(super) fn reject_bespoke_step_cache(
+    request: &ImageRequest,
+    route_label: &str,
+) -> WorkerResult<()> {
+    if resolve_bespoke_step_cache(request)?.is_some() {
+        return Err(crate::WorkerError::InvalidPayload(format!(
+            "advanced.stepCache is not supported on the {route_label} route"
+        )));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -800,5 +828,62 @@ mod resolved_sampling_tests {
         assert_eq!(comfy["mode"], json!("text_to_image"));
         assert_eq!(comfy["engine"], json!("candle_qwen_comfyui"));
         assert_eq!(comfy["externalComfyuiBase"], json!("external_base_demo"));
+    }
+
+    #[test]
+    fn sw_7444_bespoke_step_cache_fails_closed_on_invalid_or_unsupported_routes() {
+        // Absent / disabled resolves to Ok(None) even on unsupported routes.
+        let off = json!({
+            "model": "flux2_klein_9b",
+            "advanced": { "stepCache": { "enabled": false, "threshold": 0.15 } }
+        });
+        let off_req =
+            ImageRequest::from_resolved(off.as_object().unwrap(), off.as_object().unwrap())
+                .unwrap();
+        assert_eq!(resolve_bespoke_step_cache(&off_req).unwrap(), None);
+        assert!(reject_bespoke_step_cache(&off_req, "Candle FLUX.2-dev edit").is_ok());
+
+        // Supported multi-step flux2_dev resolves cleanly, and reject_bespoke_step_cache fails
+        // closed with an explicit InvalidPayload on routes whose engine request lacks step_cache.
+        let active_dev = json!({
+            "model": "flux2_dev",
+            "advanced": {
+                "stepCache": { "enabled": true, "strategy": "tea_cache", "threshold": 0.15 }
+            }
+        });
+        let dev_req = ImageRequest::from_resolved(
+            active_dev.as_object().unwrap(),
+            active_dev.as_object().unwrap(),
+        )
+        .unwrap();
+        let cfg = resolve_bespoke_step_cache(&dev_req)
+            .unwrap()
+            .expect("active flux2_dev step_cache");
+        assert_eq!(cfg.strategy, gen_core::StepCacheStrategy::TeaCache);
+        assert_eq!(cfg.threshold, 0.15);
+
+        let err = reject_bespoke_step_cache(&dev_req, "Candle FLUX.2-dev edit").unwrap_err();
+        assert!(
+            matches!(err, crate::WorkerError::InvalidPayload(ref msg) if msg.contains("Candle FLUX.2-dev edit")),
+            "expected InvalidPayload naming route, got {err:?}"
+        );
+
+        // Distilled flux2_klein_9b fails closed via resolve_bespoke_step_cache.
+        let active_klein = json!({
+            "model": "flux2_klein_9b",
+            "advanced": {
+                "stepCache": { "enabled": true, "strategy": "first_block_cache", "threshold": 0.12 }
+            }
+        });
+        let klein_req = ImageRequest::from_resolved(
+            active_klein.as_object().unwrap(),
+            active_klein.as_object().unwrap(),
+        )
+        .unwrap();
+        let err = resolve_bespoke_step_cache(&klein_req).unwrap_err();
+        assert!(
+            matches!(err, crate::WorkerError::InvalidPayload(ref msg) if msg.contains("distilled")),
+            "expected distilled refusal, got {err:?}"
+        );
     }
 }

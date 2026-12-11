@@ -18,9 +18,10 @@
 //! never the bits-ladder `q8` default the generic resolvers fall back to. Nothing here downtiers,
 //! dequantizes or substitutes another package; every shape it cannot honor is a typed refusal.
 
+use std::path::{Path, PathBuf};
+
 use crate::WorkerError;
 use crate::WorkerResult;
-#[cfg(test)]
 use sceneworks_core::contracts::JsonObject;
 #[cfg(test)]
 use sceneworks_core::image_request::{flux3_requested_tier, image_quant_tier_refusal};
@@ -141,18 +142,15 @@ pub(crate) use native::*;
 
 #[cfg(any(test, native_lane))]
 mod native {
-    use std::path::{Component, Path, PathBuf};
+    use std::path::{Path, PathBuf};
 
     use gen_core::{LoadSpec, Quant, WeightsSource};
     use sceneworks_core::contracts::JsonObject;
     use sceneworks_core::image_request::Flux3Tier;
-    use sceneworks_core::model_artifacts::artifact_selection::{
-        derived_snapshot_state, local_derivation, local_derivation_snapshot_dir,
-        DerivedSnapshotState,
-    };
-    use serde_json::Value;
 
-    use super::{ImageLane, WorkerError, WorkerResult};
+    use super::{
+        flux3_derived_tier_dir, resolve_flux3_package, ImageLane, WorkerError, WorkerResult,
+    };
 
     /// `LoadSpec.quantize` for a FLUX 3 package.
     pub(in crate::image_jobs) const fn flux3_quant(tier: Flux3Tier) -> Option<Quant> {
@@ -309,198 +307,42 @@ mod native {
             }
         }
     }
+}
 
-    /// The verified derived package of `tier` on `platform`: the catalog row's
-    /// `localDerivation` location, which must match its pinned weights. A tier that is not derived
-    /// yet (or no longer verifies) is a typed "install the tier" refusal, never another package.
-    pub(in crate::image_jobs) fn flux3_derived_tier_dir(
-        data_dir: &Path,
-        manifest_entry: &JsonObject,
-        tier: Flux3Tier,
-        platform: &str,
-    ) -> WorkerResult<PathBuf> {
-        let model_id = manifest_entry
-            .get("id")
-            .and_then(Value::as_str)
-            .unwrap_or("flux3_klein");
-        let rows: Vec<&Value> = manifest_entry
-            .get("downloads")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter(|row| {
-                row.get("variant").and_then(Value::as_str) == Some(tier.key())
-                    && row.get("localDerivation").is_some()
-                    && row
-                        .get("platforms")
-                        .and_then(Value::as_array)
-                        .is_none_or(|platforms| {
-                            platforms.iter().any(|p| p.as_str() == Some(platform))
-                        })
-            })
-            .collect();
-        let [row] = rows.as_slice() else {
-            if rows.is_empty() && model_id == "flux3_klein_base" {
-                return Err(WorkerError::InvalidPayload(format!(
-                    "{model_id}: the {} package is unavailable without verified base conversion \
-                     output size and SHA-256 catalog pins. \
-                     Distilled pins and dense fallback are not accepted.",
-                    tier.key()
-                )));
-            }
-            return Err(WorkerError::InvalidPayload(format!(
-                "{model_id}: the catalog declares {} {} derivations for {platform}; exactly one \
-                 is required",
-                rows.len(),
-                tier.key()
-            )));
-        };
-        let derivation = local_derivation(row).ok_or_else(|| {
-            WorkerError::InvalidPayload(format!(
-                "{model_id}: the {} derivation row is malformed",
-                tier.key()
-            ))
-        })?;
-        let dir = local_derivation_snapshot_dir(data_dir, model_id, tier.key(), &derivation)
-            .ok_or_else(|| {
-                WorkerError::InvalidPayload(format!(
-                    "{model_id}: the {} derivation names no plain path",
-                    tier.key()
-                ))
-            })?;
-        match derived_snapshot_state(&dir, &derivation) {
-            DerivedSnapshotState::Verified => Ok(dir),
-            DerivedSnapshotState::Absent => Err(WorkerError::InvalidPayload(format!(
-                "{model_id}: the {} package is not installed; install the {} tier (it is \
-                 converted on this machine from the pinned original)",
-                tier.key(),
-                tier.key()
-            ))),
-            DerivedSnapshotState::Invalid(why) => Err(WorkerError::InvalidPayload(format!(
-                "{model_id}: the installed {} package does not match its pinned conversion \
-                 ({why}); reinstall the {} tier",
-                tier.key(),
-                tier.key()
-            ))),
-        }
-    }
+/// The verified derived package of `tier` on `platform`: the catalog row's
+/// `localDerivation` location, which must match its pinned weights. A tier that is not derived
+/// yet (or no longer verifies) is a typed "install the tier" refusal, never another package.
+#[cfg_attr(not(native_lane), allow(dead_code))]
+pub(crate) fn flux3_derived_tier_dir(
+    data_dir: &Path,
+    manifest_entry: &JsonObject,
+    tier: Flux3Tier,
+    platform: &str,
+) -> WorkerResult<PathBuf> {
+    sceneworks_core::produced_artifacts::flux3_derived_tier_dir(
+        data_dir,
+        manifest_entry,
+        tier,
+        platform,
+    )
+    .map_err(WorkerError::InvalidPayload)
+}
 
-    /// Existence- and containment-check one non-dense package: `config.json` declares the tier's
-    /// quantization marker, `model.safetensors` is present, and the encoder / autoencoder its
-    /// config names resolve INSIDE the snapshot. Returns `(package, text encoder, autoencoder)`.
-    ///
-    /// Containment is checked on canonical paths: a publisher variant directory, and the encoder
-    /// directory, must not be a link out of the snapshot (a Hub snapshot links each FILE to its
-    /// blob, which is followed; a linked DIRECTORY would let the package escape and is refused).
-    pub(in crate::image_jobs) fn resolve_flux3_package(
-        tier: Flux3Tier,
-        snapshot_root: &Path,
-        package_dir: &Path,
-    ) -> WorkerResult<(PathBuf, PathBuf, PathBuf)> {
-        let incomplete = |what: &str, path: &Path| {
-            WorkerError::InvalidPayload(format!(
-                "flux3_klein: the {} package is incomplete — {what} {} is missing; reinstall the \
-                 tier (it is never substituted by another)",
-                tier.key(),
-                path.display()
-            ))
-        };
-        let canonical = |path: &Path, what: &str| {
-            std::fs::canonicalize(path).map_err(|_| incomplete(what, path))
-        };
-        let root = canonical(snapshot_root, "the pinned snapshot")?;
-        let package = canonical(package_dir, "the package directory")?;
-        if tier.is_publisher_variant() && !package.starts_with(&root) {
-            return Err(WorkerError::InvalidPayload(format!(
-                "flux3_klein: the {} package {} resolves outside the pinned snapshot ({}); a \
-                 linked package directory is refused",
-                tier.key(),
-                package_dir.display(),
-                package.display()
-            )));
-        }
-        for name in ["config.json", "model.safetensors"] {
-            let allowed_root = if tier.is_publisher_variant() {
-                snapshot_root
-            } else {
-                package_dir
-            };
-            crate::flux3_snapshot_member(allowed_root, &package.join(name), false)
-                .map_err(WorkerError::InvalidPayload)?;
-        }
-        let config_path = package.join("config.json");
-        if !config_path.is_file() {
-            return Err(incomplete("the package config", &config_path));
-        }
-        let weights = package.join("model.safetensors");
-        if !weights.is_file() {
-            return Err(incomplete("the transformer", &weights));
-        }
-        let config: Value = std::fs::read(&config_path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .ok_or_else(|| {
-                WorkerError::InvalidPayload(format!(
-                    "flux3_klein: the {} package config {} is not readable JSON",
-                    tier.key(),
-                    config_path.display()
-                ))
-            })?;
-        let marker = config.get("quantization");
-        let marker_ok = if tier.is_publisher_variant() {
-            marker.and_then(Value::as_str) == Some(tier.key())
-        } else {
-            // A native package names its exact storage object; the provider verifies the receipt.
-            marker.is_some_and(Value::is_object)
-        };
-        if !marker_ok {
-            return Err(WorkerError::InvalidPayload(format!(
-                "flux3_klein: {} declares quantization {marker:?}, which is not the {} package",
-                config_path.display(),
-                tier.key()
-            )));
-        }
-        let relative = |section: &str| -> WorkerResult<PathBuf> {
-            config
-                .get(section)
-                .and_then(|section| section.get("path"))
-                .and_then(Value::as_str)
-                .filter(|path| is_plain_relative(path))
-                .map(|path| root.join(path))
-                .ok_or_else(|| {
-                    WorkerError::InvalidPayload(format!(
-                        "flux3_klein: {} has no repository-relative {section}.path",
-                        config_path.display()
-                    ))
-                })
-        };
-        let text_encoder = relative("text_encoder")?;
-        if !text_encoder.is_dir() {
-            return Err(incomplete("the bundled text encoder", &text_encoder));
-        }
-        if !canonical(&text_encoder, "the bundled text encoder")?.starts_with(&root) {
-            return Err(WorkerError::InvalidPayload(format!(
-                "flux3_klein: the text encoder {} resolves outside the pinned snapshot",
-                text_encoder.display()
-            )));
-        }
-        let autoencoder = relative("vae")?;
-        if !autoencoder.is_file() {
-            return Err(incomplete("the autoencoder", &autoencoder));
-        }
-        crate::flux3_snapshot_member(snapshot_root, &autoencoder, false)
-            .map_err(WorkerError::InvalidPayload)?;
-        Ok((package, text_encoder, autoencoder))
-    }
-
-    /// A config path that stays inside the snapshot: relative, no parent or root components.
-    fn is_plain_relative(path: &str) -> bool {
-        let path = Path::new(path);
-        !path.as_os_str().is_empty()
-            && path
-                .components()
-                .all(|component| matches!(component, Component::Normal(_)))
-    }
+/// Existence- and containment-check one non-dense package: `config.json` declares the tier's
+/// quantization marker, `model.safetensors` is present, and the encoder / autoencoder its
+/// config names resolve INSIDE the snapshot. Returns `(package, text encoder, autoencoder)`.
+///
+/// Containment is checked on canonical paths: a publisher variant directory, and the encoder
+/// directory, must not be a link out of the snapshot (a Hub snapshot links each FILE to its
+/// blob, which is followed; a linked DIRECTORY would let the package escape and is refused).
+#[cfg_attr(not(native_lane), allow(dead_code))]
+pub(crate) fn resolve_flux3_package(
+    tier: Flux3Tier,
+    snapshot_root: &Path,
+    package_dir: &Path,
+) -> WorkerResult<(PathBuf, PathBuf, PathBuf)> {
+    sceneworks_core::produced_artifacts::resolve_flux3_package(tier, snapshot_root, package_dir)
+        .map_err(WorkerError::InvalidPayload)
 }
 
 /// The Candle lane's FLUX 3 load: the requested package, refused unless the linked provider

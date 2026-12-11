@@ -429,14 +429,16 @@ pub(crate) fn generate_text_batch(
     })
 }
 
-/// Captures the inference floor callback, quantization cache, progress-ordering session, and
-/// active claiming attempt credentials so spawned publishers and forwarders preserve them.
+/// Captures the inference floor callback, quantization cache, progress-ordering session,
+/// active claiming attempt credentials, and active MLX memory guard so spawned publishers,
+/// cache owner threads, and forwarders preserve them.
 #[derive(Clone)]
 pub(crate) struct Context {
     activity: LoadActivityContext,
     quantization: gen_core::QuantizationCacheContext,
     session: Option<Arc<Session>>,
     attempt: Option<crate::generation_lane::staging::AttemptContext>,
+    memory_guard: Option<crate::memory_guard::MlxMemoryGuardHandle>,
 }
 impl Context {
     pub(crate) fn capture() -> Self {
@@ -448,12 +450,14 @@ impl Context {
                 .ok()
                 .or_else(|| THREAD_JOB.with(|slot| slot.borrow().clone())),
             attempt: crate::progress::current_attempt_context(),
+            memory_guard: crate::memory_guard::current_active_memory_guard(),
         }
     }
     pub(crate) fn install(&self) -> impl Drop + '_ {
         struct Guard<Q> {
             previous: Option<Arc<Session>>,
             _attempt: crate::progress::ThreadActiveAttemptGuard,
+            _memory_guard: crate::memory_guard::ThreadMemoryGuardScope,
             _observer: LoadActivityObserver,
             _quantization: Q,
         }
@@ -467,6 +471,9 @@ impl Context {
         Guard {
             previous: THREAD_JOB.with(|slot| slot.replace(self.session.clone())),
             _attempt: crate::progress::install_thread_active_attempt(self.attempt.clone()),
+            _memory_guard: crate::memory_guard::install_thread_memory_guard(
+                self.memory_guard.clone(),
+            ),
             _observer: self.activity.install(),
             _quantization: (quantization, runtime_weights),
         }
@@ -598,6 +605,7 @@ pub(crate) fn with_job_model_keys<F: Future>(
                 quantization: gen_core::QuantizationCacheContext::default(),
                 session: Some(session.clone()),
                 attempt: attempt.clone(),
+                memory_guard: crate::memory_guard::current_active_memory_guard(),
             }
         };
         let poster = tokio::spawn(crate::progress::with_active_attempt(
@@ -1924,6 +1932,7 @@ mod tests {
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning: None,
             })
             .unwrap();
         let claimed = store

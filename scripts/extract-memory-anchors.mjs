@@ -91,6 +91,10 @@ import { MEMORY_EVIDENCE_PATH, projectBuiltinMemoryEvidence } from "./lib/builti
 import { loadMemoryCatalog } from "./lib/memory-catalog.mjs";
 import { validateOwnedProcessAccountingRecord } from "./lib/flux3-owned-accounting-contract.mjs";
 import { ENGINES_THAT_ALWAYS_STAGE } from "./memory-calibration-harness.mjs";
+import {
+  canonicalModelQuantId,
+  resolveModelQuantFacts,
+} from "./lib/model-quant-facts.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -718,6 +722,92 @@ export function currencyAttestationFor(previousStore, anchorId) {
   return recorded && typeof recorded === "object" ? recorded : null;
 }
 
+/**
+ * Return the sorted list of non-resident memory-saving measures implemented for each
+ * `<modelId>:<backend>` lane (SW-7418 / MMA-2). Combines the matrix's contract coverage with any
+ * explicit `regime: "optimized"` captures retained in the packaged corpora so a lane whose
+ * optimized capture engages deeper rungs than its manifest ladder still reflects every implemented
+ * measure.
+ */
+export function implementedMeasuresByLane(resolvedMatrix, byRegimeIdentity = new Map()) {
+  const byLane = new Map();
+  for (const row of resolvedMatrix?.coverage ?? []) {
+    const key = `${row.modelId}:${row.backend}`;
+    let set = byLane.get(key);
+    if (!set) {
+      set = new Set();
+      byLane.set(key, set);
+    }
+    if (row.implemented > 0 && row.rung !== "resident") {
+      set.add(row.rung);
+    }
+  }
+  for (const candidates of byRegimeIdentity.values()) {
+    for (const candidate of candidates) {
+      if (candidate.regime !== "optimized") continue;
+      const key = `${candidate.modelId}:${candidate.backend}`;
+      let set = byLane.get(key);
+      if (!set) {
+        set = new Set();
+        byLane.set(key, set);
+      }
+      if (candidate.measuredRegime?.staged) set.add("staged_residency");
+      if (candidate.measuredRegime?.decodeTiled) set.add("bounded_decode");
+      if (candidate.measuredRegime?.attentionChunked) set.add("bounded_attention");
+      if (candidate.measuredRegime?.transformerWindowed) set.add("bounded_transformer_residency");
+    }
+  }
+  return new Map(
+    [...byLane.entries()].map(([key, set]) => [key, [...set].sort(compareText)]),
+  );
+}
+
+/**
+ * Classify an anchor row's two-anchor role (SW-7418 / MMA-2 / D1):
+ * - `resident`: least-optimized composition (no measures engaged, or `staged_residency` alone on
+ *   an unconditionally-staged lane).
+ * - `optimized`: every implemented measure for the lane is engaged (or an explicit `optimized`
+ *   regime capture).
+ * - `resident_and_optimized`: both conditions hold (a lane with no memory-saving measures beyond
+ *   its least-optimized composition).
+ * - `interim`: a partly optimized composition or an overlay witness (`regime: "lora"`).
+ */
+export function classifyAnchorRole({
+  measuredRegime,
+  regime = null,
+  implementedMeasures = [],
+  stagedResidencyUnconditional = false,
+}) {
+  if (regime === "lora") return "interim";
+  const r = measuredRegime ?? {};
+  const engaged = new Set();
+  if (r.staged) engaged.add("staged_residency");
+  if (r.decodeTiled) engaged.add("bounded_decode");
+  if (r.attentionChunked) engaged.add("bounded_attention");
+  if (r.transformerWindowed) engaged.add("bounded_transformer_residency");
+
+  const isResident =
+    regime === "optimized"
+      ? false
+      : stagedResidencyUnconditional
+        ? Boolean(r.staged && !r.decodeTiled && !r.attentionChunked && !r.transformerWindowed)
+        : Boolean(!r.staged && !r.decodeTiled && !r.attentionChunked && !r.transformerWindowed);
+
+  const isOptimized =
+    regime === "optimized"
+      ? true
+      : regime === "resident"
+        ? implementedMeasures.length === 0
+        : implementedMeasures.length > 0
+          ? implementedMeasures.every((rung) => engaged.has(rung))
+          : isResident;
+
+  if (isResident && isOptimized) return "resident_and_optimized";
+  if (isResident) return "resident";
+  if (isOptimized) return "optimized";
+  return "interim";
+}
+
 /** Serialise one candidate into the store's anchor shape (field order is the file's field order). */
 function anchorRow(
   candidate,
@@ -725,6 +815,12 @@ function anchorRow(
   previousStore,
   underivedReason,
   stagedExemptLanes = EMPTY_LANE_SET,
+  {
+    manifest = null,
+    ltx25Inventory = null,
+    implementedMeasures = [],
+    allowUnstamped = false,
+  } = {},
 ) {
   const id = anchorId(candidate);
   const stagedExempt = stagedExemptLanes.has(
@@ -734,10 +830,40 @@ function anchorRow(
   // `unconditionally_engages_staged_residency` by the worker's inference_runtime test).
   const stagedUnconditional =
     candidate.backend === "mlx" && ENGINES_THAT_ALWAYS_STAGE.mlx.has(candidate.provider);
-  const loaderClosureDigest = loaderClosureDigestFor(previousStore, id);
+  let loaderClosureDigest;
+  try {
+    loaderClosureDigest = loaderClosureDigestFor(previousStore, id);
+  } catch (error) {
+    if (!allowUnstamped) throw error;
+    loaderClosureDigest = "0".repeat(64);
+  }
   const currencyAttestation = currencyAttestationFor(previousStore, id);
+  const facts = resolveModelQuantFacts({
+    modelId: candidate.modelId,
+    modelFamily: catalogCell.modelFamily,
+    backend: candidate.backend,
+    tier: candidate.tier,
+    transformerVariant: candidate.transformerVariant,
+    decoder: candidate.decoder,
+    anchorMode: candidate.mode,
+    manifest,
+    ltx25Inventory,
+  });
+  const anchorRole = classifyAnchorRole({
+    measuredRegime: candidate.measuredRegime,
+    regime: candidate.regime,
+    implementedMeasures,
+    stagedResidencyUnconditional: stagedUnconditional,
+  });
+  const implementedMeasuresObj = {
+    decodeTiled: implementedMeasures.includes("bounded_decode"),
+    transformerWindowed: implementedMeasures.includes("bounded_transformer_residency"),
+    staged: implementedMeasures.includes("staged_residency"),
+    attentionChunked: implementedMeasures.includes("bounded_attention"),
+  };
   return {
     id,
+    modelQuantId: facts.modelQuantId,
     modelId: candidate.modelId,
     modelFamily: catalogCell.modelFamily,
     route: candidate.route,
@@ -746,6 +872,8 @@ function anchorRow(
     tier: candidate.tier,
     transformerVariant: candidate.transformerVariant,
     decoder: candidate.decoder,
+    anchorRole,
+    implementedMeasures: implementedMeasuresObj,
     mode: candidate.mode,
     overlay: candidate.overlay,
     referenceCount: candidate.referenceCount,
@@ -790,6 +918,12 @@ function anchorRow(
     // `Some` when the anchor validates its measured point but no lane law may derive from it,
     // with the stated per-model reason (epic 22505 feature-end fix round). Absent otherwise.
     ...(underivedReason === null ? {} : { underivedReason }),
+    // SW-7418 / MMA-2 (E2): every image and video anchor carries its model-quant component sizes
+    // (including mode-only components) and architecture facts so runtime derivation needs no
+    // model directory or weight files on disk.
+    ...(facts.componentBytes ? { componentBytes: facts.componentBytes } : {}),
+    ...(facts.modeComponentBytes ? { modeComponentBytes: facts.modeComponentBytes } : {}),
+    ...(facts.architectureFacts ? { architectureFacts: facts.architectureFacts } : {}),
     // sc-22734: the engine's own structural classification, from the manifest exemption whose
     // evidence names its `memory_strategy.rs`. Emitted only when true, so every row that predates
     // the field stays byte-identical and keeps the staged-only law (`#[serde(default)]` on the
@@ -804,13 +938,20 @@ function anchorRow(
  * One regime anchor row (SW-F363): the anchor row of its record, with the regime named right after
  * the pipeline axes it extends — `MemoryAnchor`'s field order.
  */
-function regimeAnchorRow(candidate, catalogCell, previousStore, stagedExemptLanes) {
+function regimeAnchorRow(
+  candidate,
+  catalogCell,
+  previousStore,
+  stagedExemptLanes,
+  rowOptions = {},
+) {
   const row = anchorRow(
     candidate,
     catalogCell,
     previousStore,
     underivedReasonFor(candidate),
     stagedExemptLanes,
+    rowOptions,
   );
   const ordered = {};
   for (const [key, value] of Object.entries(row)) {
@@ -1892,6 +2033,7 @@ export async function buildAnchorStore({
   root = ROOT,
   matrix = null,
   inferenceRoot = null,
+  allowUnstamped = false,
 } = {}) {
   const resolvedMatrix = matrix ?? (await loadMemoryCatalog({ root }));
   const cells = await catalogCells(resolvedMatrix);
@@ -1902,6 +2044,14 @@ export async function buildAnchorStore({
     JSON.parse(stripJsoncComments(manifestBody)),
     JSON.parse(evidenceBody),
   );
+  let ltx25Inventory = null;
+  try {
+    ltx25Inventory = JSON.parse(
+      await readFile(path.join(root, LTX25_WEIGHTS_INVENTORY_PATH), "utf8"),
+    );
+  } catch {
+    ltx25Inventory = null;
+  }
   const manifestSha256 = sha256(evidenceBody);
   // sc-22734: the lanes whose engine has no staged composition at all, derived from the manifest's
   // own structural exemptions. Threaded into every derivability decision below so the ONE anchor
@@ -2022,6 +2172,7 @@ export async function buildAnchorStore({
       else byIdentity.set(key, [candidate]);
     }
   }
+  const implementedByLane = implementedMeasuresByLane(resolvedMatrix, byRegimeIdentity);
   const extracted = new Map();
   for (const [key, candidates] of byIdentity) {
     const chosen = selectRepresentative(candidates, stagedExemptLanes);
@@ -2033,6 +2184,7 @@ export async function buildAnchorStore({
     const cell = catalogByCell.get(
       cellKey(chosen.modelId, chosen.backend, chosen.tier),
     );
+    const laneKey = `${chosen.modelId}:${chosen.backend}`;
     extracted.set(
       key,
       anchorRow(
@@ -2041,8 +2193,74 @@ export async function buildAnchorStore({
         previousStore,
         underivedReasonFor(chosen),
         stagedExemptLanes,
+        {
+          manifest,
+          ltx25Inventory,
+          implementedMeasures: implementedByLane.get(laneKey) ?? [],
+          allowUnstamped,
+        },
       ),
     );
+  }
+
+  // SW-7418 / MMA-2 (D1): promote existing packaged overlay-free resident and fully optimized
+  // captures into `regimeAnchors` whenever the model quant does not already carry that role via
+  // `extracted` or an explicit `target.anchorRegime` capture.
+  for (const candidate of completedRenders) {
+    if (candidate.regime !== null || candidate.overlay !== null) continue;
+    if (!catalogByCell.has(cellKey(candidate.modelId, candidate.backend, candidate.tier))) {
+      continue;
+    }
+    const ik = identityKey(candidate);
+    const laneKey = `${candidate.modelId}:${candidate.backend}`;
+    const implementedMeasures = implementedByLane.get(laneKey) ?? [];
+    const stagedUnconditional =
+      candidate.backend === "mlx" && ENGINES_THAT_ALWAYS_STAGE.mlx.has(candidate.provider);
+    const role = classifyAnchorRole({
+      measuredRegime: candidate.measuredRegime,
+      regime: null,
+      implementedMeasures,
+      stagedResidencyUnconditional: stagedUnconditional,
+    });
+    const baseRow = extracted.get(ik);
+    if (role === "resident" || role === "resident_and_optimized") {
+      const baseHasResident =
+        baseRow?.anchorRole === "resident" || baseRow?.anchorRole === "resident_and_optimized";
+      const regimeKey = `${ik}:resident`;
+      if (!baseHasResident && !byRegimeIdentity.has(regimeKey)) {
+        const promoted = { ...candidate, regime: "resident", promoted: true };
+        promoted.current = isCurrentAtPin(promoted, { closures, previousStore });
+        promoted.incumbent = isIncumbent(promoted, previousStore);
+        byRegimeIdentity.set(regimeKey, [promoted]);
+      } else if (!baseHasResident && byRegimeIdentity.has(regimeKey)) {
+        const bucket = byRegimeIdentity.get(regimeKey);
+        if (bucket.every((entry) => entry.promoted === true)) {
+          const promoted = { ...candidate, regime: "resident", promoted: true };
+          promoted.current = isCurrentAtPin(promoted, { closures, previousStore });
+          promoted.incumbent = isIncumbent(promoted, previousStore);
+          bucket.push(promoted);
+        }
+      }
+    }
+    if (role === "optimized") {
+      const baseHasOptimized =
+        baseRow?.anchorRole === "optimized" || baseRow?.anchorRole === "resident_and_optimized";
+      const regimeKey = `${ik}:optimized`;
+      if (!baseHasOptimized && !byRegimeIdentity.has(regimeKey)) {
+        const promoted = { ...candidate, regime: "optimized", promoted: true };
+        promoted.current = isCurrentAtPin(promoted, { closures, previousStore });
+        promoted.incumbent = isIncumbent(promoted, previousStore);
+        byRegimeIdentity.set(regimeKey, [promoted]);
+      } else if (!baseHasOptimized && byRegimeIdentity.has(regimeKey)) {
+        const bucket = byRegimeIdentity.get(regimeKey);
+        if (bucket.every((entry) => entry.promoted === true)) {
+          const promoted = { ...candidate, regime: "optimized", promoted: true };
+          promoted.current = isCurrentAtPin(promoted, { closures, previousStore });
+          promoted.incumbent = isIncumbent(promoted, previousStore);
+          bucket.push(promoted);
+        }
+      }
+    }
   }
 
   // 2. Every emitted anchor must cite a corpus the Rust loader compiles in. A sibling story's
@@ -2053,17 +2271,23 @@ export async function buildAnchorStore({
     compareText(left.id, right.id),
   );
   assertPackagedSources(anchors, packagedSources);
-  // SW-F363: one row per (cell, pipeline axes, regime). No derivation law is asked: a regime anchor
-  // records its measured point — the two-anchor rule's lowest- and highest-memory fits and the
-  // overlay witness — and the cell's derivation anchor above is untouched by it.
+  // SW-F363 + SW-7418: one row per (cell, pipeline axes, regime). Records both explicit regime
+  // captures and promoted historical resident/optimized captures.
   const regimeAnchors = [...byRegimeIdentity.values()]
     .map((candidates) => {
       const chosen = selectRepresentative(candidates, stagedExemptLanes);
+      const laneKey = `${chosen.modelId}:${chosen.backend}`;
       return regimeAnchorRow(
         chosen,
         catalogByCell.get(cellKey(chosen.modelId, chosen.backend, chosen.tier)),
         previousStore,
         stagedExemptLanes,
+        {
+          manifest,
+          ltx25Inventory,
+          implementedMeasures: implementedByLane.get(laneKey) ?? [],
+          allowUnstamped,
+        },
       );
     })
     .sort((left, right) => compareText(left.id, right.id));
@@ -2223,10 +2447,12 @@ async function main() {
   // Off unless asked for, and `--check` gets the same resolution a generation gets: the check is
   // "regenerate from the committed evidence and compare", with no seeding from the file under test.
   const inferenceRoot = rootFlag === -1 ? null : (args[rootFlag + 1] ?? null);
-  const store = await buildAnchorStore({ inferenceRoot });
+  const isCheck = args.includes("--check");
+  const allowUnstamped = !isCheck && args.includes("--allow-unstamped");
+  const store = await buildAnchorStore({ inferenceRoot, allowUnstamped });
   const serialised = serialiseStore(store);
   const target = path.join(ROOT, STORE_PATH);
-  if (args.includes("--check")) {
+  if (isCheck) {
     const existing = await readFile(target, "utf8");
     if (existing !== serialised) {
       process.stderr.write(

@@ -191,20 +191,43 @@ pub(crate) fn needed_gb(lane: RestoreLane, plan: &RestorationPlan) -> f64 {
 /// working-set threshold, exactly like the SVD gate). `None` admits; no budget signal admits (the
 /// worker-wide convention: no invented signal means no refusal). A refusal names what the request
 /// needs and the levers that actually move it; it never changes the scale or budget mode itself.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn admission_error(
     lane: RestoreLane,
     plan: &RestorationPlan,
     total_gb: Option<f64>,
 ) -> Option<WorkerError> {
+    admission_with_minimum(lane, plan, total_gb, None, None).err()
+}
+
+/// Minimum-aware Iris restoration admission (`SW-7419` / `MMA-3`, `D4`, `D8`, `E5`).
+///
+/// Returns `Ok(Some(warning))` when the live budget is strictly below the cell minimum yet today's
+/// rule admits, `Ok(None)` when admitted cleanly, or `Err(WorkerError)` when refused below the
+/// minimum.
+pub(crate) fn admission_with_minimum(
+    lane: RestoreLane,
+    plan: &RestorationPlan,
+    total_gb: Option<f64>,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+    exact_replay: Option<&sceneworks_core::admission::ExactReplayPin>,
+) -> Result<Option<sceneworks_core::admission::MemoryWarning>, WorkerError> {
     let (backend, reserve) = match lane {
         RestoreLane::Mlx => ("mlx", MLX_RESERVE_GB),
         RestoreLane::Candle => ("candle", CANDLE_RESERVE_GB),
     };
     let needed = needed_gb(lane, plan);
-    let decision =
-        crate::admission::utility::admit_iris_restoration(backend, needed, reserve, total_gb);
-    let crate::admission::AdmissionDecision::Refuse(refusal) = decision else {
-        return None;
+    let resolved = crate::admission::utility::admit_iris_restoration_with_minimum(
+        backend,
+        needed,
+        reserve,
+        total_gb,
+        None,
+        minimum,
+        exact_replay,
+    );
+    let crate::admission::AdmissionDecision::Refuse(refusal) = resolved.decision else {
+        return Ok(resolved.warning);
     };
     let total_gb = total_gb.unwrap_or(0.0);
     let (memory, device) = match lane {
@@ -230,7 +253,7 @@ pub(crate) fn admission_error(
         plan_summary(plan),
         needed.ceil(),
     );
-    Some(crate::admission::refusal_to_worker_error(
+    Err(crate::admission::refusal_to_worker_error(
         refusal.with_message(message),
     ))
 }

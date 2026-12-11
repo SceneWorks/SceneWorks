@@ -28,10 +28,14 @@ use crate::fit_gate::{VramBudget, BYTES_PER_GIB};
 use crate::WorkerResult;
 
 /// Emulate a smaller Mac: force the total unified-memory budget (GiB).
-pub(crate) const MLX_MEMORY_CAP_ENV: &str = "SCENEWORKS_MLX_MEMORY_CAP_GB";
+pub(crate) use sceneworks_core::host_capacity::MLX_MEMORY_CAP_ENV;
 
 /// Emulate a smaller NVIDIA card: cap usable VRAM (GiB).
-pub(crate) const CUDA_VRAM_CAP_ENV: &str = "SCENEWORKS_CUDA_VRAM_CAP_GB";
+#[cfg_attr(
+    any(target_os = "macos", not(feature = "backend-candle")),
+    allow(unused_imports)
+)]
+pub(crate) use sceneworks_core::host_capacity::CUDA_VRAM_CAP_ENV;
 
 /// Exact bytes per binary gigabyte (GiB = 2^30).
 pub const BYTES_PER_GIB_U64: u64 = 1u64 << 30;
@@ -99,50 +103,12 @@ pub enum HostRamProbeMode {
     WindowsCommitBounded,
 }
 
-/// Convert GiB to exact bytes with nearest-byte rounding (non-finite / non-positive => `0`).
-pub fn gib_to_bytes_rounded(gib: f64) -> u64 {
-    if !gib.is_finite() || gib <= 0.0 {
-        return 0;
-    }
-    (gib * BYTES_PER_GIB).round().clamp(0.0, u64::MAX as f64) as u64
-}
-
-/// Convert GiB to exact bytes with floor rounding (non-finite / non-positive => `0`).
-pub fn gib_to_bytes_floor(gib: f64) -> u64 {
-    if !gib.is_finite() || gib <= 0.0 {
-        return 0;
-    }
-    (gib * BYTES_PER_GIB).floor().clamp(0.0, u64::MAX as f64) as u64
-}
-
-/// Convert GiB to exact bytes with ceiling rounding (non-finite / non-positive => `0`).
-pub fn gib_to_bytes_ceil(gib: f64) -> u64 {
-    if !gib.is_finite() || gib <= 0.0 {
-        return 0;
-    }
-    (gib * BYTES_PER_GIB).ceil().clamp(0.0, u64::MAX as f64) as u64
-}
-
-/// Convert bytes to GiB.
-pub fn bytes_to_gib(bytes: u64) -> f64 {
-    bytes as f64 / BYTES_PER_GIB
-}
-
-/// Parse a positive finite GiB emulation cap from an environment string.
-pub fn parse_memory_cap(raw: Option<&str>) -> Option<f64> {
-    let value = raw?.trim().parse::<f64>().ok()?;
-    (value.is_finite() && value > 0.0).then_some(value)
-}
-
-/// Read the active MLX small-Mac emulation cap (`SCENEWORKS_MLX_MEMORY_CAP_GB`).
-pub fn mlx_memory_cap_gb() -> Option<f64> {
-    parse_memory_cap(std::env::var(MLX_MEMORY_CAP_ENV).ok().as_deref())
-}
-
-/// Read the active Candle small-card emulation cap (`SCENEWORKS_CUDA_VRAM_CAP_GB`).
-pub fn cuda_vram_cap_gb() -> Option<f64> {
-    parse_memory_cap(std::env::var(CUDA_VRAM_CAP_ENV).ok().as_deref())
-}
+pub use sceneworks_core::host_capacity::{
+    bytes_to_gib, candle_vram_reserve_bytes, cuda_vram_cap_gb, gib_to_bytes_ceil,
+    gib_to_bytes_floor, gib_to_bytes_rounded, mlx_memory_cap_gb, mlx_unified_reserve_bytes,
+    parse_memory_cap, probe_local_host_ram_total_capacity, probe_mlx_total_unified_capacity,
+    resolve_emulated_unified_total_gib,
+};
 
 /// Apply the small-card emulation cap to a real VRAM reading.
 ///
@@ -160,21 +126,6 @@ pub(crate) fn apply_vram_cap(real: Option<VramBudget>, cap: Option<f64>) -> Opti
         }
         None => real,
     }
-}
-
-/// Resolve the emulated unified-memory total (GiB) or return typed [`BudgetUnavailable`] (`ADM-8`).
-pub fn resolve_emulated_unified_total_gib(
-    probed_gib: Option<f64>,
-    cap_gb: Option<f64>,
-) -> Result<f64, BudgetUnavailable> {
-    cap_gb.or(probed_gib).ok_or_else(|| {
-        BudgetUnavailable::new(
-            BudgetDomain::UnifiedMemory,
-            "unified_memory_probe_unavailable",
-            "unified memory total could not be read from sysctl hw.memsize and no emulation cap is set",
-        )
-        .with_source("sysctl:hw.memsize")
-    })
 }
 
 /// Resolve the emulated Candle VRAM budget or return typed [`BudgetUnavailable`] (`ADM-8`).
@@ -1086,19 +1037,16 @@ impl HostRamBudget {
                         )
                         .with_source("windows:Win32_OperatingSystem"));
                     }
-                    String::from_utf8_lossy(&output.stdout)
-                        .trim()
-                        .parse::<u64>()
-                        .ok()
-                        .and_then(|kib| kib.checked_mul(1024))
-                        .ok_or_else(|| {
+                    parse_windows_kib_output(&String::from_utf8_lossy(&output.stdout)).ok_or_else(
+                        || {
                             BudgetUnavailable::new(
                                 BudgetDomain::HostRam,
                                 "windows_host_probe_parse_failed",
                                 "FreePhysicalMemory output could not be parsed as KiB",
                             )
                             .with_source("windows:Win32_OperatingSystem")
-                        })
+                        },
+                    )
                 }
                 #[cfg(target_os = "macos")]
                 {
@@ -1251,6 +1199,194 @@ pub(crate) fn probe_mlx_total_unified_bytes() -> Result<u64, BudgetUnavailable> 
         Ok(raw_unified_memory_bytes().unwrap_or_else(|| gib_to_bytes_rounded(total_gib)))
     }
 }
+
+/// Build a non-evicting live unified-memory snapshot for worker claim-time pre-guard admission
+/// (`SW-7417`, `E3`, `E5`).
+///
+/// Combines total unified memory (honouring `SCENEWORKS_MLX_MEMORY_CAP_GB`), live available
+/// unified memory (from `vm_stat`, capturing active non-reclaimable memory from other apps/OS),
+/// and reclaimable in-process memory (`cached_generator_bytes + mlx_allocator_cache_bytes`,
+/// clamped to `committed_bytes`) WITHOUT calling `mlx_rs::memory::clear_cache()`.
+pub(crate) fn mlx_live_pre_guard_snapshot_from_readings(
+    raw_total_bytes: Option<u64>,
+    cap_gb: Option<f64>,
+    raw_available_bytes: Option<u64>,
+    mlx_allocator_cache_bytes: u64,
+    cached_generator_bytes: u64,
+) -> Result<MemoryBudgetSnapshot, BudgetUnavailable> {
+    let total_gib = resolve_emulated_unified_total_gib(raw_total_bytes.map(bytes_to_gib), cap_gb)?;
+    let total_bytes = if cap_gb.is_some() {
+        gib_to_bytes_rounded(total_gib)
+    } else {
+        raw_total_bytes.unwrap_or_else(|| gib_to_bytes_rounded(total_gib))
+    };
+    let reserve_bytes = mlx_unified_reserve_bytes(total_gib);
+    let free_bytes = raw_available_bytes.map_or(total_bytes, |avail| avail.min(total_bytes));
+    let committed_bytes = total_bytes.saturating_sub(free_bytes);
+    let reclaimable_bytes = cached_generator_bytes
+        .saturating_add(mlx_allocator_cache_bytes)
+        .min(committed_bytes);
+    let cache_state = if reclaimable_bytes > 0 {
+        MemoryCacheState::Warm
+    } else {
+        MemoryCacheState::Cold
+    };
+    Ok(mlx_unified_snapshot_from_bytes(
+        total_bytes,
+        committed_bytes,
+        reclaimable_bytes,
+        reserve_bytes,
+        cache_state,
+    ))
+}
+
+/// Non-evicting live unified-memory snapshot for worker claim-time pre-guard checks (`SW-7417`,
+/// `E3`). Never calls `mlx_rs::memory::clear_cache()` and never evicts cached generators.
+pub(crate) async fn probe_mlx_pre_guard_live_snapshot(
+) -> Result<MemoryBudgetSnapshot, BudgetUnavailable> {
+    let raw_total_bytes = raw_unified_memory_bytes();
+    let cap_gb = mlx_memory_cap_gb();
+    #[cfg(target_os = "macos")]
+    let (raw_available_bytes, mlx_allocator_cache_bytes) = (
+        probe_macos_available_unified_bytes().await,
+        crate::inference_runtime::mlx::cache_memory_bytes(),
+    );
+    #[cfg(not(target_os = "macos"))]
+    let (raw_available_bytes, mlx_allocator_cache_bytes) = (None, 0u64);
+    let cached_generator_bytes = cached_generator_residency_bytes();
+    mlx_live_pre_guard_snapshot_from_readings(
+        raw_total_bytes,
+        cap_gb,
+        raw_available_bytes,
+        mlx_allocator_cache_bytes,
+        cached_generator_bytes,
+    )
+}
+
+/// Aggregate a worker's single- or multi-GPU (`"0,1"`) Candle preflight snapshots over an
+/// injectable per-card probe (`SW-7417`, `E3`, `E10`).
+///
+/// Splits comma-separated `gpu_id` using [`crate::iris_training::worker_gpu_ids`]:
+/// - Fails closed with [`BudgetUnavailable`] if `gpu_id` lists no NVIDIA GPU or if any listed
+///   card is unreadable (matching `iris_training::worker_card_capacity_gb`).
+/// - For multiple cards, takes the smallest card's `total_bytes` (matching Iris per-card capacity)
+///   and the busiest/smallest card's live headroom (`free + reclaimable`), preserving SW-F352's
+///   dedicated-VRAM reserve.
+pub(crate) async fn probe_candle_multi_gpu_preflight_snapshot_with<F, Fut>(
+    gpu_id: &str,
+    probe_card: F,
+) -> Result<MemoryBudgetSnapshot, BudgetUnavailable>
+where
+    F: Fn(String) -> Fut,
+    Fut: Future<Output = Result<MemoryBudgetSnapshot, BudgetUnavailable>>,
+{
+    let ids = crate::iris_training::worker_gpu_ids(gpu_id);
+    if ids.is_empty() {
+        return Err(BudgetUnavailable::new(
+            BudgetDomain::DeviceVram,
+            "vram_probe_unavailable",
+            format!("no NVIDIA GPU id configured in {gpu_id:?}"),
+        )
+        .with_source("nvidia_smi:cached_preflight"));
+    }
+    if ids.len() == 1 {
+        return probe_card(ids[0].clone()).await;
+    }
+    let mut min_total: Option<u64> = None;
+    let mut min_live_before_reserve: Option<u64> = None;
+    let mut max_reserve: u64 = 0;
+    let mut cache_state = MemoryCacheState::Cold;
+    for id in ids {
+        let snapshot = probe_card(id).await?;
+        let domain = snapshot.domain(BudgetDomain::DeviceVram).ok_or_else(|| {
+            BudgetUnavailable::new(
+                BudgetDomain::DeviceVram,
+                "vram_probe_unavailable",
+                "Candle preflight snapshot omitted DeviceVram domain",
+            )
+            .with_source("nvidia_smi:cached_preflight")
+        })?;
+        let live_before_reserve = domain
+            .free_bytes()
+            .saturating_add(domain.reclaimable_bytes)
+            .min(domain.total_bytes);
+        min_total = Some(min_total.map_or(domain.total_bytes, |prev| prev.min(domain.total_bytes)));
+        min_live_before_reserve = Some(
+            min_live_before_reserve
+                .map_or(live_before_reserve, |prev| prev.min(live_before_reserve)),
+        );
+        max_reserve = max_reserve.max(domain.reserve_bytes);
+        if snapshot.cache_state == MemoryCacheState::Warm {
+            cache_state = MemoryCacheState::Warm;
+        }
+    }
+    let total_bytes = min_total.ok_or_else(|| {
+        BudgetUnavailable::new(
+            BudgetDomain::DeviceVram,
+            "vram_probe_unavailable",
+            format!("CUDA VRAM budget unavailable for GPUs {gpu_id:?}"),
+        )
+        .with_source("nvidia_smi:cached_preflight")
+    })?;
+    let live_bytes = min_live_before_reserve.unwrap_or(0).min(total_bytes);
+    let device = DomainBudget::from_total_and_free(
+        BudgetDomain::DeviceVram,
+        total_bytes,
+        live_bytes,
+        0,
+        max_reserve,
+    );
+    Ok(MemoryBudgetSnapshot::single_domain(device, cache_state))
+}
+
+/// Non-evicting Candle preflight snapshot for worker claim-time pre-guard checks (`SW-7417`, `E3`).
+///
+/// Supports both single-GPU (`"0"`) and comma-separated multi-GPU (`"0,1"`) worker configs and
+/// retains SW-F352's [`crate::fit_gate::DEDICATED_VRAM_ALLOCATOR_SLACK_GB`] (2.0 GiB) reserve
+/// (`MinimumReserveRule` avoids double-subtracting it for Iris Candle floors).
+pub(crate) async fn probe_candle_pre_guard_snapshot(
+    gpu_id: &str,
+) -> Result<MemoryBudgetSnapshot, BudgetUnavailable> {
+    if crate::iris_training::worker_gpu_ids(gpu_id).is_empty() && cuda_vram_cap_gb().is_some() {
+        return CandleBackendBudget::cached_preflight(gpu_id.to_owned())
+            .probe_async(AdmissionPhase::Plan, "")
+            .await;
+    }
+    probe_candle_multi_gpu_preflight_snapshot_with(gpu_id, |id| async move {
+        CandleBackendBudget::cached_preflight(id)
+            .probe_async(AdmissionPhase::Plan, "")
+            .await
+    })
+    .await
+}
+
+/// Non-evicting host-RAM snapshot for worker claim-time pre-guard checks (`SW-7423`, `D9 a`, `E3`).
+///
+/// Used by host-memory-routed jobs such as `ModelConvert` (and off-Mac SheetSage2 transcription).
+/// Honours `SCENEWORKS_MLX_MEMORY_CAP_GB` on macOS unified-memory hosts so small-Mac emulation
+/// caps apply uniformly.
+pub(crate) async fn probe_host_ram_pre_guard_snapshot(
+) -> Result<MemoryBudgetSnapshot, BudgetUnavailable> {
+    let raw_avail_bytes = HostRamBudget::available_physical()
+        .probe_available_bytes()
+        .await?;
+    #[cfg(target_os = "macos")]
+    let avail_bytes = mlx_memory_cap_gb()
+        .map(|cap_gb| raw_avail_bytes.min(gib_to_bytes_rounded(cap_gb)))
+        .unwrap_or(raw_avail_bytes);
+    #[cfg(not(target_os = "macos"))]
+    let avail_bytes = raw_avail_bytes;
+    Ok(MemoryBudgetSnapshot::single_domain(
+        DomainBudget::new(BudgetDomain::HostRam, avail_bytes, 0, 0, 0),
+        MemoryCacheState::Cold,
+    ))
+}
+
+/// Parse a Windows `Win32_OperatingSystem` KiB output (`FreePhysicalMemory` or
+/// `TotalVisibleMemorySize`) into bytes. Returns `None` on empty, zero, non-numeric, or
+/// overflowing input.
+#[cfg_attr(not(any(windows, test)), allow(unused_imports))]
+pub(crate) use sceneworks_core::host_capacity::parse_windows_kib_output;
 
 /// Metal recommended working-set ceiling in bytes on macOS (`None` if zero or unavailable).
 #[cfg(target_os = "macos")]

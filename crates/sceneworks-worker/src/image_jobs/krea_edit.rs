@@ -352,11 +352,32 @@ pub(super) async fn generate_krea_edit_stream(
     // Krea "text style" tap-reweight gain (sc-12009) — self-gates on `ui.textStyleGain` (Krea only),
     // applied to the edit lane's POSITIVE grounded context by the engine (inference sc-12009).
     let text_style_gain = resolve_text_style_gain(request);
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let overlay_bytes =
+        crate::admission::image::request_overlay_bytes_for_minimum(&request.loras, Some(&spec));
+    let tier_label = memory_plan.tier_label();
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        "mlx",
+        tier_label,
+        width,
+        height,
+        1,
+        sources.len() as u32,
+        overlay_bytes,
+        "edit_image",
+        exact_replay_pin.is_some(),
+    );
+    let run_warning_runtime = tokio::runtime::Handle::current();
+    let run_warning_api = api.clone();
+    let run_warning_settings = settings.clone();
+    let run_warning_job_id = job.id.clone();
     let (cancel, rx, blocking) = start_cached_gen_stream_with_request_state(
         job.id.clone(),
         engine_id,
         adapter_count,
-        spec,
+        crate::generator_cache::GeneratorRequestLoad::from(spec).with_minimum(cell_minimum.clone()),
         format!("{engine_id} load failed"),
         move |generator,
               cache_state,
@@ -378,7 +399,7 @@ pub(super) async fn generate_krea_edit_stream(
                     if cancel.is_cancelled() {
                         return Ok(None);
                     }
-                    let memory_evaluation = crate::mlx_fit_gate::evaluate_request(
+                    let memory_evaluation = crate::mlx_fit_gate::evaluate_request_with_minimum(
                         generator,
                         &memory_plan,
                         &memory_inputs,
@@ -386,7 +407,24 @@ pub(super) async fn generate_krea_edit_stream(
                         loaded_policy.offload_policy,
                         warm_policy.take(),
                         external_committed_bytes,
+                        cell_minimum.as_ref(),
+                        exact_replay_pin.as_ref(),
                     )?;
+                    if let Some(warning) =
+                        crate::admission::image::below_minimum_warning_for_mlx_evaluation(
+                            &memory_evaluation,
+                            cell_minimum.as_ref(),
+                            exact_replay_pin.as_ref(),
+                        )
+                    {
+                        crate::progress::spawn_report_memory_warning(
+                            &run_warning_runtime,
+                            run_warning_api.clone(),
+                            run_warning_settings.clone(),
+                            run_warning_job_id.clone(),
+                            warning,
+                        );
+                    }
                     request_cache_state = gen_core::MemoryCacheState::Warm;
                     let _request_memory_limit = memory_evaluation
                         .process_limit_bytes

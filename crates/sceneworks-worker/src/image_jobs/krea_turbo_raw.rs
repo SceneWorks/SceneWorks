@@ -386,7 +386,7 @@ pub(super) async fn generate_krea_turbo_on_raw_stream(
             1,
         ));
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    let offload_policy = admit_candle_base(
+    let (offload_policy, base_warning) = admit_candle_base(
         request,
         settings,
         &weights_dir,
@@ -396,6 +396,10 @@ pub(super) async fn generate_krea_turbo_on_raw_stream(
         crate::mlx_fit_gate::engine_supports_sequential(engine_id),
     )
     .await?;
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    if let Some(warning) = base_warning {
+        crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+    }
     let repo = model_repo(request, &raw_model);
     // Raw and Turbo share the `mlx_krea` adapter label, so telemetry names the family either way.
     let adapter_label = raw_model.adapter_label();
@@ -463,11 +467,43 @@ pub(super) async fn generate_krea_turbo_on_raw_stream(
     } else {
         None
     };
+    #[cfg(target_os = "macos")]
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    #[cfg(target_os = "macos")]
+    let overlay_bytes =
+        crate::admission::image::request_overlay_bytes_for_minimum(&request.loras, Some(&spec));
+    #[cfg(target_os = "macos")]
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        "mlx",
+        resolved_tier.unwrap_or("bf16"),
+        width,
+        height,
+        request.count.max(1),
+        0,
+        overlay_bytes,
+        &request.mode,
+        exact_replay_pin.is_some(),
+    );
+    #[cfg(target_os = "macos")]
+    let run_warning_runtime = tokio::runtime::Handle::current();
+    #[cfg(target_os = "macos")]
+    let run_warning_api = api.clone();
+    #[cfg(target_os = "macos")]
+    let run_warning_settings = settings.clone();
+    #[cfg(target_os = "macos")]
+    let run_warning_job_id = job.id.clone();
+    #[cfg(target_os = "macos")]
+    let request_load =
+        crate::generator_cache::GeneratorRequestLoad::from(spec).with_minimum(cell_minimum.clone());
+    #[cfg(not(target_os = "macos"))]
+    let request_load = crate::generator_cache::GeneratorRequestLoad::from(spec);
     let (cancel, rx, blocking) = start_cached_gen_stream_with_request_state(
         job.id.clone(),
         engine_id,
         adapter_count,
-        spec,
+        request_load,
         format!("{engine_id} load failed"),
         move |generator,
               cache_state,
@@ -497,7 +533,7 @@ pub(super) async fn generate_krea_turbo_on_raw_stream(
                     }
                     #[cfg(target_os = "macos")]
                     let evaluation = if let Some((plan, inputs)) = guided_memory.as_ref() {
-                        let evaluation = crate::mlx_fit_gate::evaluate_request(
+                        let evaluation = crate::mlx_fit_gate::evaluate_request_with_minimum(
                             generator,
                             plan,
                             inputs,
@@ -505,7 +541,24 @@ pub(super) async fn generate_krea_turbo_on_raw_stream(
                             loaded_policy.offload_policy,
                             warm_policy.take(),
                             external_committed_bytes,
+                            cell_minimum.as_ref(),
+                            exact_replay_pin.as_ref(),
                         )?;
+                        if let Some(warning) =
+                            crate::admission::image::below_minimum_warning_for_mlx_evaluation(
+                                &evaluation,
+                                cell_minimum.as_ref(),
+                                exact_replay_pin.as_ref(),
+                            )
+                        {
+                            crate::progress::spawn_report_memory_warning(
+                                &run_warning_runtime,
+                                run_warning_api.clone(),
+                                run_warning_settings.clone(),
+                                run_warning_job_id.clone(),
+                                warning,
+                            );
+                        }
                         cache_state = gen_core::MemoryCacheState::Warm;
                         Some(evaluation)
                     } else {

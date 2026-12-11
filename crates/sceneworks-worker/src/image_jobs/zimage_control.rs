@@ -680,13 +680,36 @@ pub(super) async fn generate_candle_zimage_control_stream(
         tier,
         control_bytes,
     );
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        "candle",
+        tier,
+        width,
+        height,
+        1,
+        1,
+        control_bytes,
+        &request.mode,
+        exact_replay_pin.is_some(),
+    );
+    let reserve_gb = budget.map_or(0.0, crate::vram_gate::ladder_reserve_gb);
+    let live_budget_bytes = budget.map(|b| {
+        let free_b = crate::admission::budget::gib_to_bytes_rounded(b.free_gb);
+        let default_res = crate::admission::budget::gib_to_bytes_rounded(reserve_gb);
+        let res = cell_minimum.as_ref().map_or(default_res, |m| {
+            m.reserve_rule.resolve_reserve_bytes(default_res)
+        });
+        free_b.saturating_sub(res)
+    });
     // Declaration refusal is terminal. In particular, Control+PiD is not the declared
     // SingleControl profile; it must keep the historical dense/default request memory and cannot
     // re-enter the generic selector through its provider contract or estimate fallback.
     let evaluation = if selected_spec.load_shape_declaration_result
         == gen_core::LoadShapeDeclarationResult::Applied
     {
-        crate::candle_memory_strategy::evaluate_shared_image(
+        crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag_and_minimum(
             engine_id,
             &request.model,
             &selected_spec,
@@ -707,14 +730,27 @@ pub(super) async fn generate_candle_zimage_control_stream(
             false,
             false,
             budget,
-            budget.map_or(0.0, crate::vram_gate::ladder_reserve_gb),
+            reserve_gb,
             needed,
             control_bytes,
             gen_core::MemoryCacheState::Cold,
+            None,
+            None,
+            0,
+            None,
+            cell_minimum.as_ref(),
         )?
     } else {
         None
     };
+    if let Some(warning) = crate::admission::image::below_minimum_warning_for_candle_budget(
+        live_budget_bytes,
+        cell_minimum.as_ref(),
+        exact_replay_pin.as_ref(),
+        sceneworks_core::admission::MemoryWarningPhase::Claim,
+    ) {
+        crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+    }
     let memory = evaluation
         .as_ref()
         .and_then(|evaluation| evaluation.memory)

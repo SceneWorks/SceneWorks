@@ -26,6 +26,7 @@ fn import_creation_retry_and_duplicate_mint_distinct_private_claims() {
             duplicate_of_job_id: None,
             attempts: 1,
             initial_status: None,
+            memory_warning: None,
         })
         .unwrap();
     assert_eq!(proof(&original).len(), 64);
@@ -72,6 +73,7 @@ fn legacy_queued_import_receives_private_proof_on_claim() {
             duplicate_of_job_id: None,
             attempts: 1,
             initial_status: None,
+            memory_warning: None,
         })
         .unwrap();
     let mut old_payload = job.payload;

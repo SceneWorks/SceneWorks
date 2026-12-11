@@ -55,6 +55,9 @@ const UNSUPPORTED_ADVANCED: &[&str] = &[
     "pag",
     // SW-6132: Supra-2's DiT runs its own attention (`SHARED_ATTENTION_ROUTING` Bespoke).
     "lossyAttention",
+    // SW-7444: Supra-2 does not implement diffusion step caching.
+    "stepCache",
+    "step_cache",
     "lowResStart",
     "chainedDenoisePasses",
     "promptBatch",

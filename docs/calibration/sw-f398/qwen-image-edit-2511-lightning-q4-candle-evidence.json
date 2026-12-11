@@ -1,0 +1,200 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "SceneWorks/qwen-image-edit-2511-candle",
+        "resolvedRevision": "c8cb2566415852b1f3c9929b3462b3e828e49b5f",
+        "variant": "q4"
+      },
+      "backend": "candle",
+      "calibrationFingerprint": "qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
+      "capturedAt": "2026-12-10T04:36:26Z",
+      "coTenantCensus": {
+        "admission": "fits",
+        "coTenants": [],
+        "freeBytes": 102168002560,
+        "gpu": "1",
+        "observedAt": "2026-12-10T04:35:43.005Z",
+        "requirementBytes": 57000000000,
+        "requirementSource": "manifest candle.vramGbByTier.q4",
+        "reserveBytes": 2147483648,
+        "schemaVersion": 1,
+        "totalBytes": 102641958912,
+        "usedBytes": 4194304,
+        "utilizationPercent": 0
+      },
+      "diagnostics": {
+        "adapter": "memory-candle-adapter:qwen-edit-lightning-anchor",
+        "blockers": [
+          "sc-22728 anchor capture measures exact per-phase memory and strategy identity for the Candle Qwen-Image-Edit-2511 lane; it intentionally remains gated because this run does not repeat the full promotion-quality, negative-mutation, and lifecycle scenario suite"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "conditioningDevicePeakDelta",
+            "unit": "bytes",
+            "value": 33276559360
+          },
+          {
+            "name": "denoiseDevicePeakDelta",
+            "unit": "bytes",
+            "value": 32404144128
+          },
+          {
+            "name": "decodeDevicePeakDelta",
+            "unit": "bytes",
+            "value": 32404144128
+          },
+          {
+            "name": "overallDevicePeakDelta",
+            "unit": "bytes",
+            "value": 33276559360
+          },
+          {
+            "name": "referenceImages",
+            "unit": "count",
+            "value": 1
+          },
+          {
+            "name": "builtInAdapters",
+            "unit": "count",
+            "value": 1
+          }
+        ]
+      },
+      "evidenceScope": "candidate",
+      "fixture": "qwen-edit-lightning-candle-q4-seed15817-step4",
+      "hardware": {
+        "computeCapability": "12.0",
+        "deviceId": "1",
+        "driverVersion": "621.47",
+        "memoryBytes": 102641958912,
+        "name": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+        "probe": "C:\\WINDOWS\\System32\\nvidia-smi.exe selected through CUDA_VISIBLE_DEVICES",
+        "runtimeVersion": "12.9"
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-bd90850e9a0499ee9f2b",
+      "loadShape": "eager_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "SceneWorks/qwen-image-edit-2511-candle@c8cb2566415852b1f3c9929b3462b3e828e49b5f:q4",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-fa6b3348cf563e734485",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 33276559360,
+          "allocatorBytes": 33276559360,
+          "reclaimableBytes": 0
+        },
+        "decode": {
+          "activeBytes": 32404144128,
+          "allocatorBytes": 32404144128,
+          "reclaimableBytes": 0
+        },
+        "denoise": {
+          "activeBytes": 32404144128,
+          "allocatorBytes": 32404144128,
+          "reclaimableBytes": 0
+        },
+        "overall": {
+          "activeBytes": 33276559360,
+          "allocatorBytes": 33276559360,
+          "reclaimableBytes": 0
+        }
+      },
+      "predictedPeakBytes": null,
+      "quality": {
+        "result": "not_run"
+      },
+      "repositories": {
+        "inference": {
+          "dirty": false,
+          "revision": "1e49f2be61536a84ba6ed9b57c32284b5a4329b8"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:114849ef7c72099c98e7d58c9558196cda1485eacbcdcc3acb8dce8215caddb2",
+          "revision": "dd54f803b2ddcf2e05b78d15918840d9562a0427"
+        }
+      },
+      "scenarios": [
+        {
+          "name": "exact_fit",
+          "reason": "sc-22728 anchor capture measures exact per-phase memory and strategy identity for the Candle Qwen-Image-Edit-2511 lane; it intentionally remains gated because this run does not repeat the full promotion-quality, negative-mutation, and lifecycle scenario suite",
+          "result": "not_run"
+        },
+        {
+          "name": "unknown_budget",
+          "reason": "sc-22728 anchor capture measures exact per-phase memory and strategy identity for the Candle Qwen-Image-Edit-2511 lane; it intentionally remains gated because this run does not repeat the full promotion-quality, negative-mutation, and lifecycle scenario suite",
+          "result": "not_run"
+        },
+        {
+          "name": "stale_evidence",
+          "reason": "sc-22728 anchor capture measures exact per-phase memory and strategy identity for the Candle Qwen-Image-Edit-2511 lane; it intentionally remains gated because this run does not repeat the full promotion-quality, negative-mutation, and lifecycle scenario suite",
+          "result": "not_run"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "sc-22728 anchor capture measures exact per-phase memory and strategy identity for the Candle Qwen-Image-Edit-2511 lane; it intentionally remains gated because this run does not repeat the full promotion-quality, negative-mutation, and lifecycle scenario suite",
+          "result": "not_run"
+        },
+        {
+          "name": "cancel",
+          "reason": "sc-22728 anchor capture measures exact per-phase memory and strategy identity for the Candle Qwen-Image-Edit-2511 lane; it intentionally remains gated because this run does not repeat the full promotion-quality, negative-mutation, and lifecycle scenario suite",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "sc-22728 anchor capture measures exact per-phase memory and strategy identity for the Candle Qwen-Image-Edit-2511 lane; it intentionally remains gated because this run does not repeat the full promotion-quality, negative-mutation, and lifecycle scenario suite",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "reason": "sc-22728 anchor capture measures exact per-phase memory and strategy identity for the Candle Qwen-Image-Edit-2511 lane; it intentionally remains gated because this run does not repeat the full promotion-quality, negative-mutation, and lifecycle scenario suite",
+          "result": "not_run"
+        },
+        {
+          "name": "overlay",
+          "reason": "the built-in lightx2v Lightning distill LoRA was folded into the MMDiT at load and participated in the measured render",
+          "result": "passed"
+        }
+      ],
+      "status": "gated",
+      "strategy": {
+        "engagedRungs": [
+          "resident",
+          "staged_residency"
+        ],
+        "parameters": {},
+        "rung": "staged_residency"
+      },
+      "sweep": {
+        "axes": [],
+        "cases": [
+          {
+            "parameters": {},
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": false
+      },
+      "target": {
+        "geometry": {
+          "batch": 1,
+          "frames": 1,
+          "height": 1024,
+          "width": 1024
+        },
+        "mode": "edit_image",
+        "modelId": "qwen_image_edit_2511_lightning",
+        "overlay": "lora",
+        "provider": "qwen_image_edit",
+        "tier": "q4"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}

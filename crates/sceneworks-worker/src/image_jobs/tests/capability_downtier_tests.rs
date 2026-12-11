@@ -288,3 +288,145 @@ fn downtier_candidate_range_is_floor_to_default_descending() {
     assert!(!in_range("q4", "q8", Some("q8")));
     assert!(in_range("q8", "q8", Some("q8")));
 }
+
+/// SW-7419 / MMA-3 (D10, D8, D3, AC3):
+/// A request without an exact tier keeps its requested tier while that tier's minimum fits,
+/// considers installed tiers only, and never lands on an uninstalled tier or below the tier
+/// today's chooser picks.
+#[test]
+fn mma3_ac3_d10_keeps_requested_tier_while_minimum_fits_and_never_lands_uninstalled_or_below_legacy(
+) {
+    let gib = 1024_u64 * 1024 * 1024;
+    let bf16_min = 12 * gib;
+    let q8_min = 8 * gib;
+    let q4_min = 5 * gib;
+
+    // 1. Requested tier (`bf16`) is refused by today's chooser (`TooBig`), while `bf16`'s minimum
+    //    fits (`bf16_min + 1`): D10 keeps `bf16` so compositions solve memory before tier changes!
+    let installed_all = [
+        ("bf16", too_big(28.0, 14.0)),
+        ("q8", TierFit::Fits),
+        ("q4", TierFit::Fits),
+    ];
+    let minimums_all = [
+        ("bf16", Some(bf16_min)),
+        ("q8", Some(q8_min)),
+        ("q4", Some(q4_min)),
+    ];
+    assert_eq!(
+        super::choose_downtier_with_minimums(
+            "bf16",
+            &installed_all,
+            &minimums_all,
+            Some(bf16_min + 1),
+        ),
+        DowntierPick::Keep
+    );
+
+    // 2. `bf16`'s minimum does NOT fit (`bf16_min - 1`), `q8`'s minimum fits, today's chooser
+    //    would have dropped all the way to `q4`: D10 lands on `q8` (highest installed tier whose
+    //    minimum fits, above legacy `q4`).
+    let legacy_to_q4 = [
+        ("bf16", too_big(28.0, 10.0)),
+        ("q8", too_big(18.0, 10.0)),
+        ("q4", TierFit::Fits),
+    ];
+    assert_eq!(
+        super::choose_downtier_with_minimums(
+            "bf16",
+            &legacy_to_q4,
+            &minimums_all,
+            Some(q8_min + 1),
+        ),
+        DowntierPick::Downtier("q8")
+    );
+
+    // 3. `q8` is NOT installed (`candidates` only contains installed `[bf16, q4]`), `bf16`'s
+    //    minimum does NOT fit, `q4`'s minimum fits: lands on installed `q4`, never uninstalled `q8`.
+    let q8_not_installed = [("bf16", too_big(28.0, 10.0)), ("q4", too_big(12.0, 10.0))];
+    let minimums_no_q8 = [("bf16", Some(bf16_min)), ("q4", Some(q4_min))];
+    assert_eq!(
+        super::choose_downtier_with_minimums(
+            "bf16",
+            &q8_not_installed,
+            &minimums_no_q8,
+            Some(q8_min + 1),
+        ),
+        DowntierPick::Downtier("q4")
+    );
+
+    // 4. Today's chooser picks `Keep` (e.g. unmeasured `Unknown` tier mapped to `TierFit::Fits` on
+    //    `bf16`), even when `bf16`'s minimum does NOT fit and `q4`'s minimum fits: MUST NEVER land
+    //    below today's chooser -> keeps `bf16` (and downstream admission warns below minimum per
+    //    AC2/D8).
+    let bf16_unknown = [
+        ("bf16", TierFit::Fits),
+        ("q8", TierFit::Fits),
+        ("q4", TierFit::Fits),
+    ];
+    assert_eq!(
+        super::choose_downtier_with_minimums(
+            "bf16",
+            &bf16_unknown,
+            &minimums_all,
+            Some(q4_min + 1),
+        ),
+        DowntierPick::Keep
+    );
+
+    // 5. Today's chooser picks `Downtier("q8")`, even when `q8`'s minimum does NOT fit and `q4`'s
+    //    minimum fits: MUST NEVER land below today's chooser -> keeps `Downtier("q8")`.
+    assert_eq!(
+        super::choose_downtier_with_minimums(
+            "bf16",
+            &installed_all,
+            &minimums_all,
+            Some(q4_min + 1),
+        ),
+        DowntierPick::Downtier("q8")
+    );
+
+    // 6. No tier's minimum fits (`q4_min - 1`):
+    //    - when today's chooser rejects all, preserve Reject;
+    let legacy_reject_all = [
+        ("bf16", too_big(28.0, 4.0)),
+        ("q8", too_big(18.0, 4.0)),
+        ("q4", too_big(12.0, 4.0)),
+    ];
+    assert_eq!(
+        super::choose_downtier_with_minimums(
+            "bf16",
+            &legacy_reject_all,
+            &minimums_all,
+            Some(q4_min - 1),
+        ),
+        DowntierPick::Reject {
+            tier: "q4",
+            needed_gb: 12.0,
+            available_gb: 4.0,
+        }
+    );
+    //    - when today's chooser admitted `Downtier("q4")`, keep `Downtier("q4")` (zero new
+    //      refusals under D8/ADM-7; downstream admission emits below-minimum warning).
+    assert_eq!(
+        super::choose_downtier_with_minimums(
+            "bf16",
+            &legacy_to_q4,
+            &minimums_all,
+            Some(q4_min - 1),
+        ),
+        DowntierPick::Downtier("q4")
+    );
+
+    // 7. D3 abstain: when the requested tier has no minimum (`None`), return today's chooser pick.
+    let no_default_min = [("bf16", None), ("q8", Some(q8_min)), ("q4", Some(q4_min))];
+    assert_eq!(
+        super::choose_downtier_with_minimums(
+            "bf16",
+            &legacy_to_q4,
+            &no_default_min,
+            Some(bf16_min + 1),
+        ),
+        DowntierPick::Downtier("q4")
+    );
+}

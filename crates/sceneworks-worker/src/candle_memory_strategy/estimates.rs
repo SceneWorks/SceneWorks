@@ -217,19 +217,27 @@ pub(super) fn synthesize_estimate_floors(
     if receipt_priced && staged_floor_bytes >= resident_peak_bytes {
         return Vec::new();
     }
-    // NOTE (sc-22509, reopened by sc-22666): this lookup now MATCHES packaged anchors. Every
-    // retained corpus is compiled in since epic 22657 E5, so `z_image_turbo:candle` (q4/q8/bf16,
-    // sc-15859) and the qwen candle rows answer here through the shared-image ladder. The
-    // per-model allow-list that used to keep them out is gone; identity and loader-closure
-    // currency are the only guards left, and a cell with no anchor row falls through to
-    // `floor_anchor` below -- the contract-only per-rung ladder (sc-22664), never a bare
-    // manifest scalar repeated across every rung.
+    // NOTE (sc-22509, reopened by sc-22666, updated by SW-7419 / MMA-3): this lookup now MATCHES
+    // packaged anchors. Every retained corpus is compiled in since epic 22657 E5, so
+    // `z_image_turbo:candle` (q4/q8/bf16, sc-15859) and the qwen candle rows answer here through the
+    // shared-image ladder. The per-model allow-list and loader-closure currency check are gone
+    // (sc-22738, E7): model-quant identity is the only guard left, and a cell with no anchor row
+    // falls through to `floor_anchor` below -- the contract-only per-rung ladder (sc-22664), never
+    // a bare manifest scalar repeated across every rung.
     // The geometry the LAW prices — the request's own, except where the manifest's declared
     // activation term already charges the batch and the area (see `law_geometry`).
+    // Receipt-priced routes (`is_receipt_priced`) stay on their pad-carrying sealed provider
+    // receipt floor on the legacy ladder so adding a packaged anchor never replaces an unreserved
+    // receipt floor with a reserve-charged estimate (`D8` no new refusals); SW-F398 minimum
+    // overrides still consume their packaged anchors via `ImageMinimumProvider`.
     let law = law_geometry(manifest, geometry);
-    let anchor = candle_image_anchor(
-        anchors, engine_id, model_id, contract, tier_key, mode, overlay, law,
-    );
+    let anchor = if receipt_priced {
+        None
+    } else {
+        candle_image_anchor(
+            anchors, engine_id, model_id, contract, tier_key, mode, overlay, law,
+        )
+    };
     let components = crate::video_admission::anchor_component_bytes(contract.asset_facts);
     // The contract-only basis for a staged composition with no anchor: the staged row treated as
     // one staged measurement of every phase at the request geometry (see the doc comment). Only
@@ -297,11 +305,42 @@ pub(super) fn synthesize_estimate_floors(
         // The retained candle phase peaks are device-usage DELTAS above the process's pre-load
         // residency; that residency is the reserve the selector budget charges once
         // (`vram_gate::ladder_reserve_gb`), so nothing is added here beyond the request's own
-        // runtime overlay.
+        // runtime overlay and any cross-mode component bytes (E2).
         let derived = anchor.zip(regime).and_then(|(anchor, regime)| {
-            anchor
-                .derive_phase_peaks(&request(regime), components, anchors.facts)
-                .map(|phases| (phases, anchor.id.as_str()))
+            let mode_extra = anchor.mode_component_bytes_for(mode.calibration_key.as_str());
+            let pair = anchors.store.map(|store| {
+                store.anchors_for_model_quant(
+                    &sceneworks_core::memory_anchor::ModelQuantKey::image(
+                        model_id,
+                        sceneworks_core::memory_anchor::AnchorBackend::Candle,
+                        tier_key,
+                    ),
+                )
+            });
+            let phases = pair
+                .filter(|p| {
+                    matches!(
+                        (p.resident, p.optimized),
+                        (Some(res), Some(opt))
+                            if res.id != opt.id
+                                && res.load_shape == anchor.load_shape
+                                && opt.load_shape == anchor.load_shape
+                                && res.provider == anchor.provider
+                                && opt.provider == anchor.provider
+                                && res.route == anchor.route
+                                && opt.route == anchor.route
+                    )
+                })
+                .and_then(|p| p.derive_between_anchors(&request(regime), components, anchors.facts))
+                .or_else(|| {
+                    anchor.derive_phase_peaks(&request(regime), components, anchors.facts)
+                })?;
+            let phases = sceneworks_core::memory_anchor::AnchorDerivedPhases {
+                conditioning: phases.conditioning.saturating_add(mode_extra),
+                denoise: phases.denoise,
+                decode: phases.decode,
+            };
+            Some((phases, anchor.id.as_str()))
         });
         let (predicted_peak_bytes, basis, phase_peaks) = match derived {
             Some((phases, anchor_id)) => {
@@ -588,6 +627,7 @@ pub(crate) fn floor_pseudo_anchor(
         .max(1);
     MemoryAnchor {
         id: format!("floor:{engine_id}:candle:sequentialPeakGb"),
+        model_quant_id: None,
         model_id: engine_id.to_owned(),
         model_family: String::new(),
         route: engine_id.to_owned(),
@@ -597,6 +637,8 @@ pub(crate) fn floor_pseudo_anchor(
         transformer_variant: None,
         decoder: None,
         regime: None,
+        anchor_role: None,
+        implemented_measures: None,
         mode: String::new(),
         overlay: None,
         reference_count: 0,
@@ -630,6 +672,8 @@ pub(crate) fn floor_pseudo_anchor(
         overall_allocator_envelope_bytes: staged_floor_bytes,
         underived_reason: None,
         component_bytes: None,
+        mode_component_bytes: None,
+        architecture_facts: None,
         // sc-22734: an ordinary staged candle cell, not one whose engine declares staged
         // residency structurally impossible, so it keeps the staged-only derivation law.
         staged_residency_structurally_not_applicable: false,
@@ -638,16 +682,15 @@ pub(crate) fn floor_pseudo_anchor(
 }
 
 /// The measured memory anchor for this candle image request, or `None` to keep the manifest-row
-/// floor (sc-22509, epic 22505).
+/// floor (sc-22509, epic 22505; updated for cross-mode model-quant lookup in `SW-7418` / `MMA-2`).
 ///
-/// Identity is strict and fail-closed, the candle mirror of `video_admission::anchor_currency_
-/// matches` and `vram_gate::krea_store_anchor`: the anchor was measured on ONE catalog model,
-/// route, provider, tier, mode and materialization shape, overlay-free and reference-free (checked
-/// on BOTH the request and the anchor row), and its loader closure must still be current
-/// (sc-22511). Anything else keeps the established floor. The
-/// measured GEOMETRY is deliberately NOT part of the guard — pricing a never-measured geometry from
-/// one anchor is the entire point of the derivation — and neither is `model_family`, which has no
-/// source in the record (see [`sceneworks_core::memory_anchor::MemoryAnchor::model_family`]).
+/// Identity binds to the model quant `(model_id, route, provider, tier, load_shape)` on an
+/// overlay-free, reference-free anchor row. Under `E2` (two-anchor rule), job mode is derived from
+/// the model quant's anchors rather than refused across mode, and loader-closure currency is never
+/// checked at runtime (`E7`). The measured GEOMETRY is deliberately NOT part of the guard —
+/// pricing a never-measured geometry from the model quant's anchors is the entire point of the
+/// derivation — and neither is `model_family`, which has no source in the record (see
+/// [`sceneworks_core::memory_anchor::MemoryAnchor::model_family`]).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn candle_image_anchor<'a>(
     anchors: CandleLadderAnchors<'a>,
@@ -655,12 +698,13 @@ pub(super) fn candle_image_anchor<'a>(
     model_id: &str,
     contract: &gen_core::MemoryProviderContract,
     tier_key: &str,
-    mode: &RequestModeBinding,
+    _mode: &RequestModeBinding,
     overlay: Option<&str>,
     geometry: MemoryGeometry,
 ) -> Option<&'a sceneworks_core::memory_anchor::MemoryAnchor> {
-    // The anchors were measured overlay-free, reference-free and single-batch on a still image.
-    if overlay.is_some() || geometry.reference_count != 0 || geometry.batch != 1 {
+    // Overlay-bearing and multi-batch requests stay on their own pricing path here; job mode and
+    // reference conditioning derive from the model quant's reference-free anchor (SW-7418, E2).
+    if overlay.is_some() || geometry.batch != 1 {
         return None;
     }
     // NO MODEL SCOPE (sc-22666, epic 22657 E5). A `CANDLE_ANCHOR_COEFFICIENT_MODELS` allow-list
@@ -673,8 +717,8 @@ pub(super) fn candle_image_anchor<'a>(
     // packaging question any more: every retained corpus is compiled in, so a packaged row is
     // priced the day it lands, which is the point of packaging them.
     //
-    // The identity conjuncts below (route, provider, mode, overlay, references, materialization
-    // shape, loader-closure currency) are the whole guard now: per-row facts, not a model census.
+    // The identity conjuncts below (route, provider, overlay-free/reference-free anchor,
+    // materialization shape) bind to the model quant; job mode is derived, not refused (SW-7418).
     let anchor = anchors.store?.image_anchor_for(
         model_id,
         sceneworks_core::memory_anchor::AnchorBackend::Candle,
@@ -693,12 +737,10 @@ pub(super) fn candle_image_anchor<'a>(
     // bound to the record and already selects the cell.
     //
     // The ANCHOR side of the overlay/reference guard, mirroring `vram_gate::krea_store_anchor` and
-    // `video_admission::anchor_currency_matches`: the request being overlay-free is only half the
-    // question — an overlay-measured or reference-bearing anchor row must not be borrowed for an
-    // overlay-free request either.
+    // `video_admission::anchor_currency_matches`: an overlay-measured or reference-bearing anchor
+    // row must not be borrowed for a base/cross-mode derivation.
     if anchor.route != engine_id
         || anchor.provider != contract.provider_id
-        || anchor.mode != mode.mode.as_key()
         || anchor.overlay.is_some()
         || anchor.reference_count != 0
     {

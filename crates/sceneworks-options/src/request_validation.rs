@@ -190,6 +190,14 @@ pub fn validate_shape(kind: &str, payload: &JsonObject) -> Result<(), Validation
         {
             crate::lossy_attention::parse_wire_value(raw_lossy)?;
         }
+        if let Some(raw_step_cache) = payload
+            .get("advanced")
+            .and_then(Value::as_object)
+            .and_then(|advanced| crate::step_cache::raw_step_cache_value(advanced).transpose())
+            .transpose()?
+        {
+            crate::step_cache::parse_step_cache_wire_value(raw_step_cache)?;
+        }
         if let Some(raw_low_res) = payload
             .get("advanced")
             .and_then(Value::as_object)
@@ -433,6 +441,7 @@ pub fn validate(
         validate_feature_bool_options(model, advanced, entry)?;
         crate::pag::requested_pag(model, advanced, entry)?;
         crate::nag::requested_nag(model,payload,advanced,entry)?;
+        crate::step_cache::requested_step_cache(model, advanced, entry)?;
         // SW-6132: a generation job is admitted against its model's catalog capability. A
         // standalone engine job (`videoUpscale`; image upscale has no kind) names an engine, not a
         // generation model, and is admitted by `sceneworks_core::lossy_attention` (the engine-aware

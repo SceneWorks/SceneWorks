@@ -1131,11 +1131,32 @@ pub(super) async fn generate_krea_imported_control_stream(
     // back to declaring zero references while gen-core derives one from `Conditioning::Control`.
     let memory_inputs = krea_control_memory_inputs(width, height, &request.mode);
 
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let overlay_bytes =
+        crate::admission::image::request_overlay_bytes_for_minimum(&request.loras, Some(&spec));
+    let tier_label = memory_plan.tier_label();
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        "mlx",
+        tier_label,
+        width,
+        height,
+        1,
+        1,
+        overlay_bytes,
+        &request.mode,
+        exact_replay_pin.is_some(),
+    );
+    let run_warning_runtime = tokio::runtime::Handle::current();
+    let run_warning_api = api.clone();
+    let run_warning_settings = settings.clone();
+    let run_warning_job_id = job.id.clone();
     let (cancel, rx, blocking) = start_cached_gen_stream_with_request_state(
         job.id.clone(),
         KREA_IMPORTED_CONTROL_ENGINE_ID,
         adapter_count,
-        spec,
+        crate::generator_cache::GeneratorRequestLoad::from(spec).with_minimum(cell_minimum.clone()),
         "Krea 2 imported checkpoint pose-control load failed".to_owned(),
         move |model,
               initial_cache_state,
@@ -1176,7 +1197,7 @@ pub(super) async fn generate_krea_imported_control_stream(
                 // identity img2img-init on the Krea control lane).
                 let conditioning =
                     build_control_conditioning(control, control_kind.clone(), control_scale, None);
-                let memory_evaluation = crate::mlx_fit_gate::evaluate_request(
+                let memory_evaluation = crate::mlx_fit_gate::evaluate_request_with_minimum(
                     model,
                     &memory_plan,
                     &memory_inputs,
@@ -1184,7 +1205,24 @@ pub(super) async fn generate_krea_imported_control_stream(
                     loaded_policy.offload_policy,
                     warm_policy.take(),
                     external_committed_bytes,
+                    cell_minimum.as_ref(),
+                    exact_replay_pin.as_ref(),
                 )?;
+                if let Some(warning) =
+                    crate::admission::image::below_minimum_warning_for_mlx_evaluation(
+                        &memory_evaluation,
+                        cell_minimum.as_ref(),
+                        exact_replay_pin.as_ref(),
+                    )
+                {
+                    crate::progress::spawn_report_memory_warning(
+                        &run_warning_runtime,
+                        run_warning_api.clone(),
+                        run_warning_settings.clone(),
+                        run_warning_job_id.clone(),
+                        warning,
+                    );
+                }
                 cache_state = gen_core::MemoryCacheState::Warm;
                 let (out_w, out_h, pixels) = krea_control_generate_one(
                     model,
@@ -1323,16 +1361,37 @@ pub(super) async fn generate_krea_imported_control_stream(
     // Conditioning-overlay admission (sc-16069) — the dense Krea trunk, the pose-control branch, and
     // every job adapter are held co-resident by this bespoke assembly.
     {
+        let cond_exact_replay = request.exact_replay_memory_pin();
+        let cond_overlay_bytes =
+            crate::admission::image::request_overlay_bytes_for_minimum(&request.loras, None);
+        let cond_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+            &request.model,
+            &request.model_manifest_entry,
+            "candle",
+            "bf16",
+            request.width,
+            request.height,
+            request.count.max(1),
+            1,
+            cond_overlay_bytes,
+            &request.mode,
+            cond_exact_replay.is_some(),
+        );
         let mut overlays = vec![control_weights.as_path()];
         overlays.extend(adapters.iter().map(|adapter| adapter.path.as_path()));
-        admit_conditioning_paths(
+        if let Some(warning) = admit_conditioning_paths(
             settings,
             &request.model,
             "imported Krea 2 pose ControlNet",
             &base_dir,
             &overlays,
+            cond_minimum.as_ref(),
+            cond_exact_replay.as_ref(),
         )
-        .await?;
+        .await?
+        {
+            crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+        }
     }
 
     let steps =
@@ -2937,6 +2996,27 @@ pub(super) async fn generate_krea_imported_stream(
     } else {
         None
     };
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let overlay_bytes =
+        crate::admission::image::request_overlay_bytes_for_minimum(&request.loras, Some(&spec));
+    let imported_backend = if cfg!(target_os = "macos") {
+        "mlx"
+    } else {
+        "candle"
+    };
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        imported_backend,
+        "bf16",
+        width,
+        height,
+        request.count.max(1),
+        u32::from(!conditioning.is_empty()),
+        overlay_bytes,
+        &request.mode,
+        exact_replay_pin.is_some(),
+    );
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     let cold_admission = {
         let floor = prepare_krea_imported_candle_floor(request, settings, &base_dir, &spec)?;
@@ -2950,11 +3030,15 @@ pub(super) async fn generate_krea_imported_stream(
                 .or_else(|| hires_memory.as_ref().map(|hires| hires.pag_workspace_bytes))
                 .unwrap_or(nag_workspace),
         );
-        if let Some((cold_bytes, ..)) = hires_weights {
+        let floor = if let Some((cold_bytes, ..)) = hires_weights {
             floor.with_hires_workspace(cold_bytes, hires_workspace_bytes)
         } else {
             floor
-        }
+        };
+        floor
+            .with_minimum(cell_minimum.clone())
+            .with_exact_replay(exact_replay_pin.clone())
+            .with_warning_reporter(api, settings, &job.id)
     };
     #[cfg(target_os = "macos")]
     let memory_plan = crate::mlx_fit_gate::MlxRequestPlan::try_for_spec_and_manifest(
@@ -2980,11 +3064,19 @@ pub(super) async fn generate_krea_imported_stream(
         phase_pag_workspace,
     );
     #[cfg(target_os = "macos")]
+    let run_warning_runtime = tokio::runtime::Handle::current();
+    #[cfg(target_os = "macos")]
+    let run_warning_api = api.clone();
+    #[cfg(target_os = "macos")]
+    let run_warning_settings = settings.clone();
+    #[cfg(target_os = "macos")]
+    let run_warning_job_id = job.id.clone();
+    #[cfg(target_os = "macos")]
     let (cancel, rx, blocking) = start_cached_gen_stream_with_request_state(
         job.id.clone(),
         engine_id,
         adapter_count,
-        spec,
+        crate::generator_cache::GeneratorRequestLoad::from(spec).with_minimum(cell_minimum.clone()),
         "Krea 2 imported checkpoint load failed".to_owned(),
         move |model,
               initial_cache_state,
@@ -3011,7 +3103,35 @@ pub(super) async fn generate_krea_imported_stream(
                 tx,
                 cancel,
                 Some(&checkpoint),
-                crate::mlx_fit_gate::evaluate_request,
+                |generator, plan, inputs, cache_state, load_policy, warm, external| {
+                    let evaluation = crate::mlx_fit_gate::evaluate_request_with_minimum(
+                        generator,
+                        plan,
+                        inputs,
+                        cache_state,
+                        load_policy,
+                        warm,
+                        external,
+                        cell_minimum.as_ref(),
+                        exact_replay_pin.as_ref(),
+                    )?;
+                    if let Some(warning) =
+                        crate::admission::image::below_minimum_warning_for_mlx_evaluation(
+                            &evaluation,
+                            cell_minimum.as_ref(),
+                            exact_replay_pin.as_ref(),
+                        )
+                    {
+                        crate::progress::spawn_report_memory_warning(
+                            &run_warning_runtime,
+                            run_warning_api.clone(),
+                            run_warning_settings.clone(),
+                            run_warning_job_id.clone(),
+                            warning,
+                        );
+                    }
+                    Ok(evaluation)
+                },
             )
         },
     );
@@ -3022,6 +3142,12 @@ pub(super) async fn generate_krea_imported_stream(
     let workspace_runtime = tokio::runtime::Handle::current();
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     let gpu_id = settings.gpu_id.clone();
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    let warm_warning_api = api.clone();
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    let warm_warning_settings = settings.clone();
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    let warm_warning_job_id = job.id.clone();
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     let (cancel, rx, blocking) = start_cached_gen_stream_after_cold_admission_with_placement(
         job.id.clone(),
@@ -3040,13 +3166,25 @@ pub(super) async fn generate_krea_imported_stream(
                 && hires_memory.is_none()
                 && cache_state == gen_core::MemoryCacheState::Warm
             {
-                workspace_runtime.block_on(admit_warm_candle_krea_workspace(
-                    "Krea multi-phase",
-                    &gpu_id,
-                    adapter_phase_bound
-                        .request_device_bytes
-                        .saturating_add(phase_pag_workspace.unwrap_or(nag_workspace)),
-                ))?;
+                if let Some(warning) =
+                    workspace_runtime.block_on(admit_warm_candle_krea_workspace(
+                        "Krea multi-phase",
+                        &gpu_id,
+                        adapter_phase_bound
+                            .request_device_bytes
+                            .saturating_add(phase_pag_workspace.unwrap_or(nag_workspace)),
+                        cell_minimum.as_ref(),
+                        exact_replay_pin.as_ref(),
+                    ))?
+                {
+                    crate::progress::spawn_report_memory_warning(
+                        &workspace_runtime,
+                        warm_warning_api.clone(),
+                        warm_warning_settings.clone(),
+                        warm_warning_job_id.clone(),
+                        warning,
+                    );
+                }
             }
             let facts_tx = tx.clone();
             drive_gen_items(

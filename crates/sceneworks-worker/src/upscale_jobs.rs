@@ -1033,7 +1033,7 @@ pub(crate) async fn restore_with_progress(
     progress_for: impl Fn(u32, u32) -> sceneworks_core::contracts::ProgressRequest + Send + 'static,
 ) -> WorkerResult<crate::iris_restore::RestoreOutcome> {
     use crate::iris_restore::{
-        admission_error, live_total_gb, plan_restore, resolve_restore_export_dir,
+        admission_with_minimum, live_total_gb, plan_restore, resolve_restore_export_dir,
         restore_image_using, RestoreLane,
     };
     // A trained restoration model (sc-25688) replaces the release export; its task is checked and
@@ -1062,12 +1062,32 @@ pub(crate) async fn restore_with_progress(
     let geometry = resources.settings.geometry(resources.config());
     let plan = plan_restore(source.width(), source.height(), &params, geometry)
         .map_err(WorkerError::InvalidPayload)?;
-    if let Some(refusal) = admission_error(
-        RestoreLane::this_build(),
+    let restore_lane = RestoreLane::this_build();
+    let restore_backend = match restore_lane {
+        RestoreLane::Mlx => "mlx",
+        RestoreLane::Candle => "candle",
+    };
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        "iris_3b_restore",
+        &JsonObject::new(),
+        restore_backend,
+        "fp16",
+        plan.padded.width,
+        plan.padded.height,
+        1,
+        0,
+        0,
+        "image_upscale",
+        false,
+    );
+    if let Some(warning) = admission_with_minimum(
+        restore_lane,
         &plan,
         live_total_gb(settings).await,
-    ) {
-        return Err(refusal);
+        cell_minimum.as_ref(),
+        None,
+    )? {
+        crate::progress::report_memory_warning(api, settings, job_id, &warning).await;
     }
 
     // Per-tile progress streams directly through the shared `StreamSupervisor`-backed consumer
@@ -1628,6 +1648,15 @@ pub(crate) async fn run_dataset_upscale_job(
     )
     .await?;
     let onnx_path = resolve_onnx(settings, factor, &Value::Null)?;
+    // SW-7423 (MMA-7): route dataset upscaling through AdmissionPipeline on its minimum (zero new
+    // refusals: warns below minimum and continues).
+    if let Some(crate::admission::utility::UtilityMinimumOutcome::AdmitWithWarning {
+        warning,
+        ..
+    }) = crate::admission::utility::check_dataset_upscale_admission(settings, job, factor).await
+    {
+        crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+    }
 
     let store = ProjectStore::new(settings.data_dir.clone(), "worker");
     let project = store

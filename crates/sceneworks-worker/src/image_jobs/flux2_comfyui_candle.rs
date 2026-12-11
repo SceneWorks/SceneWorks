@@ -392,6 +392,7 @@ pub(super) async fn generate_candle_flux2_comfyui_stream(
     request
         .reject_active_nag("ComfyUI FLUX.2")
         .map_err(WorkerError::InvalidPayload)?;
+    let _ = super::sampling::resolve_bespoke_step_cache(request)?;
     let sampling_controls = super::sampling::explicit_sampling_request(request);
     let descriptor = crate::inference_runtime::imported_model_descriptor(
         "flux2",
@@ -448,13 +449,32 @@ pub(super) async fn generate_candle_flux2_comfyui_stream(
         .iter()
         .map(PathBuf::as_path)
         .collect::<Vec<_>>();
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let overlay_bytes =
+        crate::admission::image::request_overlay_bytes_for_minimum(&request.loras, Some(&spec));
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        "candle",
+        "bf16",
+        request.width,
+        request.height,
+        request.count.max(1),
+        0,
+        overlay_bytes,
+        &request.mode,
+        exact_replay_pin.is_some(),
+    );
     let cold_admission = prepare_cached_candle_base_floor(
         &request.model,
         "ComfyUI FLUX.2",
         settings,
         &spec,
         &companion_refs,
-    )?;
+    )?
+    .with_minimum(cell_minimum)
+    .with_exact_replay(exact_replay_pin)
+    .with_warning_reporter(api, settings, &job.id);
 
     // Per-image work items: (seed, prompt) — `request.count` renders.
     let work: Vec<(i64, String)> = (0..request.count as usize)
@@ -525,6 +545,10 @@ pub(super) async fn generate_candle_flux2_comfyui_stream(
                                 "workerExecutionReport".into(),
                                 serde_json::to_value(completed.execution)
                                     .map_err(WorkerError::Json)?,
+                            );
+                            super::lane_controls::record_step_cache_execution_report(
+                                &mut facts,
+                                completed.generation.step_cache.as_ref(),
                             );
                             let _ = tx.blocking_send(super::stream::GenEvent::ImageFacts {
                                 index,

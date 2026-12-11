@@ -348,6 +348,7 @@ pub async fn run_training_execution_observing_request(
         settings,
         job,
         plan,
+        crate::admission::training::TrainingExecutionAdmission::default(),
         load_trainer,
         std::sync::Arc::new(crate::iris_dist::CurrentExeLauncher),
         observe_request,

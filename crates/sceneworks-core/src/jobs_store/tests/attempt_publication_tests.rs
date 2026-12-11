@@ -97,6 +97,7 @@ fn fixture_image_job() -> (tempfile::TempDir, JobsStore, JobSnapshot) {
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning: None,
             },
             None,
             None,

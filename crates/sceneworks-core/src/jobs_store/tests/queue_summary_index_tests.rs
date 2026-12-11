@@ -31,6 +31,7 @@ fn image_job(store: &JobsStore, prompt: &str) -> JobSnapshot {
             duplicate_of_job_id: None,
             attempts: 1,
             initial_status: None,
+            memory_warning: None,
         })
         .expect("job creates")
 }

@@ -527,4 +527,60 @@ describe("makeCreateJob", () => {
       );
     });
   });
+
+  describe("below-minimum submit warnings (SW-7417 / AC2 / AC3)", () => {
+    it("surfaces job.memoryWarning in detailed submit results, onWarning, and submit listeners", async () => {
+      const { subscribeJobSubmitWarnings } = await import("./api/jobs.js");
+      const { retainPageJobs } = await import("./pageJobState.js");
+      const { trainingApi } = await import("./api/trainingResources.js");
+
+      const memoryWarning = {
+        minimumBytes: 3_895_459_840,
+        basis: "measured",
+        budgetBytes: 1_073_741_824,
+        domain: "device_vram",
+        phase: "submit",
+        backend: "candle",
+        model: "minimax_h3_image",
+        tier: "bf16",
+        message: "minimax_h3_image (bf16) needs at least 3.6 GiB (measured), above the capacity of 1.0 GiB. It may run out of memory.",
+      };
+      const job = { id: "job-warn-submit", type: "image_generate", status: "queued", payload: { model: "minimax_h3_image" }, result: {}, memoryWarning };
+      apiFetch.mockResolvedValueOnce(job);
+
+      const onWarning = vi.fn();
+      const listener = vi.fn();
+      const unsubscribe = subscribeJobSubmitWarnings(listener);
+      try {
+        const creator = makeCreateJob({
+          definition: CREATE_JOB_DEFINITIONS.image,
+          token: "tok",
+          project,
+          requestedGpu: "auto",
+          setJobs: vi.fn(),
+          setError: vi.fn(),
+          onWarning,
+        });
+        const result = await creator.withResult([{ model: "minimax_h3_image", width: 1024, height: 1024 }]);
+        expect(result).toEqual({ job, memoryWarning, warning: memoryWarning.message });
+        expect(onWarning).toHaveBeenCalledWith(memoryWarning.message, job);
+        expect(listener).toHaveBeenCalledWith(memoryWarning, job, memoryWarning.message);
+
+        // Verify pageJobState preserves top-level memoryWarning even when payload is stripped (E5).
+        const retained = retainPageJobs([job], { route: "Audio", projectId: project.id });
+        expect(retained[0].payload).toEqual({});
+        expect(retained[0].memoryWarning).toEqual(memoryWarning);
+
+        // Verify trainingApi POST jobs also notify submit warning listeners.
+        const trainJob = { id: "train-warn-1", type: "lora_train", status: "queued", memoryWarning };
+        apiFetch.mockResolvedValueOnce(trainJob);
+        listener.mockClear();
+        const createdTrain = await trainingApi.jobs(project.id, "tok", { method: "POST", body: "{}" });
+        expect(createdTrain).toEqual(trainJob);
+        expect(listener).toHaveBeenCalledWith(memoryWarning, trainJob, memoryWarning.message);
+      } finally {
+        unsubscribe();
+      }
+    });
+  });
 });

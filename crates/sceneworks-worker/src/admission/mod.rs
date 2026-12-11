@@ -13,15 +13,53 @@ pub mod utility;
 pub mod video;
 
 pub use sceneworks_core::admission::{
-    discover_equivalent_candidates, memory_decision_rung, parse_strategy_rung_key,
-    route_admission_profile, stamp_memory_decision, stamp_memory_strategy_rung, strategy_rung_key,
-    AdmissionDecision, AdmissionPhase, AdmissionPipeline, AdmissionRefusal, AdmissionRequest,
-    AdmissionRouteFamily, AdmittedPlan, BackendBudget, BudgetDomain, BudgetUnavailable,
-    CandidateFeature, DiscoveredEquivalentCandidates, DomainBudget, EvaluationOrder,
-    EvictionCredit, EvidenceBasis, EvidenceCoverage, ExactReplayPin, FailurePosture, MarginPolicy,
-    MemoryBudgetSnapshot, PricedPlan, PricingError, PricingOutcome, PricingPlan,
-    RouteAdmissionProfile, RouteFailurePolicy, MEMORY_STRATEGY_KEY,
+    canonical_anchor_model_for_family, compute_image_cell_minimum,
+    compute_training_resident_peak_bytes, discover_equivalent_candidates,
+    evaluate_pre_guard_minimum, evaluate_pre_guard_with_minimum, evaluate_submit_capacity_minimum,
+    evaluate_submit_capacity_with_minimum, extract_imported_checkpoint_family,
+    extract_imported_checkpoint_weight_bytes, extract_llm_vlm_scale_request,
+    extract_payload_overlay_bytes, find_llm_vlm_manifest_entry,
+    is_imported_checkpoint_transformer_only, llm_vlm_catalog_floor_gb,
+    llm_vlm_catalog_floor_gb_from_entry, memory_decision_rung, parse_strategy_rung_key,
+    payload_has_exact_replay_memory_pin, resolve_llm_vlm_target, resolve_video_minimum_from_store,
+    resolve_video_minimum_from_store_with_manifest, route_admission_profile, stamp_memory_decision,
+    stamp_memory_strategy_rung, stamp_memory_strategy_rung_with_minimum, strategy_rung_key,
+    yue2_anchor_mode, AdmissionDecision, AdmissionPhase, AdmissionPipeline, AdmissionRefusal,
+    AdmissionRequest, AdmissionRouteFamily, AdmittedPlan, AudioMinimumProvider, BackendBudget,
+    BudgetDomain, BudgetUnavailable, CandidateFeature, ComputedMinimum,
+    DiscoveredEquivalentCandidates, DomainBudget, EvaluationOrder, EvictionCredit, EvidenceBasis,
+    EvidenceCoverage, ExactReplayPin, FailurePosture, HostCapacity, ImageCellMinimumRequest,
+    ImageMinimumProvider, IrisTrainingMinimumProvider, LegacyRefusalVerdict, LlmVlmMinimumProvider,
+    LlmVlmTarget, MarginPolicy, MemoryBudgetSnapshot, MemoryWarning, MemoryWarningPhase,
+    MinimumJobKind, MinimumLookupContext, MinimumProvider, MinimumRegistry, MinimumReserveRule,
+    MinimumResolution, OtherModelMinimumProvider, PreGuardDecision, PreGuardRefusalEligibility,
+    PricedPlan, PricingError, PricingOutcome, PricingPlan, RefusalRuleContext, RefusalRuleProvider,
+    ResolvedVideoAnchorMinimum, RouteAdmissionProfile, RouteFailurePolicy, SubmitCapacityDecision,
+    TrainingMinimumProvider, VideoMinimumProvider, VideoMinimumQuery, MEMORY_STRATEGY_KEY,
+    SVD_VALIDATED_PROFILE_MIN_VRAM_GB,
 };
+
+/// Shared worker pre-guard refusal-rule providers (`SW-7417`, `SW-7420`, `SW-7421`, `SW-7422`, `SW-7423`, `E3`, `D8`, `D12`).
+///
+/// Registers Iris training (`CatalogOnly`), non-Iris training (`DeferredToLane`: LoRA across
+/// every trainable family, full fine-tune, and ControlNet), Candle SVD (`CatalogOnly`), image
+/// jobs (`DeferredToLane`), non-SVD video jobs (`DeferredToLane`), LLM/VLM lanes (`CatalogOnly`
+/// for tiered describers, Loop, and SenseNova; `DeferredToLane` for all other LLM/VLM lanes),
+/// audio (`AudioRefusalRuleProvider`), RefMod (`RefModDeferredRefusalRuleProvider`), and SAM3 /
+/// dataset upscale / model convert (`UtilityMinimumDeferredRefusalRuleProvider`).
+pub fn pre_guard_refusal_rule_providers() -> Vec<Box<dyn RefusalRuleProvider>> {
+    vec![
+        Box::new(training::IrisTrainingRefusalRuleProvider),
+        Box::new(training::TrainingDeferredRefusalRuleProvider),
+        Box::new(training::ImageDeferredRefusalRuleProvider),
+        Box::new(utility::LlmVlmRefusalRuleProvider),
+        Box::new(video::SvdRefusalRuleProvider),
+        Box::new(video::VideoDeferredRefusalRuleProvider),
+        Box::new(audio::AudioRefusalRuleProvider),
+        Box::new(utility::RefModDeferredRefusalRuleProvider),
+        Box::new(utility::UtilityMinimumDeferredRefusalRuleProvider),
+    ]
+}
 
 use gen_core::{
     MemoryPhase, MemoryStrategy, MemoryStrategyParameters, PhaseOperationLiveSet, PricedAllocation,
@@ -159,6 +197,21 @@ pub(crate) fn with_refusal_message(
     }
 }
 
+/// Record an admitted plan's priced peak (minimum) and effective domain budget on the active
+/// MLX memory guard (if any) so an OOM failure names the exact admitted bounds.
+pub(crate) fn record_admitted_memory_context(admitted: &AdmittedPlan) {
+    let budget_bytes = admitted
+        .budget_snapshot
+        .as_ref()
+        .and_then(|snapshot| snapshot.domain(admitted.binding_domain))
+        .map(DomainBudget::effective_bytes)
+        .filter(|bytes| *bytes > 0);
+    crate::memory_guard::record_active_job_memory_context(
+        (admitted.priced_peak_bytes > 0).then_some(admitted.priced_peak_bytes),
+        budget_bytes,
+    );
+}
+
 /// Evaluate one single-domain byte demand through [`AdmissionPipeline`] using the canonical
 /// [`route_admission_profile`] for `family`.
 #[allow(clippy::too_many_arguments)]
@@ -196,7 +249,7 @@ pub(crate) fn admit_single_stage_bytes(
     );
     let request = AdmissionRequest::new(route_id, backend, tier, domain, vec![candidate])
         .with_profile(&profile);
-    match phase {
+    let decision = match phase {
         AdmissionPhase::Plan => AdmissionPipeline::admit_plan(&request, budget),
         AdmissionPhase::Run => {
             // Single-phase Run callers evaluate directly against the live snapshot.
@@ -213,7 +266,11 @@ pub(crate) fn admit_single_stage_bytes(
                 other => other,
             }
         }
+    };
+    if let AdmissionDecision::Admit(ref admitted) = decision {
+        record_admitted_memory_context(admitted);
     }
+    decision
 }
 
 /// Evaluate a dual-domain (`DeviceVram`/`UnifiedMemory` + separate `HostRam`) byte demand through
@@ -278,7 +335,7 @@ pub(crate) fn admit_dual_domain_bytes(
     let request = AdmissionRequest::new(route_id, backend, tier, device_domain, vec![candidate])
         .with_profile(&profile);
     let decision = AdmissionPipeline::admit_plan(&request, budget);
-    if phase == AdmissionPhase::Run {
+    let decision = if phase == AdmissionPhase::Run {
         match decision {
             AdmissionDecision::Admit(mut admitted) => {
                 admitted.phase = AdmissionPhase::Run;
@@ -292,7 +349,11 @@ pub(crate) fn admit_dual_domain_bytes(
         }
     } else {
         decision
+    };
+    if let AdmissionDecision::Admit(ref admitted) = decision {
+        record_admitted_memory_context(admitted);
     }
+    decision
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -384,6 +445,9 @@ pub const CANONICAL_ROUTE_INVENTORY: &[(&str, AdmissionRouteFamily)] = &[
         "refmod_extract_and_batch",
         AdmissionRouteFamily::RefModExtractAndBatch,
     ),
+    ("sam3_segmentation", AdmissionRouteFamily::Sam3Segmentation),
+    ("dataset_upscale", AdmissionRouteFamily::DatasetUpscale),
+    ("model_convert", AdmissionRouteFamily::ModelConvert),
 ];
 
 /// Exhaustively classify every [`JobType`] dispatched by the worker (`ADM-6`).
@@ -432,27 +496,23 @@ pub const fn classify_job_type_admission(job_type: &JobType) -> RouteAdmissionDi
                 reason: "small SCRFD/ArcFace face utility with no memory admission gate",
             }
         }
-        JobType::ImageSegment | JobType::DatasetSubjectMask => NotRouted {
-            reason: "SAM3 segmentation utility with no memory admission gate",
-        },
+        JobType::ImageSegment | JobType::DatasetSubjectMask => Routed(F::Sam3Segmentation),
         JobType::VideoUpscale => NotRouted {
             reason: "SeedVR2/Real-ESRGAN video upscaler utility with no memory admission gate",
         },
-        JobType::DatasetUpscale => NotRouted {
-            reason: "Real-ESRGAN dataset upscaler utility with no memory admission gate",
-        },
+        JobType::DatasetUpscale => Routed(F::DatasetUpscale),
         JobType::FrameExtract | JobType::TimelineExport => NotRouted {
             reason: "CPU/ffmpeg media I/O job with no model load",
         },
         JobType::ModelDownload
         | JobType::ModelImport
-        | JobType::ModelConvert
         | JobType::LoraImport
         | JobType::LoraDownload
         | JobType::RefModImport
         | JobType::DatasetParquetImport => NotRouted {
             reason: "disk/network artifact transfer or import job with no GPU model load",
         },
+        JobType::ModelConvert => Routed(F::ModelConvert),
         JobType::ControlTraining => NotRouted {
             reason: "dedicated ControlNet training job (no Iris floor table)",
         },

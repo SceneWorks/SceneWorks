@@ -5,9 +5,18 @@ use std::path::{Path, PathBuf};
 
 pub const MODEL_CONVERSION_BACKUPS_DIR_NAME: &str = ".sceneworks-finalize-backups";
 
-/// LTX-2.5 training uses the undistilled Q4 bundle inside the platform snapshot.
+/// LTX-2.5 training tier subdirectory inside the platform snapshot (`dev/q4` by default, or
+/// `dev/q8` under explicit QLoRA opt-in). Returns `None` for any unsupported tier.
+pub fn ltx25_training_tier_subdirectory_for(tier: &str) -> Option<PathBuf> {
+    match tier {
+        "q4" | "q8" => Some(PathBuf::from("dev").join(tier)),
+        _ => None,
+    }
+}
+
+/// LTX-2.5 default training uses the undistilled Q4 bundle inside the platform snapshot.
 pub fn ltx25_training_tier_subdirectory() -> PathBuf {
-    PathBuf::from("dev").join("q4")
+    ltx25_training_tier_subdirectory_for("q4").expect("q4 is a valid LTX-2.5 training tier")
 }
 
 pub fn safe_join(base: &Path, relative: &str) -> Result<PathBuf, String> {

@@ -576,8 +576,31 @@ pub(super) async fn generate_candle_pulid_stream(
     );
     let pag_workspace_bytes =
         crate::execution_planner::pag_workspace_bytes(width, height, 1, steps, None, pag.as_ref());
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        "candle",
+        tier,
+        width,
+        height,
+        1,
+        1,
+        runtime_overlay_bytes.saturating_add(pag_workspace_bytes),
+        "character_image",
+        exact_replay_pin.is_some(),
+    );
+    let reserve_gb = raw_budget.map_or(0.0, crate::vram_gate::ladder_reserve_gb);
+    let live_budget_bytes = raw_budget.map(|b| {
+        let free_b = crate::admission::budget::gib_to_bytes_rounded(b.free_gb);
+        let default_res = crate::admission::budget::gib_to_bytes_rounded(reserve_gb);
+        let res = cell_minimum.as_ref().map_or(default_res, |m| {
+            m.reserve_rule.resolve_reserve_bytes(default_res)
+        });
+        free_b.saturating_sub(res)
+    });
     let memory_evaluation = if pulid_memory_ladder_eligible(request, use_pid) {
-        crate::candle_memory_strategy::evaluate_shared_bespoke_image_with_pag(
+        crate::candle_memory_strategy::evaluate_shared_bespoke_image_with_pag_and_minimum(
             "pulid_flux",
             PULID_CANDLE_MODEL,
             &strategy_spec,
@@ -597,17 +620,26 @@ pub(super) async fn generate_candle_pulid_stream(
             false,
             false,
             raw_budget,
-            raw_budget.map_or(0.0, crate::vram_gate::ladder_reserve_gb),
+            reserve_gb,
             predicted_peak,
             runtime_overlay_bytes,
             gen_core::MemoryCacheState::Cold,
             pulid_contract,
             crate::candle_memory_strategy::PULID_FLUX_REQUEST_EVIDENCE_REVISION,
             pag_workspace_bytes,
+            cell_minimum.as_ref(),
         )?
     } else {
         None
     };
+    if let Some(warning) = crate::admission::image::below_minimum_warning_for_candle_budget(
+        live_budget_bytes,
+        cell_minimum.as_ref(),
+        exact_replay_pin.as_ref(),
+        sceneworks_core::admission::MemoryWarningPhase::Claim,
+    ) {
+        crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+    }
     if let Some(evaluation) = &memory_evaluation {
         sceneworks_core::admission::stamp_memory_strategy_rung(
             &mut raw_settings,
@@ -646,14 +678,19 @@ pub(super) async fn generate_candle_pulid_stream(
         let mut overlays = vec![adapter.as_path(), eva.as_path(), face_dir.as_path()];
         overlays.extend(crate::conditioning_fit::pid_paths(pid_weights.as_ref()));
         overlays.extend(adapters.iter().map(|adapter| adapter.path.as_path()));
-        admit_conditioning_paths(
+        if let Some(warning) = admit_conditioning_paths(
             settings,
             "PuLID-FLUX",
             "face-identity encoder stack",
             &flux_base,
             &overlays,
+            cell_minimum.as_ref(),
+            exact_replay_pin.as_ref(),
         )
-        .await?;
+        .await?
+        {
+            crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+        }
     }
 
     // Admitted `LaneHooks` compatibility bridge (`SW-7058`): pending `inference` adding

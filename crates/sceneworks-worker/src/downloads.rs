@@ -314,6 +314,27 @@ pub(crate) async fn ensure_cached_file_verified(
     expected_size: Option<u64>,
     expected_sha256: Option<&str>,
 ) -> WorkerResult<PathBuf> {
+    ensure_cached_file_verified_with_verdict(
+        context,
+        url,
+        target,
+        label,
+        expected_size,
+        expected_sha256,
+    )
+    .await
+    .map(|(path, _)| path)
+}
+
+#[cfg(native_lane)]
+async fn ensure_cached_file_verified_with_verdict(
+    context: &DownloadContext<'_>,
+    url: &str,
+    target: &Path,
+    label: &str,
+    expected_size: Option<u64>,
+    expected_sha256: Option<&str>,
+) -> WorkerResult<(PathBuf, Option<VerifiedPartialVerdict>)> {
     // Serialize the whole cache-check + transfer for this target across the separate
     // utility-worker processes so two jobs can't interleave/append writes to the same
     // partial file and leave a corrupt result (F-098 / sc-8900). The cache-hit
@@ -330,10 +351,13 @@ pub(crate) async fn ensure_cached_file_verified(
             .map(|expected| metadata.is_file() && metadata.len() == expected)
             .unwrap_or(expected_sha256.and_then(normalize_sha256).is_some())
         {
+            if is_partial_path(target) {
+                settle_racy_download_mtime(target);
+            }
             // A cached file that already matches the expected length still gets its
             // digest checked so a size-colliding tampered artifact can't be reused.
-            if let Some(expected) = expected_sha256 {
-                verify_file_sha256(
+            let partial_verdict = if let Some(expected) = expected_sha256 {
+                let (_, _, verdict) = verify_file_sha256_inner(
                     context.api,
                     context.settings,
                     context.job_id,
@@ -342,8 +366,13 @@ pub(crate) async fn ensure_cached_file_verified(
                     label,
                 )
                 .await?;
-            }
-            return Ok(target.to_path_buf());
+                verdict
+            } else if is_partial_path(target) {
+                observe_and_hash_unpinned_partial(context, target).await?
+            } else {
+                None
+            };
+            return Ok((target.to_path_buf(), partial_verdict));
         }
     }
     if let Some(parent) = target.parent() {
@@ -356,7 +385,7 @@ pub(crate) async fn ensure_cached_file_verified(
         expected_size,
         progress_report_interval(context.settings),
     );
-    download_file(
+    let verified = download_file_with_verdict(
         context,
         url,
         target,
@@ -366,7 +395,7 @@ pub(crate) async fn ensure_cached_file_verified(
         &mut progress,
     )
     .await?;
-    Ok(target.to_path_buf())
+    Ok((target.to_path_buf(), verified.partial_verdict))
 }
 
 #[cfg(native_lane)]
@@ -576,7 +605,7 @@ pub(crate) async fn ensure_cached_file_verified_atomically(
         tokio::fs::create_dir_all(parent).await?;
     }
     let partial = partial_download_path(target);
-    ensure_cached_file_verified(
+    let (_, partial_verdict) = ensure_cached_file_verified_with_verdict(
         context,
         url,
         &partial,
@@ -586,12 +615,15 @@ pub(crate) async fn ensure_cached_file_verified_atomically(
     )
     .await?;
 
-    // `ensure_cached_file_verified` validated the partial before returning. Sync
+    // `ensure_cached_file_verified_with_verdict` validated the partial before returning. Sync
     // the bytes before publication so an acknowledged promotion has durable file
     // contents even if the process exits immediately after the rename.
     sync_completed_partial(&partial).await?;
     promote_partial_download(&partial, target).await?;
     sync_parent_directory(target).await?;
+    if let Some(verdict) = partial_verdict {
+        record_promoted_download(&context.settings.data_dir, verdict, target);
+    }
     Ok(target.to_path_buf())
 }
 
@@ -1094,6 +1126,93 @@ impl DownloadResumeState {
 /// response (size mismatch) and, when `expected_sha256` is provided, a corrupt one
 /// (content-digest mismatch). On a digest mismatch the file is removed so a corrupt
 /// artifact is never left behind (sc-6137). `label` names the file in the error.
+/// The pre-hash observation and verified digest of a `.partial` download, carried across
+/// [`promote_partial_download`] so the [`sceneworks_core::verified_source_cache::VerifiedSourceCache`]
+/// record is written under the final path after the rename.
+struct VerifiedPartialVerdict {
+    observed: sceneworks_core::verified_source_cache::ObservedSource,
+    sha256: String,
+}
+
+struct VerifiedDownload {
+    attestation: Option<gen_core::ArtifactDigestAttestation>,
+    partial_verdict: Option<VerifiedPartialVerdict>,
+}
+
+fn is_partial_path(path: &Path) -> bool {
+    path.extension() == Some(std::ffi::OsStr::new("partial"))
+}
+
+/// Backdate a freshly written download file whose mtime is within 1s of now to 10s ago (matching
+/// `ProducedFile::close`), so the pre-hash stamp is outside the racy window and immediately
+/// recordable while any later write still moves mtime by ~10s. Best-effort.
+fn settle_racy_download_mtime(path: &Path) {
+    let now = std::time::SystemTime::now();
+    let Some(backdated) = now.checked_sub(Duration::from_secs(10)) else {
+        return;
+    };
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return;
+    };
+    let is_fresh = metadata
+        .modified()
+        .ok()
+        .and_then(|mtime| {
+            now.duration_since(mtime)
+                .or_else(|err| Ok::<_, ()>(err.duration()))
+                .ok()
+        })
+        .is_none_or(|delta| delta < Duration::from_secs(1));
+    if is_fresh {
+        if let Ok(file) = std::fs::OpenOptions::new().write(true).open(path) {
+            let _ = file.set_modified(backdated);
+        }
+    }
+}
+
+fn record_promoted_download(data_dir: &Path, verdict: VerifiedPartialVerdict, target: &Path) {
+    if !data_dir.is_absolute() {
+        return;
+    }
+    let cache = sceneworks_core::verified_source_cache::VerifiedSourceCache::for_data_dir(data_dir);
+    if let Ok(real_target) = std::fs::canonicalize(target) {
+        let _ = cache.record_hashed_at(
+            verdict.observed,
+            &real_target,
+            &format!("sha256:{}", verdict.sha256),
+        );
+    }
+}
+
+#[cfg(native_lane)]
+async fn observe_and_hash_unpinned_partial(
+    context: &DownloadContext<'_>,
+    path: &Path,
+) -> WorkerResult<Option<VerifiedPartialVerdict>> {
+    let cache = sceneworks_core::verified_source_cache::VerifiedSourceCache::for_data_dir(
+        &context.settings.data_dir,
+    );
+    let observed = context
+        .settings
+        .data_dir
+        .is_absolute()
+        .then(|| {
+            std::fs::canonicalize(path)
+                .and_then(|real| cache.observe(&real))
+                .ok()
+        })
+        .flatten();
+    let hashed = observed.as_ref().map_or(
+        path,
+        sceneworks_core::verified_source_cache::ObservedSource::path,
+    );
+    let actual = sha256_file(context.api, context.settings, context.job_id, hashed).await?;
+    Ok(observed.map(|observed| VerifiedPartialVerdict {
+        observed,
+        sha256: actual,
+    }))
+}
+
 async fn download_file(
     context: &DownloadContext<'_>,
     url: &str,
@@ -1103,6 +1222,28 @@ async fn download_file(
     label: &str,
     progress: &mut DownloadProgress<'_>,
 ) -> WorkerResult<Option<gen_core::ArtifactDigestAttestation>> {
+    download_file_with_verdict(
+        context,
+        url,
+        dest,
+        expected_size,
+        expected_sha256,
+        label,
+        progress,
+    )
+    .await
+    .map(|verified| verified.attestation)
+}
+
+async fn download_file_with_verdict(
+    context: &DownloadContext<'_>,
+    url: &str,
+    dest: &Path,
+    expected_size: Option<u64>,
+    expected_sha256: Option<&str>,
+    label: &str,
+    progress: &mut DownloadProgress<'_>,
+) -> WorkerResult<VerifiedDownload> {
     let streamed_digest = download_file_inner(
         context,
         url,
@@ -1113,7 +1254,10 @@ async fn download_file(
         &DownloadTransport::HuggingFace,
     )
     .await?;
-    verify_completed_download(
+    if streamed_digest.is_some() || is_partial_path(dest) {
+        settle_racy_download_mtime(dest);
+    }
+    verify_completed_download_inner(
         context,
         dest,
         expected_size,
@@ -1134,6 +1278,28 @@ async fn verify_completed_download(
     label: &str,
     progress: &DownloadProgress<'_>,
 ) -> WorkerResult<Option<gen_core::ArtifactDigestAttestation>> {
+    verify_completed_download_inner(
+        context,
+        dest,
+        expected_size,
+        expected_sha256,
+        streamed_digest,
+        label,
+        progress,
+    )
+    .await
+    .map(|verified| verified.attestation)
+}
+
+async fn verify_completed_download_inner(
+    context: &DownloadContext<'_>,
+    dest: &Path,
+    expected_size: Option<u64>,
+    expected_sha256: Option<&str>,
+    streamed_digest: Option<&str>,
+    label: &str,
+    progress: &DownloadProgress<'_>,
+) -> WorkerResult<VerifiedDownload> {
     // Hashing a large legacy/416-complete entry needs the same visible phase and
     // heartbeat wrapper as verification of a freshly streamed file.
     if expected_size.unwrap_or(tokio::fs::metadata(dest).await?.len()) >= VERIFY_PROGRESS_MIN_BYTES
@@ -1149,7 +1315,7 @@ async fn verify_completed_download(
     // this process can replace them mid-transfer, and only a read of what is on disk proves what a
     // later load would open. That one read is then the proof the first load seal redeems.
     if let Some(expected) = expected_sha256.or(streamed_digest) {
-        return verify_file_sha256_attested(
+        let (_, attestation, partial_verdict) = verify_file_sha256_inner(
             context.api,
             context.settings,
             context.job_id,
@@ -1157,12 +1323,47 @@ async fn verify_completed_download(
             expected,
             label,
         )
-        .await
-        .map(|(_, attestation)| attestation);
+        .await?;
+        return Ok(VerifiedDownload {
+            attestation,
+            partial_verdict,
+        });
     }
-    // A complete legacy/416 partial has size evidence but no transfer digest.
-    sha256_file(context.api, context.settings, context.job_id, dest).await?;
-    Ok(None)
+    // A complete legacy/416 entry has size evidence but no transfer digest; still record the hash
+    // computed here so subsequent jobs reuse it.
+    let cache = sceneworks_core::verified_source_cache::VerifiedSourceCache::for_data_dir(
+        &context.settings.data_dir,
+    );
+    let observed = context
+        .settings
+        .data_dir
+        .is_absolute()
+        .then(|| {
+            std::fs::canonicalize(dest)
+                .and_then(|real| cache.observe(&real))
+                .ok()
+        })
+        .flatten();
+    let hashed = observed.as_ref().map_or(
+        dest,
+        sceneworks_core::verified_source_cache::ObservedSource::path,
+    );
+    let actual = sha256_file(context.api, context.settings, context.job_id, hashed).await?;
+    let partial_verdict = if is_partial_path(dest) {
+        observed.map(|observed| VerifiedPartialVerdict {
+            observed,
+            sha256: actual,
+        })
+    } else {
+        if let Some(observed) = observed {
+            let _ = cache.record_hashed(observed, &format!("sha256:{actual}"));
+        }
+        None
+    };
+    Ok(VerifiedDownload {
+        attestation: None,
+        partial_verdict,
+    })
 }
 
 /// The digest a download proved for the file at `path`, bound to the file's identity as it is now.
@@ -1172,7 +1373,7 @@ fn proven_download_attestation(
     path: &Path,
     sha256: &str,
 ) -> Option<gen_core::ArtifactDigestAttestation> {
-    if path.extension() == Some(std::ffi::OsStr::new("partial")) {
+    if is_partial_path(path) {
         return None;
     }
     let digest = sceneworks_core::hashing::sha256_digest_from_hex(sha256)?;
@@ -1225,27 +1426,45 @@ pub(crate) async fn verify_file_sha256_attested(
     expected: &str,
     label: &str,
 ) -> WorkerResult<(Option<String>, Option<gen_core::ArtifactDigestAttestation>)> {
+    verify_file_sha256_inner(api, settings, job_id, path, expected, label)
+        .await
+        .map(|(digest, attestation, _)| (digest, attestation))
+}
+
+async fn verify_file_sha256_inner(
+    api: &ApiClient,
+    settings: &Settings,
+    job_id: &str,
+    path: &Path,
+    expected: &str,
+    label: &str,
+) -> WorkerResult<(
+    Option<String>,
+    Option<gen_core::ArtifactDigestAttestation>,
+    Option<VerifiedPartialVerdict>,
+)> {
     let Some(expected) = normalize_sha256(expected) else {
-        return Ok((None, None));
+        return Ok((None, None, None));
     };
     // Captured before the hash: seeding below then requires the file to be unchanged since.
     let attestation = proven_download_attestation(path, &expected);
     // Stamp the file's real path (a hub snapshot link resolves to its blob, as admission does)
     // before hashing, so the verdict below covers exactly the bytes hashed.
-    // Skipped for a `.partial` staging file (renamed after verification, so a verdict under its
-    // path is never looked up) and for a relative data dir (another process can resolve it
-    // elsewhere, so it names no shared host store).
+    // Skipped only for a relative data dir (another process can resolve it elsewhere, so it names
+    // no shared host store). For a `.partial` staging file, the observation is returned so the
+    // caller writes the record after renaming `.partial` into place.
     let cache = sceneworks_core::verified_source_cache::VerifiedSourceCache::for_data_dir(
         &settings.data_dir,
     );
-    let observed = (settings.data_dir.is_absolute()
-        && path.extension() != Some(std::ffi::OsStr::new("partial")))
-    .then(|| {
-        std::fs::canonicalize(path)
-            .and_then(|real| cache.observe(&real))
-            .ok()
-    })
-    .flatten();
+    let observed = settings
+        .data_dir
+        .is_absolute()
+        .then(|| {
+            std::fs::canonicalize(path)
+                .and_then(|real| cache.observe(&real))
+                .ok()
+        })
+        .flatten();
     // Hash the very path that was stamped, so a link retargeted in between cannot attach one
     // file's digest to another.
     let hashed = observed.as_ref().map_or(
@@ -1254,6 +1473,9 @@ pub(crate) async fn verify_file_sha256_attested(
     );
     let actual = sha256_file(api, settings, job_id, hashed).await?;
     if actual != expected {
+        if settings.data_dir.is_absolute() {
+            cache.invalidate(hashed);
+        }
         let _ = tokio::fs::remove_file(path).await;
         return Err(WorkerError::InvalidPayload(format!(
             "{label} failed its integrity check (sha256 {actual}, but the source declares {expected}); \
@@ -1261,15 +1483,23 @@ pub(crate) async fn verify_file_sha256_attested(
         )));
     }
     // Hand the verified digest to the host's hash-once record, so the first job admitted after
-    // this download does not read the file again. Recorded only if the file is unchanged since
-    // the stamp above; a failure to record never fails the download.
-    if let Some(observed) = observed {
-        let _ = cache.record_hashed(observed, &format!("sha256:{actual}"));
-    }
+    // this download does not read the file again. For `.partial` staging files, hand the
+    // observation back so the caller writes the record after renaming into place.
+    let partial_verdict = if is_partial_path(path) {
+        observed.map(|observed| VerifiedPartialVerdict {
+            observed,
+            sha256: actual.clone(),
+        })
+    } else {
+        if let Some(observed) = observed {
+            let _ = cache.record_hashed(observed, &format!("sha256:{actual}"));
+        }
+        None
+    };
     // The same for the first load's seal: redeemed only if the file is unchanged since the
     // pre-hash capture, so a rewrite during the hash is never attested.
     let attestation = attestation.filter(|attestation| seed_load_seal(path, attestation).is_some());
-    Ok((Some(actual), attestation))
+    Ok((Some(actual), attestation, partial_verdict))
 }
 
 /// Stream `path` through SHA-256 on the blocking pool (weights are multi-GB; hashing on the async
@@ -2261,7 +2491,8 @@ pub(crate) async fn download_source_url(
     )
     .await
     .map_err(|error| redact_source_url_error("sourceUrl transfer failed", error))?;
-    verify_completed_download(
+    settle_racy_download_mtime(&partial);
+    let verified = verify_completed_download_inner(
         context,
         &partial,
         total_bytes,
@@ -2274,6 +2505,9 @@ pub(crate) async fn download_source_url(
     sync_completed_partial(&partial).await?;
     promote_partial_download(&partial, &target_path).await?;
     sync_parent_directory(&target_path).await?;
+    if let Some(verdict) = verified.partial_verdict {
+        record_promoted_download(&context.settings.data_dir, verdict, &target_path);
+    }
     Ok(())
 }
 
@@ -3513,12 +3747,134 @@ mod atomic_cache_publication_tests {
             start + 1,
             "an unchanged cache hit is not read again"
         );
-        // Same size and mtime, different bytes: ctime (Unix) or the NTFS change time (Windows)
-        // moves, so it is read and refused.
+        // Same size with a new modification time and different bytes: re-hashed once and refused.
         std::fs::write(&target, vec![b'x'; good.len()]).unwrap();
-        settle(&target, settled);
+        settle(
+            &target,
+            std::time::SystemTime::now() - Duration::from_secs(5),
+        );
         assert!(!check().await.unwrap());
         assert_eq!(hashes(), start + 2);
+    }
+
+    /// AC1/AC2: a completed `.partial` download (`ensure_cached_file_verified_atomically` and
+    /// `download_source_url`) writes its verified record after the rename into place, so the next
+    /// job performs no hash; changing one byte with a new mtime causes exactly one re-hash.
+    #[tokio::test]
+    async fn completed_partial_download_writes_verified_record_for_next_job() {
+        use sceneworks_core::verified_source_cache::{
+            read_counts, SourceVerification, VerifiedSourceCache,
+        };
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let target = dir.path().join("predictor.safetensors");
+        let good = b"correct learned predictor bytes";
+        let (url, server) = fixture_server(good.to_vec()).await;
+        publish_fixture(&target, &url, good).await.expect("publish");
+        server.abort();
+
+        let expected = format!("{:x}", Sha256::digest(good));
+        let pinned = format!("sha256:{expected}");
+        let real = std::fs::canonicalize(&target).unwrap();
+        let cache = VerifiedSourceCache::for_data_dir(dir.path());
+        let reads_before = read_counts::of(&real);
+        assert_eq!(
+            cache.verify(&real, &pinned, &|| Ok(())).unwrap(),
+            SourceVerification::Reused,
+            "next job reuses record written by completed .partial download without hashing"
+        );
+        assert_eq!(read_counts::of(&real), reads_before);
+
+        // `cached_file_matches_expected` also reuses the record with zero additional hashes.
+        let settings = test_settings(dir.path().to_path_buf());
+        let api = ApiClient::new(&settings);
+        let client = reqwest::Client::new();
+        let context = DownloadContext {
+            api: &api,
+            client: &client,
+            settings: &settings,
+            job_id: "partial-reuse",
+            cancel_message: "canceled",
+            fresh_download: false,
+        };
+        let hashes_before = CACHED_FILE_HASHES
+            .lock()
+            .unwrap()
+            .get(&real)
+            .copied()
+            .unwrap_or(0);
+        assert!(cached_file_matches_expected(
+            &context,
+            &target,
+            Some(good.len() as u64),
+            Some(&expected),
+        )
+        .await
+        .unwrap());
+        assert_eq!(
+            CACHED_FILE_HASHES
+                .lock()
+                .unwrap()
+                .get(&real)
+                .copied()
+                .unwrap_or(0),
+            hashes_before,
+            "cached_file_matches_expected performed zero hashes after .partial promotion"
+        );
+
+        // Changing one byte with a new mtime causes exactly one re-hash.
+        let mut altered = good.to_vec();
+        altered[0] ^= 0x01;
+        std::fs::write(&real, &altered).unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&real)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - Duration::from_secs(3))
+            .unwrap();
+        let altered_pinned = format!("sha256:{:x}", Sha256::digest(&altered));
+        assert_eq!(
+            cache.verify(&real, &altered_pinned, &|| Ok(())).unwrap(),
+            SourceVerification::Hashed
+        );
+        assert_eq!(read_counts::of(&real), reads_before + 1);
+        assert_eq!(
+            cache.verify(&real, &altered_pinned, &|| Ok(())).unwrap(),
+            SourceVerification::Reused
+        );
+        assert_eq!(read_counts::of(&real), reads_before + 1);
+
+        // `download_source_url` (.partial -> rename) also writes the verified record.
+        let (source_url, source_server) = fixture_server(good.to_vec()).await;
+        let mut source_settings = test_settings(dir.path().to_path_buf());
+        source_settings.allow_private_lora_urls = true;
+        let source_api = ApiClient::new(&source_settings);
+        let source_context = DownloadContext {
+            api: &source_api,
+            client: &client,
+            settings: &source_settings,
+            job_id: "source-url-partial",
+            cancel_message: "canceled",
+            fresh_download: false,
+        };
+        let source_dir = dir.path().join("source-model");
+        download_model_source_url(&source_context, &source_url, &source_dir)
+            .await
+            .expect("download_model_source_url");
+        source_server.abort();
+        let downloaded = std::fs::read_dir(&source_dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.is_file())
+            .expect("downloaded source file");
+        let real_source = std::fs::canonicalize(&downloaded).unwrap();
+        let source_reads = read_counts::of(&real_source);
+        assert_eq!(
+            cache.verify(&real_source, &pinned, &|| Ok(())).unwrap(),
+            SourceVerification::Reused,
+            "download_source_url .partial promotion writes verified record"
+        );
+        assert_eq!(read_counts::of(&real_source), source_reads);
     }
 
     /// A server that answers each request (honouring `Range: bytes=N-`) with the headers for the

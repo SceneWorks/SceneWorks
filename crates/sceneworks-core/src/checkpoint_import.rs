@@ -1139,6 +1139,7 @@ impl ImportPlanV1 {
             layer_count: checked_layer_count(self.layers.len())?,
             layer_roles: self.layers.iter().map(|layer| layer.role.clone()).collect(),
             semantic_digest: self.semantic_digest()?,
+            size_bytes: None,
         };
         summary.validate()?;
         Ok(summary)
@@ -1339,17 +1340,25 @@ pub struct ImportPlanSummaryV1 {
     pub layer_count: u32,
     pub layer_roles: Vec<String>,
     pub semantic_digest: String,
+    /// Optional recorded total size of the checkpoint's layer files in bytes (SW-7418 / E2).
+    /// Omitted on legacy records or when unrecorded so admission treats the overlay as unpriced
+    /// rather than reading weights on the admission path.
+    pub size_bytes: Option<u64>,
 }
 
 impl Serialize for ImportPlanSummaryV1 {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.validate().map_err(serde::ser::Error::custom)?;
-        let mut state = serializer.serialize_struct("ImportPlanSummaryV1", 5)?;
+        let field_count = 5 + usize::from(self.size_bytes.is_some());
+        let mut state = serializer.serialize_struct("ImportPlanSummaryV1", field_count)?;
         state.serialize_field("schemaVersion", &self.schema_version)?;
         state.serialize_field("family", &self.family)?;
         state.serialize_field("layerCount", &self.layer_count)?;
         state.serialize_field("layerRoles", &self.layer_roles)?;
         state.serialize_field("semanticDigest", &self.semantic_digest)?;
+        if let Some(size_bytes) = self.size_bytes {
+            state.serialize_field("sizeBytes", &size_bytes)?;
+        }
         state.end()
     }
 }
@@ -1366,6 +1375,8 @@ impl<'de> Deserialize<'de> for ImportPlanSummaryV1 {
             layer_count: u32,
             layer_roles: Vec<String>,
             semantic_digest: String,
+            #[serde(default)]
+            size_bytes: Option<u64>,
         }
         let wire =
             deserialize_versioned_v1::<_, Wire>(deserializer, VersionedSurface::PlanSummary)?;
@@ -1375,6 +1386,7 @@ impl<'de> Deserialize<'de> for ImportPlanSummaryV1 {
             layer_count: wire.layer_count,
             layer_roles: wire.layer_roles,
             semantic_digest: wire.semantic_digest,
+            size_bytes: wire.size_bytes,
         };
         summary.validate().map_err(D::Error::custom)?;
         Ok(summary)
@@ -1396,6 +1408,11 @@ impl ImportPlanSummaryV1 {
         }
         for role in &self.layer_roles {
             validate_nonempty(role, "import plan summary layer role")?;
+        }
+        if self.size_bytes == Some(0) {
+            return Err(invalid(
+                "import plan summary sizeBytes must be positive when present",
+            ));
         }
         validate_sha256_prefixed(&self.semantic_digest, "import plan summary semantic digest")
     }

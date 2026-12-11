@@ -1,5 +1,8 @@
-//! CPU-only SheetSage2 transcription for YuE2 recording jobs. The backend seam keeps the job
-//! lifecycle testable without downloading the cover closure or running a multi-GiB model.
+//! Budget-aware SheetSage2 transcription for YuE2 recording jobs (`OPT-21` / `SW-7448`).
+//! Selects CUDA or Metal GPU acceleration as a droppable speed rung when not in optimized
+//! composition and live GPU headroom covers the SheetSage2 + MERT-v2 window working set, falling
+//! back cleanly to `Device::Cpu` otherwise. The backend seam keeps the job lifecycle testable
+//! without downloading the cover closure or running a multi-GiB model.
 
 use super::*;
 use sceneworks_core::yue2_score::jobs::{self as contract, Yue2JobSpec};
@@ -119,6 +122,56 @@ pub(crate) struct TranscriptionInput<'a> {
     pub spec: &'a Yue2JobSpec,
     pub artifact_dir: &'a Path,
     pub canceled: &'a gen_core::CancelFlag,
+    pub execution: crate::yue2_admission::TranscriptionExecutionPlan,
+}
+
+/// Pure `OPT-21` / `SW-7448` execution-mode planner over an admitted
+/// [`crate::yue2_admission::TranscriptionExecutionPlan`], delegating directly to
+/// `candle_audio_sheetsage2::provider::{estimate_pinned_window_memory, plan_execution_mode}`.
+#[cfg(native_lane)]
+pub(crate) fn plan_transcription_execution_mode(
+    plan: &crate::yue2_admission::TranscriptionExecutionPlan,
+) -> crate::inference_runtime::audio_providers::candle_audio_sheetsage2::provider::ExecutionMode {
+    use crate::inference_runtime::audio_providers::candle_audio_sheetsage2 as ss2;
+    let estimate =
+        ss2::provider::estimate_pinned_window_memory(plan.weight_bytes, plan.window_seconds);
+    let force_cpu = plan.optimized_composition
+        || plan.target == crate::yue2_admission::TranscriptionDeviceTarget::Cpu;
+    ss2::provider::plan_execution_mode(&estimate, plan.available_device_bytes, force_cpu)
+}
+
+/// Resolve the runtime Candle [`Device`](crate::inference_runtime::audio_providers::candle_audio_sheetsage2::candle_core::Device)
+/// for SheetSage2 transcription (`OPT-21` / `SW-7448`), selecting CUDA/Metal when admitted and
+/// falling back cleanly to `Device::Cpu` under optimized composition, tight/unknown GPU budget,
+/// or GPU device initialization failure.
+#[cfg(native_lane)]
+pub(crate) fn select_transcription_device(
+    plan: &crate::yue2_admission::TranscriptionExecutionPlan,
+) -> crate::inference_runtime::audio_providers::candle_audio_sheetsage2::candle_core::Device {
+    use crate::inference_runtime::audio_providers::candle_audio_sheetsage2 as ss2;
+    let mode = plan_transcription_execution_mode(plan);
+    match ss2::provider::select_device(mode) {
+        Ok(device) => device,
+        Err(err) => {
+            tracing::warn!(
+                error = %err,
+                ?mode,
+                "yue2: SheetSage2 GPU device selection failed; falling back cleanly to CPU"
+            );
+            ss2::candle_core::Device::Cpu
+        }
+    }
+}
+
+/// Whether this transcription job must run in optimized minimum-memory composition (dropping the
+/// SheetSage2 GPU acceleration rung back to `Device::Cpu`).
+fn transcription_uses_optimized_composition(job: &JobSnapshot) -> bool {
+    job.memory_warning.is_some()
+        || job
+            .payload
+            .get("optimizedComposition")
+            .and_then(Value::as_bool)
+            == Some(true)
 }
 
 pub(crate) trait TranscriptionBackend: Send + Sync + 'static {
@@ -151,6 +204,7 @@ impl TranscriptionBackend for NativeTranscription {
             spec,
             artifact_dir,
             canceled,
+            execution,
         } = input;
         use crate::inference_runtime::audio_providers::{
             candle_audio_sheetsage2 as ss2, candle_audio_yue2 as yue2,
@@ -199,11 +253,13 @@ impl TranscriptionBackend for NativeTranscription {
         } else {
             source
         };
-        // SheetSage2's GRN needs float64 reduction, which Metal cannot perform. The provider
-        // validates Device::Cpu before reading weights; this is the only production device.
-        let transcriber =
-            ss2::provider::Transcriber::load(&closure, &ss2::candle_core::Device::Cpu)
-                .map_err(|e| WorkerError::Engine(format!("yue2: SheetSage2 load failed: {e}")))?;
+        // OPT-21 / SW-7448: engage CUDA or Metal (with bit-exact CPU F64 GRN bridge) when not in
+        // optimized composition and live GPU budget covers SheetSage2 + MERT-v2; fall back cleanly
+        // to Device::Cpu under optimized composition, tight GPU memory, or device init failure.
+        let device = select_transcription_device(&execution);
+        let device_name = ss2::provider::device_label(&device);
+        let transcriber = ss2::provider::Transcriber::load(&closure, &device)
+            .map_err(|e| WorkerError::Engine(format!("yue2: SheetSage2 load failed: {e}")))?;
         let result = transcriber.transcribe(&source, &settings, |step| {
             if canceled.is_cancelled() {
                 Err(ss2::Error::Request(CANCEL_MESSAGE.into()))
@@ -261,7 +317,7 @@ impl TranscriptionBackend for NativeTranscription {
         }
         Ok(json!({
             "manifestSha256": digest,
-            "device": "cpu",
+            "device": device_name,
             "replay": {"artifactsMatched": artifact.report().artifacts_matched, "windows": artifact.report().windows},
             "unload": {"released": unload.released, "parameterBytes": unload.parameter_bytes, "liveModelsAfter": unload.live_models_after},
             "warnings": artifact.manifest()["review"]["warnings"],
@@ -334,11 +390,18 @@ async fn published_details(
         WorkerError::InvalidPayload(format!("yue2: existing transcription settings: {e}"))
     })?;
     let requested = spec.transcription.unwrap_or_default();
+    let recorded_device = artifact.manifest()["closure"]["device"]
+        .as_str()
+        .filter(|device| matches!(*device, "cpu" | "cuda" | "metal"));
+    let Some(recorded_device) = recorded_device else {
+        return Err(WorkerError::InvalidPayload(
+            "yue2: existing transcription belongs to an unrecognized device".into(),
+        ));
+    };
     if source.original_sha256.as_deref() != Some(source_sha256)
         || settings.max_seconds != requested.max_seconds
         || settings.overlap_seconds != requested.resolved_overlap_seconds()
         || settings.lookahead_seconds != requested.resolved_lookahead_seconds()
-        || artifact.manifest()["closure"]["device"] != "cpu"
     {
         return Err(WorkerError::InvalidPayload(
             "yue2: existing transcription belongs to a different recording or settings".into(),
@@ -347,7 +410,7 @@ async fn published_details(
     require_unloaded(live_models())?;
     Ok(Some(json!({
         "manifestSha256": artifact.manifest_sha256(),
-        "device": "cpu",
+        "device": recorded_device,
         "replay": {"artifactsMatched": artifact.report().artifacts_matched, "windows": artifact.report().windows},
         "unload": {"released": true, "parameterBytes": 0, "liveModelsAfter": 0},
         "warnings": artifact.manifest()["review"]["warnings"],
@@ -488,6 +551,7 @@ pub(crate) async fn run<B: TranscriptionBackend>(
     if let Some(details) =
         published_details(&dir, &source.sha256, source_id, spec, &settings.gpu_id).await?
     {
+        let replay_device = details["device"].as_str().unwrap_or("cpu").to_owned();
         return super::update_job(
             api,
             &job.id,
@@ -497,12 +561,13 @@ pub(crate) async fn run<B: TranscriptionBackend>(
                 1.0,
                 "Published a reviewable YuE2 transcription.",
                 Some(completion_result(spec, &rel, details, usage_policy)),
-                "cpu",
+                &replay_device,
             ),
         )
         .await
         .map(|_| ());
     }
+    let optimized_composition = transcription_uses_optimized_composition(job);
     let snapshots = cover_snapshots(settings, entry)?;
     let max_seconds = spec.transcription.and_then(|s| s.max_seconds);
     let source_layout = crate::video_jobs::reference_audio::probe_source_wav(&source_path)?;
@@ -520,12 +585,16 @@ pub(crate) async fn run<B: TranscriptionBackend>(
         )
     });
     // Reserve the model and, for WAV, all source buffers before ffmpeg writes or RAM is allocated.
-    // Compressed inputs use a budget-derived disk cap; the decoded layout is re-priced below.
-    let preflight = crate::yue2_admission::check_transcription(
+    // Compressed inputs (`source_layout.is_none()`) reserve only the CPU baseline during ffmpeg
+    // decode so the droppable GPU rung never shrinks `transcription_unknown_decode_cap` on tight
+    // unified/host pools; the post-decode admission re-prices with exact `source_bytes` and
+    // engages CUDA/Metal when headroom covers it.
+    let preflight = crate::yue2_admission::check_transcription_with_policy(
         entry,
         preflight_seconds,
         &settings.gpu_id,
         source_cost,
+        optimized_composition || source_layout.is_none(),
     )
     .await?;
     let output_cap = if let Some(info) = source_layout {
@@ -579,17 +648,22 @@ pub(crate) async fn run<B: TranscriptionBackend>(
             decoded.sample_rate,
             decoded.channels,
         );
-        let lease = crate::yue2_admission::check_transcription(
+        let lease = crate::yue2_admission::check_transcription_with_policy(
             entry,
             seconds,
             &settings.gpu_id,
             source_bytes,
+            optimized_composition,
         )
         .await?;
         let audio = crate::audio_jobs::read_wav_f32(&wav)?;
         (audio, lease)
     };
     let (audio, lease) = audio;
+    let execution = lease
+        .execution_plan()
+        .expect("transcription admission always produces an execution plan");
+    let planned_device_label = execution.planned_backend_label();
     if backend.live_models() != 0 {
         return Err(WorkerError::InvalidPayload(
             "yue2: a SheetSage2 transcriber is already resident".into(),
@@ -603,6 +677,7 @@ pub(crate) async fn run<B: TranscriptionBackend>(
     struct TranscriptionStreamSink<'a> {
         api: &'a super::ApiClient,
         job_id: &'a str,
+        device: &'a str,
         cancel: gen_core::CancelFlag,
         latest_progress: std::sync::Arc<std::sync::Mutex<Option<(f64, String)>>>,
         progress_gate: crate::generation_lane::consumer::CoalescedMonotonicProgress<String>,
@@ -623,7 +698,7 @@ pub(crate) async fn run<B: TranscriptionBackend>(
                     fraction,
                     &message,
                     None,
-                    "cpu",
+                    self.device,
                 ),
             )
             .await;
@@ -765,6 +840,7 @@ pub(crate) async fn run<B: TranscriptionBackend>(
                 spec: &spec_copy,
                 artifact_dir: &partial,
                 canceled: &task_cancel,
+                execution,
             },
             &mut progress,
         );
@@ -797,6 +873,7 @@ pub(crate) async fn run<B: TranscriptionBackend>(
     let mut sink = TranscriptionStreamSink {
         api,
         job_id: &job.id,
+        device: planned_device_label,
         cancel: cancel.clone(),
         latest_progress,
         progress_gate: crate::generation_lane::consumer::CoalescedMonotonicProgress::new(
@@ -861,6 +938,10 @@ pub(crate) async fn run<B: TranscriptionBackend>(
         let _ = std::fs::remove_dir_all(super::yue2_jobs::partial_dir(&dir));
     }
     publish?;
+    let completed_device = details["device"]
+        .as_str()
+        .unwrap_or(planned_device_label)
+        .to_owned();
     let result = completion_result(spec, &rel, details, usage_policy);
     super::update_job(
         api,
@@ -871,7 +952,7 @@ pub(crate) async fn run<B: TranscriptionBackend>(
             1.0,
             "Published a reviewable YuE2 transcription.",
             Some(result),
-            "cpu",
+            &completed_device,
         ),
     )
     .await?;
@@ -975,5 +1056,256 @@ mod tests {
         let entry = json!({"conditionalComponents": []});
         let error = cover_snapshots(&settings, &entry).unwrap_err().to_string();
         assert!(error.contains("yue2_sheetsage2"), "{error}");
+    }
+
+    #[test]
+    fn optimized_composition_flag_tracks_memory_warning_and_payload_flag() {
+        let base_job = |warning: Option<crate::admission::MemoryWarning>,
+                        optimized_flag: Option<bool>| {
+            let mut payload = JsonObject::new();
+            if let Some(flag) = optimized_flag {
+                payload.insert("optimizedComposition".into(), json!(flag));
+            }
+            let mut job: JobSnapshot = serde_json::from_value(json!({
+                "id": "job-transcribe",
+                "type": "audio_generate",
+                "status": "running",
+                "projectId": null,
+                "projectName": null,
+                "payload": payload,
+                "result": {},
+                "requestedGpu": "auto",
+                "assignedGpu": null,
+                "workerId": "worker-1",
+                "progress": 0,
+                "stage": "running",
+                "message": "",
+                "error": null,
+                "etaSeconds": null,
+                "elapsedSeconds": null,
+                "attempts": 1,
+                "sourceJobId": null,
+                "duplicateOfJobId": null,
+                "cancelRequested": false,
+                "createdAt": "2026-12-06T00:00:00Z",
+                "updatedAt": "2026-12-06T00:00:00Z",
+                "startedAt": null,
+                "completedAt": null,
+                "canceledAt": null,
+                "lastHeartbeatAt": null
+            }))
+            .expect("valid JobSnapshot fixture");
+            job.memory_warning = warning;
+            job
+        };
+
+        assert!(!transcription_uses_optimized_composition(&base_job(
+            None, None
+        )));
+        assert!(!transcription_uses_optimized_composition(&base_job(
+            None,
+            Some(false)
+        )));
+        assert!(transcription_uses_optimized_composition(&base_job(
+            None,
+            Some(true)
+        )));
+        let warning = crate::admission::MemoryWarning::below_minimum(
+            Some("yue2_transcription".into()),
+            Some("f32".into()),
+            Some("candle".into()),
+            crate::admission::BudgetDomain::HostRam,
+            4 << 30,
+            crate::admission::EvidenceBasis::Floor,
+            2 << 30,
+            crate::admission::MemoryWarningPhase::Claim,
+        );
+        assert!(transcription_uses_optimized_composition(&base_job(
+            Some(warning),
+            None
+        )));
+    }
+
+    #[cfg(native_lane)]
+    #[test]
+    fn device_planner_selects_gpu_when_budget_covers_window_and_falls_back_to_cpu() {
+        use crate::inference_runtime::audio_providers::candle_audio_sheetsage2 as ss2;
+        use crate::yue2_admission::{
+            TranscriptionDeviceTarget, TranscriptionExecutionPlan, Yue2Backend,
+        };
+
+        let weights = 3_200_000_000u64;
+        let estimate = ss2::provider::estimate_pinned_window_memory(weights, 300);
+        let needed = estimate.total_device_bytes();
+
+        // (a) Ample GPU budget and not in optimized composition -> engages GPU acceleration rung.
+        let gpu_plan = TranscriptionExecutionPlan {
+            target: TranscriptionDeviceTarget::AcceleratorOrCpu,
+            host_backend: Yue2Backend::of_this_build(),
+            weight_bytes: weights,
+            window_seconds: 300,
+            available_device_bytes: needed,
+            optimized_composition: false,
+            leased_device_bytes: needed,
+            leased_host_bytes: 0,
+        };
+        assert_eq!(
+            plan_transcription_execution_mode(&gpu_plan),
+            ss2::provider::ExecutionMode::AcceleratorOrCpu
+        );
+
+        // (b1) Optimized composition drops the GPU rung cleanly back to Device::Cpu even with ample VRAM.
+        let optimized_plan = TranscriptionExecutionPlan {
+            optimized_composition: true,
+            ..gpu_plan
+        };
+        assert_eq!(
+            plan_transcription_execution_mode(&optimized_plan),
+            ss2::provider::ExecutionMode::Cpu
+        );
+        assert!(select_transcription_device(&optimized_plan).is_cpu());
+
+        // (b2) One byte below the window working set drops cleanly back to Device::Cpu.
+        let tight_plan = TranscriptionExecutionPlan {
+            available_device_bytes: needed - 1,
+            ..gpu_plan
+        };
+        assert_eq!(
+            plan_transcription_execution_mode(&tight_plan),
+            ss2::provider::ExecutionMode::Cpu
+        );
+        assert!(select_transcription_device(&tight_plan).is_cpu());
+
+        // (b3) Unknown / zero GPU budget drops cleanly back to Device::Cpu.
+        let zero_gpu_plan = TranscriptionExecutionPlan {
+            target: TranscriptionDeviceTarget::Cpu,
+            available_device_bytes: 0,
+            ..gpu_plan
+        };
+        assert_eq!(
+            plan_transcription_execution_mode(&zero_gpu_plan),
+            ss2::provider::ExecutionMode::Cpu
+        );
+        assert!(select_transcription_device(&zero_gpu_plan).is_cpu());
+    }
+
+    #[tokio::test]
+    async fn stub_backend_receives_gpu_plan_with_ample_budget_and_cpu_plan_when_tight_or_optimized()
+    {
+        use crate::yue2_admission::{
+            check_transcription_with_policy, override_budget, TranscriptionDeviceTarget,
+            TranscriptionExecutionPlan, Yue2Backend, Yue2Budget,
+        };
+        use std::sync::{Arc, Mutex};
+
+        struct RecordingStub {
+            seen: Arc<Mutex<Vec<TranscriptionExecutionPlan>>>,
+        }
+
+        impl TranscriptionBackend for RecordingStub {
+            fn live_models(&self) -> usize {
+                0
+            }
+
+            fn transcribe(
+                &self,
+                input: TranscriptionInput<'_>,
+                _progress: &mut dyn FnMut(f64, String),
+            ) -> WorkerResult<Value> {
+                self.seen.lock().unwrap().push(input.execution);
+                Ok(json!({
+                    "manifestSha256": "a".repeat(64),
+                    "device": input.execution.planned_backend_label(),
+                }))
+            }
+        }
+
+        let entry = json!({
+            "conditionalComponents": [
+                {"componentId": "yue2_sheetsage2", "estimatedSizeBytes": 600_000_000u64},
+                {"componentId": "yue2_mert_v2_fullsong", "estimatedSizeBytes": 2_600_000_000u64},
+            ]
+        });
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let stub = RecordingStub { seen: seen.clone() };
+        let spec: Yue2JobSpec =
+            serde_json::from_value(json!({"kind": "transcribe"})).expect("valid Yue2JobSpec");
+        let cancel = gen_core::CancelFlag::new();
+        let dir = tempfile::tempdir().unwrap();
+        let invoke = |plan: TranscriptionExecutionPlan| {
+            let mut noop = |_: f64, _: String| {};
+            stub.transcribe(
+                TranscriptionInput {
+                    snapshots: &[],
+                    audio: gen_core::AudioTrack {
+                        samples: vec![0.0; 24_000],
+                        sample_rate: 24_000,
+                        channels: 1,
+                        stems: Vec::new(),
+                    },
+                    source_sha256: "0",
+                    spec: &spec,
+                    artifact_dir: dir.path(),
+                    canceled: &cancel,
+                    execution: plan,
+                },
+                &mut noop,
+            )
+            .unwrap()
+        };
+
+        // 1. Ample CUDA budget + resident mode -> GPU rung engaged.
+        let ample_cuda = override_budget(Some(Yue2Budget::Dedicated {
+            free_bytes: 16 << 30,
+            total_bytes: 24 << 30,
+            reclaimable_bytes: 0,
+            host_available_bytes: Some(32 << 30),
+            gpu_id: "0".into(),
+            compute_cap: Some(8.9),
+        }));
+        let lease_gpu = check_transcription_with_policy(&entry, 120, "0", 0, false)
+            .await
+            .unwrap();
+        let gpu_plan = lease_gpu.execution_plan().unwrap();
+        let gpu_out = invoke(gpu_plan);
+        assert_eq!(gpu_plan.target, TranscriptionDeviceTarget::AcceleratorOrCpu);
+        assert_eq!(gpu_plan.host_backend, Yue2Backend::Cuda);
+        assert_eq!(gpu_out["device"], "cuda");
+        assert!(gpu_plan.leased_device_bytes > 0);
+        drop(lease_gpu);
+
+        // 2. Same ample CUDA budget + optimized composition -> drops cleanly to CPU (0 VRAM).
+        let lease_opt = check_transcription_with_policy(&entry, 120, "0", 0, true)
+            .await
+            .unwrap();
+        let opt_plan = lease_opt.execution_plan().unwrap();
+        let opt_out = invoke(opt_plan);
+        assert_eq!(opt_plan.target, TranscriptionDeviceTarget::Cpu);
+        assert_eq!(opt_plan.leased_device_bytes, 0);
+        assert_eq!(opt_out["device"], "cpu");
+        drop(lease_opt);
+        drop(ample_cuda);
+
+        // 3. Tight CUDA VRAM (1 GiB free) + ample host RAM -> admits on CPU with 0 discrete VRAM.
+        let tight_cuda = override_budget(Some(Yue2Budget::Dedicated {
+            free_bytes: 1 << 30,
+            total_bytes: 8 << 30,
+            reclaimable_bytes: 0,
+            host_available_bytes: Some(32 << 30),
+            gpu_id: "0".into(),
+            compute_cap: Some(8.9),
+        }));
+        let lease_tight = check_transcription_with_policy(&entry, 120, "0", 0, false)
+            .await
+            .unwrap();
+        let tight_plan = lease_tight.execution_plan().unwrap();
+        let tight_out = invoke(tight_plan);
+        assert_eq!(tight_plan.target, TranscriptionDeviceTarget::Cpu);
+        assert_eq!(tight_plan.leased_device_bytes, 0);
+        assert_eq!(tight_out["device"], "cpu");
+        drop(lease_tight);
+        drop(tight_cuda);
+
+        assert_eq!(seen.lock().unwrap().len(), 3);
     }
 }

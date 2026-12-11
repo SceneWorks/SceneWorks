@@ -1,0 +1,361 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "SceneWorks/ltx-2.3-mlx",
+        "resolvedRevision": "01df27d308466533aa09d251e3aebdcc627d07eb",
+        "variant": "q4"
+      },
+      "backend": "mlx",
+      "calibrationFingerprint": "sc-20772-ltx-2-3-q4-mlx-memory-ladder-v2",
+      "capturedAt": "2026-12-09T02:25:11Z",
+      "diagnostics": {
+        "adapter": "memory-mlx-adapter:ltx-2-3-provider-contract-video",
+        "blockers": [
+          "this capture executes ONE measured render inside the selected request scope and no warm pass (sc-22738 (2026-09-08): a video capture is ONE measured render; the clean warm control and warm repeat are not run on the video lane. The anchor's phase peaks come from the first render, and the two warm passes cost 2x the render on video (witnessed: scail2_14b:bf16:mlx 8,709 s per three-render capture, wan_2_2_t2v_14b:bf16:mlx 13,411 s, wan_2_2_t2v_14b:q4:mlx unfinished at 16,200 s). Output determinism, the warm-peak bound and post-cleanup retention are therefore NOT MEASURED for this record; nothing here is a zero); it injects no calibration fault, so the cancellation and authorized-error scenarios and their recovery renders are unexecuted and this record claims nothing about them"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "preRungActiveAfterClear",
+            "unit": "bytes",
+            "value": 2132198132
+          },
+          {
+            "name": "preRungCacheAfterClear",
+            "unit": "bytes",
+            "value": 0
+          },
+          {
+            "name": "conditioningActivePeak",
+            "unit": "bytes",
+            "value": 38260579432
+          },
+          {
+            "name": "denoiseActivePeak",
+            "unit": "bytes",
+            "value": 15799677320
+          },
+          {
+            "name": "decodeActivePeak",
+            "unit": "bytes",
+            "value": 6893678664
+          },
+          {
+            "name": "overallAllocatorEnvelope",
+            "unit": "bytes",
+            "value": 39175035148
+          },
+          {
+            "name": "predictedOverallCeiling",
+            "unit": "bytes",
+            "value": 40198209536
+          },
+          {
+            "name": "denoiseEntryActive",
+            "unit": "bytes",
+            "value": 13538992236
+          },
+          {
+            "name": "decodeEntryActive",
+            "unit": "bytes",
+            "value": 2148644404
+          },
+          {
+            "name": "stagedGemmaBytes",
+            "unit": "bytes",
+            "value": 26388550536
+          },
+          {
+            "name": "stagedConnectorBytes",
+            "unit": "bytes",
+            "value": 6344493078
+          },
+          {
+            "name": "stagedTextEncoderBytes",
+            "unit": "bytes",
+            "value": 32733043614
+          },
+          {
+            "name": "stagedTransformerBytes",
+            "unit": "bytes",
+            "value": 11353072993
+          },
+          {
+            "name": "costagedGiantsBytes",
+            "unit": "bytes",
+            "value": 44086116607
+          },
+          {
+            "name": "tierArtifactBytes",
+            "unit": "bytes",
+            "value": 20467683058
+          },
+          {
+            "name": "admissionWeightsFloorBytes",
+            "unit": "bytes",
+            "value": 34008611300
+          },
+          {
+            "name": "admissionDecodeWorkingSetBytes",
+            "unit": "bytes",
+            "value": 19476906240
+          },
+          {
+            "name": "admissionPredictedPeakBytes",
+            "unit": "bytes",
+            "value": 53485517540
+          },
+          {
+            "name": "admissionHardwareBytes",
+            "unit": "bytes",
+            "value": 137438953472
+          },
+          {
+            "name": "renderedFrames",
+            "unit": "count",
+            "value": 121
+          },
+          {
+            "name": "latentTemporalDepth",
+            "unit": "count",
+            "value": 16
+          },
+          {
+            "name": "latentTokens",
+            "unit": "count",
+            "value": 6144
+          },
+          {
+            "name": "outputFps",
+            "unit": "count",
+            "value": 30
+          },
+          {
+            "name": "audioTrackDecoded",
+            "unit": "count",
+            "value": 1
+          },
+          {
+            "name": "decodeTilingEngaged",
+            "unit": "count",
+            "value": 1
+          },
+          {
+            "name": "decodeWritableFrameCap",
+            "unit": "count",
+            "value": 682
+          },
+          {
+            "name": "decodeTileSpatialPx",
+            "unit": "count",
+            "value": 192
+          },
+          {
+            "name": "decodeTileOverlapPx",
+            "unit": "count",
+            "value": 64
+          },
+          {
+            "name": "spatialDecodeTiles",
+            "unit": "count",
+            "value": 24
+          },
+          {
+            "name": "mlxMemoryLimitBytes",
+            "unit": "bytes",
+            "value": 130567005798
+          },
+          {
+            "name": "negativeMutationMaximumErrorPer255",
+            "unit": "count",
+            "value": 192
+          },
+          {
+            "name": "negativeMutationMeanErrorPer255",
+            "unit": "count",
+            "value": 71
+          },
+          {
+            "name": "negativeMutationRootMeanSquareErrorPer255",
+            "unit": "count",
+            "value": 77
+          },
+          {
+            "name": "warmPasses",
+            "unit": "count",
+            "value": 0
+          }
+        ]
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "ltx-2-3-mlx-q4-768x512-f121-fps30-seed18946-optimized",
+      "hardware": {
+        "chip": "Apple M5 Max",
+        "memoryBytes": 137438953472,
+        "metalDevice": "Apple M5 Max",
+        "mlxMemoryLimitBytes": 130567005798,
+        "model": "Mac17,6",
+        "osVersion": "27.2.1",
+        "probe": "sysctl + sw_vers + system_profiler + mlx_rs::memory::get_memory_limit; wired=mlx_default_memory_limit/1.5",
+        "wiredLimitBytes": 87044670532
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-74444220492a9a1fc9cf",
+      "loadShape": "eager_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "SceneWorks/ltx-2.3-mlx@01df27d308466533aa09d251e3aebdcc627d07eb:q4+gemma",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-19ad957ed360b4ec2dca",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 38260579432,
+          "allocatorBytes": 39175035148,
+          "reclaimableBytes": 914455716
+        },
+        "decode": {
+          "activeBytes": 6893678664,
+          "allocatorBytes": 6893678664,
+          "reclaimableBytes": 0
+        },
+        "denoise": {
+          "activeBytes": 15799677320,
+          "allocatorBytes": 15799677320,
+          "reclaimableBytes": 0
+        },
+        "overall": {
+          "activeBytes": 38260579432,
+          "allocatorBytes": 39175035148,
+          "reclaimableBytes": 914455716
+        }
+      },
+      "predictedPeakBytes": {
+        "conditioning": 40198209536,
+        "decode": 7247757312,
+        "denoise": 16642998272,
+        "overall": 40198209536
+      },
+      "quality": {
+        "contract": "identical artifact, prompt, seed, geometry, frames, fps, tier, provider contract and selected request scope; measured clip versus a clean warm repeat, compared over every frame; NOT MEASURED: sc-22738 (2026-09-08): a video capture is ONE measured render; the clean warm control and warm repeat are not run on the video lane. The anchor's phase peaks come from the first render, and the two warm passes cost 2x the render on video (witnessed: scail2_14b:bf16:mlx 8,709 s per three-render capture, wan_2_2_t2v_14b:bf16:mlx 13,411 s, wan_2_2_t2v_14b:q4:mlx unfinished at 16,200 s). Output determinism, the warm-peak bound and post-cleanup retention are therefore NOT MEASURED for this record; nothing here is a zero",
+        "maximumErrorThreshold": 0.011764705882352941,
+        "meanErrorThreshold": 0.00392156862745098,
+        "result": "not_run",
+        "rootMeanSquareErrorThreshold": 0.0058823529411764705,
+        "warmPasses": 0
+      },
+      "repositories": {
+        "inference": {
+          "closureDigest": "baed444d72c95bd4943c4a1e0b265c2045913dac722de9ac8b1d51c8fae6e428",
+          "dirty": false,
+          "revision": "1e49f2be61536a84ba6ed9b57c32284b5a4329b8"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:154196e048301ddc591b7608d2d14c24d49c0e825ab3d6e1f0fd9cabe2b177a3",
+          "revision": "03708f79fb4715684ce0a5dee7a8f3a50eb633e9"
+        }
+      },
+      "scenarios": [
+        {
+          "effectiveBudgetBytes": 40198209536,
+          "name": "exact_fit",
+          "predictedBytes": 40198209536,
+          "result": "passed"
+        },
+        {
+          "name": "unknown_budget",
+          "reason": "the loaded provider contract rejected a zero/unknown budget",
+          "result": "passed"
+        },
+        {
+          "name": "stale_evidence",
+          "reason": "the loaded provider contract rejected a mutated calibration fingerprint",
+          "result": "passed"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "sc-22738 (2026-09-08): a video capture is ONE measured render; the clean warm control and warm repeat are not run on the video lane. The anchor's phase peaks come from the first render, and the two warm passes cost 2x the render on video (witnessed: scail2_14b:bf16:mlx 8,709 s per three-render capture, wan_2_2_t2v_14b:bf16:mlx 13,411 s, wan_2_2_t2v_14b:q4:mlx unfinished at 16,200 s). Output determinism, the warm-peak bound and post-cleanup retention are therefore NOT MEASURED for this record; nothing here is a zero",
+          "result": "not_run"
+        },
+        {
+          "name": "cancel",
+          "reason": "this capture executes ONE measured render inside the selected request scope and no warm pass (sc-22738 (2026-09-08): a video capture is ONE measured render; the clean warm control and warm repeat are not run on the video lane. The anchor's phase peaks come from the first render, and the two warm passes cost 2x the render on video (witnessed: scail2_14b:bf16:mlx 8,709 s per three-render capture, wan_2_2_t2v_14b:bf16:mlx 13,411 s, wan_2_2_t2v_14b:q4:mlx unfinished at 16,200 s). Output determinism, the warm-peak bound and post-cleanup retention are therefore NOT MEASURED for this record; nothing here is a zero); it injects no calibration fault, so the cancellation and authorized-error scenarios and their recovery renders are unexecuted and this record claims nothing about them",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "this capture executes ONE measured render inside the selected request scope and no warm pass (sc-22738 (2026-09-08): a video capture is ONE measured render; the clean warm control and warm repeat are not run on the video lane. The anchor's phase peaks come from the first render, and the two warm passes cost 2x the render on video (witnessed: scail2_14b:bf16:mlx 8,709 s per three-render capture, wan_2_2_t2v_14b:bf16:mlx 13,411 s, wan_2_2_t2v_14b:q4:mlx unfinished at 16,200 s). Output determinism, the warm-peak bound and post-cleanup retention are therefore NOT MEASURED for this record; nothing here is a zero); it injects no calibration fault, so the cancellation and authorized-error scenarios and their recovery renders are unexecuted and this record claims nothing about them",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "result": "passed"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; the MLX LTX-2.3 base-only text-to-video path executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "runtime_complete",
+      "strategy": {
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode"
+        ],
+        "parameters": {
+          "decodeOverlap": 64,
+          "decodeTileEdge": 192,
+          "stageResidency": true
+        },
+        "rung": "bounded_decode"
+      },
+      "sweep": {
+        "axes": [
+          {
+            "parameter": "decodeOverlap",
+            "testedValues": [
+              64
+            ]
+          },
+          {
+            "parameter": "decodeTileEdge",
+            "testedValues": [
+              192
+            ]
+          }
+        ],
+        "cases": [
+          {
+            "parameters": {
+              "decodeOverlap": 64,
+              "decodeTileEdge": 192,
+              "stageResidency": true
+            },
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": true
+      },
+      "target": {
+        "anchorRegime": "optimized",
+        "geometry": {
+          "batch": 1,
+          "frames": 121,
+          "height": 512,
+          "width": 768
+        },
+        "mode": "text_to_video",
+        "modelId": "ltx_2_3",
+        "overlay": "none",
+        "provider": "ltx_2_3",
+        "tier": "q4"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}

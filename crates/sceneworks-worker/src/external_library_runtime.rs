@@ -3049,19 +3049,24 @@ fn rewrite_training_plan_source(
                 .map_err(|error| invalid_binding(error.to_string()))?;
             let tier = model.tier.as_deref().unwrap_or("");
             if model.model_id == "ltx_2_5" {
-                let subdirectory =
-                    sceneworks_core::training_paths::ltx25_training_tier_subdirectory();
+                let Some(subdirectory) =
+                    sceneworks_core::training_paths::ltx25_training_tier_subdirectory_for(tier)
+                else {
+                    return Err(invalid_binding(
+                        "LTX-2.5 training requires a bound Dev/Q4 or Dev/Q8 bundle",
+                    ));
+                };
                 let manifest = subdirectory.join("split_model.json");
-                if tier != "q4"
-                    || !primary
-                        .files
-                        .iter()
-                        .any(|file| file.relative_path == manifest)
+                if !primary
+                    .files
+                    .iter()
+                    .any(|file| file.relative_path == manifest)
                     || !snapshot.join(&manifest).is_file()
                 {
-                    return Err(invalid_binding(
-                        "LTX-2.5 training requires the bound Dev/Q4 bundle",
-                    ));
+                    return Err(invalid_binding(format!(
+                        "LTX-2.5 training requires the bound Dev/{} bundle",
+                        tier.to_ascii_uppercase()
+                    )));
                 }
                 snapshot.join(subdirectory)
             } else if !tier.is_empty() && snapshot.join(tier).is_dir() {
@@ -6087,6 +6092,136 @@ mod tests {
                     .to_string();
                 assert!(
                     error.contains("LTX-2.5 training requires the bound Dev/Q4 bundle"),
+                    "{error}"
+                );
+            }
+        });
+    }
+
+    /// Codex PR #3665 P1 finding (`#4891474646`): when QLoRA selects an installed LTX-2.5 `q8`
+    /// bundle and submission freezes `advanced.baseTier = "q8"` into the portable binding, the
+    /// worker source guard must validate and rebind `plan.target.baseModelPath` to `dev/q8` rather
+    /// than rejecting anything other than `q4` / `dev/q4`.
+    #[test]
+    fn ltx25_q8_qlora_training_honors_frozen_tier_through_worker_source_guard() {
+        use sceneworks_core::model_artifacts::portable_binding::PortableArtifactFile;
+        use sceneworks_core::model_artifacts::ArtifactIdentity;
+        use sha2::{Digest, Sha256};
+
+        let temp = TempDir::new().unwrap();
+        let data = temp.path().join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let library = temp.path().join("hf");
+        let components = [
+            "audio_vae.safetensors",
+            "connector.safetensors",
+            "diffusion_vae_encoder.safetensors",
+            "duration_head.safetensors",
+            "embedded_config.json",
+            "spatial_upsampler.safetensors",
+            "split_model.json",
+            "temporal_upsampler.safetensors",
+            "text_encoder.safetensors",
+            "transformer.safetensors",
+            "vae_decoder.safetensors",
+            "vae_diffusion_decoder.safetensors",
+            "vae_encoder.safetensors",
+            "vocoder.safetensors",
+        ];
+        with_library(&library, || {
+            for repo in ["SceneWorks/ltx-2.5-mlx", "SceneWorks/ltx-2.5-candle"] {
+                let snapshot = sceneworks_core::hf_home::model_source_library(&data)
+                    .repository_root(repo)
+                    .unwrap()
+                    .join("snapshots")
+                    .join(REV_A);
+                let mut files = Vec::new();
+                for identity in ["dev", "distilled"] {
+                    let tier = Path::new(identity).join("q8");
+                    std::fs::create_dir_all(snapshot.join(&tier)).unwrap();
+                    for name in components {
+                        let relative_path = tier.join(name);
+                        let bytes = format!("{repo}/{identity}/q8/{name}");
+                        std::fs::write(snapshot.join(&relative_path), &bytes).unwrap();
+                        files.push(PortableArtifactFile {
+                            relative_path,
+                            sha256: format!("sha256:{:x}", Sha256::digest(bytes.as_bytes())),
+                            size_bytes: bytes.len() as u64,
+                        });
+                    }
+                }
+                let dev_q8 = snapshot.join("dev").join("q8");
+                let distilled_q8 = snapshot.join("distilled").join("q8");
+                let mut payload = training_payload("ltx_2_5", "ltx_mlx_lora", &distilled_q8);
+                payload["plan"]["config"]["advanced"] = json!({
+                    "qloraQuantizedBase": true,
+                    "baseTier": "q8"
+                });
+                payload.insert(
+                    "modelManifestEntry".to_owned(),
+                    json!({"id":"ltx_2_5","downloads":[
+                        {"provider":"huggingface","repo":repo,"revision":REV_A,
+                         "variant":"q4","files":["distilled/q4/*","dev/q4/*"]},
+                        {"provider":"huggingface","repo":repo,"revision":REV_A,
+                         "variant":"q8","files":["distilled/q8/*","dev/q8/*"]}
+                    ]}),
+                );
+                let selected = selected_runtime_variant(
+                    &JobType::LoraTrain,
+                    &payload,
+                    "modelManifestEntry",
+                    "ltx_2_5",
+                    &SourceOptionFacts::syntax(&payload),
+                )
+                .unwrap();
+                assert_eq!(selected.as_deref(), Some("q8"));
+
+                let primary = PortableArtifactMember {
+                    role: ArtifactMemberRole::Primary,
+                    component_id: None,
+                    source: PortableSourceIdentity::Revision {
+                        identity: ArtifactIdentity::pinned(repo, REV_A, "q8").unwrap(),
+                    },
+                    tier: Some("q8".to_owned()),
+                    files,
+                };
+                let base = PortableModelBinding::new(
+                    "modelManifestEntry",
+                    "ltx_2_5",
+                    "cpu",
+                    "q8",
+                    Some("q8".to_owned()),
+                    canonical_authored_options_sha256(&json!({})).unwrap(),
+                    vec![primary],
+                )
+                .unwrap();
+                let route =
+                    PortableRouteBinding::new("cpu", std::env::consts::OS, vec![base]).unwrap();
+                let settings = settings(data.clone());
+                let guard = RuntimeSourceGuard::begin_with_binding(
+                    &JobType::LoraTrain,
+                    &payload,
+                    &settings,
+                    Some(&route),
+                )
+                .expect("LTX-2.5 Q8 QLoRA job must pass worker source guard");
+                let rebound = guard.dispatch_payload()["plan"]["target"]["baseModelPath"]
+                    .as_str()
+                    .unwrap();
+                assert_eq!(
+                    std::fs::canonicalize(rebound).unwrap(),
+                    std::fs::canonicalize(&dev_q8).unwrap(),
+                    "worker source guard must rebind plan.target.baseModelPath to dev/q8"
+                );
+                drop(guard);
+
+                // Removing dev/q8 must fail with the Q8-specific error, not fall back to dev/q4.
+                std::fs::rename(&dev_q8, snapshot.join("dev-q8-unavailable")).unwrap();
+                let error = rewrite_training_plan_source(&route, &settings, &mut payload)
+                    .unwrap_err()
+                    .to_string();
+                assert!(
+                    error.contains("LTX-2.5 training requires the bound Dev/Q8 bundle"),
                     "{error}"
                 );
             }

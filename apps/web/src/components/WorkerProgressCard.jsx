@@ -1,3 +1,4 @@
+import { formatMemoryWarning } from "../api/jobs.js";
 import { useMediaTicket } from "../hooks/useMediaTicket.js";
 import { canContinueTraining, ContinueTrainingAction } from "./ContinueTrainingAction.jsx";
 import { AssetVedaOutcome, VedaOutcome } from "./VedaOutcome.jsx";
@@ -853,6 +854,7 @@ export function WorkerProgressCard({
   const canExpandTitle = allowTitleExpansion && fullTitle !== title;
   const displayedTitle = titleExpanded && canExpandTitle ? fullTitle : title;
   const idShort = shortJobId(job.id);
+  const memoryWarningText = formatMemoryWarning(job.memoryWarning);
 
   return (
     <article
@@ -947,6 +949,15 @@ export function WorkerProgressCard({
               : !Number.isInteger(trainingSeed) || trainingSeed < 0
                 ? "Invalid seed in this persisted plan"
                 : "Exact seed is outside this browser's integer range; inspect the persisted plan via the API"}
+        </p>
+      ) : null}
+      {memoryWarningText ? (
+        <p
+          className="worker-progress-card__message warning"
+          data-memory-warning-phase={job.memoryWarning?.phase ?? ""}
+          role="status"
+        >
+          {memoryWarningText}
         </p>
       ) : null}
       {job.error ? (

@@ -305,6 +305,7 @@ fn seed_import(
             duplicate_of_job_id: None,
             attempts: 1,
             initial_status: None,
+            memory_warning: None,
         })
         .unwrap();
     // A stopped original cannot be claimed by the live worker. The durable installation/marker
@@ -332,6 +333,7 @@ async fn import_claim_probe_compares_private_payload_without_disclosing_its_sour
             duplicate_of_job_id: None,
             attempts: 1,
             initial_status: None,
+            memory_warning: None,
         })
         .unwrap();
     store

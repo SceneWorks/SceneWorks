@@ -1,5 +1,4 @@
 export { isMossImage, isMossEdit } from "./mossImageIdentity.js";
-export { mossSeededRecipeReplay } from "./mossImageReplay.js";
 import { mossAdvancedWire } from "./mossImageAdvanced.js";
 // Product wire spelling follows gen-core::moss_image::MossImageOptions.
 export const mossDefaults = () => ({ acceleration: "off", max_sequence_length: 4096 });

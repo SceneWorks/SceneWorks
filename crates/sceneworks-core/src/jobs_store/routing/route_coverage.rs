@@ -333,6 +333,7 @@ fn probe(job_type: JobType, model: &str, payload: Value) -> JobSnapshot {
         peak_gpu_load_pct: None,
         backend: None,
         title: None,
+        memory_warning: None,
         extra: BTreeMap::new(),
     }
 }

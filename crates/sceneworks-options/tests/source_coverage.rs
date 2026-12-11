@@ -1425,6 +1425,8 @@ fn portable_owner_module(file: &str) -> bool {
             | "crates/sceneworks-options/src/low_res_start.rs"
             // SW-6132: the shared `advanced.lossyAttention` shape/model rule and its routing probe.
             | "crates/sceneworks-options/src/lossy_attention.rs"
+            // SW-7444: the shared `advanced.stepCache` opt-in shape and route validation rule.
+            | "crates/sceneworks-options/src/step_cache.rs"
             | "crates/sceneworks-options/src/moss_advanced.rs"
             | "crates/sceneworks-options/src/moss_validation.rs"
             | "crates/sceneworks-options/src/nag.rs"
@@ -1915,7 +1917,7 @@ fn raw_option_map_mutations_have_reviewed_sites() {
             "scrub_reports",
             "computed expression",
         ),
-        // Strip client-supplied NAG receipts in either spelling from authored input.
+        // Strip client-supplied NAG and step-cache receipts in either spelling from authored input.
         (
             "crates/sceneworks-core/src/moss_image.rs",
             "scrub_reports",
@@ -1925,6 +1927,16 @@ fn raw_option_map_mutations_have_reviewed_sites() {
             "crates/sceneworks-core/src/moss_image.rs",
             "scrub_reports",
             "NAG_REPORT_SNAKE_KEY",
+        ),
+        (
+            "crates/sceneworks-core/src/moss_image.rs",
+            "scrub_reports",
+            "STEP_CACHE_REPORT_KEY",
+        ),
+        (
+            "crates/sceneworks-core/src/moss_image.rs",
+            "scrub_reports",
+            "STEP_CACHE_REPORT_SNAKE_KEY",
         ),
         // The tool's explicit MOSS argument takes precedence over the nested carrier
         // before shared HTTP shape validation.
@@ -1972,7 +1984,7 @@ fn raw_option_map_mutations_have_reviewed_sites() {
             "rewrite_loader_locator",
             "computed expression.to_owned(...)",
         ),
-        // Persist only the actual worker NAG receipt in workflow metadata.
+        // Persist only the actual worker NAG and step-cache receipts in workflow metadata.
         (
             "crates/sceneworks-worker/src/image_jobs.rs",
             "attach_render_reports_to_share",
@@ -1982,6 +1994,16 @@ fn raw_option_map_mutations_have_reviewed_sites() {
             "crates/sceneworks-worker/src/image_jobs.rs",
             "attach_render_reports_to_share",
             "NAG_REPORT_SNAKE_KEY",
+        ),
+        (
+            "crates/sceneworks-worker/src/image_jobs.rs",
+            "attach_render_reports_to_share",
+            "STEP_CACHE_REPORT_KEY",
+        ),
+        (
+            "crates/sceneworks-worker/src/image_jobs.rs",
+            "attach_render_reports_to_share",
+            "STEP_CACHE_REPORT_SNAKE_KEY",
         ),
         (
             "crates/sceneworks-core/src/iris_curricula.rs",
@@ -1997,6 +2019,17 @@ fn raw_option_map_mutations_have_reviewed_sites() {
             "crates/sceneworks-worker/src/sensenova_jobs.rs",
             "write_interleaved_document",
             "PREFIX_KV_CACHE_RESULT_KEY",
+        ),
+        // Strip client-supplied step-cache receipt keys before attaching the fresh video worker receipt.
+        (
+            "crates/sceneworks-worker/src/video_jobs/mod.rs",
+            "video_workflow_metadata",
+            "STEP_CACHE_REPORT_KEY",
+        ),
+        (
+            "crates/sceneworks-worker/src/video_jobs/mod.rs",
+            "video_workflow_metadata",
+            "STEP_CACHE_REPORT_SNAKE_KEY",
         ),
     ]
     .into_iter()

@@ -65,6 +65,7 @@ pub fn native_route_claims_request_resolved(
         peak_gpu_load_pct: None,
         backend: None,
         title: None,
+        memory_warning: None,
         extra: BTreeMap::new(),
     };
     let gpu_id = match backend {

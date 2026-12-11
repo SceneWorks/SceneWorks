@@ -113,7 +113,7 @@ use super::memory::candle_tier_fit_after_shared_selection;
 #[cfg(not(target_os = "macos"))]
 use super::memory::capability_downtier_floor;
 #[cfg(not(target_os = "macos"))]
-use super::memory::choose_downtier;
+use super::memory::choose_downtier_with_minimums;
 #[cfg(not(target_os = "macos"))]
 use super::memory::downtier_candidate_tiers;
 #[cfg(not(target_os = "macos"))]
@@ -975,6 +975,13 @@ async fn generate_candle_registry_stream_using(
     );
     let (krea_allow_streamed_blocks, krea_adapter_bytes) =
         krea_streamed_blocks_adapter_evidence(&adapters);
+    let candle_allow_streamed_blocks =
+        w4a8.is_none() && (!engine_id.starts_with("krea_2_") || krea_allow_streamed_blocks);
+    let candle_allowed_strategies =
+        crate::admission::image::AllowedMemoryStrategies::for_candle_image(
+            sequential_capable,
+            candle_allow_streamed_blocks,
+        );
     if adapter_count > 0 && krea_adapter_bytes.is_none() {
         return Err(WorkerError::InvalidPayload(format!(
             "{} includes {adapter_count} adapter(s), but their resident bytes are unavailable; \
@@ -1322,7 +1329,52 @@ async fn generate_candle_registry_stream_using(
                     Ok((candidate, fit))
                 })
                 .collect::<WorkerResult<_>>()?;
-        match choose_downtier(tier, &candidates) {
+        let downtier_reference_count = shared_image_reference_count(
+            edit_refs.len(),
+            edit_reference.is_some() || img2img_reference.is_some(),
+            edit_mask.is_some(),
+            hires_fix.is_some(),
+        );
+        let downtier_batch = native_batch
+            .as_ref()
+            .map_or(1, lane_controls::NativePromptBatch::images);
+        let downtier_mode = candle_base_memory_request_mode(engine_id, &request.mode);
+        let downtier_exact_replay = request.exact_replay_memory_pin().is_some();
+        let tier_minimums: Vec<(&'static str, Option<u64>)> = candidates
+            .iter()
+            .map(|(candidate, _)| {
+                let candidate_overlay_bytes =
+                    candle_adapter_resident_bytes(engine_id, candidate, adapter_source_bytes)
+                        .saturating_add(pag_workspace_bytes);
+                let min_bytes = crate::admission::image::image_cell_minimum_for_manifest(
+                    &request.model,
+                    &request.model_manifest_entry,
+                    "candle",
+                    candidate,
+                    memory_width,
+                    memory_height,
+                    downtier_batch,
+                    downtier_reference_count,
+                    candidate_overlay_bytes,
+                    downtier_mode,
+                    downtier_exact_replay,
+                )
+                .filter(|m| candle_allowed_strategies.allows_minimum(m))
+                .map(|m| m.minimum_bytes);
+                (*candidate, min_bytes)
+            })
+            .collect();
+        let downtier_live_budget_bytes = budget.map(|b| {
+            let free_b = crate::admission::budget::gib_to_bytes_rounded(b.free_gb);
+            let reserve_b = crate::admission::budget::gib_to_bytes_rounded(shared_reserve_gb);
+            free_b.saturating_sub(reserve_b)
+        });
+        match choose_downtier_with_minimums(
+            tier,
+            &candidates,
+            &tier_minimums,
+            downtier_live_budget_bytes,
+        ) {
             DowntierPick::Keep => {}
             DowntierPick::Downtier(chosen) => {
                 // The chosen tier came from `downtier_candidate_tiers`, so re-resolving its dir yields
@@ -1668,8 +1720,41 @@ async fn generate_candle_registry_stream_using(
         // `MlxRequestInputs::prefix_kv_cache_eligible`).
         hires_fix.is_none() && native_batch.is_none(),
     );
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        "candle",
+        tier,
+        memory_width,
+        memory_height,
+        native_batch
+            .as_ref()
+            .map_or(1, lane_controls::NativePromptBatch::images),
+        reference_count,
+        legacy_gate_overlay_bytes,
+        shared_admission_mode,
+        exact_replay_pin.is_some(),
+    );
+    let request_cell_minimum = cell_minimum
+        .as_ref()
+        .filter(|min| candle_allowed_strategies.allows_minimum(min));
+    let candle_live_budget_bytes = budget.map(|b| {
+        let free_b = crate::admission::budget::gib_to_bytes_rounded(b.free_gb);
+        let default_reserve = crate::admission::budget::gib_to_bytes_rounded(shared_reserve_gb);
+        let effective_reserve = request_cell_minimum.map_or(default_reserve, |m| {
+            m.reserve_rule.resolve_reserve_bytes(default_reserve)
+        });
+        free_b.saturating_sub(effective_reserve)
+    });
+    let candle_minimum_override_target = crate::admission::image::select_candle_minimum_override(
+        cell_minimum.as_ref(),
+        candle_live_budget_bytes,
+        exact_replay_pin.is_some(),
+        candle_allowed_strategies,
+    );
     let shared_memory = if let Some(references) = flux3_references.as_ref() {
-        crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag(
+        crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag_and_minimum(
             engine_id,
             &request.model,
             &shared_contract_spec,
@@ -1710,9 +1795,10 @@ async fn generate_candle_registry_stream_using(
             Some(&references.resources),
             pag_workspace_bytes,
             sdxl_endpoints,
+            request_cell_minimum,
         )
     } else {
-        crate::candle_memory_strategy::evaluate_shared_image_priced_and_pag(
+        crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag_and_minimum(
             engine_id,
             &request.model,
             &shared_contract_spec,
@@ -1750,8 +1836,10 @@ async fn generate_candle_registry_stream_using(
                 gen_core::MemoryCacheState::Cold
             },
             prefix_kv_cache_surcharge,
+            None,
             pag_workspace_bytes,
             sdxl_endpoints,
+            request_cell_minimum,
         )
     }?;
     if flux3_references.is_some() && shared_memory.is_none() {
@@ -1764,7 +1852,7 @@ async fn generate_candle_registry_stream_using(
             engine_id,
             "ideogram_4" | "ideogram_4_turbo" | "sana_1600m" | "sana_sprint_1600m" | "sdxl"
         ) {
-        crate::candle_memory_strategy::evaluate_shared_image(
+        crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag_and_minimum(
             engine_id,
             &request.model,
             &shared_contract_spec,
@@ -1793,6 +1881,11 @@ async fn generate_candle_registry_stream_using(
             } else {
                 gen_core::MemoryCacheState::Cold
             },
+            None,
+            None,
+            0,
+            None,
+            request_cell_minimum,
         )?
     } else {
         None
@@ -2077,6 +2170,7 @@ async fn generate_candle_registry_stream_using(
                         tier,
                         legacy_gate_overlay_bytes,
                     );
+                let mut minimum_override_use_sequential: Option<bool> = None;
                 let krea_selected = if krea_turbo_ladder {
                     match shared_krea_fit {
                         Some(crate::vram_gate::KreaTurboFit::Resident { .. }) => false,
@@ -2134,19 +2228,32 @@ async fn generate_candle_registry_stream_using(
                             true
                         }
                         Some(crate::vram_gate::KreaTurboFit::Reject { phases, needed_gb }) => {
-                            let installed_smaller: Vec<&'static str> =
-                                installed_tier_keys(request, settings)
-                                    .into_iter()
-                                    .filter(|candidate| {
-                                        let candidate_runtime =
-                                            resolve_tier_dir(request, settings, candidate)
-                                                .and_then(|dir| {
-                                                    krea_runtime_evidence_context(
-                                                        request, settings, candidate, &dir,
-                                                    )
-                                                });
-                                        tier_quality_rank(candidate) < tier_quality_rank(tier)
-                                            && matches!(
+                            if let Some(use_seq) = candle_minimum_override_target.and_then(|min| {
+                                crate::admission::image::apply_candle_minimum_override(
+                                    min,
+                                    candle_allowed_strategies,
+                                    &mut generation_memory,
+                                    &mut adapted_peak_gb,
+                                    &mut candle_admitted_peak_bytes,
+                                    &mut candle_peak_includes_reserve,
+                                )
+                            }) {
+                                minimum_override_use_sequential = Some(use_seq);
+                                true
+                            } else {
+                                let installed_smaller: Vec<&'static str> =
+                                    installed_tier_keys(request, settings)
+                                        .into_iter()
+                                        .filter(|candidate| {
+                                            let candidate_runtime =
+                                                resolve_tier_dir(request, settings, candidate)
+                                                    .and_then(|dir| {
+                                                        krea_runtime_evidence_context(
+                                                            request, settings, candidate, &dir,
+                                                        )
+                                                    });
+                                            tier_quality_rank(candidate) < tier_quality_rank(tier)
+                                                && matches!(
                                         crate::vram_gate::krea_turbo_fit_with_runtime_and_pag(
                                             &request.model_manifest_entry,
                                             candidate,
@@ -2163,37 +2270,42 @@ async fn generate_candle_registry_stream_using(
                                                 | crate::vram_gate::KreaTurboFit::Fits { .. }
                                         )
                                     )
-                                    })
-                                    .collect();
-                            let lower_resolution =
-                                crate::vram_gate::krea_turbo_smaller_fit_with_runtime(
-                                    &request.model_manifest_entry,
-                                    tier,
-                                    memory_width,
-                                    memory_height,
-                                    budget,
-                                    shared_reserve_gb,
-                                    krea_allow_streamed_blocks,
-                                    krea_runtime_context.as_ref(),
-                                );
-                            let mut options = Vec::new();
-                            if let Some((smaller_w, smaller_h)) = lower_resolution {
-                                options.push(format!(
+                                        })
+                                        .collect();
+                                let lower_resolution =
+                                    crate::vram_gate::krea_turbo_smaller_fit_with_runtime(
+                                        &request.model_manifest_entry,
+                                        tier,
+                                        memory_width,
+                                        memory_height,
+                                        budget,
+                                        shared_reserve_gb,
+                                        krea_allow_streamed_blocks,
+                                        krea_runtime_context.as_ref(),
+                                    );
+                                let mut options = Vec::new();
+                                if let Some((smaller_w, smaller_h)) = lower_resolution {
+                                    options.push(format!(
                                         "lower the output resolution to {smaller_w}x{smaller_h} or below"
                                     ));
-                            }
-                            if !installed_smaller.is_empty() {
-                                options.push(format!(
-                                    "select a smaller installed tier ({})",
-                                    installed_smaller
-                                        .iter()
-                                        .map(|candidate| candidate.to_uppercase())
-                                        .collect::<Vec<_>>()
-                                        .join(" / ")
-                                ));
-                            }
-                            options.push("run on a GPU with more VRAM".to_owned());
-                            return Err(crate::admission::memory_refusal_gb(crate::admission::BudgetDomain::DeviceVram, "staged_peak", needed_gb, available_gb, format!(
+                                }
+                                if !installed_smaller.is_empty() {
+                                    options.push(format!(
+                                        "select a smaller installed tier ({})",
+                                        installed_smaller
+                                            .iter()
+                                            .map(|candidate| candidate.to_uppercase())
+                                            .collect::<Vec<_>>()
+                                            .join(" / ")
+                                    ));
+                                }
+                                options.push("run on a GPU with more VRAM".to_owned());
+                                return Err(crate::admission::memory_refusal_gb(
+                                    crate::admission::BudgetDomain::DeviceVram,
+                                    "staged_peak",
+                                    needed_gb,
+                                    available_gb,
+                                    format!(
                                     "{model} at {width}x{height} on the {tier} tier needs ~{needed} GB \
                                      of VRAM even with three-stage loading, tiled VAE decode, attention \
                                      chunking, and {streaming}, but GPU {gpu} has ~{available} GB \
@@ -2213,6 +2325,7 @@ async fn generate_candle_registry_stream_using(
                                     decode = phases.decode_gb,
                                     options = options.join(", or "),
                                 )));
+                            }
                         }
                         Some(crate::vram_gate::KreaTurboFit::Unverified { reason }) => {
                             log_krea_turbo_evidence_exclusion(
@@ -2242,42 +2355,85 @@ async fn generate_candle_registry_stream_using(
                 };
                 let shared_memory_selected = memory_strategy_selection
                     .is_some_and(|selection| selection.strategy.is_optimized());
-                if rejects_unverified_shared_memory_fallback(engine_id, shared_memory_selected) {
-                    let family = verified_only_memory_family_label(engine_id)
-                        .expect("verified-only rejection is restricted to a named family");
-                    return Err(crate::admission::memory_refusal_gb(crate::admission::BudgetDomain::DeviceVram, "resident_peak", needed_gb, available_gb, format!(
-                        "{model} at the {tier} tier needs ~{needed} GB of resident VRAM, but GPU \
-                         {gpu} has ~{available} GB available and no exact verified {family} memory \
-                         strategy fits this request. Install or verify matching calibration evidence, \
-                         select a smaller tier or resolution, or use a GPU with more VRAM.",
-                        model = request.model,
-                        needed = needed_gb.round() as i64,
-                        available = available_gb.round() as i64,
-                        gpu = settings.gpu_id,
-                        family = family,
-                    )));
+                if minimum_override_use_sequential.is_none()
+                    && rejects_unverified_shared_memory_fallback(engine_id, shared_memory_selected)
+                {
+                    if let Some(use_seq) = candle_minimum_override_target.and_then(|min| {
+                        crate::admission::image::apply_candle_minimum_override(
+                            min,
+                            candle_allowed_strategies,
+                            &mut generation_memory,
+                            &mut adapted_peak_gb,
+                            &mut candle_admitted_peak_bytes,
+                            &mut candle_peak_includes_reserve,
+                        )
+                    }) {
+                        minimum_override_use_sequential = Some(use_seq);
+                    } else {
+                        let family = verified_only_memory_family_label(engine_id)
+                            .expect("verified-only rejection is restricted to a named family");
+                        return Err(crate::admission::memory_refusal_gb(
+                            crate::admission::BudgetDomain::DeviceVram,
+                            "resident_peak",
+                            needed_gb,
+                            available_gb,
+                            format!(
+                                "{model} at the {tier} tier needs ~{needed} GB of resident VRAM, but GPU \
+                                 {gpu} has ~{available} GB available and no exact verified {family} memory \
+                                 strategy fits this request. Install or verify matching calibration evidence, \
+                                 select a smaller tier or resolution, or use a GPU with more VRAM.",
+                                model = request.model,
+                                needed = needed_gb.round() as i64,
+                                available = available_gb.round() as i64,
+                                gpu = settings.gpu_id,
+                                family = family,
+                            ),
+                        ));
+                    }
                 }
-                if !krea_selected && !shared_memory_selected {
+                if !krea_selected
+                    && !shared_memory_selected
+                    && minimum_override_use_sequential.is_none()
+                {
                     if let Some(seq_gb) =
                         crate::vram_gate::sequential_overflow_gb(sequential_needed, budget)
                     {
-                        let installed_smaller: Vec<&'static str> =
-                            installed_tier_keys(request, settings)
-                                .into_iter()
-                                .filter(|candidate| {
-                                    tier_quality_rank(candidate) < tier_quality_rank(tier)
-                                })
-                                .collect();
-                        return Err(crate::admission::memory_refusal_gb(crate::admission::BudgetDomain::DeviceVram, "sequential_peak", seq_gb, available_gb, format!(
-                            "{model} at the {tier} tier needs ~{seq} GB of VRAM even with sequential \
-                             component residency (loading one component at a time), but GPU {gpu} has \
-                             ~{available} GB available. {tail}",
-                            model = request.model,
-                            seq = seq_gb.round() as i64,
-                            available = available_gb.round() as i64,
-                            gpu = settings.gpu_id,
-                            tail = vram_reject_tail(&installed_smaller, plain_gate_lever),
-                        )));
+                        if let Some(use_seq) = candle_minimum_override_target.and_then(|min| {
+                            crate::admission::image::apply_candle_minimum_override(
+                                min,
+                                candle_allowed_strategies,
+                                &mut generation_memory,
+                                &mut adapted_peak_gb,
+                                &mut candle_admitted_peak_bytes,
+                                &mut candle_peak_includes_reserve,
+                            )
+                        }) {
+                            minimum_override_use_sequential = Some(use_seq);
+                        } else {
+                            let installed_smaller: Vec<&'static str> =
+                                installed_tier_keys(request, settings)
+                                    .into_iter()
+                                    .filter(|candidate| {
+                                        tier_quality_rank(candidate) < tier_quality_rank(tier)
+                                    })
+                                    .collect();
+                            return Err(crate::admission::memory_refusal_gb(
+                                crate::admission::BudgetDomain::DeviceVram,
+                                "sequential_peak",
+                                seq_gb,
+                                available_gb,
+                                format!(
+                                    "{model} at the {tier} tier needs ~{seq} GB of VRAM even with sequential \
+                                     component residency (loading one component at a time), but GPU {gpu} has \
+                                     ~{available} GB available. {tail}",
+                                    model = request.model,
+                                    seq = seq_gb.round() as i64,
+                                    available = available_gb.round() as i64,
+                                    gpu = settings.gpu_id,
+                                    tail = vram_reject_tail(&installed_smaller, plain_gate_lever),
+                                ),
+                            ));
+                        }
                     }
                 }
                 tracing::info!(
@@ -2287,55 +2443,73 @@ async fn generate_candle_registry_stream_using(
                     "candle VRAM fit-gate: resident peak exceeds free VRAM — loading with sequential \
                      component residency (text encoders dropped before the DiT)"
                 );
-                true
+                minimum_override_use_sequential.unwrap_or(true)
             }
             crate::vram_gate::FitDecision::TooBig {
                 needed_gb,
                 available_gb,
             } => {
-                let installed_smaller: Vec<&'static str> = installed_tier_keys(request, settings)
-                    .into_iter()
-                    .filter(|candidate| {
-                        let candidate_runtime = resolve_tier_dir(request, settings, candidate)
-                            .and_then(|dir| {
-                                krea_runtime_evidence_context(request, settings, candidate, &dir)
-                            });
-                        tier_quality_rank(candidate) < tier_quality_rank(tier)
-                            && (!krea_turbo_ladder
-                                || matches!(
-                                    crate::vram_gate::krea_turbo_fit_with_runtime_and_pag(
-                                        &request.model_manifest_entry,
-                                        candidate,
-                                        memory_width,
-                                        memory_height,
-                                        budget,
-                                        shared_reserve_gb,
-                                        krea_allow_streamed_blocks,
-                                        candidate_runtime.as_ref(),
-                                        pag_workspace_bytes,
-                                    ),
-                                    Some(
-                                        crate::vram_gate::KreaTurboFit::Resident { .. }
-                                            | crate::vram_gate::KreaTurboFit::Fits { .. }
+                if let Some(use_seq) = candle_minimum_override_target.and_then(|min| {
+                    crate::admission::image::apply_candle_minimum_override(
+                        min,
+                        candle_allowed_strategies,
+                        &mut generation_memory,
+                        &mut adapted_peak_gb,
+                        &mut candle_admitted_peak_bytes,
+                        &mut candle_peak_includes_reserve,
+                    )
+                }) {
+                    use_seq
+                } else {
+                    let installed_smaller: Vec<&'static str> =
+                        installed_tier_keys(request, settings)
+                            .into_iter()
+                            .filter(|candidate| {
+                                let candidate_runtime = resolve_tier_dir(
+                                    request, settings, candidate,
+                                )
+                                .and_then(|dir| {
+                                    krea_runtime_evidence_context(
+                                        request, settings, candidate, &dir,
                                     )
-                                ))
-                    })
-                    .collect();
-                return Err(crate::admission::memory_refusal_gb(
-                    crate::admission::BudgetDomain::DeviceVram,
-                    "resident_peak",
-                    needed_gb,
-                    available_gb,
-                    format!(
-                    "{model} at the {tier} tier needs ~{needed} GB of VRAM (with headroom) but GPU \
-                     {gpu} has ~{available} GB available. {tail}",
-                    model = request.model,
-                    needed = needed_gb.round() as i64,
-                    available = available_gb.round() as i64,
-                    gpu = settings.gpu_id,
-                    tail = vram_reject_tail(&installed_smaller, plain_gate_lever),
-                ),
-                ));
+                                });
+                                tier_quality_rank(candidate) < tier_quality_rank(tier)
+                                    && (!krea_turbo_ladder
+                                        || matches!(
+                                            crate::vram_gate::krea_turbo_fit_with_runtime_and_pag(
+                                                &request.model_manifest_entry,
+                                                candidate,
+                                                memory_width,
+                                                memory_height,
+                                                budget,
+                                                shared_reserve_gb,
+                                                krea_allow_streamed_blocks,
+                                                candidate_runtime.as_ref(),
+                                                pag_workspace_bytes,
+                                            ),
+                                            Some(
+                                                crate::vram_gate::KreaTurboFit::Resident { .. }
+                                                    | crate::vram_gate::KreaTurboFit::Fits { .. }
+                                            )
+                                        ))
+                            })
+                            .collect();
+                    return Err(crate::admission::memory_refusal_gb(
+                        crate::admission::BudgetDomain::DeviceVram,
+                        "resident_peak",
+                        needed_gb,
+                        available_gb,
+                        format!(
+                            "{model} at the {tier} tier needs ~{needed} GB of VRAM (with headroom) but GPU \
+                             {gpu} has ~{available} GB available. {tail}",
+                            model = request.model,
+                            needed = needed_gb.round() as i64,
+                            available = available_gb.round() as i64,
+                            gpu = settings.gpu_id,
+                            tail = vram_reject_tail(&installed_smaller, plain_gate_lever),
+                        ),
+                    ));
+                }
             }
             _ => false,
         }
@@ -2475,7 +2649,7 @@ async fn generate_candle_registry_stream_using(
             });
         }
     }
-    if w4a8.is_some() {
+    if !candle_allow_streamed_blocks {
         candle_equivalent_candidates.retain(|cand| {
             !cand
                 .generation_memory
@@ -2483,11 +2657,10 @@ async fn generate_candle_registry_stream_using(
                 && cand.strategy != gen_core::MemoryStrategy::BoundedTransformerResidency
         });
     }
-    // SW-7052 (APP-4): price and admit the resolved Candle image plan through the shared
-    // `AdmissionPipeline` (`Plan` phase) before loading weights, then recheck against live
-    // worker-local cache/budget state (`Run` phase) inside the cache closure immediately before
-    // execution.
-    let exact_replay_pin = request.exact_replay_memory_pin();
+    // SW-7052 / SW-7419: price and admit the resolved Candle image plan through the shared
+    // `AdmissionPipeline` (`Plan` phase) with minimum-memory policy before loading weights, then
+    // recheck against live worker-local cache/budget state (`Run` phase) inside the cache closure
+    // immediately before execution.
     let plan_cache_state = if reclaimable_gb > 0.0 {
         gen_core::MemoryCacheState::Warm
     } else {
@@ -2529,10 +2702,21 @@ async fn generate_candle_registry_stream_using(
             equivalent_candidates: &hires_first_pass_equivalent_candidates,
         }
     });
-    let candle_plan_passes = crate::admission::image::admit_candle_image_plan_passes(
+    let candle_plan_passes = crate::admission::image::admit_candle_image_plan_passes_with_minimum(
         &refinement_plan_params,
         hires_first_pass_plan_params.as_ref(),
+        cell_minimum.as_ref(),
+        cell_minimum.as_ref(),
+        candle_allowed_strategies,
     )?;
+    if let Some(warning) = candle_plan_passes.refinement.warning.as_ref().or_else(|| {
+        candle_plan_passes
+            .first_pass
+            .as_ref()
+            .and_then(|fp| fp.warning.as_ref())
+    }) {
+        crate::progress::report_memory_warning(api, settings, &job.id, warning).await;
+    }
     let candle_plan_execution = candle_plan_passes.refinement;
     let candle_plan_admitted = candle_plan_execution.admitted_plan;
     generation_memory = candle_plan_execution.generation_memory;
@@ -2754,6 +2938,10 @@ async fn generate_candle_registry_stream_using(
     // `admission::budget` once the load succeeds, so failed plans never pollute the pool and
     // image lanes perform zero manual `note_loaded_peak` bookkeeping.
     let run_gpu_id = settings.gpu_id.clone();
+    let run_warning_runtime = tokio::runtime::Handle::current();
+    let run_warning_api = api.clone();
+    let run_warning_settings = settings.clone();
+    let run_warning_job_id = job.id.clone();
     let (cancel, rx, blocking) = start_cached_gen_stream_with_request_state_using_prepared(
         job.id.clone(),
         engine_id,
@@ -3072,13 +3260,37 @@ async fn generate_candle_registry_stream_using(
                             },
                         )
                     });
-            let admitted_passes = crate::admission::image::admit_candle_image_run_passes(
-                &candle_plan_admitted,
-                &refinement_run_params,
-                hires_first_pass_run_params
-                    .as_ref()
-                    .map(|(plan, params)| (*plan, params)),
-            )?;
+            let admitted_passes =
+                crate::admission::image::admit_candle_image_run_passes_with_minimum(
+                    &candle_plan_admitted,
+                    &refinement_run_params,
+                    hires_first_pass_run_params
+                        .as_ref()
+                        .map(|(plan, params)| (*plan, params)),
+                    cell_minimum.as_ref(),
+                    cell_minimum.as_ref(),
+                    candle_allowed_strategies,
+                )?;
+            if let Some(warning) = admitted_passes
+                .refinement
+                .warning
+                .as_ref()
+                .or_else(|| {
+                    admitted_passes
+                        .first_pass
+                        .as_ref()
+                        .and_then(|fp| fp.warning.as_ref())
+                })
+                .cloned()
+            {
+                crate::progress::spawn_report_memory_warning(
+                    &run_warning_runtime,
+                    run_warning_api.clone(),
+                    run_warning_settings.clone(),
+                    run_warning_job_id.clone(),
+                    warning,
+                );
+            }
             let admitted_run = admitted_passes.refinement;
             let run_admitted_plan = admitted_run.admitted_plan;
             generation_memory = admitted_run.generation_memory;
@@ -3110,6 +3322,7 @@ async fn generate_candle_registry_stream_using(
                         let pag_report = std::cell::RefCell::new(None);
                         let nag_report = std::cell::RefCell::new(None);
                         let low_res_start_report = std::cell::RefCell::new(None);
+                        let step_cache_report = std::cell::RefCell::new(None);
                         let images = render_on_surface(
                             generator,
                             "",
@@ -3147,6 +3360,7 @@ async fn generate_candle_registry_stream_using(
                                 pag_report: Some(&pag_report),
                                 nag_report: Some(&nag_report),
                                 low_res_start_report: Some(&low_res_start_report),
+                                step_cache_report: Some(&step_cache_report),
                                 source_image: None,
                                 ref_mods: None,
                                 prompt_batch: Some(batch),
@@ -3184,6 +3398,10 @@ async fn generate_candle_registry_stream_using(
                             &mut facts,
                             low_res_start_report.take().as_ref(),
                         );
+                        lane_controls::record_step_cache_execution_report(
+                            &mut facts,
+                            step_cache_report.take().as_ref(),
+                        );
                         lane_controls::record_chained_denoise_passes_receipt(
                             &mut facts,
                             lane_controls.chained_denoise_passes.as_ref(),
@@ -3215,6 +3433,7 @@ async fn generate_candle_registry_stream_using(
                     let pag_report = std::cell::RefCell::new(None);
                     let nag_report = std::cell::RefCell::new(None);
                     let low_res_start_report = std::cell::RefCell::new(None);
+                    let step_cache_report = std::cell::RefCell::new(None);
                     let render = |seed: i64, on_progress: &mut dyn FnMut(Progress)| {
                         let surface = LaneRgbaSurface {
                             multi_reference_alpha: &edit_ref_alpha,
@@ -3229,6 +3448,7 @@ async fn generate_candle_registry_stream_using(
                             pag_report: Some(&pag_report),
                             nag_report: Some(&nag_report),
                             low_res_start_report: Some(&low_res_start_report),
+                            step_cache_report: Some(&step_cache_report),
                             source_image: flux_source_image.as_ref(),
                             ref_mods: ref_mods.as_ref(),
                             prompt_batch: None,
@@ -3378,6 +3598,10 @@ async fn generate_candle_registry_stream_using(
                     lane_controls::record_low_res_start_execution_report(
                         &mut facts,
                         low_res_start_report.take().as_ref(),
+                    );
+                    lane_controls::record_step_cache_execution_report(
+                        &mut facts,
+                        step_cache_report.take().as_ref(),
                     );
                     lane_controls::record_chained_denoise_passes_receipt(
                         &mut facts,

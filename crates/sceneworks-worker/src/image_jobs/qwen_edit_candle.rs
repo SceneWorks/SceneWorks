@@ -1047,8 +1047,23 @@ pub(super) async fn generate_candle_qwen_edit_stream(
         );
         let provider_protocol_available = qwen_provider_context_protocol_available(&strategy_spec);
         let optimized_evidence_is_certified = artifact_is_certified && provider_protocol_available;
+        let exact_replay_pin = request.exact_replay_memory_pin();
+        let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+            &request.model,
+            &request.model_manifest_entry,
+            "candle",
+            tier,
+            width,
+            height,
+            1,
+            reference_count as u32,
+            user_adapter_bytes.saturating_add(pag_workspace_bytes),
+            &request.mode,
+            exact_replay_pin.is_some(),
+        );
+        let reserve_gb = raw_budget.map_or(0.0, crate::vram_gate::ladder_reserve_gb);
         let evaluate_memory = |budget| {
-            crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag(
+            crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag_and_minimum(
                 QWEN_EDIT_PROVIDER_ID,
                 &request.model,
                 &strategy_spec,
@@ -1069,7 +1084,7 @@ pub(super) async fn generate_candle_qwen_edit_stream(
                 false,
                 false,
                 budget,
-                raw_budget.map_or(0.0, crate::vram_gate::ladder_reserve_gb),
+                reserve_gb,
                 selector_needed,
                 // The manifest rows include Lightning's built-in distill. User adapters remain a
                 // request-local overlay and are charged to every candidate independently.
@@ -1079,6 +1094,7 @@ pub(super) async fn generate_candle_qwen_edit_stream(
                 None,
                 pag_workspace_bytes,
                 None,
+                cell_minimum.as_ref(),
             )
         };
         // sc-13960 two-pass: ask the shared selector against raw free, then — only if reclaiming the
@@ -1100,6 +1116,24 @@ pub(super) async fn generate_candle_qwen_edit_stream(
         )
         .await?;
         let evaluation = evaluate_memory(budget)?;
+        if !matches!(plan, crate::vram_gate::LoadPlan::Reject) {
+            let live_budget_bytes = budget.map(|b| {
+                let free_b = crate::admission::budget::gib_to_bytes_rounded(b.free_gb);
+                let default_res = crate::admission::budget::gib_to_bytes_rounded(reserve_gb);
+                let res = cell_minimum.as_ref().map_or(default_res, |m| {
+                    m.reserve_rule.resolve_reserve_bytes(default_res)
+                });
+                free_b.saturating_sub(res)
+            });
+            if let Some(warning) = crate::admission::image::below_minimum_warning_for_candle_budget(
+                live_budget_bytes,
+                cell_minimum.as_ref(),
+                exact_replay_pin.as_ref(),
+                sceneworks_core::admission::MemoryWarningPhase::Claim,
+            ) {
+                crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+            }
+        }
         if matches!(plan, crate::vram_gate::LoadPlan::Reject) {
             let available_gb = budget.map_or(0.0, |item| item.free_gb);
             let reject_tail = vram_reject_tail_for_tier(

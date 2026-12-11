@@ -1,0 +1,201 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "SceneWorks/qwen-image-edit-2511-mlx",
+        "resolvedRevision": "0dfbf3a018bcee42d77de14494c35f97a7531def",
+        "variant": "q8"
+      },
+      "backend": "mlx",
+      "calibrationFingerprint": "qwen-image-mlx-shared-ladder-2026-08-01-v1",
+      "capturedAt": "2026-12-11T02:55:23Z",
+      "diagnostics": {
+        "adapter": "memory-mlx-adapter:qwen-edit-shared-ladder",
+        "blockers": [],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "conditioningActivePeak",
+            "unit": "bytes",
+            "value": 38986072802
+          },
+          {
+            "name": "denoiseActivePeak",
+            "unit": "bytes",
+            "value": 39729321954
+          },
+          {
+            "name": "decodeActivePeak",
+            "unit": "bytes",
+            "value": 42223991874
+          },
+          {
+            "name": "overallAllocatorEnvelope",
+            "unit": "bytes",
+            "value": 52148945830
+          },
+          {
+            "name": "referenceImages",
+            "unit": "count",
+            "value": 1
+          },
+          {
+            "name": "builtInAdapters",
+            "unit": "count",
+            "value": 0
+          }
+        ]
+      },
+      "evidenceScope": "candidate",
+      "fixture": "qwen-edit-mlx-q8-seed16353-step2",
+      "hardware": {
+        "chip": "Apple M5 Max",
+        "memoryBytes": 137438953472,
+        "metalDevice": "Apple M5 Max",
+        "mlxMemoryLimitBytes": 130567005798,
+        "model": "Mac17,6",
+        "osVersion": "27.2.1",
+        "probe": "sysctl + sw_vers + system_profiler + mlx_rs::memory::get_memory_limit; wired=mlx_default_memory_limit/1.5",
+        "wiredLimitBytes": 87044670532
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-815f61a945716fe39265",
+      "loadShape": "deferred_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "SceneWorks/qwen-image-edit-2511-mlx@0dfbf3a018bcee42d77de14494c35f97a7531def:q8",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-a4a23d4393184b858fc9",
+      "negativeMutation": {
+        "maximumError": 0.7529411764705882,
+        "meanError": 0.27616251361631056,
+        "measured": true,
+        "parameters": {},
+        "result": "failed_as_expected"
+      },
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 38986072802,
+          "allocatorBytes": 41298696754,
+          "reclaimableBytes": 2312623952
+        },
+        "decode": {
+          "activeBytes": 42223991874,
+          "allocatorBytes": 42223991874,
+          "reclaimableBytes": 0
+        },
+        "denoise": {
+          "activeBytes": 39729321954,
+          "allocatorBytes": 49654275910,
+          "reclaimableBytes": 9924953956
+        },
+        "overall": {
+          "activeBytes": 42223991874,
+          "allocatorBytes": 52148945830,
+          "reclaimableBytes": 9924953956
+        }
+      },
+      "predictedPeakBytes": {
+        "conditioning": 43419435008,
+        "decode": 44358959104,
+        "denoise": 52143587328,
+        "overall": 54760833024
+      },
+      "quality": {
+        "contract": "same seed, reference, prompt, sampling, precision, and loaded provider; selected rung versus unselected request",
+        "identicalInputs": true,
+        "identicalLatents": false,
+        "maximumError": 0,
+        "maximumErrorThreshold": 0.18823529411764706,
+        "meanError": 0,
+        "meanErrorThreshold": 0.00196078431372549,
+        "result": "passed"
+      },
+      "repositories": {
+        "inference": {
+          "dirty": false,
+          "revision": "1e49f2be61536a84ba6ed9b57c32284b5a4329b8"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:ee7dfddaba1de5d6250f43b954b8d1c25c47f840b55dad6bd90d89e9a001714e",
+          "revision": "80f52bddd89c5f3839e0e6ba17435a9088c4c024"
+        }
+      },
+      "scenarios": [
+        {
+          "effectiveBudgetBytes": 54760833024,
+          "name": "exact_fit",
+          "predictedBytes": 54760833024,
+          "result": "passed"
+        },
+        {
+          "name": "unknown_budget",
+          "result": "passed"
+        },
+        {
+          "name": "stale_evidence",
+          "result": "passed"
+        },
+        {
+          "name": "warm_repeat",
+          "result": "passed"
+        },
+        {
+          "cleanupVerified": true,
+          "name": "cancel",
+          "result": "passed",
+          "warmFollowUpPassed": true
+        },
+        {
+          "cleanupVerified": true,
+          "name": "error",
+          "result": "passed",
+          "warmFollowUpPassed": true
+        },
+        {
+          "name": "loadability",
+          "result": "passed"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; the pinned MLX Qwen-Image-Edit-2511 provider path executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "complete",
+      "strategy": {
+        "engagedRungs": [
+          "resident"
+        ],
+        "parameters": {},
+        "rung": "resident"
+      },
+      "sweep": {
+        "axes": [],
+        "cases": [
+          {
+            "parameters": {},
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": true
+      },
+      "target": {
+        "geometry": {
+          "batch": 1,
+          "frames": 1,
+          "height": 768,
+          "width": 768
+        },
+        "mode": "edit_image",
+        "modelId": "qwen_image_edit_2511",
+        "overlay": "none",
+        "provider": "qwen_image_edit",
+        "tier": "q8"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}

@@ -348,10 +348,29 @@ pub(super) async fn generate_candle_zimage_comfyui_stream(
     let adapter_count = paths.adapters.specs.len();
     let spec =
         prepare_zimage_comfyui_load_spec_for_request(paths, request, settings, descriptor.id)?;
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let overlay_bytes =
+        crate::admission::image::request_overlay_bytes_for_minimum(&request.loras, Some(&spec));
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        "candle",
+        "bf16",
+        request.width,
+        request.height,
+        request.count.max(1),
+        0,
+        overlay_bytes,
+        &request.mode,
+        exact_replay_pin.is_some(),
+    );
     // The tokenizer snapshot is structural; all weight files — the adapter pins included — are priced
     // from the finalized tokens on the spec, so the LoRA stack still counts toward the cold floor.
     let cold_admission =
-        prepare_cached_candle_base_floor(&request.model, "ComfyUI Z-Image", settings, &spec, &[])?;
+        prepare_cached_candle_base_floor(&request.model, "ComfyUI Z-Image", settings, &spec, &[])?
+            .with_minimum(cell_minimum)
+            .with_exact_replay(exact_replay_pin)
+            .with_warning_reporter(api, settings, &job.id);
 
     let (width, height) = (request.width, request.height);
     let steps =

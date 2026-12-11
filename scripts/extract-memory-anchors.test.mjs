@@ -2111,3 +2111,33 @@ test("a regime row's stop is retired only by a completion of the same regime", (
     "a regime render never retires the cell's own stop",
   );
 });
+
+// SW-7418 (MMA-2): shape and invariant checks on the two-anchor schema fields (zero pinned counts).
+test("every packaged image and video anchor carries model-quant identity, role, component bytes, and architecture facts", () => {
+  const validRoles = new Set(["resident", "optimized", "resident_and_optimized", "interim"]);
+  const allRows = [...store.anchors, ...(store.regimeAnchors ?? [])];
+  assert.ok(allRows.length > 0, "store carries anchor rows");
+  for (const row of allRows) {
+    assert.equal(typeof row.modelQuantId, "string", `${row.id}: modelQuantId`);
+    assert.ok(row.modelQuantId.startsWith(`${row.modelId}:${row.backend}:${row.tier}`), `${row.id}: modelQuantId prefix`);
+    assert.ok(validRoles.has(row.anchorRole), `${row.id}: invalid anchorRole ${row.anchorRole}`);
+    assert.equal(typeof row.implementedMeasures, "object", `${row.id}: implementedMeasures`);
+    for (const flag of ["decodeTiled", "transformerWindowed", "staged", "attentionChunked"]) {
+      assert.equal(typeof row.implementedMeasures[flag], "boolean", `${row.id}: implementedMeasures.${flag}`);
+    }
+    assert.equal(typeof row.componentBytes, "object", `${row.id}: componentBytes`);
+    const total =
+      row.componentBytes.conditioning +
+      row.componentBytes.transformer +
+      row.componentBytes.decoder;
+    assert.ok(Number.isInteger(total) && total > 0, `${row.id}: positive componentBytes sum`);
+    assert.equal(typeof row.architectureFacts, "object", `${row.id}: architectureFacts`);
+    assert.ok(Object.keys(row.architectureFacts).length > 0, `${row.id}: non-empty architectureFacts`);
+    if (row.modeComponentBytes !== undefined) {
+      assert.equal(typeof row.modeComponentBytes, "object", `${row.id}: modeComponentBytes`);
+      for (const [mode, bytes] of Object.entries(row.modeComponentBytes)) {
+        assert.ok(mode.length > 0 && Number.isInteger(bytes) && bytes > 0, `${row.id}: modeComponentBytes.${mode}`);
+      }
+    }
+  }
+});

@@ -309,11 +309,21 @@ describe("SceneWorks app shell", () => {
     await act(async () => [...document.body.querySelectorAll("label")].find((label) => label.textContent.trim() === "Keep seed").querySelector("input").click());
     await act(async () => [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Use this recipe").click()); await settle();
     if (baseSeed != null) {
-      await act(async () => [...document.body.querySelectorAll("button")].find((button) => button.textContent.includes("Run batch")).click());
+      const runBatch = await vi.waitFor(() => {
+        const button = [...document.body.querySelectorAll("button")].find((b) => b.textContent.includes("Run batch"));
+        expect(button).toBeDefined();
+        return button;
+      });
+      await act(async () => runBatch.click());
       const confirm = document.body.querySelector(".batch-confirm .prompt-cta");
       if (confirm) await act(async () => confirm.click());
     } else {
-      await act(async () => document.body.querySelector(".image-studio form").requestSubmit());
+      const form = await vi.waitFor(() => {
+        const node = document.body.querySelector(".image-studio form");
+        expect(node).not.toBeNull();
+        return node;
+      });
+      await act(async () => form.requestSubmit());
     }
     await settle(); await vi.waitFor(() => expect(payloads).toHaveLength(1));
     const sent = payloads[0];

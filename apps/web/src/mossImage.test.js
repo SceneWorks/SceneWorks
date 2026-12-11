@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildImageJobRequest } from "./imageJobRequest.js";
-import { mossAccelerationAvailable, mossDefaults, mossWireOptions, mossComponentState, mossSeededRecipeReplay } from "./mossImage.js";
+import { mossAccelerationAvailable, mossDefaults, mossWireOptions, mossComponentState } from "./mossImage.js";
+import { mossSeededRecipeReplay } from "./mossImageReplay.js";
 import { recipeToStudioPatch } from "./screens/imageStudio/recipeToStudioPatch.js";
 import candidate from "./testUtils/catalogBaseline/candidate-catalog.json";
 const state = (more = {}) => ({ model: "moss_image_sft", mode: "text_to_image", promptToSend: '日本語 <tag> {"items": [{"yxyx": [0,0,1,1]}]}', resolution: "1024x1024", width: 1024, height: 1024, count: 2, seed: "42", posePayload: [], referenceAssetIds: [], loras: [], sampler: "default", scheduler: "default", schedulerShift: 5, supportsSchedulerShift: true, guidanceOverride: 3, stepsOverride: 50, guidanceMethod: "cfg", negativePrompt: "", flashAttn: true, ...more });

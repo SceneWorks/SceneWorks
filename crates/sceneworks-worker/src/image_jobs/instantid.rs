@@ -405,12 +405,14 @@ async fn instantid_memory_budget(
     }
 }
 
-fn instantid_admit_memory(
+fn instantid_admit_memory_with_minimum(
     contract: &gen_core::MemoryProviderContract,
     tier: gen_core::MemoryNumericTier,
     predicted_peak_bytes: u64,
     budget: gen_core::MemoryBudget,
-) -> WorkerResult<()> {
+    minimum: Option<&crate::admission::ComputedMinimum>,
+    exact_replay: Option<&sceneworks_core::admission::ExactReplayPin>,
+) -> WorkerResult<Option<sceneworks_core::admission::MemoryWarning>> {
     let backend = if cfg!(target_os = "macos") {
         "mlx"
     } else {
@@ -421,18 +423,19 @@ fn instantid_admit_memory(
         Some(gen_core::Quant::Q8) => "q8",
         _ => "bf16",
     };
-    if let crate::admission::AdmissionDecision::Refuse(refusal) =
-        crate::admission::image::admit_instantid(
-            backend,
-            tier_label,
-            contract.calibration.is_some(),
-            predicted_peak_bytes,
-            Some(budget.effective_bytes()),
-        )
-    {
+    let resolved = crate::admission::image::admit_instantid_with_minimum(
+        backend,
+        tier_label,
+        contract.calibration.is_some(),
+        predicted_peak_bytes,
+        Some(budget.effective_bytes()),
+        minimum,
+        exact_replay,
+    );
+    if let crate::admission::AdmissionDecision::Refuse(refusal) = resolved.decision {
         return Err(crate::admission::refusal_to_worker_error(refusal));
     }
-    Ok(())
+    Ok(resolved.warning)
 }
 
 /// Build the exact `MemoryRunContext` the InstantID provider admits.
@@ -448,6 +451,7 @@ fn instantid_admit_memory(
 ///
 /// A contract with no calibration identity is an error, not a default: the InstantID contract
 /// declares one, and silently substituting a blank fingerprint would make the handshake vacuous.
+#[cfg_attr(not(test), allow(dead_code))]
 fn instantid_memory_context(
     contract: &gen_core::MemoryProviderContract,
     tier: gen_core::MemoryNumericTier,
@@ -457,41 +461,80 @@ fn instantid_memory_context(
     budget: gen_core::MemoryBudget,
     predicted_peak_bytes: u64,
 ) -> WorkerResult<gen_core::MemoryRunContext> {
-    instantid_admit_memory(contract, tier, predicted_peak_bytes, budget)?;
+    instantid_memory_context_with_minimum(
+        contract,
+        tier,
+        identity,
+        width,
+        height,
+        budget,
+        predicted_peak_bytes,
+        None,
+        None,
+    )
+    .map(|(context, _)| context)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn instantid_memory_context_with_minimum(
+    contract: &gen_core::MemoryProviderContract,
+    tier: gen_core::MemoryNumericTier,
+    identity: &InstantIdMemoryIdentity,
+    width: u32,
+    height: u32,
+    budget: gen_core::MemoryBudget,
+    predicted_peak_bytes: u64,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+    exact_replay: Option<&sceneworks_core::admission::ExactReplayPin>,
+) -> WorkerResult<(
+    gen_core::MemoryRunContext,
+    Option<sceneworks_core::admission::MemoryWarning>,
+)> {
+    let warning = instantid_admit_memory_with_minimum(
+        contract,
+        tier,
+        predicted_peak_bytes,
+        budget,
+        minimum,
+        exact_replay,
+    )?;
     let calibration = contract.calibration.as_ref().ok_or_else(|| {
         WorkerError::InvalidPayload(
             "InstantID memory contract declares no calibration identity".to_owned(),
         )
     })?;
-    Ok(gen_core::MemoryRunContext {
-        selection: gen_core::MemorySelection {
-            strategy: gen_core::MemoryStrategy::Resident,
-            parameters: Default::default(),
-            tier,
+    Ok((
+        gen_core::MemoryRunContext {
+            selection: gen_core::MemorySelection {
+                strategy: gen_core::MemoryStrategy::Resident,
+                parameters: Default::default(),
+                tier,
+            },
+            optimization_authority: gen_core::MemoryOptimizationAuthority::Resident,
+            calibration_abi: calibration.abi,
+            calibration_fingerprint: calibration.fingerprint.clone(),
+            load_shape: calibration.load_shape,
+            mode: gen_core::MemoryMode::Other("character_image".to_owned()),
+            has_reference: true,
+            use_pid: identity.use_pid,
+            has_phases: identity.face_restore,
+            geometry: gen_core::MemoryGeometry {
+                width,
+                height,
+                batch: 1,
+                frames: 1,
+                reference_count: 1,
+            },
+            reference_resources: None,
+            overlay: Some(identity.overlay_key()),
+            budget,
+            predicted_peak_bytes,
+            cache_state: gen_core::MemoryCacheState::Cold,
+            evidence_revision: instantid_memory::REQUEST_EVIDENCE_REVISION.to_owned(),
+            low_res_start: None,
         },
-        optimization_authority: gen_core::MemoryOptimizationAuthority::Resident,
-        calibration_abi: calibration.abi,
-        calibration_fingerprint: calibration.fingerprint.clone(),
-        load_shape: calibration.load_shape,
-        mode: gen_core::MemoryMode::Other("character_image".to_owned()),
-        has_reference: true,
-        use_pid: identity.use_pid,
-        has_phases: identity.face_restore,
-        geometry: gen_core::MemoryGeometry {
-            width,
-            height,
-            batch: 1,
-            frames: 1,
-            reference_count: 1,
-        },
-        reference_resources: None,
-        overlay: Some(identity.overlay_key()),
-        budget,
-        predicted_peak_bytes,
-        cache_state: gen_core::MemoryCacheState::Cold,
-        evidence_revision: instantid_memory::REQUEST_EVIDENCE_REVISION.to_owned(),
-        low_res_start: None,
-    })
+        warning,
+    ))
 }
 
 /// Fail-closed pre-load validation of the admission context, on the ASYNC side — so a refusal is a
@@ -500,13 +543,33 @@ fn instantid_memory_context(
 /// the same context inside the load (defense in depth); this call is what makes the refusal typed
 /// and pre-load. There is deliberately NO fallback to the unadmitted `InstantId::load` path.
 #[cfg(target_os = "macos")]
+#[cfg_attr(not(test), allow(dead_code))]
 fn instantid_validate_admission(
     contract: &gen_core::MemoryProviderContract,
     tier: gen_core::MemoryNumericTier,
     identity: &InstantIdMemoryIdentity,
     context: &gen_core::MemoryRunContext,
 ) -> WorkerResult<()> {
-    instantid_admit_memory(contract, tier, context.predicted_peak_bytes, context.budget)?;
+    instantid_validate_admission_with_minimum(contract, tier, identity, context, None, None)
+}
+
+#[cfg(target_os = "macos")]
+fn instantid_validate_admission_with_minimum(
+    contract: &gen_core::MemoryProviderContract,
+    tier: gen_core::MemoryNumericTier,
+    identity: &InstantIdMemoryIdentity,
+    context: &gen_core::MemoryRunContext,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+    exact_replay: Option<&sceneworks_core::admission::ExactReplayPin>,
+) -> WorkerResult<()> {
+    instantid_admit_memory_with_minimum(
+        contract,
+        tier,
+        context.predicted_peak_bytes,
+        context.budget,
+        minimum,
+        exact_replay,
+    )?;
     instantid_memory::validate_context(contract, tier, identity, context).map_err(|error| {
         crate::provider_error(error, |error| {
             WorkerError::InvalidPayload(format!("InstantID memory admission: {error}"))
@@ -515,13 +578,33 @@ fn instantid_validate_admission(
 }
 
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[cfg_attr(not(test), allow(dead_code))]
 fn instantid_validate_admission(
     contract: &gen_core::MemoryProviderContract,
     tier: gen_core::MemoryNumericTier,
     identity: &InstantIdMemoryIdentity,
     context: &gen_core::MemoryRunContext,
 ) -> WorkerResult<()> {
-    instantid_admit_memory(contract, tier, context.predicted_peak_bytes, context.budget)?;
+    instantid_validate_admission_with_minimum(contract, tier, identity, context, None, None)
+}
+
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+fn instantid_validate_admission_with_minimum(
+    contract: &gen_core::MemoryProviderContract,
+    tier: gen_core::MemoryNumericTier,
+    identity: &InstantIdMemoryIdentity,
+    context: &gen_core::MemoryRunContext,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+    exact_replay: Option<&sceneworks_core::admission::ExactReplayPin>,
+) -> WorkerResult<()> {
+    instantid_admit_memory_with_minimum(
+        contract,
+        tier,
+        context.predicted_peak_bytes,
+        context.budget,
+        minimum,
+        exact_replay,
+    )?;
     instantid_memory::validate_context(contract, identity, context).map_err(|error| {
         crate::provider_error(error, |error| {
             WorkerError::InvalidPayload(format!("InstantID memory admission: {error}"))
@@ -1510,14 +1593,36 @@ pub(super) async fn generate_instantid_stream(
         ];
         overlays.extend(openpose_files.iter().map(std::path::PathBuf::as_path));
         overlays.extend(crate::conditioning_fit::pid_paths(pid_weights.as_ref()));
-        admit_conditioning_paths(
+        let cond_exact_replay = request.exact_replay_memory_pin();
+        let cond_overlay_bytes =
+            crate::admission::image::request_overlay_bytes_for_minimum(&request.loras, None);
+        let (_, cond_tier_key) = instantid_memory_backend_keys(request);
+        let cond_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+            &request.model,
+            &request.model_manifest_entry,
+            "candle",
+            cond_tier_key,
+            width,
+            height,
+            1,
+            1,
+            cond_overlay_bytes,
+            "character_image",
+            cond_exact_replay.is_some(),
+        );
+        if let Some(warning) = admit_conditioning_paths(
             settings,
             "InstantID",
             "face-identity conditioning stack",
             &sdxl_base,
             &overlays,
+            cond_minimum.as_ref(),
+            cond_exact_replay.as_ref(),
         )
-        .await?;
+        .await?
+        {
+            crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+        }
     }
 
     // ---- Request-scoped memory admission (sc-20799) --------------------------------------------
@@ -1556,7 +1661,23 @@ pub(super) async fn generate_instantid_stream(
     drop(artifact_entries);
     let memory_tier = instantid_memory_tier(request);
     let memory_contract = instantid_provider_contract(memory_tier);
-    let memory_context = instantid_memory_context(
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let overlay_bytes =
+        crate::admission::image::request_overlay_bytes_for_minimum(&request.loras, None);
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        manifest_backend_key,
+        manifest_tier_key,
+        width,
+        height,
+        1,
+        1,
+        overlay_bytes,
+        "character_image",
+        exact_replay_pin.is_some(),
+    );
+    let (memory_context, warning) = instantid_memory_context_with_minimum(
         &memory_contract,
         memory_tier,
         &memory_identity,
@@ -1564,12 +1685,19 @@ pub(super) async fn generate_instantid_stream(
         height,
         instantid_memory_budget(settings, predicted_peak_bytes).await,
         predicted_peak_bytes,
+        cell_minimum.as_ref(),
+        exact_replay_pin.as_ref(),
     )?;
-    instantid_validate_admission(
+    if let Some(warning) = warning {
+        crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+    }
+    instantid_validate_admission_with_minimum(
         &memory_contract,
         memory_tier,
         &memory_identity,
         &memory_context,
+        cell_minimum.as_ref(),
+        exact_replay_pin.as_ref(),
     )?;
     // The load closure needs its own copies; the originals are moved into the per-item drive closure
     // below, which revalidates the SAME context against each request through `begin_memory_request`.

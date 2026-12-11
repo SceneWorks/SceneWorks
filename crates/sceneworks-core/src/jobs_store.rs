@@ -899,6 +899,10 @@ pub struct CreateJob {
     /// non-claimable pre-dispatch states. Any other value is rejected so a job cannot be born
     /// mid-lifecycle (for example `running`) or terminal.
     pub initial_status: Option<JobStatus>,
+    /// Submit-time below-minimum memory warning (`SW-7417`, `E4`, `E5`), persisted atomically in
+    /// the same SQLite transaction as the job insert (`memory_warning_json`, outside
+    /// `payload_json`). Never overwrites an existing row on idempotent retry hit.
+    pub memory_warning: Option<crate::admission::MemoryWarning>,
 }
 
 impl CreateJob {
@@ -1402,6 +1406,9 @@ impl JobsStore {
         // remains readable for historical rows. First-non-null wins so the WorkerProgressCard's
         // arch pill stays stable across the run.
         ensure_column(&transaction, "jobs", "backend", "text")?;
+        // SW-7417: below-minimum memory warning (submit / claim / run), persisted outside
+        // `payload_json` so it is never a request input and never stripped with payloads.
+        ensure_column(&transaction, "jobs", "memory_warning_json", "text")?;
         // Durable per-row ordering for SSE reconciliation. updated_at is
         // intentionally second-granularity, so it cannot distinguish two
         // commits in the same second. The trigger advances revision for every
@@ -3071,6 +3078,7 @@ impl JobsStore {
                         duplicate_of_job_id: None,
                         attempts: 1,
                         initial_status: None,
+                        memory_warning: None,
                     },
                     Some(id.clone()),
                     None,
@@ -3429,6 +3437,7 @@ impl JobsStore {
                 // ran with (already caption-rewritten if it was an Ideogram auto-caption job),
                 // so it never re-enters `pending_caption` (sc-9120).
                 initial_status: None,
+                memory_warning: None,
             },
             None,
             source_provenance.as_ref(),
@@ -3585,6 +3594,7 @@ impl JobsStore {
                 // A duplicate copies the (already-rewritten) payload and re-enters the queue
                 // claimable — never `pending_caption` (sc-9120).
                 initial_status: None,
+                memory_warning: None,
             },
             id,
             source_provenance.as_ref(),
@@ -4259,6 +4269,21 @@ impl JobsStore {
         exit_code: Option<i32>,
         panic_message: Option<&str>,
     ) -> JobsStoreResult<Vec<JobSnapshot>> {
+        self.fail_worker_jobs_terminated_with_oom(worker_id, signal, exit_code, panic_message, None)
+    }
+
+    /// Variant of [`Self::fail_worker_jobs_terminated`] that preserves a typed
+    /// [`crate::memory_guard::OutOfMemoryFailure`] recorded by the desktop supervisor's last-resort
+    /// MLX worker watchdog (SW-7426 / E12 / D13), failing the worker's active job with the same
+    /// typed error and structured `result.outOfMemory` payload as an in-process cooperative stop.
+    pub fn fail_worker_jobs_terminated_with_oom(
+        &self,
+        worker_id: &str,
+        signal: Option<i32>,
+        exit_code: Option<i32>,
+        panic_message: Option<&str>,
+        out_of_memory: Option<&crate::memory_guard::OutOfMemoryFailure>,
+    ) -> JobsStoreResult<Vec<JobSnapshot>> {
         let mut guard = self.lock.lock();
         let connection = self.write_connection(&mut guard)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -4275,40 +4300,54 @@ impl JobsStore {
             .flatten();
         let mut failed = Vec::with_capacity(active_jobs.len());
         for job in active_jobs {
+            let is_current_job = current_job_id.as_deref() == Some(job.id.as_str());
+            let oom_for_job = out_of_memory.filter(|_| is_current_job);
             // Tailor the OOM/signal hint to the dead job's kind so the guidance is
             // actionable (sc-5567): an image-batch SIGKILL points at count/resolution,
             // not the training-only gradient-checkpointing remediation.
-            let error = panic_message
-                .filter(|_| current_job_id.as_deref() == Some(job.id.as_str()))
-                .filter(|message| !message.is_empty())
-                .map(|message| {
-                    let safe: String = message
-                        .chars()
-                        .filter(|c| !c.is_control())
-                        .take(512)
-                        .collect();
-                    format!("Generator worker panicked and aborted before GPU cleanup: {safe}")
-                })
-                .unwrap_or_else(|| {
-                    termination_failure_error(signal, exit_code, Some(&job.job_type))
-                });
+            let (message, error, updated_result_json) = if let Some(oom) = oom_for_job {
+                let mut result = job.result.clone();
+                result.insert(
+                    crate::memory_guard::OUT_OF_MEMORY_RESULT_KEY.to_owned(),
+                    serde_json::to_value(oom).expect("serializable out-of-memory failure"),
+                );
+                let result_json = serde_json::to_string(&result)?;
+                (oom.summary_message(), oom.to_string(), Some(result_json))
+            } else {
+                let error = panic_message
+                    .filter(|_| is_current_job)
+                    .filter(|message| !message.is_empty())
+                    .map(|message| {
+                        let safe: String = message
+                            .chars()
+                            .filter(|c| !c.is_control())
+                            .take(512)
+                            .collect();
+                        format!("Generator worker panicked and aborted before GPU cleanup: {safe}")
+                    })
+                    .unwrap_or_else(|| {
+                        termination_failure_error(signal, exit_code, Some(&job.job_type))
+                    });
+                ("Worker process terminated unexpectedly.", error, None)
+            };
             transaction.execute(
                 &format!(
                     "
                     update jobs
                        set status = 'failed',
                            stage = 'failed',
-                           message = 'Worker process terminated unexpectedly.',
-                           error = ?2,
+                           message = ?2,
+                           error = ?3,
+                           result_json = coalesce(?4, result_json),
                            completed_at = ?1,
                            updated_at = ?1,
                            worker_id = null
-                     where id = ?3
+                     where id = ?5
                        and status in ({active})
                     ",
                     active = active_statuses_sql()
                 ),
-                params![now, error, job.id],
+                params![now, message, error, updated_result_json, job.id],
             )?;
             failed.push(self.get_job_on_connection(&transaction, &job.id)?);
         }
@@ -5400,6 +5439,7 @@ impl JobsStore {
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning: None,
             },
             None,
             provenance,
@@ -5423,7 +5463,7 @@ impl JobsStore {
         job_id: &str,
         update: ProgressUpdate,
     ) -> JobsStoreResult<JobSnapshot> {
-        self.update_job_progress_internal(job_id, update, false, false, None, None, None)
+        self.update_job_progress_internal(job_id, update, false, false, None, None, None, None)
             .map(|outcome| outcome.job)
     }
 
@@ -5436,7 +5476,7 @@ impl JobsStore {
         job_id: &str,
         update: ProgressUpdate,
     ) -> JobsStoreResult<ProgressUpdateOutcome> {
-        self.update_job_progress_internal(job_id, update, true, false, None, None, None)
+        self.update_job_progress_internal(job_id, update, true, false, None, None, None, None)
     }
 
     /// HTTP terminal acceptance with an optional completed engine report.
@@ -5449,7 +5489,9 @@ impl JobsStore {
         receipt: Option<&crate::execution_receipt::WorkerExecutionReceipt>,
         capability: Option<&str>,
     ) -> JobsStoreResult<ProgressUpdateOutcome> {
-        self.update_job_progress_internal(job_id, update, true, false, None, receipt, capability)
+        self.update_job_progress_internal(
+            job_id, update, true, false, None, receipt, capability, None,
+        )
     }
 
     /// Authoritative HTTP progress and terminal acceptance bound to a claiming attempt
@@ -5465,7 +5507,55 @@ impl JobsStore {
         receipt: Option<&crate::execution_receipt::WorkerExecutionReceipt>,
         capability: Option<&str>,
     ) -> JobsStoreResult<ProgressUpdateOutcome> {
-        self.update_job_progress_internal(job_id, update, true, true, attempt, receipt, capability)
+        self.update_job_progress_internal(
+            job_id, update, true, true, attempt, receipt, capability, None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_job_progress_for_attempt_with_memory_warning(
+        &self,
+        job_id: &str,
+        update: ProgressUpdate,
+        attempt: Option<&AttemptProgressBinding<'_>>,
+        receipt: Option<&crate::execution_receipt::WorkerExecutionReceipt>,
+        capability: Option<&str>,
+        memory_warning: Option<&crate::admission::MemoryWarning>,
+    ) -> JobsStoreResult<ProgressUpdateOutcome> {
+        self.update_job_progress_internal(
+            job_id,
+            update,
+            true,
+            true,
+            attempt,
+            receipt,
+            capability,
+            memory_warning,
+        )
+    }
+
+    /// Persist or clear a job's below-minimum [`crate::admission::MemoryWarning`] (`SW-7417`,
+    /// `E4`, `E5`). Stored in `memory_warning_json` outside `payload_json`.
+    pub fn set_job_memory_warning(
+        &self,
+        job_id: &str,
+        warning: Option<&crate::admission::MemoryWarning>,
+    ) -> JobsStoreResult<JobSnapshot> {
+        let encoded = warning.map(serde_json::to_string).transpose()?;
+        let now = utc_now();
+        let mut guard = self.lock.lock();
+        let connection = self.write_connection(&mut guard)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let updated = transaction.execute(
+            "update jobs set memory_warning_json = ?1, updated_at = ?2 where id = ?3",
+            params![encoded, now, job_id],
+        )?;
+        if updated == 0 {
+            return Err(JobsStoreError::NotFound(job_id.to_owned()));
+        }
+        let job = self.get_job_on_connection(&transaction, job_id)?;
+        transaction.commit()?;
+        Ok(job)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -5478,6 +5568,7 @@ impl JobsStore {
         attempt: Option<&AttemptProgressBinding<'_>>,
         receipt: Option<&crate::execution_receipt::WorkerExecutionReceipt>,
         capability: Option<&str>,
+        memory_warning: Option<&crate::admission::MemoryWarning>,
     ) -> JobsStoreResult<ProgressUpdateOutcome> {
         if !JOB_STATUSES.contains(&update.status.as_str()) {
             return Err(JobsStoreError::InvalidStatus(
@@ -6154,6 +6245,7 @@ impl JobsStore {
         let peak_load = update
             .peak_gpu_load_pct
             .map(|value| value.clamp(0.0, 100.0));
+        let memory_warning_json = memory_warning.map(serde_json::to_string).transpose()?;
         transaction.execute(
             "
             update jobs
@@ -6184,7 +6276,8 @@ impl JobsStore {
                    finalization_key = coalesce(?18, finalization_key),
                    committed_artifact_ids_json = coalesce(?19, committed_artifact_ids_json),
                    completion_event_pending = ?20,
-                   committed_result_sha256 = coalesce(?21, committed_result_sha256)
+                   committed_result_sha256 = coalesce(?21, committed_result_sha256),
+                   memory_warning_json = coalesce(?22, memory_warning_json)
              where id = ?15
             ",
             params![
@@ -6209,6 +6302,7 @@ impl JobsStore {
                 committed_artifact_ids_value,
                 completion_event_pending,
                 committed_result_sha256_value,
+                memory_warning_json,
             ],
         )?;
         let job = self.get_job_on_connection(&transaction, job_id)?;
@@ -6594,6 +6688,11 @@ impl JobsStore {
         };
         let automatically_prioritized = from_image_editor || is_language_model_job(&request);
         let claim_facts = ClaimRoutingFacts::from_parts(&request.job_type, &request.payload);
+        let memory_warning_json = request
+            .memory_warning
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()?;
         connection.execute(
             "
             insert into jobs (
@@ -6603,7 +6702,7 @@ impl JobsStore {
               claim_required_capability, claim_real_training, claim_model_key_1,
               claim_model_key_2, claim_model_key_3, claim_model_key_4, claim_requires_nvfp4,
               progress, stage, message, attempts, source_job_id, duplicate_of_job_id,
-              created_at, updated_at, model_provenance_json
+              created_at, updated_at, model_provenance_json, memory_warning_json
             ) values (
               ?1, ?2, ?12,
               case when ?13 != 0
@@ -6611,7 +6710,7 @@ impl JobsStore {
                    else 0 end,
               ?3, ?4, ?5, '{}', ?6,
               ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?27,
-              0, ?12, ?7, ?8, ?9, ?10, ?11, ?11, ?26
+              0, ?12, ?7, ?8, ?9, ?10, ?11, ?11, ?26, ?28
             )
             ",
             params![
@@ -6642,6 +6741,7 @@ impl JobsStore {
                 claim_facts.model_key(3),
                 optional_dumps(provenance)?,
                 i64::from(claim_facts.requires_nvfp4),
+                memory_warning_json,
             ],
         )?;
         self.get_job_on_connection(connection, &job_id)
@@ -6808,6 +6908,11 @@ fn row_to_job(row: &Row<'_>) -> rusqlite::Result<JobSnapshot> {
     let peak_memory: Option<f64> = row.get("peak_gpu_memory_pct").ok().flatten();
     let peak_load: Option<f64> = row.get("peak_gpu_load_pct").ok().flatten();
     let backend: Option<String> = row.get("backend").ok().flatten();
+    let memory_warning: Option<crate::admission::MemoryWarning> = row
+        .get::<_, Option<String>>("memory_warning_json")
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str(&raw).ok());
     let created_at: String = row.get("created_at")?;
     let started_at: Option<String> = row.get("started_at")?;
     let completed_at: Option<String> = row.get("completed_at")?;
@@ -6910,6 +7015,7 @@ fn row_to_job(row: &Row<'_>) -> rusqlite::Result<JobSnapshot> {
         peak_gpu_load_pct: peak_load.map(number_from_f64),
         backend,
         title,
+        memory_warning,
         extra,
     })
 }
@@ -7333,6 +7439,15 @@ fn derive_job_title(job_type: &JobType, payload: &Map<String, Value>) -> Option<
     }
 }
 
+/// Whether `worker` satisfies a job's `requested_gpu` routing constraint (`"auto"` matches any
+/// worker; any other value requires an exact `gpu_id` match).
+///
+/// Shared by portable-claim worker discovery and submit-time host capacity resolution so pinned
+/// jobs only inspect GPUs eligible to claim them.
+pub fn worker_matches_requested_gpu(worker: &WorkerSnapshot, requested_gpu: &str) -> bool {
+    requested_gpu == "auto" || requested_gpu == worker.gpu_id
+}
+
 /// Live, non-unhealthy workers on `platform` that serve `backend` (and `requested_gpu`, and the
 /// job's routing facts when given): the workers whose private claim sets can authorize a portable
 /// route. Reads only the snapshot columns; callers fetch the claim column for the survivors.
@@ -7362,7 +7477,7 @@ fn portable_claim_route_workers(
                 _ => false,
             };
             backend_matches
-                && (requested_gpu == "auto" || requested_gpu == worker.gpu_id)
+                && worker_matches_requested_gpu(worker, requested_gpu)
                 && !facts.is_some_and(|facts| !worker_supports_claim_routing_facts(worker, facts))
         })
         .collect())
@@ -8345,6 +8460,7 @@ impl ClaimRoutingFacts {
             peak_gpu_load_pct: None,
             backend: None,
             title: None,
+            memory_warning: None,
             extra: Default::default(),
         })
     }

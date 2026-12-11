@@ -1853,6 +1853,11 @@ button:focus-visible {
   border-color: color-mix(in oklch, var(--danger) 45%, transparent);
 }
 
+.notice.warning {
+  background: color-mix(in oklch, var(--warn) 14%, transparent);
+  border-color: color-mix(in oklch, var(--warn) 45%, transparent);
+}
+
 /* Worker panics carry unbroken Windows paths with no spaces to wrap at; without this
    the message forces the whole band wider than the workspace. */
 .notice-message {
@@ -16518,6 +16523,10 @@ input.dataset-name-input.boxed:focus {
 
 .worker-progress-card__message.error {
   color: var(--danger);
+}
+
+.worker-progress-card__message.warning {
+  color: color-mix(in oklch, var(--warn) 85%, var(--text));
 }
 
 .worker-progress-card__prefix-cache > summary {

@@ -1610,11 +1610,38 @@ pub(super) async fn generate_sdxl_imported_stream(
         prototype.negative_prompt.as_deref(),
     );
     #[cfg(target_os = "macos")]
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    #[cfg(target_os = "macos")]
+    let overlay_bytes =
+        crate::admission::image::request_overlay_bytes_for_minimum(&request.loras, Some(&spec));
+    #[cfg(target_os = "macos")]
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        "mlx",
+        "bf16",
+        request.width,
+        request.height,
+        request.count.max(1),
+        0,
+        overlay_bytes,
+        &request.mode,
+        exact_replay_pin.is_some(),
+    );
+    #[cfg(target_os = "macos")]
+    let run_warning_runtime = tokio::runtime::Handle::current();
+    #[cfg(target_os = "macos")]
+    let run_warning_api = api.clone();
+    #[cfg(target_os = "macos")]
+    let run_warning_settings = settings.clone();
+    #[cfg(target_os = "macos")]
+    let run_warning_job_id = job.id.clone();
+    #[cfg(target_os = "macos")]
     let (cancel, rx, blocking) = start_cached_gen_stream_with_request_state(
         job.id.clone(),
         descriptor.id,
         adapter_count,
-        spec,
+        crate::generator_cache::GeneratorRequestLoad::from(spec).with_minimum(cell_minimum.clone()),
         "SDXL imported checkpoint load failed".to_owned(),
         move |model,
               initial_cache_state,
@@ -1637,7 +1664,35 @@ pub(super) async fn generate_sdxl_imported_stream(
                 tx,
                 cancel,
                 Some(&checkpoint),
-                crate::mlx_fit_gate::evaluate_request,
+                |generator, plan, inputs, cache_state, load_policy, warm, external| {
+                    let evaluation = crate::mlx_fit_gate::evaluate_request_with_minimum(
+                        generator,
+                        plan,
+                        inputs,
+                        cache_state,
+                        load_policy,
+                        warm,
+                        external,
+                        cell_minimum.as_ref(),
+                        exact_replay_pin.as_ref(),
+                    )?;
+                    if let Some(warning) =
+                        crate::admission::image::below_minimum_warning_for_mlx_evaluation(
+                            &evaluation,
+                            cell_minimum.as_ref(),
+                            exact_replay_pin.as_ref(),
+                        )
+                    {
+                        crate::progress::spawn_report_memory_warning(
+                            &run_warning_runtime,
+                            run_warning_api.clone(),
+                            run_warning_settings.clone(),
+                            run_warning_job_id.clone(),
+                            warning,
+                        );
+                    }
+                    Ok(evaluation)
+                },
             )
         },
     );
@@ -1658,14 +1713,42 @@ pub(super) async fn generate_sdxl_imported_stream(
         0
     };
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    let overlay_bytes =
+        crate::admission::image::request_overlay_bytes_for_minimum(&request.loras, Some(&spec));
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        "candle",
+        "bf16",
+        request.width,
+        request.height,
+        request.count.max(1),
+        0,
+        overlay_bytes,
+        &request.mode,
+        exact_replay_pin.is_some(),
+    );
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     let cold_admission =
-        prepare_sdxl_imported_candle_floor(&request.model, settings, &spec, hires_workspace_bytes)?;
+        prepare_sdxl_imported_candle_floor(&request.model, settings, &spec, hires_workspace_bytes)?
+            .with_minimum(cell_minimum.clone())
+            .with_exact_replay(exact_replay_pin.clone())
+            .with_warning_reporter(api, settings, &job.id);
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     let incoming_reclaimable_weight_bytes = cold_admission.reclaimable_weight_bytes();
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     let workspace_runtime = tokio::runtime::Handle::current();
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     let gpu_id = settings.gpu_id.clone();
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    let warm_warning_api = api.clone();
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    let warm_warning_settings = settings.clone();
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    let warm_warning_job_id = job.id.clone();
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     let (cancel, rx, blocking) = start_cached_gen_stream_after_cold_admission_with_placement(
         job.id.clone(),
@@ -1684,13 +1767,23 @@ pub(super) async fn generate_sdxl_imported_stream(
                 && hires_workspace_bytes > 0
                 && cache_state == gen_core::MemoryCacheState::Warm
             {
-                workspace_runtime.block_on(
+                if let Some(warning) = workspace_runtime.block_on(
                     super::krea_multiphase::admit_warm_candle_krea_workspace(
                         "SDXL Hires.fix",
                         &gpu_id,
                         hires_workspace_bytes,
+                        cell_minimum.as_ref(),
+                        exact_replay_pin.as_ref(),
                     ),
-                )?;
+                )? {
+                    crate::progress::spawn_report_memory_warning(
+                        &workspace_runtime,
+                        warm_warning_api.clone(),
+                        warm_warning_settings.clone(),
+                        warm_warning_job_id.clone(),
+                        warning,
+                    );
+                }
             }
             let facts_tx = tx.clone();
             drive_gen_items(

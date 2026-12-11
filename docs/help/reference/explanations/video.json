@@ -32,6 +32,7 @@
     "video.quality": "A step-count preset for Stable Video Diffusion, shown as **Draft**, **Balanced** (the default) and **Final**, which run 15, 25 and 30 steps. A value in **Steps** overrides it. No other model reads it.",
     "video.seed": "The starting value for the model's random noise. Leave it empty for a random seed each run; enter the seed of a clip you liked, with the same model and settings, to make it again or to compare one change at a time.",
     "video.personTrackId": "In **Replace person** mode, the saved track of the person to replace, picked from the **Person track** list after you analyze the source clip and save a track. A replace run needs one.",
-    "video.replacementMode": "In **Replace person** mode, how much of the tracked person changes: **Face Only** (the default) replaces just the face, **Full Person, Keep Outfit** replaces the person but keeps their clothes, and **Full Person, Replace Outfit** replaces the person and their clothes. SCAIL-2 always re-renders the whole person from the character, so it hides this choice."
+    "video.replacementMode": "In **Replace person** mode, how much of the tracked person changes: **Face Only** (the default) replaces just the face, **Full Person, Keep Outfit** replaces the person but keeps their clothes, and **Full Person, Replace Outfit** replaces the person and their clothes. SCAIL-2 always re-renders the whole person from the character, so it hides this choice.",
+    "advanced.stepCache": "Optional TeaCache / First-Block Cache acceleration for supported multi-step diffusion transformers. Off by default; skips transformer block evaluations on low-change denoising steps for faster renders with slight output differences."
   }
 }

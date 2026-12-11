@@ -313,6 +313,8 @@ pub fn strip_machine_decisions(payload: &mut Map<String, Value>) {
             "pag_execution_report",
             crate::nag::NAG_REPORT_KEY,
             crate::nag::NAG_REPORT_SNAKE_KEY,
+            crate::step_cache::STEP_CACHE_REPORT_KEY,
+            crate::step_cache::STEP_CACHE_REPORT_SNAKE_KEY,
             "lowResStartExecutionReport",
             "low_res_start_execution_report",
             "workerLowResStartReport",

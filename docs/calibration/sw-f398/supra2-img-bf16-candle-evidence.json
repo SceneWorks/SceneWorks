@@ -1,0 +1,260 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "SupraLabs/Supra2-IMG",
+        "resolvedRevision": "10dec6e4b4b5d1c44fd1d7d3fe5e50137333da5b",
+        "variant": "bf16"
+      },
+      "backend": "candle",
+      "calibrationFingerprint": "supra2-candle-v1",
+      "capturedAt": "2026-12-09T12:44:56Z",
+      "coTenantCensus": {
+        "admission": "fits",
+        "coTenants": [
+          {
+            "active": false,
+            "mem": "-",
+            "name": "C:\\Users\\Michael\\AppData\\Local\\Programs\\SceneWorks\\sceneworks-api-candle.exe",
+            "pid": 39544,
+            "sm": "-",
+            "type": "C",
+            "usedBytes": 0
+          }
+        ],
+        "freeBytes": 100925440000,
+        "gpu": "1",
+        "observedAt": "2026-12-09T12:44:41.563Z",
+        "requirementBytes": 2821718016,
+        "requirementSource": "packaged supra2_img:bf16:candle anchor envelope",
+        "reserveBytes": 2147483648,
+        "schemaVersion": 1,
+        "totalBytes": 102641958912,
+        "usedBytes": 1246756864,
+        "utilizationPercent": 0
+      },
+      "diagnostics": {
+        "adapter": "memory-candle-adapter:supra2-img-anchor",
+        "blockers": [
+          "sc-24217 anchor capture measures exact per-phase device memory and the strategy identity for the Candle Supra2-IMG lane; it stays gated because this run does not repeat the full promotion-quality, negative-mutation and lifecycle scenario suite, and the pinned provider publishes no calibration identity"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "conditioningDevicePeakDelta",
+            "unit": "bytes",
+            "value": 1130364928
+          },
+          {
+            "name": "denoiseDevicePeakDelta",
+            "unit": "bytes",
+            "value": 1130364928
+          },
+          {
+            "name": "decodeDevicePeakDelta",
+            "unit": "bytes",
+            "value": 2002780160
+          },
+          {
+            "name": "overallDevicePeakDelta",
+            "unit": "bytes",
+            "value": 2002780160
+          },
+          {
+            "name": "bundleConvertedInChildProcess",
+            "unit": "count",
+            "value": 1
+          },
+          {
+            "name": "bundleConvertWallMilliseconds",
+            "unit": "milliseconds",
+            "value": 2051
+          },
+          {
+            "name": "loadWallMilliseconds",
+            "unit": "milliseconds",
+            "value": 984
+          },
+          {
+            "name": "conditioningWallMilliseconds",
+            "unit": "milliseconds",
+            "value": 886
+          },
+          {
+            "name": "denoiseWallMilliseconds",
+            "unit": "milliseconds",
+            "value": 682
+          },
+          {
+            "name": "decodeWallMilliseconds",
+            "unit": "milliseconds",
+            "value": 214
+          },
+          {
+            "name": "count1RenderWallMilliseconds",
+            "unit": "milliseconds",
+            "value": 1782
+          },
+          {
+            "name": "productMaxCount",
+            "unit": "count",
+            "value": 8
+          },
+          {
+            "name": "productMaxCountDevicePeakDelta",
+            "unit": "bytes",
+            "value": 2036334592
+          },
+          {
+            "name": "productMaxCountRenderWallMilliseconds",
+            "unit": "milliseconds",
+            "value": 2938
+          },
+          {
+            "name": "admittedGeometryWidth",
+            "unit": "count",
+            "value": 256
+          },
+          {
+            "name": "admittedGeometryHeight",
+            "unit": "count",
+            "value": 256
+          }
+        ]
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "supra2-img-candle-bf16-256-seed0-step50",
+      "hardware": {
+        "computeCapability": "12.0",
+        "deviceId": "1",
+        "driverVersion": "621.47",
+        "memoryBytes": 102641958912,
+        "name": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+        "probe": "C:\\WINDOWS\\System32\\nvidia-smi.exe selected through CUDA_VISIBLE_DEVICES",
+        "runtimeVersion": "12.9"
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-b392fecaafc05690f1fd",
+      "loadShape": "eager_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "SupraLabs/Supra2-IMG@10dec6e4b4b5d1c44fd1d7d3fe5e50137333da5b:bf16",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-e1215618036f97fa3851",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 1130364928,
+          "allocatorBytes": 1130364928,
+          "reclaimableBytes": 0
+        },
+        "decode": {
+          "activeBytes": 2002780160,
+          "allocatorBytes": 2002780160,
+          "reclaimableBytes": 0
+        },
+        "denoise": {
+          "activeBytes": 1130364928,
+          "allocatorBytes": 1130364928,
+          "reclaimableBytes": 0
+        },
+        "overall": {
+          "activeBytes": 2002780160,
+          "allocatorBytes": 2002780160,
+          "reclaimableBytes": 0
+        }
+      },
+      "predictedPeakBytes": null,
+      "quality": {
+        "result": "not_run"
+      },
+      "repositories": {
+        "inference": {
+          "closureDigest": "53b973aaf05ca64953a10d358f813ea43fdfb053a8e2f9f79f48185ce208bfa5",
+          "dirty": false,
+          "revision": "1e49f2be61536a84ba6ed9b57c32284b5a4329b8"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:26d48d6738b8ebba2f0c81abff7c4fa6c47699215591301e5ef378ddaaf056dd",
+          "revision": "812563c0a29b54179a37c8cc11320463e89e9c6d"
+        }
+      },
+      "scenarios": [
+        {
+          "name": "exact_fit",
+          "reason": "sc-24217 anchor capture measures exact per-phase device memory and the strategy identity for the Candle Supra2-IMG lane; it stays gated because this run does not repeat the full promotion-quality, negative-mutation and lifecycle scenario suite, and the pinned provider publishes no calibration identity",
+          "result": "not_run"
+        },
+        {
+          "name": "unknown_budget",
+          "reason": "the loaded Supra2 admission check rejected a zero/unknown budget",
+          "result": "passed"
+        },
+        {
+          "name": "stale_evidence",
+          "reason": "the loaded Supra2 admission check rejected a mutated calibration fingerprint",
+          "result": "passed"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "sc-24217 anchor capture measures exact per-phase device memory and the strategy identity for the Candle Supra2-IMG lane; it stays gated because this run does not repeat the full promotion-quality, negative-mutation and lifecycle scenario suite, and the pinned provider publishes no calibration identity",
+          "result": "not_run"
+        },
+        {
+          "name": "cancel",
+          "reason": "sc-24217 anchor capture measures exact per-phase device memory and the strategy identity for the Candle Supra2-IMG lane; it stays gated because this run does not repeat the full promotion-quality, negative-mutation and lifecycle scenario suite, and the pinned provider publishes no calibration identity",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "sc-24217 anchor capture measures exact per-phase device memory and the strategy identity for the Candle Supra2-IMG lane; it stays gated because this run does not repeat the full promotion-quality, negative-mutation and lifecycle scenario suite, and the pinned provider publishes no calibration identity",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "result": "passed"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; the supra2_img resident path executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "gated",
+      "strategy": {
+        "engagedRungs": [
+          "resident",
+          "staged_residency"
+        ],
+        "parameters": {},
+        "rung": "staged_residency"
+      },
+      "sweep": {
+        "axes": [],
+        "cases": [
+          {
+            "parameters": {},
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": false
+      },
+      "target": {
+        "geometry": {
+          "batch": 1,
+          "frames": 1,
+          "height": 256,
+          "width": 256
+        },
+        "mode": "text_to_image",
+        "modelId": "supra2_img",
+        "overlay": "none",
+        "provider": "supra2_img",
+        "tier": "bf16"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}

@@ -446,34 +446,47 @@ pub(super) async fn candle_phase_adapter_memory(
         crate::inference_runtime::cuda::converters::krea::phase_adapter_memory(spec, phases)
             .map_err(|error| super::render::preload_plan_error(KREA_RAW_MODEL_ID, error))?;
     if bound.host_bytes > 0 {
-        check_candle_phase_host_memory(
+        check_candle_phase_host_memory_with_minimum(
             bound.host_bytes,
             crate::admission::budget::probe_host_available_bytes().await,
+            None,
+            None,
         )?;
     }
     Ok(bound)
 }
 
 #[cfg(any(test, all(not(target_os = "macos"), feature = "backend-candle")))]
+#[cfg_attr(not(test), allow(dead_code))]
 fn check_candle_phase_host_memory(needed_bytes: u64, available: Option<u64>) -> WorkerResult<()> {
-    let decision = crate::admission::with_refusal_message(
-        crate::admission::image::admit_imported_phase_host_ram(
-            "krea_multiphase",
-            needed_bytes,
-            available,
-        ),
-        |refusal| {
-            format!(
-                "Krea multi-phase adapters need {needed_bytes} host bytes, but only {} are available",
-                refusal.available_bytes
-            )
-        },
+    check_candle_phase_host_memory_with_minimum(needed_bytes, available, None, None).map(|_| ())
+}
+
+#[cfg(any(test, all(not(target_os = "macos"), feature = "backend-candle")))]
+fn check_candle_phase_host_memory_with_minimum(
+    needed_bytes: u64,
+    available: Option<u64>,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+    exact_replay: Option<&sceneworks_core::admission::ExactReplayPin>,
+) -> WorkerResult<Option<sceneworks_core::admission::MemoryWarning>> {
+    let resolved = crate::admission::image::admit_imported_phase_host_ram_with_minimum(
+        "krea_multiphase",
+        needed_bytes,
+        available,
+        minimum,
+        exact_replay,
     );
+    let decision = crate::admission::with_refusal_message(resolved.decision, |refusal| {
+        format!(
+            "Krea multi-phase adapters need {needed_bytes} host bytes, but only {} are available",
+            refusal.available_bytes
+        )
+    });
     match decision {
         crate::admission::AdmissionDecision::Refuse(refusal) => {
             Err(crate::admission::refusal_to_worker_error(refusal))
         }
-        _ => Ok(()),
+        _ => Ok(resolved.warning),
     }
 }
 
@@ -485,40 +498,70 @@ pub(super) async fn admit_warm_candle_krea_workspace(
     label: &str,
     gpu_id: &str,
     needed_bytes: u64,
-) -> WorkerResult<()> {
+    minimum: Option<&crate::admission::ComputedMinimum>,
+    exact_replay: Option<&sceneworks_core::admission::ExactReplayPin>,
+) -> WorkerResult<Option<sceneworks_core::admission::MemoryWarning>> {
     if needed_bytes == 0 {
-        return Ok(());
+        return Ok(None);
     }
     let budget = crate::admission::budget::probe_candle_vram_budget(gpu_id)
         .await
         .ok();
-    check_warm_candle_krea_budget(label, gpu_id, needed_bytes, budget)
+    check_warm_candle_krea_budget_with_minimum(
+        label,
+        gpu_id,
+        needed_bytes,
+        budget,
+        minimum,
+        exact_replay,
+    )
 }
 
 #[cfg(any(test, all(not(target_os = "macos"), feature = "backend-candle")))]
+#[cfg_attr(not(test), allow(dead_code))]
 fn check_warm_candle_krea_budget(
     label: &str,
     gpu_id: &str,
     needed_bytes: u64,
     budget: Option<crate::fit_gate::VramBudget>,
 ) -> WorkerResult<()> {
-    let decision = crate::admission::with_refusal_message(
-        crate::admission::image::admit_imported_warm_workspace(
-            label,
-            needed_bytes,
-            budget.map(|b| b.free_gb),
-        ),
-        |_| {
-            format!(
-                "{label} workspace needs {needed_bytes} additional device bytes on GPU {gpu_id}"
-            )
-        },
+    check_warm_candle_krea_budget_with_minimum(label, gpu_id, needed_bytes, budget, None, None)
+        .map(|_| ())
+}
+
+#[cfg(any(test, all(not(target_os = "macos"), feature = "backend-candle")))]
+fn check_warm_candle_krea_budget_with_minimum(
+    label: &str,
+    gpu_id: &str,
+    needed_bytes: u64,
+    budget: Option<crate::fit_gate::VramBudget>,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+    exact_replay: Option<&sceneworks_core::admission::ExactReplayPin>,
+) -> WorkerResult<Option<sceneworks_core::admission::MemoryWarning>> {
+    let live_budget_bytes = budget.map(|b| {
+        let free_b = crate::admission::budget::gib_to_bytes_rounded(b.free_gb);
+        let default_res = crate::admission::budget::candle_vram_reserve_bytes();
+        let res = minimum.map_or(default_res, |m| {
+            m.reserve_rule.resolve_reserve_bytes(default_res)
+        });
+        free_b.saturating_sub(res)
+    });
+    let resolved = crate::admission::image::admit_imported_warm_workspace_with_minimum(
+        label,
+        needed_bytes,
+        budget.map(|b| b.free_gb),
+        live_budget_bytes,
+        minimum,
+        exact_replay,
     );
+    let decision = crate::admission::with_refusal_message(resolved.decision, |_| {
+        format!("{label} workspace needs {needed_bytes} additional device bytes on GPU {gpu_id}")
+    });
     match decision {
         crate::admission::AdmissionDecision::Refuse(refusal) => {
             Err(crate::admission::refusal_to_worker_error(refusal))
         }
-        _ => Ok(()),
+        _ => Ok(resolved.warning),
     }
 }
 
@@ -901,7 +944,7 @@ pub(super) async fn generate_krea_multiphase_stream(
             ));
 
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    let offload_policy = admit_candle_base(
+    let (offload_policy, base_warning) = admit_candle_base(
         request,
         settings,
         &weights_dir,
@@ -911,6 +954,10 @@ pub(super) async fn generate_krea_multiphase_stream(
         crate::mlx_fit_gate::engine_supports_sequential(engine_id),
     )
     .await?;
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    if let Some(warning) = base_warning {
+        crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+    }
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     let spec = spec.with_offload_policy(offload_policy);
 
@@ -931,8 +978,23 @@ pub(super) async fn generate_krea_multiphase_stream(
             tier,
             adapter_device_bytes,
         );
+        let exact_replay_pin = request.exact_replay_memory_pin();
+        let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+            &request.model,
+            &request.model_manifest_entry,
+            "candle",
+            tier,
+            width,
+            height,
+            1,
+            0,
+            adapter_device_bytes.saturating_add(pag_workspace_bytes),
+            "text_to_image",
+            exact_replay_pin.is_some(),
+        );
+        let reserve_gb = raw_budget.map_or(0.0, crate::vram_gate::ladder_reserve_gb);
         let evaluation =
-            crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag(
+            crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag_and_minimum(
                 engine_id,
                 &request.model,
                 &spec,
@@ -959,7 +1021,7 @@ pub(super) async fn generate_krea_multiphase_stream(
                 false,
                 true,
                 budget,
-                raw_budget.map_or(0.0, crate::vram_gate::ladder_reserve_gb),
+                reserve_gb,
                 predicted_peak_gb,
                 adapter_device_bytes,
                 if reclaimable_gb > 0.0 {
@@ -971,6 +1033,7 @@ pub(super) async fn generate_krea_multiphase_stream(
                 None,
                 pag_workspace_bytes,
                 None,
+                cell_minimum.as_ref(),
             )?;
         (
             evaluation.as_ref().and_then(|evaluation| evaluation.memory),
@@ -1047,11 +1110,40 @@ pub(super) async fn generate_krea_multiphase_stream(
         },
     );
     #[cfg(target_os = "macos")]
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    #[cfg(target_os = "macos")]
+    let overlay_bytes =
+        crate::admission::image::request_overlay_bytes_for_minimum(&request.loras, Some(&spec));
+    #[cfg(target_os = "macos")]
+    let tier_label = memory_plan.tier_label();
+    #[cfg(target_os = "macos")]
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        "mlx",
+        tier_label,
+        width,
+        height,
+        1,
+        0,
+        overlay_bytes,
+        "text_to_image",
+        exact_replay_pin.is_some(),
+    );
+    #[cfg(target_os = "macos")]
+    let run_warning_runtime = tokio::runtime::Handle::current();
+    #[cfg(target_os = "macos")]
+    let run_warning_api = api.clone();
+    #[cfg(target_os = "macos")]
+    let run_warning_settings = settings.clone();
+    #[cfg(target_os = "macos")]
+    let run_warning_job_id = job.id.clone();
+    #[cfg(target_os = "macos")]
     let (cancel, rx, blocking) = start_cached_gen_stream_with_request_state(
         job.id.clone(),
         engine_id,
         adapter_count,
-        spec,
+        crate::generator_cache::GeneratorRequestLoad::from(spec).with_minimum(cell_minimum.clone()),
         format!("{engine_id} load failed"),
         move |generator,
               cache_state,
@@ -1073,7 +1165,7 @@ pub(super) async fn generate_krea_multiphase_stream(
                     if cancel.is_cancelled() {
                         return Ok(None);
                     }
-                    let memory_evaluation = crate::mlx_fit_gate::evaluate_request(
+                    let memory_evaluation = crate::mlx_fit_gate::evaluate_request_with_minimum(
                         generator,
                         &memory_plan,
                         &memory_inputs,
@@ -1081,7 +1173,24 @@ pub(super) async fn generate_krea_multiphase_stream(
                         loaded_policy.offload_policy,
                         warm_policy.take(),
                         external_committed_bytes,
+                        cell_minimum.as_ref(),
+                        exact_replay_pin.as_ref(),
                     )?;
+                    if let Some(warning) =
+                        crate::admission::image::below_minimum_warning_for_mlx_evaluation(
+                            &memory_evaluation,
+                            cell_minimum.as_ref(),
+                            exact_replay_pin.as_ref(),
+                        )
+                    {
+                        crate::progress::spawn_report_memory_warning(
+                            &run_warning_runtime,
+                            run_warning_api.clone(),
+                            run_warning_settings.clone(),
+                            run_warning_job_id.clone(),
+                            warning,
+                        );
+                    }
                     request_cache_state = gen_core::MemoryCacheState::Warm;
                     let _request_memory_limit = memory_evaluation
                         .process_limit_bytes

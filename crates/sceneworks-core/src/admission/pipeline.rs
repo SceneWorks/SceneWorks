@@ -101,6 +101,8 @@ impl AdmissionPipeline {
             reselected_at_run: false,
             skipped_non_equivalent: Vec::new(),
             plan_digest,
+            minimum_bytes: None,
+            minimum_basis: None,
         })
     }
 
@@ -641,6 +643,8 @@ impl AdmissionPipeline {
                 reselected_at_run: false,
                 skipped_non_equivalent,
                 plan_digest,
+                minimum_bytes: None,
+                minimum_basis: None,
             });
         }
 
@@ -913,6 +917,8 @@ impl AdmissionPipeline {
                     reselected_at_run,
                     skipped_non_equivalent,
                     plan_digest,
+                    minimum_bytes: None,
+                    minimum_basis: None,
                 })
             }
             PricingOutcome::Priced(plan) => {
@@ -1024,6 +1030,8 @@ impl AdmissionPipeline {
                     reselected_at_run,
                     skipped_non_equivalent,
                     plan_digest,
+                    minimum_bytes: None,
+                    minimum_basis: None,
                 })
             }
         }

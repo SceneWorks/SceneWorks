@@ -174,6 +174,19 @@ pub(crate) struct GeneratorRequestLoad {
     prepared_h3: Option<PreparedH3CacheContext>,
     #[cfg(target_os = "macos")]
     pub(crate) scail2_fit: Option<std::sync::Arc<crate::video_admission::Scail2PluralFit>>,
+    #[cfg(target_os = "macos")]
+    pub(crate) minimum: Option<crate::admission::ComputedMinimum>,
+}
+
+impl GeneratorRequestLoad {
+    #[cfg(target_os = "macos")]
+    pub(crate) fn with_minimum(
+        mut self,
+        minimum: Option<crate::admission::ComputedMinimum>,
+    ) -> Self {
+        self.minimum = minimum;
+        self
+    }
 }
 
 impl From<LoadSpec> for GeneratorRequestLoad {
@@ -189,6 +202,8 @@ impl From<(LoadSpec, Option<PreparedH3CacheContext>)> for GeneratorRequestLoad {
             prepared_h3,
             #[cfg(target_os = "macos")]
             scail2_fit: None,
+            #[cfg(target_os = "macos")]
+            minimum: None,
         }
     }
 }
@@ -231,6 +246,10 @@ pub(crate) struct LoadIdentity {
     /// Candle SDXL retains its cold-load Sequential policy as a staging floor. A later Resident
     /// request cannot undo it, so switching residency must reload to execute the admitted shape.
     sdxl_cuda_offload_policy: Option<OffloadPolicy>,
+    /// StarVector (`SW-7428` / `OPT-1`) applies `spec.offload_policy` (`Resident` vs `Sequential`)
+    /// at decoder load time without warm policy rematerialization, so switching residency must
+    /// reload rather than collide on the warm cache entry.
+    starvector_offload_policy: Option<OffloadPolicy>,
 }
 
 /// Request-scoped residency and materialization intent, split from [`LoadIdentity`] so changing a
@@ -345,6 +364,7 @@ impl LoadIdentity {
             imported_h3,
             released_resident,
             sdxl_cuda_offload_policy,
+            starvector_offload_policy,
         } = self;
         let mut changed = Vec::new();
         macro_rules! field {
@@ -374,6 +394,7 @@ impl LoadIdentity {
         field!(imported_h3);
         field!(released_resident);
         field!(sdxl_cuda_offload_policy);
+        field!(starvector_offload_policy);
         changed
     }
 
@@ -522,6 +543,8 @@ impl LoadIdentity {
                 && spec.load_shape_declaration_result == LoadShapeDeclarationResult::Eligible
                 && spec.offload_policy == OffloadPolicy::Resident,
             sdxl_cuda_offload_policy: (candle && engine_id == "sdxl")
+                .then_some(spec.offload_policy),
+            starvector_offload_policy: matches!(engine_id, "starvector_1b" | "starvector_8b")
                 .then_some(spec.offload_policy),
         })
     }
@@ -754,8 +777,11 @@ fn generator_cache_idle_timeout(raw: Option<&str>) -> Option<Duration> {
 ///   8 GB Mac's ceiling is ~5.3 GB, so a 6–7 GB user cap crashed the worker). See
 ///   [`clamp_wired_limit`].
 ///
-/// We deliberately leave `set_cache_limit` at its default: forcing it low causes reallocation storms
-/// between steps (the fork's own doc warns about this).
+/// On the derived default path (`bytes == 0`), we also apply a bounded `set_cache_limit`
+/// (SW-7426 / E12) so MLX returns multi-GiB freed buffers promptly to macOS while retaining a
+/// hot step-to-step working cache (unlike `set_cache_limit(0)`, which causes reallocation storms).
+/// A user-configured Settings ceiling overrides both the memory limit and the cache limit, and
+/// `set_wired_limit` stays untouched on the derived path (#1947).
 ///
 /// The MLX limit is **process-global**, so calling this once at worker startup (before any model
 /// load) covers generations, upscales, AND LoRA training — even though training takes a separate
@@ -777,6 +803,11 @@ static APPLIED_GPU_MEMORY_LIMIT: std::sync::atomic::AtomicU64 =
 /// `0` = nothing applied (no user ceiling AND no memory probe signal, so MLX keeps its own default).
 #[cfg(all(target_os = "macos", not(test)))]
 static EFFECTIVE_GPU_MEMORY_LIMIT: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+/// The cache limit (bytes) actually handed to `set_cache_limit` (`0` = nothing applied).
+#[cfg(all(target_os = "macos", not(test)))]
+static EFFECTIVE_GPU_CACHE_LIMIT: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
 
 /// Clamp a requested wired-residency cap (bytes) to the device's wired ceiling (sc-12178).
@@ -825,14 +856,71 @@ pub(crate) fn clamp_wired_limit(requested: usize, device_ceiling: usize) -> usiz
 /// machine. `total <= reserve` likewise yields `0`: a machine smaller than the OS reserve has no
 /// sensible ceiling to derive, and a nonsense-small limit would thrash rather than protect.
 #[cfg(any(target_os = "macos", test))]
-pub(crate) fn resolve_gpu_memory_limit(requested: u64, total_unified_bytes: Option<u64>) -> u64 {
+const DERIVED_MLX_CACHE_LIMIT_MIN_BYTES: u64 = 256 * 1024 * 1024;
+#[cfg(any(target_os = "macos", test))]
+const DERIVED_MLX_CACHE_LIMIT_MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+/// Resolved MLX runtime limits (SW-7426 / E12): soft memory limit, freed-buffer cache limit, and
+/// whether to apply a clamped wired-residency limit.
+#[cfg(any(target_os = "macos", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ResolvedGpuMemoryLimits {
+    pub memory_limit_bytes: u64,
+    pub cache_limit_bytes: u64,
+    pub apply_wired_limit: bool,
+}
+
+/// Resolve both the MLX memory limit and freed-buffer cache limit (SW-7426 / E12).
+///
+/// - When `requested == 0` (derived default): `memory_limit_bytes` is unified memory less the
+///   SW-F352 OS reserve (`fit_gate::unified_available_bytes`), `cache_limit_bytes` is bounded to
+///   `memory_limit / 8` clamped to `[256 MiB, 2 GiB]` so freed buffers return to macOS without
+///   reallocation storms, and `apply_wired_limit` is `false` (#1947).
+/// - When `requested > 0` (user Settings ceiling): `requested` overrides both `memory_limit_bytes`
+///   and `cache_limit_bytes`, and `apply_wired_limit` is `true` (clamped to device ceiling).
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn resolve_gpu_memory_limits(
+    requested: u64,
+    total_unified_bytes: Option<u64>,
+) -> ResolvedGpuMemoryLimits {
     if requested > 0 {
-        return requested;
+        return ResolvedGpuMemoryLimits {
+            memory_limit_bytes: requested,
+            cache_limit_bytes: requested,
+            apply_wired_limit: true,
+        };
     }
     let Some(total) = total_unified_bytes else {
-        return 0;
+        return ResolvedGpuMemoryLimits {
+            memory_limit_bytes: 0,
+            cache_limit_bytes: 0,
+            apply_wired_limit: false,
+        };
     };
-    crate::fit_gate::unified_available_bytes(total)
+    let memory_limit_bytes = crate::fit_gate::unified_available_bytes(total);
+    if memory_limit_bytes == 0 {
+        return ResolvedGpuMemoryLimits {
+            memory_limit_bytes: 0,
+            cache_limit_bytes: 0,
+            apply_wired_limit: false,
+        };
+    }
+    let cache_limit_bytes = (memory_limit_bytes / 8)
+        .clamp(
+            DERIVED_MLX_CACHE_LIMIT_MIN_BYTES,
+            DERIVED_MLX_CACHE_LIMIT_MAX_BYTES,
+        )
+        .min(memory_limit_bytes);
+    ResolvedGpuMemoryLimits {
+        memory_limit_bytes,
+        cache_limit_bytes,
+        apply_wired_limit: false,
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn resolve_gpu_memory_limit(requested: u64, total_unified_bytes: Option<u64>) -> u64 {
+    resolve_gpu_memory_limits(requested, total_unified_bytes).memory_limit_bytes
 }
 
 /// The device's wired-residency ceiling in bytes (`recommendedMaxWorkingSetSize`), derived once.
@@ -856,25 +944,28 @@ fn set_gpu_memory_limit_inner(requested: u64) {
     // Capture the device wired ceiling BEFORE mutating the memory limit — the derivation reads MLX's
     // default `get_memory_limit`, which is only the hardware default until the first `set_memory_limit`.
     let wired_ceiling = device_wired_ceiling_bytes();
-    let effective = resolve_gpu_memory_limit(
+    let resolved = resolve_gpu_memory_limits(
         requested,
         crate::admission::budget::raw_unified_memory_bytes(),
     );
     APPLIED_GPU_MEMORY_LIMIT.store(requested, Ordering::SeqCst);
-    if effective == 0 {
+    if resolved.memory_limit_bytes == 0 {
         // No user ceiling and no probe signal: leave MLX on its own default budget, byte-identical
         // to the pre-#1932 behavior. Nothing to report to the telemetry readout either.
         EFFECTIVE_GPU_MEMORY_LIMIT.store(0, Ordering::SeqCst);
+        EFFECTIVE_GPU_CACHE_LIMIT.store(0, Ordering::SeqCst);
         return;
     }
-    let limit = effective as usize;
+    let limit = resolved.memory_limit_bytes as usize;
+    let cache_limit = resolved.cache_limit_bytes as usize;
     let previous_limit = crate::inference_runtime::mlx::set_memory_limit_bytes(limit);
+    let previous_cache_limit = crate::inference_runtime::mlx::set_cache_limit_bytes(cache_limit);
     // The wired cap is only touched for a ceiling the USER configured. `set_wired_limit` raises the
     // amount MLX PINS (macOS cannot reclaim pinned pages), so applying one off the derived default
     // would push the small Mac in #1932 the wrong way — the point there is to let the OS reclaim.
     // Clamped so `set_wired_limit` can never throw and `exit(-1)` the worker (sc-12178, GitHub #1544).
     // `0` in both log fields means "left untouched", which is exactly what MLX reads `0` as too.
-    let (wired_limit, previous_wired) = if requested > 0 {
+    let (wired_limit, previous_wired) = if resolved.apply_wired_limit {
         let wired_limit = clamp_wired_limit(limit, wired_ceiling);
         (
             wired_limit,
@@ -883,14 +974,17 @@ fn set_gpu_memory_limit_inner(requested: u64) {
     } else {
         (0, 0)
     };
-    EFFECTIVE_GPU_MEMORY_LIMIT.store(effective, Ordering::SeqCst);
+    EFFECTIVE_GPU_MEMORY_LIMIT.store(resolved.memory_limit_bytes, Ordering::SeqCst);
+    EFFECTIVE_GPU_CACHE_LIMIT.store(resolved.cache_limit_bytes, Ordering::SeqCst);
     tracing::info!(
         event = "gpu_memory_limit_applied",
         requestedBytes = requested,
         limitBytes = limit,
+        cacheLimitBytes = cache_limit,
         wiredLimitBytes = wired_limit,
         deviceWiredCeilingBytes = wired_ceiling,
         previousLimitBytes = previous_limit,
+        previousCacheLimitBytes = previous_cache_limit,
         previousWiredLimitBytes = previous_wired,
         derivedDefault = requested == 0,
         "applied GPU memory ceiling to the MLX runtime"
@@ -1760,6 +1854,8 @@ where
         prepared_h3,
         #[cfg(target_os = "macos")]
         scail2_fit,
+        #[cfg(target_os = "macos")]
+        minimum,
     } = load;
     // One resident engine across the generator and transform caches (sc-25683): a resident
     // restoration transform is dropped before a generator can load on top of it. A no-op when no
@@ -1792,7 +1888,11 @@ where
                 fit.check_live(&spec, MemoryCacheState::Cold, "cold_load", 0)?;
                 spec
             }
-            None => crate::mlx_fit_gate::apply_residency_policy(spec, engine_id)?,
+            None => crate::mlx_fit_gate::apply_residency_policy_with_minimum(
+                spec,
+                engine_id,
+                minimum.as_ref(),
+            )?,
         };
         #[cfg(not(target_os = "macos"))]
         let spec = crate::mlx_fit_gate::apply_residency_policy(spec, engine_id)?;
@@ -2366,6 +2466,52 @@ mod tests {
         assert_eq!(resolve_gpu_memory_limit(0, Some(gib)), 0);
         // A configured ceiling is still honored on an unprobeable machine.
         assert_eq!(resolve_gpu_memory_limit(4 * gib, None), 4 * gib);
+    }
+
+    #[test]
+    fn sw7426_derived_mlx_limits_set_os_reserve_cache_limit_and_allow_settings_override() {
+        let mib = 1024 * 1024_u64;
+        let gib = 1024 * mib;
+        let reserve = 2 * gib;
+
+        // 8 GiB Mac: 6 GiB memory limit, 768 MiB cache limit, wired limit untouched.
+        let small = resolve_gpu_memory_limits(0, Some(8 * gib));
+        assert_eq!(small.memory_limit_bytes, 8 * gib - reserve);
+        assert_eq!(small.cache_limit_bytes, 768 * mib);
+        assert!(!small.apply_wired_limit);
+
+        // 128 GiB Mac: 126 GiB memory limit, cache limit capped at 2 GiB so freed buffers return
+        // to macOS instead of hoarding tens of GiB, wired limit untouched (#1947).
+        let large = resolve_gpu_memory_limits(0, Some(128 * gib));
+        assert_eq!(large.memory_limit_bytes, 128 * gib - reserve);
+        assert_eq!(large.cache_limit_bytes, 2 * gib);
+        assert!(large.cache_limit_bytes < large.memory_limit_bytes);
+        assert!(!large.apply_wired_limit);
+
+        // User's Settings ceiling overrides BOTH the derived memory limit and the derived cache
+        // limit, and enables clamped wired residency.
+        let user = resolve_gpu_memory_limits(48 * gib, Some(128 * gib));
+        assert_eq!(user.memory_limit_bytes, 48 * gib);
+        assert_eq!(user.cache_limit_bytes, 48 * gib);
+        assert!(user.apply_wired_limit);
+
+        // Missing or too-small probe leaves MLX untouched.
+        assert_eq!(
+            resolve_gpu_memory_limits(0, None),
+            ResolvedGpuMemoryLimits {
+                memory_limit_bytes: 0,
+                cache_limit_bytes: 0,
+                apply_wired_limit: false,
+            }
+        );
+        assert_eq!(
+            resolve_gpu_memory_limits(0, Some(reserve)),
+            ResolvedGpuMemoryLimits {
+                memory_limit_bytes: 0,
+                cache_limit_bytes: 0,
+                apply_wired_limit: false,
+            }
+        );
     }
 
     #[test]
@@ -3080,6 +3226,75 @@ mod tests {
                 "the CUDA SDXL exception must not alter generic Candle or MLX policy reuse",
             );
         }
+    }
+
+    // CI_IMPACT: pure cache-key/transition regression with no model load or GPU context.
+    #[test]
+    fn starvector_offload_policy_transitions_produce_distinct_cache_keys_and_reload() {
+        let weights = tempfile::tempdir().expect("StarVector cache identity fixture");
+        let base = LoadSpec::new(WeightsSource::Dir(weights.path().to_path_buf()));
+        let key = |engine_id, policy, candle| {
+            LoadIdentity::try_from_load_spec_for_backend(
+                engine_id,
+                &base.clone().with_offload_policy(policy),
+                candle,
+            )
+            .unwrap()
+        };
+
+        for engine_id in ["starvector_1b", "starvector_8b"] {
+            for candle in [false, true] {
+                let resident = key(engine_id, OffloadPolicy::Resident, candle);
+                let sequential = key(engine_id, OffloadPolicy::Sequential, candle);
+                assert_ne!(
+                    resident, sequential,
+                    "SW-7428: {engine_id} (candle={candle}) Resident and Sequential must not collide"
+                );
+                assert_eq!(
+                    resident.changed_fields(&sequential),
+                    vec!["starvector_offload_policy"],
+                    "only starvector_offload_policy should differ between Resident and Sequential"
+                );
+                assert_eq!(
+                    sequential,
+                    key(engine_id, OffloadPolicy::Sequential, candle),
+                    "identical Sequential policy must hit warm"
+                );
+            }
+        }
+
+        let mut cache = CacheThread::new(false);
+        let mut loads = 0;
+        for (policy, expected_access) in [
+            (OffloadPolicy::Resident, CacheAccess::Cold),
+            (OffloadPolicy::Resident, CacheAccess::Warm),
+            (OffloadPolicy::Sequential, CacheAccess::Cold),
+            (OffloadPolicy::Sequential, CacheAccess::Warm),
+            (OffloadPolicy::Resident, CacheAccess::Cold),
+        ] {
+            let access = cache
+                .with_model_access(
+                    key("starvector_8b", policy, false),
+                    || {
+                        loads += 1;
+                        Ok(policy)
+                    },
+                    |loaded_policy, access| {
+                        assert_eq!(
+                            *loaded_policy, policy,
+                            "cached StarVector policy must match requested residency"
+                        );
+                        Ok(access)
+                    },
+                    "StarVector pure cache entry disappeared",
+                )
+                .unwrap();
+            assert_eq!(access, expected_access);
+        }
+        assert_eq!(
+            loads, 3,
+            "Resident <-> Sequential transitions must reload; matching policy hits warm"
+        );
     }
 
     #[test]
@@ -5576,6 +5791,8 @@ mod tests {
                     prepared_h3: None,
                     #[cfg(target_os = "macos")]
                     scail2_fit: None,
+                    #[cfg(target_os = "macos")]
+                    minimum: None,
                 },
                 "reconfiguration test",
                 0,

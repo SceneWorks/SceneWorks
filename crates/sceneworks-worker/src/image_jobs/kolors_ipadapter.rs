@@ -375,45 +375,82 @@ pub(super) async fn generate_candle_kolors_ipadapter_stream(
         &kolors_base,
     ) && (pinned_ip
         || candle_artifact_path_matches(&ip_adapter, &revision_cache));
-    let memory_evaluation = crate::candle_memory_strategy::evaluate_shared_bespoke_image(
-        KOLORS_IPADAPTER_ENGINE,
-        "kolors",
-        &strategy_spec,
-        artifact_is_certified,
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let overlay_bytes = crate::admission::image::request_overlay_bytes_for_minimum(
+        &request.loras,
+        Some(&strategy_spec),
+    );
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
         &request.model_manifest_entry,
+        "candle",
         tier,
+        width,
+        height,
+        1,
+        1,
+        overlay_bytes,
         "character_image",
-        Some("identity"),
-        gen_core::MemoryGeometry {
-            width,
-            height,
-            batch: 1,
-            frames: 1,
-            reference_count: 1,
-        },
-        true,
-        false,
-        false,
-        raw_budget,
-        raw_budget.map_or(0.0, crate::vram_gate::ladder_reserve_gb),
-        predicted_peak,
-        0,
-        gen_core::MemoryCacheState::Cold,
-        contract,
-        crate::candle_memory_strategy::KOLORS_REQUEST_EVIDENCE_REVISION,
-    )?
-    .ok_or_else(|| {
-        crate::admission::refusal_to_worker_error(
-            sceneworks_core::admission::AdmissionRefusal::unpriced_recipe(
-                sceneworks_core::admission::AdmissionPhase::Plan,
-                "kolors_ipadapter",
-                sceneworks_core::admission::BudgetDomain::DeviceVram,
-                vec![tier.to_owned()],
-                Vec::new(),
-                "Kolors IP request has no exact authoritative memory candidate; refusing before load",
-            ),
-        )
-    })?;
+        exact_replay_pin.is_some(),
+    );
+    let reserve_gb = raw_budget.map_or(0.0, crate::vram_gate::ladder_reserve_gb);
+    let live_budget_bytes = raw_budget.map(|b| {
+        let free_b = crate::admission::budget::gib_to_bytes_rounded(b.free_gb);
+        let default_res = crate::admission::budget::gib_to_bytes_rounded(reserve_gb);
+        let res = cell_minimum.as_ref().map_or(default_res, |m| {
+            m.reserve_rule.resolve_reserve_bytes(default_res)
+        });
+        free_b.saturating_sub(res)
+    });
+    let memory_evaluation =
+        crate::candle_memory_strategy::evaluate_shared_bespoke_image_with_minimum(
+            KOLORS_IPADAPTER_ENGINE,
+            "kolors",
+            &strategy_spec,
+            artifact_is_certified,
+            &request.model_manifest_entry,
+            tier,
+            "character_image",
+            Some("identity"),
+            gen_core::MemoryGeometry {
+                width,
+                height,
+                batch: 1,
+                frames: 1,
+                reference_count: 1,
+            },
+            true,
+            false,
+            false,
+            raw_budget,
+            reserve_gb,
+            predicted_peak,
+            0,
+            gen_core::MemoryCacheState::Cold,
+            contract,
+            crate::candle_memory_strategy::KOLORS_REQUEST_EVIDENCE_REVISION,
+            cell_minimum.as_ref(),
+        )?
+        .ok_or_else(|| {
+            crate::admission::refusal_to_worker_error(
+                sceneworks_core::admission::AdmissionRefusal::unpriced_recipe(
+                    sceneworks_core::admission::AdmissionPhase::Plan,
+                    "kolors_ipadapter",
+                    sceneworks_core::admission::BudgetDomain::DeviceVram,
+                    vec![tier.to_owned()],
+                    Vec::new(),
+                    "Kolors IP request has no exact authoritative memory candidate; refusing before load",
+                ),
+            )
+        })?;
+    if let Some(warning) = crate::admission::image::below_minimum_warning_for_candle_budget(
+        live_budget_bytes,
+        cell_minimum.as_ref(),
+        exact_replay_pin.as_ref(),
+        sceneworks_core::admission::MemoryWarningPhase::Claim,
+    ) {
+        crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+    }
     sceneworks_core::admission::stamp_memory_strategy_rung(
         &mut raw_settings,
         memory_evaluation.context.selection.strategy,
@@ -462,14 +499,19 @@ pub(super) async fn generate_candle_kolors_ipadapter_stream(
     // `generator_cache` `apply_residency_policy`; before this it allocated unchecked.
     let mut admission_overlays = vec![ip_adapter.as_path()];
     admission_overlays.extend(adapters.iter().map(|adapter| adapter.path.as_path()));
-    admit_conditioning_paths(
+    if let Some(warning) = admit_conditioning_paths(
         settings,
         "Kolors",
         "IP-Adapter",
         &kolors_base,
         &admission_overlays,
+        cell_minimum.as_ref(),
+        exact_replay_pin.as_ref(),
     )
-    .await?;
+    .await?
+    {
+        crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+    }
 
     // Admitted `LaneHooks` compatibility bridge (`SW-7058`): pending `inference` adding
     // `memory_strategy_contract()` / admitted `load_with_memory_context` to

@@ -21,6 +21,18 @@ mod h3_cuda_memory;
 
 const GIB: u64 = 1024 * 1024 * 1024;
 
+/// Isolate synthetic `fixture_contract` tests from packaged video anchors (such as `ltx_2_3:mlx:q8`
+/// captured in `SW-F398`) so contract-ladder, encode-profile, and margin-band invariants are tested
+/// against the fixture's own numbers rather than being superseded by a real packaged minimum.
+fn with_empty_video_anchor_store<T>(body: impl FnOnce() -> T) -> T {
+    let mut store = sceneworks_core::memory_anchor::packaged_memory_anchors()
+        .expect("packaged anchor store")
+        .clone();
+    store.anchors.clear();
+    store.regime_anchors.clear();
+    with_injected_exceeded_bound_store(store, body)
+}
+
 #[test]
 fn planned_video_buffers_survive_full_or_partial_warm_weight_credit() {
     let required = |credit| {
@@ -947,6 +959,9 @@ fn inputs<'a>(
             provider_resident_bytes: 0,
         }),
         headroom_bytes,
+        overlay_bytes: 0,
+        manifest_entry: None,
+        exact_replay_pinned: false,
     }
 }
 
@@ -968,10 +983,16 @@ fn bernini_inputs<'a>(overlay: Option<&'a str>) -> VideoAdmissionInputs<'a> {
 #[test]
 fn a_generator_with_no_contract_leaves_the_request_untouched() {
     let generator = fixture_generator(None);
+    let outcome = admit_video_generation(&generator, inputs(241, budget(8.0), 18 * GIB));
     assert_eq!(
-        admit_video_generation(&generator, inputs(241, budget(8.0), 18 * GIB)),
-        VideoAdmissionOutcome::default(),
+        (outcome.memory, outcome.context, outcome.refusal),
+        (None, None, None),
         "no contract means no declared rungs; the gate must fail open"
+    );
+    assert_eq!(
+        outcome.memory_warning.as_ref().map(|w| w.phase),
+        Some(sceneworks_core::admission::MemoryWarningPhase::Run),
+        "below-minimum fail-open without a contract still surfaces a Run-phase warning"
     );
 }
 
@@ -1657,37 +1678,39 @@ fn image_conditioned<'a>(mut request: VideoAdmissionInputs<'a>) -> VideoAdmissio
 /// encodes nothing, is admitted.
 #[test]
 fn an_image_conditioned_request_is_admitted_with_its_encode_working_set() {
-    let generator = fixture_generator(Some(fixture_contract(20, 4, &[])));
-    let host_gb = mlx_widened_gb(38, 0.5);
-    let admit = |request| {
-        admit_video_generation_with_curves_and_profiles(
-            &generator,
-            request,
-            None,
-            no_video_decode_profile,
-            conditioning_encode_profile,
-            false,
-        )
-    };
-    let text = admit(inputs(241, budget(host_gb), 18 * GIB));
-    assert!(text.refusal.is_none(), "{:?}", text.refusal);
-    let image = admit(image_conditioned(inputs(241, budget(host_gb), 18 * GIB)));
-    let refusal = image
-        .refusal
-        .expect("the conditioning encode must be priced into admission");
-    let widened = format!("needs about {:.1} GB", mlx_widened_floor_gb(60, 40, 0.0));
-    assert!(refusal.contains(&widened), "{refusal}");
+    with_empty_video_anchor_store(|| {
+        let generator = fixture_generator(Some(fixture_contract(20, 4, &[])));
+        let host_gb = mlx_widened_gb(38, 0.5);
+        let admit = |request| {
+            admit_video_generation_with_curves_and_profiles(
+                &generator,
+                request,
+                None,
+                no_video_decode_profile,
+                conditioning_encode_profile,
+                false,
+            )
+        };
+        let text = admit(inputs(241, budget(host_gb), 18 * GIB));
+        assert!(text.refusal.is_none(), "{:?}", text.refusal);
+        let image = admit(image_conditioned(inputs(241, budget(host_gb), 18 * GIB)));
+        let refusal = image
+            .refusal
+            .expect("the conditioning encode must be priced into admission");
+        let widened = format!("needs about {:.1} GB", mlx_widened_floor_gb(60, 40, 0.0));
+        assert!(refusal.contains(&widened), "{refusal}");
 
-    // On a host that fits it, the encode is the binding phase and carries its own revision.
-    let roomy = admit(image_conditioned(inputs(
-        241,
-        budget(mlx_widened_floor_gb(60, 40, 0.5)),
-        18 * GIB,
-    )));
-    assert!(roomy.refusal.is_none(), "{:?}", roomy.refusal);
-    let context = roomy.context.expect("contract-backed admission");
-    assert_eq!(context.predicted_peak_bytes, 60 * GIB);
-    assert_eq!(context.evidence_revision, ENCODE_PROFILE_EVIDENCE_REVISION);
+        // On a host that fits it, the encode is the binding phase and carries its own revision.
+        let roomy = admit(image_conditioned(inputs(
+            241,
+            budget(mlx_widened_floor_gb(60, 40, 0.5)),
+            18 * GIB,
+        )));
+        assert!(roomy.refusal.is_none(), "{:?}", roomy.refusal);
+        let context = roomy.context.expect("contract-backed admission");
+        assert_eq!(context.predicted_peak_bytes, 60 * GIB);
+        assert_eq!(context.evidence_revision, ENCODE_PROFILE_EVIDENCE_REVISION);
+    });
 }
 
 fn encode_request(mode: &str, reference_count: u32) -> VideoEncodeRequest<'_> {
@@ -1870,78 +1893,80 @@ fn an_unknown_provider_or_mode_prices_the_full_clip() {
 /// closed instead of going unpriced.
 #[test]
 fn a_bounded_decode_rung_prices_an_uncalibrated_encode_or_refuses() {
-    let generator = fixture_generator(Some(fixture_contract(
-        20,
-        4,
-        &[MemoryStrategy::BoundedDecode],
-    )));
-    let host_gb = mlx_widened_gb(38, 0.5);
-    let admit = |request, encode: VideoEncodeProfileResolver| {
-        admit_video_generation_with_curves_and_profiles(
-            &generator,
-            request,
-            None,
-            tiered_decode_profile,
-            encode,
-            false,
-        )
-    };
-    // The same text-to-video request is admitted on the bounded rung: the window exists.
-    let text = admit(
-        inputs(241, budget(host_gb), 18 * GIB),
-        uncalibrated_encode_profile,
-    );
-    let context = text.context.expect("text-to-video is admitted");
-    assert_eq!(context.selection.strategy, MemoryStrategy::BoundedDecode);
+    with_empty_video_anchor_store(|| {
+        let generator = fixture_generator(Some(fixture_contract(
+            20,
+            4,
+            &[MemoryStrategy::BoundedDecode],
+        )));
+        let host_gb = mlx_widened_gb(38, 0.5);
+        let admit = |request, encode: VideoEncodeProfileResolver| {
+            admit_video_generation_with_curves_and_profiles(
+                &generator,
+                request,
+                None,
+                tiered_decode_profile,
+                encode,
+                false,
+            )
+        };
+        // The same text-to-video request is admitted on the bounded rung: the window exists.
+        let text = admit(
+            inputs(241, budget(host_gb), 18 * GIB),
+            uncalibrated_encode_profile,
+        );
+        let context = text.context.expect("text-to-video is admitted");
+        assert_eq!(context.selection.strategy, MemoryStrategy::BoundedDecode);
 
-    let image = admit(
-        image_conditioned(inputs(241, budget(host_gb), 18 * GIB)),
-        uncalibrated_encode_profile,
-    );
-    let refusal = image
-        .refusal
-        .expect("a bounded rung must not admit an uncalibrated encode at weights + headroom");
-    let widened = format!("needs about {:.1} GB", mlx_widened_floor_gb(60, 40, 0.0));
-    assert!(refusal.contains(&widened), "{refusal}");
-    assert!(image.memory.is_none());
+        let image = admit(
+            image_conditioned(inputs(241, budget(host_gb), 18 * GIB)),
+            uncalibrated_encode_profile,
+        );
+        let refusal = image
+            .refusal
+            .expect("a bounded rung must not admit an uncalibrated encode at weights + headroom");
+        let widened = format!("needs about {:.1} GB", mlx_widened_floor_gb(60, 40, 0.0));
+        assert!(refusal.contains(&widened), "{refusal}");
+        assert!(image.memory.is_none());
 
-    let roomy = admit(
-        image_conditioned(inputs(
-            241,
-            budget(mlx_widened_floor_gb(60, 40, 0.5)),
-            18 * GIB,
-        )),
-        uncalibrated_encode_profile,
-    );
-    let context = roomy.context.expect("the encode fits a roomy host");
-    assert_eq!(context.predicted_peak_bytes, 60 * GIB);
-    assert_eq!(
-        context.evidence_revision,
-        UNCALIBRATED_ENCODE_PROFILE_EVIDENCE_REVISION
-    );
+        let roomy = admit(
+            image_conditioned(inputs(
+                241,
+                budget(mlx_widened_floor_gb(60, 40, 0.5)),
+                18 * GIB,
+            )),
+            uncalibrated_encode_profile,
+        );
+        let context = roomy.context.expect("the encode fits a roomy host");
+        assert_eq!(context.predicted_peak_bytes, 60 * GIB);
+        assert_eq!(
+            context.evidence_revision,
+            UNCALIBRATED_ENCODE_PROFILE_EVIDENCE_REVISION
+        );
 
-    let unprofiled = admit(
-        image_conditioned(inputs(241, budget(host_gb), 18 * GIB)),
-        unprofiled_encode_profile,
-    );
-    let refusal = unprofiled
-        .refusal
-        .expect("a bounded rung fails closed on an unpriceable encode");
-    assert!(refusal.contains("encodes conditioning"), "{refusal}");
-    assert!(unprofiled.memory.is_none());
-    assert!(unprofiled.context.is_none());
+        let unprofiled = admit(
+            image_conditioned(inputs(241, budget(host_gb), 18 * GIB)),
+            unprofiled_encode_profile,
+        );
+        let refusal = unprofiled
+            .refusal
+            .expect("a bounded rung fails closed on an unpriceable encode");
+        assert!(refusal.contains("encodes conditioning"), "{refusal}");
+        assert!(unprofiled.memory.is_none());
+        assert!(unprofiled.context.is_none());
 
-    // Only the bounded rung is unpriceable here; the resident rung (60 GiB) does not fit, so a
-    // selector that skipped the bounded rung's error would admit it at 38 GiB.
-    let bounded_unprofiled = admit(
-        image_conditioned(inputs(241, budget(host_gb), 18 * GIB)),
-        bounded_unprofiled_encode_profile,
-    );
-    let refusal = bounded_unprofiled
-        .refusal
-        .expect("an unpriceable encode on the bounded rung fails closed");
-    assert!(refusal.contains("encodes conditioning"), "{refusal}");
-    assert!(bounded_unprofiled.memory.is_none());
+        // Only the bounded rung is unpriceable here; the resident rung (60 GiB) does not fit, so a
+        // selector that skipped the bounded rung's error would admit it at 38 GiB.
+        let bounded_unprofiled = admit(
+            image_conditioned(inputs(241, budget(host_gb), 18 * GIB)),
+            bounded_unprofiled_encode_profile,
+        );
+        let refusal = bounded_unprofiled
+            .refusal
+            .expect("an unpriceable encode on the bounded rung fails closed");
+        assert!(refusal.contains("encodes conditioning"), "{refusal}");
+        assert!(bounded_unprofiled.memory.is_none());
+    });
 }
 
 /// sc-20688: an image-conditioned request on a provider with no calibrated encode cost (LTX on
@@ -1950,65 +1975,67 @@ fn a_bounded_decode_rung_prices_an_uncalibrated_encode_or_refuses() {
 /// same T2V request, which encodes nothing, is untouched.
 #[test]
 fn an_uncalibrated_conditioning_encode_is_priced_conservatively_or_refused() {
-    let generator = fixture_generator(Some(fixture_contract(20, 4, &[])));
-    let host_gb = mlx_widened_gb(38, 0.5);
-    let admit = |request, encode: VideoEncodeProfileResolver| {
-        admit_video_generation_with_curves_and_profiles(
-            &generator,
-            request,
-            None,
-            no_video_decode_profile,
-            encode,
-            false,
-        )
-    };
-    for encode in [
-        uncalibrated_encode_profile as VideoEncodeProfileResolver,
-        unprofiled_encode_profile,
-    ] {
-        let text = admit(inputs(241, budget(host_gb), 18 * GIB), encode);
-        assert!(text.refusal.is_none(), "{:?}", text.refusal);
-    }
-    let image = admit(
-        image_conditioned(inputs(241, budget(host_gb), 18 * GIB)),
-        uncalibrated_encode_profile,
-    );
-    let refusal = image
-        .refusal
-        .expect("an uncalibrated conditioning encode must not be admitted free");
-    let widened = format!("needs about {:.1} GB", mlx_widened_floor_gb(60, 40, 0.0));
-    assert!(refusal.contains(&widened), "{refusal}");
+    with_empty_video_anchor_store(|| {
+        let generator = fixture_generator(Some(fixture_contract(20, 4, &[])));
+        let host_gb = mlx_widened_gb(38, 0.5);
+        let admit = |request, encode: VideoEncodeProfileResolver| {
+            admit_video_generation_with_curves_and_profiles(
+                &generator,
+                request,
+                None,
+                no_video_decode_profile,
+                encode,
+                false,
+            )
+        };
+        for encode in [
+            uncalibrated_encode_profile as VideoEncodeProfileResolver,
+            unprofiled_encode_profile,
+        ] {
+            let text = admit(inputs(241, budget(host_gb), 18 * GIB), encode);
+            assert!(text.refusal.is_none(), "{:?}", text.refusal);
+        }
+        let image = admit(
+            image_conditioned(inputs(241, budget(host_gb), 18 * GIB)),
+            uncalibrated_encode_profile,
+        );
+        let refusal = image
+            .refusal
+            .expect("an uncalibrated conditioning encode must not be admitted free");
+        let widened = format!("needs about {:.1} GB", mlx_widened_floor_gb(60, 40, 0.0));
+        assert!(refusal.contains(&widened), "{refusal}");
 
-    let roomy = admit(
-        image_conditioned(inputs(
-            241,
-            budget(mlx_widened_floor_gb(60, 40, 0.5)),
-            18 * GIB,
-        )),
-        uncalibrated_encode_profile,
-    );
-    assert!(roomy.refusal.is_none(), "{:?}", roomy.refusal);
-    let context = roomy.context.expect("contract-backed admission");
-    assert_eq!(context.predicted_peak_bytes, 60 * GIB);
-    assert_eq!(
-        context.evidence_revision,
-        UNCALIBRATED_ENCODE_PROFILE_EVIDENCE_REVISION
-    );
+        let roomy = admit(
+            image_conditioned(inputs(
+                241,
+                budget(mlx_widened_floor_gb(60, 40, 0.5)),
+                18 * GIB,
+            )),
+            uncalibrated_encode_profile,
+        );
+        assert!(roomy.refusal.is_none(), "{:?}", roomy.refusal);
+        let context = roomy.context.expect("contract-backed admission");
+        assert_eq!(context.predicted_peak_bytes, 60 * GIB);
+        assert_eq!(
+            context.evidence_revision,
+            UNCALIBRATED_ENCODE_PROFILE_EVIDENCE_REVISION
+        );
 
-    let unprofiled = admit(
-        image_conditioned(inputs(
-            241,
-            budget(mlx_widened_floor_gb(60, 40, 0.5)),
-            18 * GIB,
-        )),
-        unprofiled_encode_profile,
-    );
-    let refusal = unprofiled
-        .refusal
-        .expect("an unpriceable conditioning encode fails closed");
-    assert!(refusal.contains("encodes conditioning"), "{refusal}");
-    assert!(unprofiled.memory.is_none());
-    assert!(unprofiled.context.is_none());
+        let unprofiled = admit(
+            image_conditioned(inputs(
+                241,
+                budget(mlx_widened_floor_gb(60, 40, 0.5)),
+                18 * GIB,
+            )),
+            unprofiled_encode_profile,
+        );
+        let refusal = unprofiled
+            .refusal
+            .expect("an unpriceable conditioning encode fails closed");
+        assert!(refusal.contains("encodes conditioning"), "{refusal}");
+        assert!(unprofiled.memory.is_none());
+        assert!(unprofiled.context.is_none());
+    });
 }
 
 /// sc-20688: the MLX Wan planner honours `WAN_VAE_BUDGET_GIB` before its free-memory probe, so a
@@ -2097,29 +2124,31 @@ fn an_operator_wan_budget_override_is_priced_at_its_own_decision() {
 
 #[test]
 fn provider_profile_refusal_is_not_suppressed_by_the_smaller_generic_floor() {
-    let generator = fixture_generator(Some(fixture_contract(20, 4, &[])));
-    // The historical generic floor (38 GiB) fits this host, but the provider-owned resident
-    // profile (55 GiB) does not. Refusal suppression must compare the exact profiled candidate,
-    // not reconstruct the smaller generic floor after the selector returns.
-    let outcome = admit_video_generation_with_curves_and_profiles(
-        &generator,
-        inputs(241, budget(39.0), 18 * GIB),
-        None,
-        tiered_decode_profile,
-        no_video_encode_profile,
-        false,
-    );
-    let refusal = outcome
-        .refusal
-        .expect("a provider profile that does not fit is a real refusal");
-    // The reported need is the 55 GiB profiled peak plus the allowance on ITS activation term —
-    // `55 - 20` GiB of profiled activation over 20 GiB of counted weights, not the 18 GiB generic
-    // headroom — exactly as the selector admits it. A production term derived from the generic
-    // headroom instead would under-report this by 17% of 17 GiB and reds here.
-    let widened_profile = format!("needs about {:.1} GB", mlx_widened_floor_gb(55, 35, 0.0));
-    assert!(refusal.contains(&widened_profile), "{refusal}");
-    assert!(outcome.memory.is_none());
-    assert!(outcome.context.is_none());
+    with_empty_video_anchor_store(|| {
+        let generator = fixture_generator(Some(fixture_contract(20, 4, &[])));
+        // The historical generic floor (38 GiB) fits this host, but the provider-owned resident
+        // profile (55 GiB) does not. Refusal suppression must compare the exact profiled candidate,
+        // not reconstruct the smaller generic floor after the selector returns.
+        let outcome = admit_video_generation_with_curves_and_profiles(
+            &generator,
+            inputs(241, budget(39.0), 18 * GIB),
+            None,
+            tiered_decode_profile,
+            no_video_encode_profile,
+            false,
+        );
+        let refusal = outcome
+            .refusal
+            .expect("a provider profile that does not fit is a real refusal");
+        // The reported need is the 55 GiB profiled peak plus the allowance on ITS activation term —
+        // `55 - 20` GiB of profiled activation over 20 GiB of counted weights, not the 18 GiB generic
+        // headroom — exactly as the selector admits it. A production term derived from the generic
+        // headroom instead would under-report this by 17% of 17 GiB and reds here.
+        let widened_profile = format!("needs about {:.1} GB", mlx_widened_floor_gb(55, 35, 0.0));
+        assert!(refusal.contains(&widened_profile), "{refusal}");
+        assert!(outcome.memory.is_none());
+        assert!(outcome.context.is_none());
+    });
 }
 
 #[test]
@@ -2331,35 +2360,37 @@ fn mlx_wan_decode_is_priced_at_the_planner_decision_for_the_applied_limit() {
 
 #[test]
 fn a_curve_cannot_be_relabelled_to_manufacture_bounded_decode_parameters() {
-    let contract = fixture_contract(
-        60,
-        20,
-        &[
-            MemoryStrategy::StagedResidency,
-            MemoryStrategy::BoundedDecode,
-        ],
-    );
-    let generator = fixture_generator(Some(contract));
-    let mut curves = fixture_curve_bundle();
-    curves.curves[0].rung = StrategyRung::BoundedDecode;
-    // A 40 GiB host with this fixture's 18 GiB activation headroom: the honest staged fallback is
-    // 40 weights + 18 headroom and the resident one 60 + 18, so no rung fits and the only way to
-    // "admit" would be to mint bounded-decode knobs from the relabelled staged curve.
-    let request = inputs(121, budget(40.0), FIXTURE_HEADROOM_GIB * GIB);
+    with_empty_video_anchor_store(|| {
+        let contract = fixture_contract(
+            60,
+            20,
+            &[
+                MemoryStrategy::StagedResidency,
+                MemoryStrategy::BoundedDecode,
+            ],
+        );
+        let generator = fixture_generator(Some(contract));
+        let mut curves = fixture_curve_bundle();
+        curves.curves[0].rung = StrategyRung::BoundedDecode;
+        // A 40 GiB host with this fixture's 18 GiB activation headroom: the honest staged fallback is
+        // 40 weights + 18 headroom and the resident one 60 + 18, so no rung fits and the only way to
+        // "admit" would be to mint bounded-decode knobs from the relabelled staged curve.
+        let request = inputs(121, budget(40.0), FIXTURE_HEADROOM_GIB * GIB);
 
-    let outcome = admit_video_generation_with_curves(&generator, request, Some(&curves));
-    assert!(
-        outcome.memory.is_none(),
-        "relabeling staged source records as bounded-decode evidence must not mint provider knobs"
-    );
-    assert!(
-        outcome.context.is_none(),
-        "the source-selector mismatch must fail closed before a lifecycle context is built"
-    );
-    assert!(
-        outcome.refusal.is_some(),
-        "the honest 60 GiB fallback cannot fit this 40 GiB fixture"
-    );
+        let outcome = admit_video_generation_with_curves(&generator, request, Some(&curves));
+        assert!(
+            outcome.memory.is_none(),
+            "relabeling staged source records as bounded-decode evidence must not mint provider knobs"
+        );
+        assert!(
+            outcome.context.is_none(),
+            "the source-selector mismatch must fail closed before a lifecycle context is built"
+        );
+        assert!(
+            outcome.refusal.is_some(),
+            "the honest 60 GiB fallback cannot fit this 40 GiB fixture"
+        );
+    });
 }
 
 #[test]
@@ -2672,27 +2703,84 @@ fn a_request_above_the_cap_grades_the_cap_geometry_through_the_real_selector() {
 /// NOT manufacture a refusal the pre-existing load gate would not have made.
 #[test]
 fn a_refusal_inside_the_estimate_margin_band_is_suppressed() {
-    // 20 GiB weights + 18 GiB headroom = 38 GiB raw resident floor. Every implemented rung is
-    // `Missing` beyond resident, so the ladder has nowhere to go; at 39 GiB the raw floor FITS
-    // while its admitted ceiling — 38 plus 17% of the 18 GiB activation term, `mlx_widened_gb(38,
-    // 0.0)` — does not, which is exactly the band.
-    let generator = fixture_generator(Some(fixture_contract(20, 4, &[])));
-    let banded =
-        admit_video_generation_with_curves(&generator, inputs(241, budget(39.0), 18 * GIB), None);
-    assert_eq!(
-        banded,
-        VideoAdmissionOutcome::default(),
-        "a job whose unwidened floor still fits runs today, and must keep running"
-    );
+    // Inject a 45 GiB `ltx_2_3:mlx:q8` minimum above the 39 GiB margin-band test budget so the
+    // suppressed margin-band refusal is genuinely below minimum (and emits the Run-phase warning)
+    // instead of being admitted by the real 35.6 GiB SW-F398 anchor.
+    let mut store = sceneworks_core::memory_anchor::packaged_memory_anchors()
+        .expect("packaged anchor store")
+        .clone();
+    let mut high_anchor = store
+        .anchors
+        .iter()
+        .find(|a| a.geometry.frames > 1)
+        .expect("video anchor template")
+        .clone();
+    high_anchor.id = "ltx_2_3:mlx:q8:base:base:margin-band-test:imc-01".to_owned();
+    high_anchor.model_quant_id = Some("ltx_2_3:mlx:q8".to_owned());
+    high_anchor.model_id = "ltx_2_3".to_owned();
+    high_anchor.model_family = "ltx-video".to_owned();
+    high_anchor.route = "ltx_2_3".to_owned();
+    high_anchor.provider = "ltx_2_3".to_owned();
+    high_anchor.backend = sceneworks_core::memory_anchor::AnchorBackend::Mlx;
+    high_anchor.tier = "q8".to_owned();
+    high_anchor.transformer_variant = None;
+    high_anchor.decoder = None;
+    high_anchor.anchor_role = Some(sceneworks_core::memory_anchor::AnchorRole::Optimized);
+    high_anchor.mode = "text_to_video".to_owned();
+    high_anchor.overlay = None;
+    high_anchor.reference_count = 0;
+    high_anchor.underived_reason = None;
+    high_anchor.geometry = sceneworks_core::memory_anchor::AnchorGeometry {
+        width: 1280,
+        height: 704,
+        frames: 241,
+        fps: None,
+    };
+    high_anchor.phase_active_peak_bytes = sceneworks_core::memory_anchor::AnchorPhaseBytes {
+        conditioning: 20 * GIB,
+        denoise: 45 * GIB,
+        decode: 35 * GIB,
+    };
+    high_anchor.phase_allocator_envelope_bytes = Some(high_anchor.phase_active_peak_bytes);
+    high_anchor.overall_allocator_envelope_bytes = 45 * GIB;
+    store.anchors.retain(|a| a.model_id != "ltx_2_3");
+    store.regime_anchors.retain(|a| a.model_id != "ltx_2_3");
+    store.anchors.push(high_anchor);
 
-    // Below the unwidened floor the refusal IS emitted, so the suppression above is a band
-    // property and not a blanket "never refuse".
-    let refused =
-        admit_video_generation_with_curves(&generator, inputs(241, budget(30.0), 18 * GIB), None);
-    let message = refused.refusal.expect("30 GiB cannot hold a 38 GiB floor");
-    assert!(message.starts_with("ltx_2_3: "), "{message}");
-    assert!(message.contains("1280x704 x 241 frames"), "{message}");
-    assert!(refused.memory.is_none());
+    with_injected_exceeded_bound_store(store, || {
+        // 20 GiB weights + 18 GiB headroom = 38 GiB raw resident floor. Every implemented rung is
+        // `Missing` beyond resident, so the ladder has nowhere to go; at 39 GiB the raw floor FITS
+        // while its admitted ceiling — 38 plus 17% of the 18 GiB activation term, `mlx_widened_gb(38,
+        // 0.0)` — does not, which is exactly the band.
+        let generator = fixture_generator(Some(fixture_contract(20, 4, &[])));
+        let banded = admit_video_generation_with_curves(
+            &generator,
+            inputs(241, budget(39.0), 18 * GIB),
+            None,
+        );
+        assert_eq!(
+            (banded.memory, banded.context, banded.refusal),
+            (None, None, None),
+            "a job whose unwidened floor still fits runs today, and must keep running"
+        );
+        assert_eq!(
+            banded.memory_warning.as_ref().map(|w| w.phase),
+            Some(sceneworks_core::admission::MemoryWarningPhase::Run),
+            "suppressed refusal below the resolved minimum still surfaces a Run-phase warning"
+        );
+
+        // Below the unwidened floor the refusal IS emitted, so the suppression above is a band
+        // property and not a blanket "never refuse".
+        let refused = admit_video_generation_with_curves(
+            &generator,
+            inputs(241, budget(30.0), 18 * GIB),
+            None,
+        );
+        let message = refused.refusal.expect("30 GiB cannot hold a 38 GiB floor");
+        assert!(message.starts_with("ltx_2_3: "), "{message}");
+        assert!(message.contains("1280x704 x 241 frames"), "{message}");
+        assert!(refused.memory.is_none());
+    });
 }
 
 /// **The suppression is SCOPED to the shape it claims, and this is the test that says so.**
@@ -4254,8 +4342,22 @@ fn an_unmeasured_pipeline_cell_derives_from_the_sibling_anchor_plus_the_bound_de
         identity.decoder = Some(Ltx25Decoder::Conv);
         identity
     };
-    let store = sceneworks_core::memory_anchor::packaged_memory_anchors()
-        .expect("the packaged anchor store loads");
+    let mut store = sceneworks_core::memory_anchor::packaged_memory_anchors()
+        .expect("the packaged anchor store loads")
+        .clone();
+    // Keep only the `q8 dev/diffvae` sibling measured in this fixture even after SW-F398 measured
+    // all 4 LTX-2.5 axes, so `q8 distilled/conv` continues to exercise sibling + bound-delta derivation.
+    let is_non_dev_diffvae_ltx25_q8 = |a: &sceneworks_core::memory_anchor::MemoryAnchor| {
+        a.model_id == "ltx_2_5"
+            && a.backend == sceneworks_core::memory_anchor::AnchorBackend::Mlx
+            && a.tier == "q8"
+            && !(a.transformer_variant == Some(Ltx25TransformerVariant::Dev)
+                && a.decoder == Some(Ltx25Decoder::DiffVae))
+    };
+    store.anchors.retain(|a| !is_non_dev_diffvae_ltx25_q8(a));
+    store
+        .regime_anchors
+        .retain(|a| !is_non_dev_diffvae_ltx25_q8(a));
     let geometry = ltx25_unmeasured_geometry();
     let expected = store.derive_video_phase_peaks_for_cell(
         "ltx_2_5",
@@ -4280,6 +4382,7 @@ fn an_unmeasured_pipeline_cell_derives_from_the_sibling_anchor_plus_the_bound_de
 
     let mut selector =
         LadderVideoSelector::new(cell_identity(), &contract, budget(128.0), 18 * GIB, 0);
+    selector.anchors = Some(&store);
     assert!(matches!(
         selector.select(geometry),
         VideoRungSelection::Selected { .. }
@@ -4521,9 +4624,40 @@ fn staled_loader_anchor_store() -> sceneworks_core::memory_anchor::MemoryAnchorS
 /// deriving.
 #[test]
 fn a_foreign_identity_does_not_reach_the_anchor_derivation_but_a_moved_loader_closure_does() {
+    let mut fixture_store = sceneworks_core::memory_anchor::packaged_memory_anchors()
+        .expect("the packaged anchor store loads")
+        .clone();
+    // Pin the fixture's pre-SW-F398 LTX-2.5 axis state so this test keeps exercising:
+    // (1) an exact tiled anchor (`dev/conv`) refusing an unbounded request without sibling fallback,
+    // (2) an unmeasured variant (`distilled/diffvae`) deriving via sibling + bound delta.
+    for anchor in &mut fixture_store.anchors {
+        if anchor.model_id == "ltx_2_5"
+            && anchor.backend == sceneworks_core::memory_anchor::AnchorBackend::Mlx
+            && anchor.tier == "q8"
+            && anchor.transformer_variant == Some(Ltx25TransformerVariant::Dev)
+            && anchor.decoder == Some(Ltx25Decoder::Conv)
+        {
+            anchor.measured_regime.decode_tiled = true;
+        }
+    }
+    let is_q8_distilled_diffvae = |a: &sceneworks_core::memory_anchor::MemoryAnchor| {
+        a.model_id == "ltx_2_5"
+            && a.backend == sceneworks_core::memory_anchor::AnchorBackend::Mlx
+            && a.tier == "q8"
+            && a.transformer_variant == Some(Ltx25TransformerVariant::Distilled)
+            && a.decoder == Some(Ltx25Decoder::DiffVae)
+    };
+    fixture_store
+        .anchors
+        .retain(|a| !is_q8_distilled_diffvae(a));
+    fixture_store
+        .regime_anchors
+        .retain(|a| !is_q8_distilled_diffvae(a));
+
     let baseline_contract = ltx25_fixture_contract(&[]);
     let derived = |identity: VideoRequestIdentity<'_>, contract: &MemoryProviderContract| {
-        let selector = LadderVideoSelector::new(identity, contract, budget(128.0), 18 * GIB, 0);
+        let mut selector = LadderVideoSelector::new(identity, contract, budget(128.0), 18 * GIB, 0);
+        selector.anchors = Some(&fixture_store);
         anchor_derived_phase_peaks(&selector, ltx25_unmeasured_geometry(), &[])
             .map(|(_, anchor_id)| anchor_id.to_owned())
     };
@@ -4735,6 +4869,7 @@ fn wan_i2v_candle_anchor_store() -> sceneworks_core::memory_anchor::MemoryAnchor
         anchors: vec![MemoryAnchor {
             id: "wan_2_2_i2v_14b:candle:bf16:-:-:sc-22736-wan2-2-i2v-a14b-candle-dense-v1:imc-test"
                 .to_owned(),
+            model_quant_id: None,
             model_id: "wan_2_2_i2v_14b".to_owned(),
             model_family: "wan-video".to_owned(),
             route: "wan2_2_i2v_14b".to_owned(),
@@ -4744,6 +4879,8 @@ fn wan_i2v_candle_anchor_store() -> sceneworks_core::memory_anchor::MemoryAnchor
             transformer_variant: None,
             decoder: None,
             regime: None,
+            anchor_role: None,
+            implemented_measures: None,
             mode: "image_to_video".to_owned(),
             overlay: None,
             reference_count: 1,
@@ -4777,6 +4914,8 @@ fn wan_i2v_candle_anchor_store() -> sceneworks_core::memory_anchor::MemoryAnchor
             overall_allocator_envelope_bytes: 62 * GIB,
             underived_reason: Some("axis-free (sc-22736)".to_owned()),
             component_bytes: None,
+            mode_component_bytes: None,
+            architecture_facts: None,
             staged_residency_structurally_not_applicable: false,
             staged_residency_unconditional: false,
         }],
@@ -4784,6 +4923,9 @@ fn wan_i2v_candle_anchor_store() -> sceneworks_core::memory_anchor::MemoryAnchor
         component_deltas: Vec::new(),
         regime_anchors: Vec::new(),
         observed_operating_envelopes: Vec::new(),
+        training_anchors: Vec::new(),
+        llm_vlm_anchors: Vec::new(),
+        audio_anchors: Vec::new(),
         exceeded_bounds: Vec::new(),
     }
 }
@@ -5194,6 +5336,9 @@ fn bernini_bound_store(
         component_deltas: Vec::new(),
         regime_anchors: Vec::new(),
         observed_operating_envelopes: Vec::new(),
+        training_anchors: Vec::new(),
+        llm_vlm_anchors: Vec::new(),
+        audio_anchors: Vec::new(),
         exceeded_bounds: vec![anchor::ExceededBound {
             id: "exceeded:bernini:mlx:q8:base:base:fp:exc-0".to_owned(),
             model_id: "bernini".to_owned(),
@@ -5704,14 +5849,23 @@ fn veda_sparse_admission_selects_the_dense_strategy_with_the_bound_on_top() {
         admit_video_generation_with_curves(generator, request, None)
     };
 
-    let dense_only = admit_with_veda_bound(
-        &generator,
-        inputs(241, budget(host_gb), 18 * GIB),
-        None,
-        18 * GIB,
-        dense,
-    )
-    .unwrap();
+    let make_veda_inputs = || {
+        // Keep the fixture geometry's catalog minimum below `host_gb` so dense-only admission
+        // grades strictly on the synthetic 20 GiB + 18 GiB floor rather than triggering the
+        // below-minimum optimized composition switch (`SW-7420`).
+        let mut req = inputs(121, budget(host_gb), 18 * GIB);
+        req.tier = MemoryNumericTier {
+            precision: gen_core::Precision::Bf16,
+            quant: Some(gen_core::Quant::Q4),
+            component_precision_floors: &[],
+        };
+        req.width = 768;
+        req.height = 512;
+        req
+    };
+
+    let dense_only =
+        admit_with_veda_bound(&generator, make_veda_inputs(), None, 18 * GIB, dense).unwrap();
     assert_eq!(
         dense_only.context.unwrap().selection.strategy,
         MemoryStrategy::Resident
@@ -5719,7 +5873,7 @@ fn veda_sparse_admission_selects_the_dense_strategy_with_the_bound_on_top() {
 
     let sparse = admit_with_veda_bound(
         &generator,
-        inputs(241, budget(host_gb), 18 * GIB),
+        make_veda_inputs(),
         Some(&bound),
         18 * GIB,
         dense,
@@ -7178,6 +7332,1039 @@ fn native_quant_none_preserves_static_prediction_and_requires_no_request_geometr
         admit_video_generation(&generator, request),
         VideoAdmissionOutcome::default()
     );
+}
+
+#[tokio::test]
+async fn video_admission_propagates_memory_context_from_spawn_blocking_thread() {
+    use sceneworks_core::memory_guard::{MemoryPressureLevel, MemoryProbe, MemorySample};
+
+    struct CriticalProbe(u64);
+    impl MemoryProbe for CriticalProbe {
+        fn sample(&self) -> MemorySample {
+            MemorySample {
+                pressure: MemoryPressureLevel::Critical,
+                footprint_bytes: self.0,
+            }
+        }
+    }
+
+    let session = crate::memory_guard::MlxMemoryGuardSession::start(
+        "job-video-ctx",
+        "mlx-worker-1",
+        crate::memory_guard::JobMemoryContext::default(),
+        std::sync::Arc::new(CriticalProbe(60 * GIB)),
+        std::time::Duration::from_millis(5),
+        None,
+    );
+    let handle = session.handle();
+    for _ in 0..40 {
+        if handle.is_oom_triggered() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert!(handle.is_oom_triggered());
+
+    let expected_context =
+        crate::memory_guard::with_active_memory_guard(Some(handle.clone()), async move {
+            let ctx = crate::load_progress::Context::capture();
+            tokio::task::spawn_blocking(move || {
+                let _installed = ctx.install();
+                let generator = fixture_generator(Some(fixture_contract(
+                    20,
+                    4,
+                    &[MemoryStrategy::StagedResidency],
+                )));
+                let outcome = with_empty_video_anchor_store(|| {
+                    admit_video_generation_with_curves(
+                        &generator,
+                        inputs(241, budget(128.0), 18 * GIB),
+                        None,
+                    )
+                });
+                assert!(outcome.refusal.is_none(), "{outcome:?}");
+                outcome.context.expect("video admission context")
+            })
+            .await
+            .expect("spawn_blocking joins")
+        })
+        .await;
+
+    let (final_oom, _) = session.finish();
+    let final_oom = final_oom.expect("typed OOM failure recorded");
+    assert!(
+        expected_context.predicted_peak_bytes > 0,
+        "video admission must price a non-zero predicted peak"
+    );
+    assert!(
+        final_oom
+            .minimum_bytes
+            .is_some_and(|min| min >= expected_context.predicted_peak_bytes),
+        "video admission must propagate total minimum bytes to the active guard: {final_oom:?}"
+    );
+    assert_eq!(
+        final_oom.budget_bytes,
+        Some(
+            expected_context
+                .budget
+                .effective_bytes()
+                .min(expected_context.budget.total_bytes)
+        ),
+        "video admission must propagate effective budget bytes to the active guard"
+    );
+}
+
+#[test]
+fn mma4_d4_post_load_admits_optimized_composition_at_minimum_plus_one_and_keeps_legacy_refusal_at_minus_one(
+) {
+    // Use ltx_2_5 MLX bf16 distilled/conv, whose packaged measured optimized anchor is ~11.73 GB.
+    let anchors =
+        sceneworks_core::memory_anchor::packaged_memory_anchors().expect("packaged anchors");
+    let opt = anchors
+        .optimized_anchor_for(&sceneworks_core::memory_anchor::ModelQuantKey::video(
+            "ltx_2_5",
+            sceneworks_core::memory_anchor::AnchorBackend::Mlx,
+            "bf16",
+            Some(Ltx25TransformerVariant::Distilled),
+            Some(Ltx25Decoder::Conv),
+        ))
+        .expect("ltx_2_5 MLX bf16 distilled/conv optimized anchor");
+    let min_bytes = opt.measured_peak_bytes();
+
+    // Build a provider contract implementing every rung through BoundedTransformerResidency,
+    // whose resident weights (60 GiB) exceed a budget of `min_bytes + 1` so the ladder's own
+    // floor candidates all refuse — D4 must select the optimized composition instead of refusing!
+    let mut contract = with_load_shape(
+        ltx25_fixture_contract(&[
+            MemoryStrategy::StagedResidency,
+            MemoryStrategy::BoundedDecode,
+            MemoryStrategy::BoundedAttention,
+            MemoryStrategy::BoundedTransformerResidency,
+        ]),
+        LoadShape::DeferredMaterialization,
+    );
+    contract.asset_facts.base_bytes = 60 * GIB;
+    contract.asset_facts.conditioning_bytes = 4 * GIB;
+    contract.asset_facts.transformer_bytes = 56 * GIB;
+    let generator = fixture_generator(Some(contract));
+
+    let make_req = |budget_bytes: u64| {
+        let mut req = inputs(145, None, 18 * GIB);
+        req.model_id = "ltx_2_5";
+        req.model_family = "ltx-video";
+        req.route = "ltx_2_5";
+        req.tier = MemoryNumericTier {
+            precision: gen_core::Precision::Bf16,
+            quant: None,
+            component_precision_floors: &[],
+        };
+        req.transformer_variant = Some(Ltx25TransformerVariant::Distilled);
+        req.decoder = Some(Ltx25Decoder::Conv);
+        req.width = 1280;
+        req.height = 704;
+        req.frames = 145;
+        req.fps = 24;
+        req.runtime = Some(VideoRuntimeMemoryState {
+            budget: gen_core::MemoryBudget {
+                total_bytes: budget_bytes,
+                committed_bytes: 0,
+                reclaimable_bytes: 0,
+                reserved_headroom_bytes: 0,
+            },
+            cache_state: gen_core::MemoryCacheState::Cold,
+            load_policy: gen_core::OffloadPolicy::Resident,
+            provider_resident_bytes: 0,
+        });
+        req
+    };
+
+    assert!(
+        packaged_video_evidence_covers_request(&generator, &make_req(min_bytes + 1)),
+        "fixture must exercise the real ladder -> D4 override path, not fail-open"
+    );
+
+    // At minimum + 1: D4 admits with the optimized composition (zero refusal!).
+    let admitted = admit_video_generation(&generator, make_req(min_bytes + 1));
+    assert!(
+        admitted.refusal.is_none(),
+        "D4: budget at minimum + 1 must never refuse: {:?}",
+        admitted.refusal
+    );
+    let ctx = admitted
+        .context
+        .expect("admitted at minimum + 1 must carry a MemoryRunContext");
+    assert_eq!(
+        ctx.selection.strategy,
+        MemoryStrategy::BoundedTransformerResidency,
+        "when budget covers only the minimum, admission must select the optimized composition"
+    );
+    assert!(
+        admitted.memory.is_some(),
+        "optimized composition must attach GenerationMemory knobs"
+    );
+
+    // At minimum - 1: below minimum, so today's refusal rule refuses unchanged!
+    let refused = admit_video_generation(&generator, make_req(min_bytes - 1));
+    assert!(
+        refused.refusal.is_some(),
+        "below minimum where today's ladder refuses must keep refusing"
+    );
+}
+
+#[tokio::test]
+async fn mma4_ac2_wan_and_ltx_fail_open_below_minimum_record_memory_context_and_stamp_strategy() {
+    use sceneworks_core::memory_guard::{MemoryPressureLevel, MemoryProbe, MemorySample};
+
+    struct CriticalProbe(u64);
+    impl MemoryProbe for CriticalProbe {
+        fn sample(&self) -> MemorySample {
+            MemorySample {
+                pressure: MemoryPressureLevel::Critical,
+                footprint_bytes: self.0,
+            }
+        }
+    }
+
+    // 1. LTX-2.3 MLX q8 in `image_to_video` mode hits the fail-open branch
+    //    (`video_admission.rs:2382-2423`) because packaged evidence only covers T2V.
+    let anchors =
+        sceneworks_core::memory_anchor::packaged_memory_anchors().expect("packaged anchors");
+    let ltx_opt = anchors
+        .optimized_anchor_for(&sceneworks_core::memory_anchor::ModelQuantKey::video(
+            "ltx_2_3",
+            sceneworks_core::memory_anchor::AnchorBackend::Mlx,
+            "q8",
+            None,
+            None,
+        ))
+        .expect("ltx_2_3 MLX q8 optimized anchor");
+
+    let mut ltx_i2v = inputs(177, None, 18 * GIB);
+    ltx_i2v.mode = "image_to_video";
+    ltx_i2v.reference_count = 1;
+    ltx_i2v.reference_shape = "image";
+    ltx_i2v.width = 704;
+    ltx_i2v.height = 1280;
+    ltx_i2v.frames = 177;
+    let ltx_min = resolve_video_request_minimum(&ltx_i2v)
+        .expect("cross-mode LTX I2V resolves minimum from model quant");
+    assert!(ltx_min.minimum_bytes >= ltx_opt.measured_peak_bytes());
+
+    ltx_i2v.runtime = Some(VideoRuntimeMemoryState {
+        budget: gen_core::MemoryBudget {
+            total_bytes: ltx_min.minimum_bytes - 1,
+            committed_bytes: 0,
+            reclaimable_bytes: 0,
+            reserved_headroom_bytes: 0,
+        },
+        cache_state: gen_core::MemoryCacheState::Cold,
+        load_policy: gen_core::OffloadPolicy::Resident,
+        provider_resident_bytes: 0,
+    });
+
+    let generator = fixture_generator(Some(fixture_contract(
+        20,
+        4,
+        &[MemoryStrategy::StagedResidency],
+    )));
+    assert!(
+        !packaged_video_evidence_covers_request(&generator, &ltx_i2v),
+        "LTX I2V must hit the fail-open branch at video_admission.rs:2382"
+    );
+
+    let session = crate::memory_guard::MlxMemoryGuardSession::start(
+        "job-ac2-ltx",
+        "mlx-worker-1",
+        crate::memory_guard::JobMemoryContext::default(),
+        std::sync::Arc::new(CriticalProbe(80 * GIB)),
+        std::time::Duration::from_millis(5),
+        None,
+    );
+    let handle = session.handle();
+    for _ in 0..40 {
+        if handle.is_oom_triggered() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+
+    let outcome = crate::memory_guard::with_active_memory_guard(Some(handle), async move {
+        admit_video_generation(&generator, ltx_i2v)
+    })
+    .await;
+    let (oom, _) = session.finish();
+    let oom = oom.expect("guard captured memory context");
+    assert_eq!(oom.minimum_bytes, Some(ltx_min.minimum_bytes));
+    assert_eq!(oom.budget_bytes, Some(ltx_min.minimum_bytes - 1));
+    assert!(
+        outcome.refusal.is_none(),
+        "AC2: fail-open LTX below minimum must never be newly refused"
+    );
+    let ctx = outcome
+        .context
+        .expect("AC2: fail-open LTX below minimum must build an optimized MemoryRunContext");
+    assert_eq!(ctx.selection.strategy, MemoryStrategy::StagedResidency);
+
+    // Verify canonical stamp writer records rung, minimumBytes, and minimumBasis.
+    let mut raw_settings = sceneworks_core::contracts::JsonObject::new();
+    sceneworks_core::admission::stamp_memory_strategy_rung_with_minimum(
+        &mut raw_settings,
+        ctx.selection.strategy,
+        "mlx",
+        None,
+        Some(ctx.predicted_peak_bytes),
+        Some(ltx_min.minimum_bytes),
+        Some(ltx_min.basis),
+    );
+    assert_eq!(
+        sceneworks_core::admission::memory_decision_rung(&raw_settings).as_deref(),
+        Some("staged_residency")
+    );
+    assert_eq!(
+        raw_settings["memoryStrategy"]["minimumBytes"].as_u64(),
+        Some(ltx_min.minimum_bytes)
+    );
+    assert_eq!(
+        raw_settings["memoryStrategy"]["minimumBasis"].as_str(),
+        Some(ltx_min.basis.as_key())
+    );
+
+    // 2. Wan 2.2 fail-open below minimum with an injected optimized anchor: runs without refusal,
+    //    records active job memory context even with no contract, and resolves minimum for stamping.
+    let mut wan_store = anchors.clone();
+    let mut wan_anchor = wan_store
+        .anchors
+        .iter()
+        .find(|a| a.geometry.frames > 1)
+        .expect("video anchor template")
+        .clone();
+    wan_anchor.id = "wan_2_2:mlx:q4:base:base:ac2-wan:imc-01".to_owned();
+    wan_anchor.model_quant_id = Some("wan_2_2:mlx:q4".to_owned());
+    wan_anchor.model_id = "wan_2_2".to_owned();
+    wan_anchor.model_family = "wan-video".to_owned();
+    wan_anchor.route = "wan2_2_ti2v_5b".to_owned();
+    wan_anchor.provider = "wan2_2_ti2v_5b".to_owned();
+    wan_anchor.backend = sceneworks_core::memory_anchor::AnchorBackend::Mlx;
+    wan_anchor.tier = "q4".to_owned();
+    wan_anchor.transformer_variant = None;
+    wan_anchor.decoder = None;
+    wan_anchor.anchor_role = Some(sceneworks_core::memory_anchor::AnchorRole::Optimized);
+    wan_anchor.mode = "text_to_video".to_owned();
+    wan_anchor.overlay = None;
+    wan_anchor.reference_count = 0;
+    wan_anchor.underived_reason = None;
+    wan_anchor.geometry = sceneworks_core::memory_anchor::AnchorGeometry {
+        width: 832,
+        height: 480,
+        frames: 121,
+        fps: None,
+    };
+    wan_anchor.phase_active_peak_bytes = sceneworks_core::memory_anchor::AnchorPhaseBytes {
+        conditioning: 10 * GIB,
+        denoise: 16 * GIB,
+        decode: 12 * GIB,
+    };
+    wan_anchor.phase_allocator_envelope_bytes = Some(wan_anchor.phase_active_peak_bytes);
+    wan_anchor.overall_allocator_envelope_bytes = 16 * GIB;
+    wan_store.anchors.retain(|a| a.model_id != "wan_2_2");
+    wan_store.regime_anchors.retain(|a| a.model_id != "wan_2_2");
+    wan_store.anchors.push(wan_anchor);
+
+    let wan_session = crate::memory_guard::MlxMemoryGuardSession::start(
+        "job-ac2-wan",
+        "mlx-worker-1",
+        crate::memory_guard::JobMemoryContext::default(),
+        std::sync::Arc::new(CriticalProbe(30 * GIB)),
+        std::time::Duration::from_millis(5),
+        None,
+    );
+    let wan_handle = wan_session.handle();
+    for _ in 0..40 {
+        if wan_handle.is_oom_triggered() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+
+    let (wan_outcome, wan_min) =
+        crate::memory_guard::with_active_memory_guard(Some(wan_handle), async move {
+            with_injected_exceeded_bound_store(wan_store, || {
+                let mut wan_req = inputs(121, None, 18 * GIB);
+                wan_req.model_id = "wan_2_2";
+                wan_req.model_family = "wan-video";
+                wan_req.route = "wan2_2_ti2v_5b";
+                wan_req.tier = MemoryNumericTier {
+                    precision: gen_core::Precision::Bf16,
+                    quant: Some(gen_core::Quant::Q4),
+                    component_precision_floors: &[],
+                };
+                wan_req.transformer_variant = None;
+                wan_req.decoder = None;
+                wan_req.width = 832;
+                wan_req.height = 480;
+                wan_req.frames = 121;
+                wan_req.runtime = Some(VideoRuntimeMemoryState {
+                    budget: gen_core::MemoryBudget {
+                        total_bytes: 16 * GIB - 1,
+                        committed_bytes: 0,
+                        reclaimable_bytes: 0,
+                        reserved_headroom_bytes: 0,
+                    },
+                    cache_state: gen_core::MemoryCacheState::Cold,
+                    load_policy: gen_core::OffloadPolicy::Resident,
+                    provider_resident_bytes: 0,
+                });
+                let min = resolve_video_request_minimum(&wan_req).expect("Wan minimum resolves");
+                let contractless = fixture_generator(None);
+                let outcome = admit_video_generation(&contractless, wan_req);
+                (outcome, min)
+            })
+        })
+        .await;
+    let (wan_oom, _) = wan_session.finish();
+    let wan_oom = wan_oom.expect("Wan fail-open path must record active memory context");
+    assert!(wan_outcome.refusal.is_none());
+    assert_eq!(wan_oom.minimum_bytes, Some(16 * GIB));
+    assert_eq!(wan_oom.budget_bytes, Some(16 * GIB - 1));
+    assert_eq!(wan_min.minimum_bytes, 16 * GIB);
+    assert_eq!(
+        wan_min.basis,
+        sceneworks_core::admission::EvidenceBasis::Measured
+    );
+}
+
+#[test]
+fn mma4_e10_mochi_and_svd_d4_admit_at_minimum_plus_one_and_preserve_legacy_rule_at_minus_one() {
+    use sceneworks_core::admission::{
+        BudgetDomain, ComputedMinimum, EvidenceBasis, MinimumJobKind, MinimumReserveRule,
+    };
+
+    // Anchor-backed Mochi minimum on MLX: even when Mochi's legacy on-disk formula
+    // (20 GiB weights + ~60 GiB untiled decode + reserve) exceeds a 32 GiB Mac, D4 admits
+    // whenever usable unified memory covers the minimum (minimum + 1 MiB) and delegates to
+    // today's on-disk refusal rule at minimum - 1 MiB (E10).
+    let reserve_bytes = crate::admission::budget::mlx_unified_reserve_bytes(32.0);
+    let mochi_min = ComputedMinimum {
+        job_kind: MinimumJobKind::Video,
+        model_id: "mochi_1".to_owned(),
+        tier: "q4".to_owned(),
+        backend: "mlx".to_owned(),
+        domain: BudgetDomain::UnifiedMemory,
+        minimum_bytes: 32 * GIB - reserve_bytes,
+        basis: EvidenceBasis::Measured,
+        source_anchor_id: Some("mochi_1:mlx:q4:fixture".to_owned()),
+        reserve_rule: MinimumReserveRule::BackendDefault,
+        exact_replay_pinned: false,
+        unpriced_overlay: false,
+
+        optimized_strategy: MemoryStrategy::Resident,
+        optimized_parameters: gen_core::MemoryStrategyParameters::default(),
+    };
+    let at_plus_one = crate::mlx_fit_gate::MlxMemoryBudget {
+        total_gb: (32 * GIB + 1024 * 1024) as f64 / (GIB as f64),
+    };
+    let at_minus_one = crate::mlx_fit_gate::MlxMemoryBudget {
+        total_gb: (32 * GIB - 1024 * 1024) as f64 / (GIB as f64),
+    };
+    assert!(
+        crate::mlx_fit_gate::mochi_fit_error_with_minimum(
+            "mochi_1",
+            20 * GIB,
+            151,
+            848,
+            480,
+            Some(at_plus_one),
+            Some(&mochi_min),
+        )
+        .is_none(),
+        "D4: Mochi above anchor minimum must admit without refusal"
+    );
+    assert!(
+        crate::mlx_fit_gate::mochi_fit_error_with_minimum(
+            "mochi_1",
+            20 * GIB,
+            151,
+            848,
+            480,
+            Some(at_minus_one),
+            Some(&mochi_min),
+        )
+        .is_some(),
+        "E10: Mochi below minimum must delegate to today's on-disk refusal rule"
+    );
+
+    // Candle D4 boundary helper: anchor-backed minimum supersedes at minimum + 1 and delegates at
+    // minimum - 1; a pre-campaign `Floor` (SVD 18 GiB) never suppresses over-envelope checks.
+    let candle_min = ComputedMinimum {
+        job_kind: MinimumJobKind::Video,
+        model_id: "svd".to_owned(),
+        tier: "fp16".to_owned(),
+        backend: "candle".to_owned(),
+        domain: BudgetDomain::DeviceVram,
+        minimum_bytes: 16 * GIB,
+        basis: EvidenceBasis::Measured,
+        source_anchor_id: Some("svd:candle:fp16:fixture".to_owned()),
+        reserve_rule: MinimumReserveRule::BackendDefault,
+        exact_replay_pinned: false,
+        unpriced_overlay: false,
+
+        optimized_strategy: MemoryStrategy::Resident,
+        optimized_parameters: gen_core::MemoryStrategyParameters::default(),
+    };
+    // Dedicated VRAM reserve is 2 GiB, so 18 GiB free -> 16 GiB usable.
+    assert!(crate::admission::video::video_minimum_covers_candle_budget(
+        Some(&candle_min),
+        Some(crate::fit_gate::VramBudget {
+            free_gb: 18.0 + 1e-4,
+            total_gb: 24.0,
+        }),
+    ));
+    assert!(
+        !crate::admission::video::video_minimum_covers_candle_budget(
+            Some(&candle_min),
+            Some(crate::fit_gate::VramBudget {
+                free_gb: 18.0 - 1e-4,
+                total_gb: 24.0,
+            }),
+        )
+    );
+    let mut svd_floor = candle_min.clone();
+    svd_floor.basis = EvidenceBasis::Floor;
+    assert!(
+        !crate::admission::video::video_minimum_covers_candle_budget(
+            Some(&svd_floor),
+            Some(crate::fit_gate::VramBudget {
+                free_gb: 30.0,
+                total_gb: 32.0,
+            }),
+        ),
+        "SVD pre-campaign Floor must never suppress over-envelope 32 GiB card validation"
+    );
+
+    // Exact-replay-pinned requests must never trigger D4 refusal suppression in either pre-load
+    // helper (`E5`), even when live budget comfortably exceeds `minimum_bytes`.
+    let mut candle_pinned = candle_min;
+    candle_pinned.exact_replay_pinned = true;
+    assert!(
+        !crate::admission::video::video_minimum_covers_candle_budget(
+            Some(&candle_pinned),
+            Some(crate::fit_gate::VramBudget {
+                free_gb: 30.0,
+                total_gb: 32.0,
+            }),
+        ),
+        "replay-pinned Candle request must not engage D4 refusal suppression"
+    );
+    let mut mlx_pinned = mochi_min;
+    mlx_pinned.exact_replay_pinned = true;
+    assert!(
+        !crate::admission::video::video_minimum_covers_mlx_budget(
+            Some(&mlx_pinned),
+            Some(crate::mlx_fit_gate::MlxMemoryBudget { total_gb: 128.0 }),
+        ),
+        "replay-pinned MLX request must not engage D4 refusal suppression"
+    );
+}
+
+#[test]
+fn mma4_run_phase_warning_and_below_minimum_admitted_composition_switch() {
+    use sceneworks_core::admission::{EvidenceBasis, MemoryWarningPhase};
+
+    // Build an injected optimized anchor for ltx_2_3 MLX q8 whose minimum (48 GiB) exceeds a
+    // 32 GiB host budget, while the ladder's own resident floor (14 GiB weights + 2 GiB headroom)
+    // admits `Resident`. Below the minimum, post-load admission MUST switch to the optimized
+    // composition and emit a Run-phase `MemoryWarning`.
+    let anchors =
+        sceneworks_core::memory_anchor::packaged_memory_anchors().expect("packaged anchors");
+    let mut store = anchors.clone();
+    let template = store
+        .anchors
+        .iter()
+        .find(|a| a.geometry.frames > 1)
+        .expect("video anchor template")
+        .clone();
+    let mut high_min_anchor = template;
+    high_min_anchor.id = "ltx_2_3:mlx:q8:base:base:run-warning-fixture:imc-01".to_owned();
+    high_min_anchor.model_quant_id = Some("ltx_2_3:mlx:q8".to_owned());
+    high_min_anchor.model_id = "ltx_2_3".to_owned();
+    high_min_anchor.model_family = "ltx-video".to_owned();
+    high_min_anchor.route = "ltx_2_3".to_owned();
+    high_min_anchor.provider = "ltx_2_3".to_owned();
+    high_min_anchor.backend = sceneworks_core::memory_anchor::AnchorBackend::Mlx;
+    high_min_anchor.tier = "q8".to_owned();
+    high_min_anchor.transformer_variant = None;
+    high_min_anchor.decoder = None;
+    high_min_anchor.anchor_role = Some(sceneworks_core::memory_anchor::AnchorRole::Optimized);
+    high_min_anchor.mode = "text_to_video".to_owned();
+    high_min_anchor.overlay = None;
+    high_min_anchor.reference_count = 0;
+    high_min_anchor.underived_reason = None;
+    high_min_anchor.geometry = sceneworks_core::memory_anchor::AnchorGeometry {
+        width: 1280,
+        height: 704,
+        frames: 241,
+        fps: None,
+    };
+    high_min_anchor.phase_active_peak_bytes = sceneworks_core::memory_anchor::AnchorPhaseBytes {
+        conditioning: 80 * GIB,
+        denoise: 160 * GIB,
+        decode: 100 * GIB,
+    };
+    high_min_anchor.phase_allocator_envelope_bytes = Some(high_min_anchor.phase_active_peak_bytes);
+    high_min_anchor.overall_allocator_envelope_bytes = 160 * GIB;
+    store.anchors.retain(|a| a.model_id != "ltx_2_3");
+    store.regime_anchors.retain(|a| a.model_id != "ltx_2_3");
+    store.anchors.push(high_min_anchor);
+
+    // Same contract + request shape as `a_selected_resident_rung_leaves_the_request_byte_identical`,
+    // which admits `Resident` at 128 GiB on the real ladder, while our injected store declares a
+    // 160 GiB measured minimum -> exercises the `VideoAdmission::Admitted` below-minimum switch!
+    let contract = fixture_contract(
+        20,
+        4,
+        &[
+            MemoryStrategy::StagedResidency,
+            MemoryStrategy::BoundedDecode,
+        ],
+    );
+    let generator = fixture_generator(Some(contract));
+
+    with_injected_exceeded_bound_store(store, || {
+        let req = inputs(241, budget(128.0), 18 * GIB);
+        let expected_min = resolve_video_request_minimum(&req)
+            .expect("minimum resolves from injected optimized anchor");
+        assert_eq!(expected_min.minimum_bytes, 160 * GIB);
+        assert_eq!(expected_min.basis, EvidenceBasis::Measured);
+
+        // Ladder admits Resident at 128 GiB, which is less optimized than BoundedDecode while
+        // 128 GiB < 160 GiB minimum -> switches to BoundedDecode and emits a Run-phase warning.
+        let outcome = admit_video_generation_with_curves(&generator, req, None);
+        assert!(outcome.refusal.is_none(), "{:?}", outcome.refusal);
+        let ctx = outcome.context.expect("admitted context");
+        assert_eq!(
+            ctx.selection.strategy,
+            MemoryStrategy::BoundedDecode,
+            "below-minimum VideoAdmission::Admitted must switch to the optimized composition"
+        );
+        let warning = outcome
+            .memory_warning
+            .expect("post-load budget < minimum must populate Run-phase MemoryWarning");
+        assert_eq!(warning.phase, MemoryWarningPhase::Run);
+        assert_eq!(warning.minimum_bytes, 160 * GIB);
+        assert_eq!(warning.budget_bytes, 128 * GIB);
+        assert_eq!(warning.basis, EvidenceBasis::Measured);
+
+        // When post-load budget covers the minimum (160 GiB), no warning is emitted and Resident
+        // is preserved.
+        let ok_req = inputs(241, budget(160.0), 18 * GIB);
+        let ok_outcome = admit_video_generation_with_curves(&generator, ok_req, None);
+        assert!(ok_outcome.refusal.is_none());
+        assert!(ok_outcome.memory_warning.is_none());
+        assert_eq!(
+            ok_outcome
+                .context
+                .expect("resident context")
+                .selection
+                .strategy,
+            MemoryStrategy::Resident
+        );
+    });
+}
+
+#[test]
+fn mma4_fail_open_above_minimum_native_cuda_fail_closed_and_window_scope_tie_breaker() {
+    use gen_core::TransformerComponent::{Both, Dit, TextEncoder};
+
+    // 1. `optimized_video_selection` tie-breaker prefers widest streaming scope (`Both`) over
+    //    narrower scopes (`TextEncoder`, `Dit`) when window sizes tie.
+    let mut multi_scope = native_quant_window_contract();
+    for cap in &mut multi_scope.strategies {
+        if cap.strategy == MemoryStrategy::BoundedTransformerResidency {
+            cap.support = MemoryStrategySupport::Implemented;
+            cap.parameters.transformer_window_components = vec![Dit, TextEncoder, Both];
+        }
+    }
+    let best = optimized_video_selection(&multi_scope, tier()).expect("optimized selection");
+    assert_eq!(best.strategy, MemoryStrategy::BoundedTransformerResidency);
+    assert_eq!(
+        best.parameters.window_component(),
+        Both,
+        "optimized_video_selection must break ties toward the widest streaming scope (Both)"
+    );
+
+    // 2. Non-`native_cuda` fail-open path above minimum but below resident weights + headroom
+    //    (e.g. cross-mode `ltx_2_5` `image_to_video` whose minimum is 18 GiB while resident
+    //    weights + headroom is 30 GiB on a 24 GiB host) engages the optimized composition with NO
+    //    Run-phase warning.
+    let mut ltx25_i2v = inputs(145, None, 10 * GIB);
+    ltx25_i2v.model_id = "ltx_2_5";
+    ltx25_i2v.route = "ltx_2_5_distilled";
+    ltx25_i2v.mode = "image_to_video";
+    ltx25_i2v.reference_count = 1;
+    ltx25_i2v.reference_shape = "image";
+    ltx25_i2v.tier = MemoryNumericTier {
+        precision: gen_core::Precision::Bf16,
+        quant: None,
+        component_precision_floors: &[],
+    };
+    ltx25_i2v.transformer_variant = Some(Ltx25TransformerVariant::Distilled);
+    ltx25_i2v.decoder = Some(Ltx25Decoder::Conv);
+    ltx25_i2v.width = 768;
+    ltx25_i2v.height = 512;
+    ltx25_i2v.frames = 145;
+    let ltx25_min = resolve_video_request_minimum(&ltx25_i2v)
+        .expect("ltx_2_5 cross-mode I2V derives minimum from packaged bf16 optimized anchor");
+    // Resident weights = 60 GiB + 10 GiB headroom = 70 GiB, budget = min + 1 GiB (< 70 GiB).
+    let resident_gb = (ltx25_min.minimum_bytes / GIB).max(20) + 30;
+    let ltx25_gen = fixture_generator(Some(fixture_contract(
+        resident_gb,
+        4,
+        &[
+            MemoryStrategy::StagedResidency,
+            MemoryStrategy::BoundedDecode,
+        ],
+    )));
+    ltx25_i2v.runtime = Some(VideoRuntimeMemoryState {
+        budget: gen_core::MemoryBudget {
+            total_bytes: ltx25_min.minimum_bytes + GIB,
+            committed_bytes: 0,
+            reclaimable_bytes: 0,
+            reserved_headroom_bytes: 0,
+        },
+        cache_state: gen_core::MemoryCacheState::Cold,
+        load_policy: gen_core::OffloadPolicy::Resident,
+        provider_resident_bytes: 0,
+    });
+    assert!(
+        !packaged_video_evidence_covers_request(&ltx25_gen, &ltx25_i2v),
+        "cross-mode ltx_2_5 I2V must enter the fail-open branch"
+    );
+    let i2v_outcome = admit_video_generation(&ltx25_gen, ltx25_i2v);
+    assert!(i2v_outcome.refusal.is_none());
+    assert!(
+        i2v_outcome.memory_warning.is_none(),
+        "budget >= minimum must not emit a Run-phase warning"
+    );
+    assert_eq!(
+        i2v_outcome
+            .context
+            .expect("fail-open above minimum but below resident must select optimized composition")
+            .selection
+            .strategy,
+        MemoryStrategy::BoundedDecode
+    );
+
+    // 3. Below-minimum fail-closed H3 `native_cuda` must NEVER bypass `VideoFailClosed` refusal
+    //    on fail-open or NotRouted/Undecidable paths.
+    let mut h3_store = sceneworks_core::memory_anchor::packaged_memory_anchors()
+        .expect("packaged anchors")
+        .clone();
+    let mut h3_anchor = h3_store
+        .anchors
+        .iter()
+        .find(|a| a.geometry.frames > 1)
+        .expect("video anchor template")
+        .clone();
+    h3_anchor.id = "minimax_h3:candle:q4:base:base:h3-cuda-fail-closed:imc-01".to_owned();
+    h3_anchor.model_quant_id = Some("minimax_h3:candle:q4".to_owned());
+    h3_anchor.model_id = "minimax_h3".to_owned();
+    h3_anchor.model_family = "minimax_h3".to_owned();
+    h3_anchor.route = "minimax_h3".to_owned();
+    h3_anchor.provider = "minimax_h3".to_owned();
+    h3_anchor.backend = sceneworks_core::memory_anchor::AnchorBackend::Candle;
+    h3_anchor.tier = "q4".to_owned();
+    h3_anchor.transformer_variant = None;
+    h3_anchor.decoder = None;
+    h3_anchor.anchor_role = Some(sceneworks_core::memory_anchor::AnchorRole::Optimized);
+    h3_anchor.mode = "text_to_video".to_owned();
+    h3_anchor.overlay = None;
+    h3_anchor.reference_count = 0;
+    h3_anchor.underived_reason = None;
+    h3_anchor.geometry = sceneworks_core::memory_anchor::AnchorGeometry {
+        width: 1344,
+        height: 768,
+        frames: 124,
+        fps: None,
+    };
+    h3_anchor.phase_active_peak_bytes = sceneworks_core::memory_anchor::AnchorPhaseBytes {
+        conditioning: 14 * GIB,
+        denoise: 22 * GIB,
+        decode: 16 * GIB,
+    };
+    h3_anchor.phase_allocator_envelope_bytes = Some(h3_anchor.phase_active_peak_bytes);
+    h3_anchor.overall_allocator_envelope_bytes = 22 * GIB;
+    h3_store.anchors.retain(|a| a.model_id != "minimax_h3");
+    h3_store
+        .regime_anchors
+        .retain(|a| a.model_id != "minimax_h3");
+    h3_store.anchors.push(h3_anchor);
+
+    let mut cuda_contract = native_quant_window_contract();
+    cuda_contract.backend = gen_core::MemoryBackendRealization::CandleCuda {
+        device_residency: true,
+        host_backed_weights: false,
+        host_to_device_block_materialization: true,
+        block_materialization: gen_core::MemoryWindowMaterialization::DeviceFormatTransfer,
+    };
+    let cuda_gen = fixture_generator(Some(cuda_contract));
+
+    with_injected_exceeded_bound_store(h3_store, || {
+        let mut h3_req = inputs(124, None, 2 * GIB);
+        h3_req.model_id = "minimax_h3";
+        h3_req.model_family = "minimax_h3";
+        h3_req.route = "minimax_h3";
+        h3_req.mode = "text_to_video";
+        h3_req.lane = VideoLane::Candle;
+        h3_req.tier = MemoryNumericTier {
+            precision: gen_core::Precision::Bf16,
+            quant: Some(gen_core::Quant::Q4),
+            component_precision_floors: &[],
+        };
+        h3_req.transformer_variant = None;
+        h3_req.decoder = None;
+        h3_req.width = 1344;
+        h3_req.height = 768;
+        h3_req.frames = 124;
+        h3_req.runtime = Some(VideoRuntimeMemoryState {
+            budget: gen_core::MemoryBudget {
+                total_bytes: 16 * GIB,
+                committed_bytes: 0,
+                reclaimable_bytes: 0,
+                reserved_headroom_bytes: 0,
+            },
+            cache_state: gen_core::MemoryCacheState::Cold,
+            load_policy: gen_core::OffloadPolicy::Sequential,
+            provider_resident_bytes: 0,
+        });
+        assert!(resolve_video_request_minimum(&h3_req).is_some());
+        let err = admit_video_generation_with_veda(&cuda_gen, h3_req, None, 2 * GIB)
+            .expect_err("below-minimum native_cuda H3 must fail closed via VideoFailClosed");
+        assert!(
+            err.to_string().contains("H3 CUDA admission"),
+            "expected H3 CUDA fail-closed refusal, got: {err}"
+        );
+    });
+}
+
+#[test]
+fn mma4_exact_replay_pinned_video_request_keeps_todays_refusal_and_composition() {
+    let anchors =
+        sceneworks_core::memory_anchor::packaged_memory_anchors().expect("packaged anchors");
+    let opt = anchors
+        .optimized_anchor_for(&sceneworks_core::memory_anchor::ModelQuantKey::video(
+            "ltx_2_5",
+            sceneworks_core::memory_anchor::AnchorBackend::Mlx,
+            "bf16",
+            Some(Ltx25TransformerVariant::Distilled),
+            Some(Ltx25Decoder::Conv),
+        ))
+        .expect("packaged ltx_2_5 MLX bf16 optimized anchor");
+    let min_bytes = opt.measured_peak_bytes();
+
+    // 1. Replay-pinned request at minimum + 1 must NOT engage D4 refusal suppression when the
+    //    ladder refuses.
+    let mut contract = with_load_shape(
+        ltx25_fixture_contract(&[
+            MemoryStrategy::StagedResidency,
+            MemoryStrategy::BoundedDecode,
+            MemoryStrategy::BoundedAttention,
+            MemoryStrategy::BoundedTransformerResidency,
+        ]),
+        LoadShape::DeferredMaterialization,
+    );
+    contract.asset_facts.base_bytes = 60 * GIB;
+    contract.asset_facts.conditioning_bytes = 4 * GIB;
+    contract.asset_facts.transformer_bytes = 56 * GIB;
+    let generator = fixture_generator(Some(contract));
+    let mut req = inputs(opt.geometry.frames, None, 18 * GIB);
+    req.model_id = "ltx_2_5";
+    req.model_family = "ltx-video";
+    req.route = "ltx_2_5";
+    req.mode = "text_to_video";
+    req.tier = MemoryNumericTier {
+        precision: gen_core::Precision::Bf16,
+        quant: None,
+        component_precision_floors: &[],
+    };
+    req.transformer_variant = Some(Ltx25TransformerVariant::Distilled);
+    req.decoder = Some(Ltx25Decoder::Conv);
+    req.width = opt.geometry.width;
+    req.height = opt.geometry.height;
+    req.frames = opt.geometry.frames;
+    req.exact_replay_pinned = true;
+    req.runtime = Some(VideoRuntimeMemoryState {
+        budget: gen_core::MemoryBudget {
+            total_bytes: min_bytes + 1,
+            committed_bytes: 0,
+            reclaimable_bytes: 0,
+            reserved_headroom_bytes: 0,
+        },
+        cache_state: gen_core::MemoryCacheState::Cold,
+        load_policy: gen_core::OffloadPolicy::Resident,
+        provider_resident_bytes: 0,
+    });
+    assert!(
+        packaged_video_evidence_covers_request(&generator, &req),
+        "fixture must exercise the real ladder refusal path"
+    );
+    let refused = admit_video_generation(&generator, req);
+    assert!(
+        refused.refusal.is_some(),
+        "replay-pinned request must keep today's ladder refusal instead of D4 override"
+    );
+
+    // 2. Replay-pinned fail-open request below minimum must NOT switch composition (keeps default
+    //    memory: None / context: None), while still surfacing the Run-phase warning.
+    let mut fail_open_req = inputs(145, None, 10 * GIB);
+    fail_open_req.model_id = "ltx_2_5";
+    fail_open_req.model_family = "ltx-video";
+    fail_open_req.route = "ltx_2_5_distilled";
+    fail_open_req.mode = "image_to_video";
+    fail_open_req.reference_count = 1;
+    fail_open_req.reference_shape = "image";
+    fail_open_req.tier = MemoryNumericTier {
+        precision: gen_core::Precision::Bf16,
+        quant: None,
+        component_precision_floors: &[],
+    };
+    fail_open_req.transformer_variant = Some(Ltx25TransformerVariant::Distilled);
+    fail_open_req.decoder = Some(Ltx25Decoder::Conv);
+    fail_open_req.width = 768;
+    fail_open_req.height = 512;
+    fail_open_req.frames = 145;
+    fail_open_req.exact_replay_pinned = true;
+    let i2v_min = resolve_video_request_minimum(&fail_open_req).expect("i2v minimum");
+    fail_open_req.runtime = Some(VideoRuntimeMemoryState {
+        budget: gen_core::MemoryBudget {
+            total_bytes: i2v_min.minimum_bytes - 1,
+            committed_bytes: 0,
+            reclaimable_bytes: 0,
+            reserved_headroom_bytes: 0,
+        },
+        cache_state: gen_core::MemoryCacheState::Cold,
+        load_policy: gen_core::OffloadPolicy::Resident,
+        provider_resident_bytes: 0,
+    });
+    let pinned_fail_open = admit_video_generation(&generator, fail_open_req);
+    assert!(pinned_fail_open.refusal.is_none());
+    assert!(
+        pinned_fail_open.memory.is_none() && pinned_fail_open.context.is_none(),
+        "replay-pinned fail-open request must not switch composition"
+    );
+    assert_eq!(
+        pinned_fail_open.memory_warning.as_ref().map(|w| w.phase),
+        Some(sceneworks_core::admission::MemoryWarningPhase::Run)
+    );
+}
+
+#[test]
+fn mma4_post_load_minimum_aligns_overlay_bytes_and_external_wan_checkpoint_with_pre_guard() {
+    use sceneworks_core::admission::{MinimumLookupContext, MinimumProvider, VideoMinimumProvider};
+    use sceneworks_core::contracts::JobType;
+
+    let mut store = sceneworks_core::memory_anchor::packaged_memory_anchors()
+        .expect("packaged anchors")
+        .clone();
+    let mut wan_anchor = store
+        .anchors
+        .iter()
+        .find(|a| a.geometry.frames > 1)
+        .expect("video anchor template")
+        .clone();
+    wan_anchor.id = "wan_2_2_t2v_14b:candle:q8:base:base:external-align:imc-01".to_owned();
+    wan_anchor.model_quant_id = Some("wan_2_2_t2v_14b:candle:q8".to_owned());
+    wan_anchor.model_id = "wan_2_2_t2v_14b".to_owned();
+    wan_anchor.model_family = "wan-video".to_owned();
+    wan_anchor.route = "wan2_2_t2v_14b".to_owned();
+    wan_anchor.provider = "wan2_2_t2v_14b".to_owned();
+    wan_anchor.backend = sceneworks_core::memory_anchor::AnchorBackend::Candle;
+    wan_anchor.tier = "q8".to_owned();
+    wan_anchor.transformer_variant = None;
+    wan_anchor.decoder = None;
+    wan_anchor.anchor_role = Some(sceneworks_core::memory_anchor::AnchorRole::Optimized);
+    wan_anchor.mode = "text_to_video".to_owned();
+    wan_anchor.overlay = None;
+    wan_anchor.reference_count = 0;
+    wan_anchor.underived_reason = None;
+    wan_anchor.geometry = sceneworks_core::memory_anchor::AnchorGeometry {
+        width: 1280,
+        height: 720,
+        frames: 81,
+        fps: None,
+    };
+    wan_anchor.component_bytes = Some(sceneworks_core::memory_anchor::ComponentBytes {
+        conditioning: 4_000_000_000,
+        transformer: 10_000_000_000,
+        decoder: 1_000_000_000,
+    });
+    wan_anchor.phase_active_peak_bytes = sceneworks_core::memory_anchor::AnchorPhaseBytes {
+        conditioning: 10 * GIB,
+        denoise: 24 * GIB,
+        decode: 14 * GIB,
+    };
+    wan_anchor.phase_allocator_envelope_bytes = Some(wan_anchor.phase_active_peak_bytes);
+    wan_anchor.overall_allocator_envelope_bytes = 24 * GIB;
+    store.anchors.push(wan_anchor);
+
+    let lora_bytes = 512_000_000u64;
+    let payload = serde_json::json!({
+        "model": "external_base_wan_custom",
+        "mode": "text_to_video",
+        "width": 1280,
+        "height": 720,
+        "frames": 81,
+        "variant": "q8",
+        "loras": [{ "id": "style_lora", "sizeBytes": lora_bytes }],
+        "modelManifestEntry": {
+            "id": "external_base_wan_custom",
+            "family": "wan-video",
+            "sizeBytes": 17_000_000_000u64
+        }
+    })
+    .as_object()
+    .cloned()
+    .unwrap();
+    let manifest_entry = payload["modelManifestEntry"].as_object().cloned().unwrap();
+
+    let pre_guard_min = VideoMinimumProvider
+        .compute_minimum(&MinimumLookupContext::new(
+            &JobType::VideoGenerate,
+            &payload,
+            "candle",
+            Some(&store),
+        ))
+        .and_then(|res| res.resolved().cloned())
+        .expect("pre-guard external Wan + LoRA minimum");
+
+    with_injected_exceeded_bound_store(store, || {
+        let mut post_req = inputs(81, None, 2 * GIB);
+        post_req.model_id = "external_base_wan_custom";
+        post_req.model_family = "wan-video";
+        post_req.route = "wan2_2_t2v_14b";
+        post_req.mode = "text_to_video";
+        post_req.lane = VideoLane::Candle;
+        post_req.tier = MemoryNumericTier {
+            precision: gen_core::Precision::Bf16,
+            quant: Some(gen_core::Quant::Q8),
+            component_precision_floors: &[],
+        };
+        post_req.transformer_variant = None;
+        post_req.decoder = None;
+        post_req.width = 1280;
+        post_req.height = 720;
+        post_req.frames = 81;
+        post_req.overlay_bytes =
+            sceneworks_core::admission::extract_payload_overlay_bytes(&payload);
+        post_req.manifest_entry = Some(&manifest_entry);
+
+        let post_load_min =
+            resolve_video_request_minimum(&post_req).expect("post-load external Wan + LoRA min");
+        assert_eq!(
+            post_load_min.minimum_bytes, pre_guard_min.minimum_bytes,
+            "post-load minimum must match pre-guard minimum for external Wan + LoRA overlays"
+        );
+        assert_eq!(post_load_min.basis, pre_guard_min.basis);
+    });
 }
 
 mod carrier_contracts;

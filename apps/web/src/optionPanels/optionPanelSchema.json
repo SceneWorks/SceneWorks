@@ -25,7 +25,8 @@
     "lossyAttention",
     "lowResStart",
     "nag",
-    "pag"
+    "pag",
+    "stepCache"
   ],
   "shared": [
     {
@@ -803,6 +804,461 @@
       "intent": "machineBudget",
       "ui": {
         "label": "queryChunkBlocks",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "advanced.stepCache",
+      "shape": {
+        "object": "StepCacheConfig {enabled, strategy, threshold, firstStepsToKeep, lastStepsToKeep, maxConsecutiveSkips}"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "any": [
+              {
+                "modality": "image"
+              },
+              {
+                "modality": "video"
+              }
+            ]
+          },
+          {
+            "any": [
+              {
+                "family": "flux2-dev"
+              },
+              {
+                "family": "qwen-image-2-1"
+              },
+              {
+                "family": "sd3"
+              },
+              {
+                "family": "ideogram"
+              },
+              {
+                "family": "wan-video"
+              },
+              {
+                "family": "ltx-video"
+              },
+              {
+                "family": "mochi"
+              }
+            ]
+          },
+          {
+            "not": {
+              "any": [
+                {
+                  "modelId": "qwen_image_2_1_turbo"
+                },
+                {
+                  "modelId": "sd3_5_large_turbo"
+                },
+                {
+                  "modelId": "ideogram_4_turbo"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "ui": {
+        "label": "Diffusion step caching",
+        "renderer": "stepCache",
+        "group": "sampling",
+        "tooltip": "Optional TeaCache / First-Block Cache acceleration for multi-step DiTs. Off by default; skips DiT block evaluations on low-change steps for faster renders with slight output differences."
+      }
+    },
+    {
+      "id": "advanced.stepCache.enabled",
+      "shape": "bool",
+      "appliesWhen": {
+        "all": [
+          {
+            "any": [
+              {
+                "modality": "image"
+              },
+              {
+                "modality": "video"
+              }
+            ]
+          },
+          {
+            "any": [
+              {
+                "family": "flux2-dev"
+              },
+              {
+                "family": "qwen-image-2-1"
+              },
+              {
+                "family": "sd3"
+              },
+              {
+                "family": "ideogram"
+              },
+              {
+                "family": "wan-video"
+              },
+              {
+                "family": "ltx-video"
+              },
+              {
+                "family": "mochi"
+              }
+            ]
+          },
+          {
+            "not": {
+              "any": [
+                {
+                  "modelId": "qwen_image_2_1_turbo"
+                },
+                {
+                  "modelId": "sd3_5_large_turbo"
+                },
+                {
+                  "modelId": "ideogram_4_turbo"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "ui": {
+        "label": "enabled",
+        "renderer": "checkbox"
+      }
+    },
+    {
+      "id": "advanced.stepCache.strategy",
+      "shape": {
+        "oneOf": "first_block_cache | tea_cache"
+      },
+      "default": {
+        "provider": "StepCacheStrategy::FirstBlockCache"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "any": [
+              {
+                "modality": "image"
+              },
+              {
+                "modality": "video"
+              }
+            ]
+          },
+          {
+            "any": [
+              {
+                "family": "flux2-dev"
+              },
+              {
+                "family": "qwen-image-2-1"
+              },
+              {
+                "family": "sd3"
+              },
+              {
+                "family": "ideogram"
+              },
+              {
+                "family": "wan-video"
+              },
+              {
+                "family": "ltx-video"
+              },
+              {
+                "family": "mochi"
+              }
+            ]
+          },
+          {
+            "not": {
+              "any": [
+                {
+                  "modelId": "qwen_image_2_1_turbo"
+                },
+                {
+                  "modelId": "sd3_5_large_turbo"
+                },
+                {
+                  "modelId": "ideogram_4_turbo"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "ui": {
+        "label": "strategy",
+        "renderer": "select"
+      }
+    },
+    {
+      "id": "advanced.stepCache.threshold",
+      "shape": "number",
+      "default": {
+        "provider": "0.0 (no-skip exact floor)"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "any": [
+              {
+                "modality": "image"
+              },
+              {
+                "modality": "video"
+              }
+            ]
+          },
+          {
+            "any": [
+              {
+                "family": "flux2-dev"
+              },
+              {
+                "family": "qwen-image-2-1"
+              },
+              {
+                "family": "sd3"
+              },
+              {
+                "family": "ideogram"
+              },
+              {
+                "family": "wan-video"
+              },
+              {
+                "family": "ltx-video"
+              },
+              {
+                "family": "mochi"
+              }
+            ]
+          },
+          {
+            "not": {
+              "any": [
+                {
+                  "modelId": "qwen_image_2_1_turbo"
+                },
+                {
+                  "modelId": "sd3_5_large_turbo"
+                },
+                {
+                  "modelId": "ideogram_4_turbo"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "ui": {
+        "label": "threshold",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "advanced.stepCache.firstStepsToKeep",
+      "shape": "integer",
+      "default": {
+        "provider": "DEFAULT_STEP_CACHE_FIRST_STEPS_TO_KEEP (1)"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "any": [
+              {
+                "modality": "image"
+              },
+              {
+                "modality": "video"
+              }
+            ]
+          },
+          {
+            "any": [
+              {
+                "family": "flux2-dev"
+              },
+              {
+                "family": "qwen-image-2-1"
+              },
+              {
+                "family": "sd3"
+              },
+              {
+                "family": "ideogram"
+              },
+              {
+                "family": "wan-video"
+              },
+              {
+                "family": "ltx-video"
+              },
+              {
+                "family": "mochi"
+              }
+            ]
+          },
+          {
+            "not": {
+              "any": [
+                {
+                  "modelId": "qwen_image_2_1_turbo"
+                },
+                {
+                  "modelId": "sd3_5_large_turbo"
+                },
+                {
+                  "modelId": "ideogram_4_turbo"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "ui": {
+        "label": "firstStepsToKeep",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "advanced.stepCache.lastStepsToKeep",
+      "shape": "integer",
+      "default": {
+        "provider": "DEFAULT_STEP_CACHE_LAST_STEPS_TO_KEEP (1)"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "any": [
+              {
+                "modality": "image"
+              },
+              {
+                "modality": "video"
+              }
+            ]
+          },
+          {
+            "any": [
+              {
+                "family": "flux2-dev"
+              },
+              {
+                "family": "qwen-image-2-1"
+              },
+              {
+                "family": "sd3"
+              },
+              {
+                "family": "ideogram"
+              },
+              {
+                "family": "wan-video"
+              },
+              {
+                "family": "ltx-video"
+              },
+              {
+                "family": "mochi"
+              }
+            ]
+          },
+          {
+            "not": {
+              "any": [
+                {
+                  "modelId": "qwen_image_2_1_turbo"
+                },
+                {
+                  "modelId": "sd3_5_large_turbo"
+                },
+                {
+                  "modelId": "ideogram_4_turbo"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "ui": {
+        "label": "lastStepsToKeep",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "advanced.stepCache.maxConsecutiveSkips",
+      "shape": "integer",
+      "default": {
+        "provider": "DEFAULT_STEP_CACHE_MAX_CONSECUTIVE_SKIPS (2)"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "any": [
+              {
+                "modality": "image"
+              },
+              {
+                "modality": "video"
+              }
+            ]
+          },
+          {
+            "any": [
+              {
+                "family": "flux2-dev"
+              },
+              {
+                "family": "qwen-image-2-1"
+              },
+              {
+                "family": "sd3"
+              },
+              {
+                "family": "ideogram"
+              },
+              {
+                "family": "wan-video"
+              },
+              {
+                "family": "ltx-video"
+              },
+              {
+                "family": "mochi"
+              }
+            ]
+          },
+          {
+            "not": {
+              "any": [
+                {
+                  "modelId": "qwen_image_2_1_turbo"
+                },
+                {
+                  "modelId": "sd3_5_large_turbo"
+                },
+                {
+                  "modelId": "ideogram_4_turbo"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "ui": {
+        "label": "maxConsecutiveSkips",
         "renderer": "number"
       }
     },
@@ -8858,12 +9314,109 @@
           },
           {
             "trainingKernel": "minimax_h3_image_edit_lora"
+          },
+          {
+            "any": [
+              {
+                "trainingKernel": "qwen_image_2_1_lora"
+              },
+              {
+                "trainingKernel": "qwen_image_2_1_edit_lora"
+              },
+              {
+                "trainingKernel": "wan_lora"
+              },
+              {
+                "trainingKernel": "wan_moe_lora"
+              },
+              {
+                "trainingKernel": "ltx_mlx_lora"
+              },
+              {
+                "trainingKernel": "sd3_lora"
+              },
+              {
+                "trainingKernel": "krea_lora"
+              },
+              {
+                "trainingKernel": "z_image_lora"
+              },
+              {
+                "trainingKernel": "flux3_klein_lora"
+              },
+              {
+                "trainingKernel": "flux3_klein_edit_lora"
+              }
+            ]
           }
         ]
       },
       "intent": "machineBudget",
       "ui": {
         "label": "baseTier",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.qloraQuantizedBase",
+      "location": "training.config.advanced",
+      "key": "qloraQuantizedBase",
+      "shape": "bool",
+      "default": {
+        "literal": "false"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingKernel": "qwen_image_2_1_lora"
+          },
+          {
+            "trainingKernel": "qwen_image_2_1_edit_lora"
+          },
+          {
+            "trainingKernel": "wan_lora"
+          },
+          {
+            "trainingKernel": "wan_moe_lora"
+          },
+          {
+            "trainingKernel": "ltx_mlx_lora"
+          },
+          {
+            "trainingKernel": "sd3_lora"
+          },
+          {
+            "trainingKernel": "krea_lora"
+          },
+          {
+            "trainingKernel": "z_image_lora"
+          },
+          {
+            "trainingKernel": "flux3_klein_lora"
+          },
+          {
+            "trainingKernel": "flux3_klein_edit_lora"
+          }
+        ]
+      },
+      "ui": {
+        "label": "QLoRA quantized base",
+        "renderer": "checkbox"
+      }
+    },
+    {
+      "id": "training.advanced.optimizerPrecision",
+      "location": "training.config.advanced",
+      "key": "optimizerPrecision",
+      "shape": "text",
+      "default": {
+        "literal": "\"fp32\""
+      },
+      "appliesWhen": {
+        "trainingTarget": "id"
+      },
+      "ui": {
+        "label": "Optimizer precision",
         "renderer": "text"
       }
     },
@@ -11922,6 +12475,70 @@
       }
     },
     {
+      "id": "training.advanced.iris.repa_conditioning",
+      "location": "training.config.advanced.iris",
+      "key": "repa_conditioning",
+      "shape": "text",
+      "default": {
+        "literal": "\"on_the_fly\""
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "REPA conditioning",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris.optimizer_offload",
+      "location": "training.config.advanced.iris",
+      "key": "optimizer_offload",
+      "shape": "text",
+      "default": {
+        "literal": "\"none\""
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingId": "iris_3b_generation"
+          },
+          {
+            "trainingId": "iris_3b_depth"
+          }
+        ]
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "Optimizer offload",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris.optimizer_precision",
+      "location": "training.config.advanced.iris",
+      "key": "optimizer_precision",
+      "shape": "text",
+      "default": {
+        "literal": "\"fp32\""
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingId": "iris_3b_generation"
+          },
+          {
+            "trainingId": "iris_3b_depth"
+          }
+        ]
+      },
+      "ui": {
+        "label": "Optimizer precision",
+        "renderer": "text"
+      }
+    },
+    {
       "id": "training.advanced.iris.keep_last_checkpoints",
       "location": "training.config.advanced.iris",
       "key": "keep_last_checkpoints",
@@ -13125,6 +13742,39 @@
       },
       "ui": {
         "label": "Adapter init",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.optimizer_offload",
+      "location": "training.config.advanced.iris_restore",
+      "key": "optimizer_offload",
+      "shape": "text",
+      "default": {
+        "literal": "\"none\""
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "Optimizer offload",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.optimizer_precision",
+      "location": "training.config.advanced.iris_restore",
+      "key": "optimizer_precision",
+      "shape": "text",
+      "default": {
+        "literal": "\"fp32\""
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "Optimizer precision",
         "renderer": "text"
       }
     },

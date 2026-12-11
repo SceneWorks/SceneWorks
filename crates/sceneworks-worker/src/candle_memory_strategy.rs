@@ -79,6 +79,159 @@ const SDXL_OVERLAY_RECEIPT_PREFIX: &str = "sdxl.overlay.ordered.sha256:";
 /// states it; the fallback is the geometry the rows have always been read as).
 pub(crate) const MANIFEST_ROW_DEFAULT_MEASURED_PIXELS: u64 = 1_048_576;
 
+/// Build a contract-validated optimized [`CandleMemoryEvaluation`] when the Candle bespoke or
+/// shared ladder has no fitting candidate of its own, yet the live VRAM budget covers the cell's
+/// [`crate::admission::ComputedMinimum`] (`SW-7419` / `MMA-3`, `D4`, `E5`, `E6`).
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+pub(crate) fn minimum_override_candle_evaluation(
+    contract: &gen_core::MemoryProviderContract,
+    tier_key: &str,
+    request_mode: &str,
+    overlay: Option<&str>,
+    geometry: MemoryGeometry,
+    has_reference: bool,
+    use_pid: bool,
+    has_phases: bool,
+    budget: Option<VramBudget>,
+    reserve_gb: f64,
+    cache_state: MemoryCacheState,
+    minimum: &crate::admission::ComputedMinimum,
+    evidence_revision: &str,
+) -> CandleMemoryEvaluation {
+    let tier = MemoryNumericTier {
+        precision: Precision::Bf16,
+        quant: match tier_key {
+            "q4" => Some(Quant::Q4),
+            "q8" => Some(Quant::Q8),
+            _ => None,
+        },
+        component_precision_floors: &[],
+    };
+    let anchor_selection = MemorySelection {
+        strategy: minimum.optimized_strategy,
+        parameters: minimum.optimized_parameters,
+        tier,
+    };
+    let (selection, memory) = if contract.validate_selection(&anchor_selection).is_ok() {
+        (
+            anchor_selection,
+            contract.generation_memory(&anchor_selection),
+        )
+    } else {
+        let mut chosen: Option<(MemorySelection, Option<GenerationMemory>)> = None;
+        for strategy in MemoryStrategy::ALL.into_iter().rev() {
+            if !matches!(
+                contract.capability(strategy).map(|cap| &cap.support),
+                Some(gen_core::MemoryStrategySupport::Implemented)
+            ) {
+                continue;
+            }
+            let engaged = contract.engaged_composition(strategy);
+            if let Some(params) = estimates::estimate_floor_parameters(contract, &engaged) {
+                let candidate = MemorySelection {
+                    strategy,
+                    parameters: params,
+                    tier,
+                };
+                if contract.validate_selection(&candidate).is_ok() {
+                    chosen = Some((candidate, contract.generation_memory(&candidate)));
+                    break;
+                }
+            }
+        }
+        chosen.unwrap_or_else(|| {
+            let mem = (minimum.optimized_strategy != MemoryStrategy::Resident).then(|| {
+                crate::admission::image::generation_memory_for_strategy(
+                    minimum.optimized_strategy,
+                    minimum.optimized_parameters,
+                )
+            });
+            (anchor_selection, mem)
+        })
+    };
+    let (calibration_abi, calibration_fingerprint) = contract
+        .calibration
+        .as_ref()
+        .map_or((0, String::new()), |c| (c.abi, c.fingerprint.clone()));
+    let mode = crate::memory_strategy::memory_mode_from_mode_key(request_mode);
+    let predicted_peak_gb = minimum.minimum_bytes as f64 / BYTES_PER_GIB;
+    let (total_bytes, committed_bytes, available_gb) = match budget {
+        Some(b) => {
+            let total_b = crate::admission::budget::gib_to_bytes_rounded(b.total_gb);
+            let free_b = crate::admission::budget::gib_to_bytes_rounded(b.free_gb).min(total_b);
+            (
+                total_b,
+                total_b.saturating_sub(free_b),
+                (b.free_gb - reserve_gb).max(0.0),
+            )
+        }
+        None => (0, 0, 0.0),
+    };
+    let reserve_bytes = crate::admission::budget::gib_to_bytes_rounded(reserve_gb);
+    let optimization_authority = if !selection.strategy.is_optimized() {
+        gen_core::MemoryOptimizationAuthority::Resident
+    } else if minimum.basis == crate::admission::EvidenceBasis::Measured {
+        gen_core::MemoryOptimizationAuthority::Calibrated
+    } else {
+        gen_core::MemoryOptimizationAuthority::Estimated
+    };
+    let basis = if minimum.basis == crate::admission::EvidenceBasis::Measured {
+        crate::memory_strategy::CandidateBasis::Measured
+    } else {
+        crate::memory_strategy::CandidateBasis::EstimateAnchorDerived {
+            lane: crate::memory_strategy::AnchorDerivationLane::Image,
+        }
+    };
+    CandleMemoryEvaluation {
+        memory,
+        context: MemoryRunContext {
+            selection,
+            optimization_authority,
+            calibration_abi,
+            calibration_fingerprint,
+            load_shape: contract.load_shape,
+            mode,
+            has_reference,
+            use_pid,
+            has_phases,
+            geometry,
+            reference_resources: None,
+            overlay: overlay.map(str::to_owned),
+            budget: gen_core::MemoryBudget {
+                total_bytes,
+                committed_bytes,
+                reclaimable_bytes: 0,
+                reserved_headroom_bytes: reserve_bytes,
+            },
+            predicted_peak_bytes: minimum.minimum_bytes,
+            cache_state,
+            evidence_revision: minimum
+                .source_anchor_id
+                .clone()
+                .unwrap_or_else(|| evidence_revision.to_owned()),
+            low_res_start: None,
+        },
+        predicted_peak_gb,
+        measured_endpoint_peak_bytes: None,
+        warm_staged: None,
+        basis,
+        phase_peaks: None,
+        admitted: AdmittedBudget {
+            needed_gb: predicted_peak_gb,
+            available_gb,
+            reserve_gb,
+        },
+        prefix_kv_cache: None,
+        peak_includes_reserve: false,
+        admitted_peak_bytes: minimum.minimum_bytes,
+        equivalent_candidates: Vec::new(),
+    }
+}
+
 pub(crate) struct CandleMemoryEvaluation {
     pub memory: Option<GenerationMemory>,
     pub context: MemoryRunContext,

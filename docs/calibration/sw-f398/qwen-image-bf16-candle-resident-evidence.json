@@ -1,0 +1,215 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "SceneWorks/qwen-image-mlx",
+        "resolvedRevision": "8080a4171f1c8b7fca6c30491eafbe6ffab754bf",
+        "variant": "bf16"
+      },
+      "backend": "candle",
+      "calibrationFingerprint": "qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
+      "capturedAt": "2026-12-07T14:40:36Z",
+      "coTenantCensus": {
+        "admission": "fits",
+        "coTenants": [
+          {
+            "active": false,
+            "mem": "-",
+            "name": "D:\\actions-runner-4\\_work\\SceneWorks\\SceneWorks\\target\\debug\\deps\\sceneworks_worker-fe5c7eb62e3fa441.exe",
+            "pid": 21964,
+            "sm": "-",
+            "type": "C",
+            "usedBytes": 0
+          },
+          {
+            "active": false,
+            "mem": "-",
+            "name": "C:\\Users\\Michael\\AppData\\Local\\Programs\\SceneWorks\\sceneworks-api-candle.exe",
+            "pid": 49472,
+            "sm": "-",
+            "type": "C",
+            "usedBytes": 0
+          }
+        ],
+        "freeBytes": 100919148544,
+        "gpu": "1",
+        "observedAt": "2026-12-07T14:39:48.152Z",
+        "requirementBytes": 52939456512,
+        "requirementSource": "packaged qwen_image:bf16:candle:resident anchor envelope",
+        "reserveBytes": 2147483648,
+        "schemaVersion": 1,
+        "totalBytes": 102641958912,
+        "usedBytes": 1253048320,
+        "utilizationPercent": 0
+      },
+      "diagnostics": {
+        "adapter": "memory-candle-adapter:qwen_image-five-rung-reference",
+        "blockers": [
+          "SC-15817 five-rung conformance measures exact per-rung memory, strategy identity, and loadability; it intentionally remains gated because this run does not repeat each sibling story's promotion-quality, negative-mutation, and lifecycle suite"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "conditioningDevicePeakDelta",
+            "unit": "bytes",
+            "value": 70419218432
+          },
+          {
+            "name": "denoiseDevicePeakDelta",
+            "unit": "bytes",
+            "value": 70958186496
+          },
+          {
+            "name": "decodeDevicePeakDelta",
+            "unit": "bytes",
+            "value": 80990961664
+          },
+          {
+            "name": "overallDevicePeakDelta",
+            "unit": "bytes",
+            "value": 80990961664
+          },
+          {
+            "name": "referenceImages",
+            "unit": "count",
+            "value": 0
+          }
+        ]
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "qwen-image-candle-bf16-seed15817-step2-resident",
+      "hardware": {
+        "computeCapability": "12.0",
+        "deviceId": "1",
+        "driverVersion": "621.47",
+        "memoryBytes": 102641958912,
+        "name": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+        "probe": "C:\\WINDOWS\\System32\\nvidia-smi.exe selected through CUDA_VISIBLE_DEVICES",
+        "runtimeVersion": "12.9"
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-c2320bfef5d51420e445",
+      "loadShape": "deferred_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "SceneWorks/qwen-image-mlx@8080a4171f1c8b7fca6c30491eafbe6ffab754bf:bf16",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-8bf9cf5d937086727d60",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 70419218432,
+          "allocatorBytes": 70419218432,
+          "reclaimableBytes": 0
+        },
+        "decode": {
+          "activeBytes": 80990961664,
+          "allocatorBytes": 80990961664,
+          "reclaimableBytes": 0
+        },
+        "denoise": {
+          "activeBytes": 70958186496,
+          "allocatorBytes": 70958186496,
+          "reclaimableBytes": 0
+        },
+        "overall": {
+          "activeBytes": 80990961664,
+          "allocatorBytes": 80990961664,
+          "reclaimableBytes": 0
+        }
+      },
+      "predictedPeakBytes": null,
+      "quality": {
+        "result": "not_run"
+      },
+      "repositories": {
+        "inference": {
+          "closureDigest": "294a6f922c807fd3b60e6566d959ec68395387ccc3f187d9af4649061cdf7b4c",
+          "dirty": false,
+          "revision": "1e49f2be61536a84ba6ed9b57c32284b5a4329b8"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:e068f3903b38f7ded047dcb80960863793cebb83f31d4f3d928643f312dd5f56",
+          "revision": "5442b4330590bb793cc1ec79f7f44ae6dc3f1cab"
+        }
+      },
+      "scenarios": [
+        {
+          "name": "exact_fit",
+          "reason": "SC-15817 five-rung conformance measures exact per-rung memory, strategy identity, and loadability; it intentionally remains gated because this run does not repeat each sibling story's promotion-quality, negative-mutation, and lifecycle suite",
+          "result": "not_run"
+        },
+        {
+          "name": "unknown_budget",
+          "reason": "SC-15817 five-rung conformance measures exact per-rung memory, strategy identity, and loadability; it intentionally remains gated because this run does not repeat each sibling story's promotion-quality, negative-mutation, and lifecycle suite",
+          "result": "not_run"
+        },
+        {
+          "name": "stale_evidence",
+          "reason": "SC-15817 five-rung conformance measures exact per-rung memory, strategy identity, and loadability; it intentionally remains gated because this run does not repeat each sibling story's promotion-quality, negative-mutation, and lifecycle suite",
+          "result": "not_run"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "SC-15817 five-rung conformance measures exact per-rung memory, strategy identity, and loadability; it intentionally remains gated because this run does not repeat each sibling story's promotion-quality, negative-mutation, and lifecycle suite",
+          "result": "not_run"
+        },
+        {
+          "name": "cancel",
+          "reason": "SC-15817 five-rung conformance measures exact per-rung memory, strategy identity, and loadability; it intentionally remains gated because this run does not repeat each sibling story's promotion-quality, negative-mutation, and lifecycle suite",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "SC-15817 five-rung conformance measures exact per-rung memory, strategy identity, and loadability; it intentionally remains gated because this run does not repeat each sibling story's promotion-quality, negative-mutation, and lifecycle suite",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "reason": "SC-15817 five-rung conformance measures exact per-rung memory, strategy identity, and loadability; it intentionally remains gated because this run does not repeat each sibling story's promotion-quality, negative-mutation, and lifecycle suite",
+          "result": "not_run"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; the Candle Qwen-Image base-only text-to-image path executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "gated",
+      "strategy": {
+        "engagedRungs": [
+          "resident"
+        ],
+        "parameters": {},
+        "rung": "resident"
+      },
+      "sweep": {
+        "axes": [],
+        "cases": [
+          {
+            "parameters": {},
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": false
+      },
+      "target": {
+        "anchorRegime": "resident",
+        "geometry": {
+          "batch": 1,
+          "frames": 1,
+          "height": 1024,
+          "width": 1024
+        },
+        "mode": "text_to_image",
+        "modelId": "qwen_image",
+        "overlay": "none",
+        "provider": "qwen_image",
+        "tier": "bf16"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}

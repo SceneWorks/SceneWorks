@@ -93,6 +93,7 @@ fn compaction_reclaims_a_fragmented_file_and_skips_a_dense_one() {
             duplicate_of_job_id: None,
             attempts: 1,
             initial_status: None,
+            memory_warning: None,
         })
         .expect("job creates");
 

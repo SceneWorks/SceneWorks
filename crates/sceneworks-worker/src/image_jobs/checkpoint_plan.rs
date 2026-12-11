@@ -2649,6 +2649,28 @@ pub(super) async fn generate_checkpoint_plan_stream(
     // the cached floor adds the shared companion weights to the exact prepared file sizes.
     // The replaced transformer stays outside the floor, and independently staged component
     // files are validated and priced through their pins.
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let overlay_bytes =
+        crate::admission::image::request_overlay_bytes_for_minimum(&request.loras, Some(&spec));
+    let plan_backend = if cfg!(target_os = "macos") {
+        "mlx"
+    } else {
+        "candle"
+    };
+    let plan_tier = crate::payload::tier_for_bits(quant_bits, "bf16");
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        plan_backend,
+        plan_tier,
+        width,
+        height,
+        request.image_count().max(1),
+        0,
+        overlay_bytes,
+        &request.mode,
+        exact_replay_pin.is_some(),
+    );
     #[cfg(target_os = "macos")]
     let memory_plan = crate::mlx_fit_gate::MlxRequestPlan::try_for_spec_and_manifest(
         engine_id,
@@ -2665,7 +2687,10 @@ pub(super) async fn generate_checkpoint_plan_stream(
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     let cold_admission =
         prepare_checkpoint_plan_candle_floor(&request.model, settings, &sources, &spec)?
-            .with_pag_workspace(nag_workspace);
+            .with_pag_workspace(nag_workspace)
+            .with_minimum(cell_minimum)
+            .with_exact_replay(exact_replay_pin)
+            .with_warning_reporter(api, settings, &job.id);
 
     let checkpoint_id = sources.checkpoint_id.clone();
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
@@ -2780,11 +2805,19 @@ pub(super) async fn generate_checkpoint_plan_stream(
     };
 
     #[cfg(target_os = "macos")]
+    let run_warning_runtime = tokio::runtime::Handle::current();
+    #[cfg(target_os = "macos")]
+    let run_warning_api = api.clone();
+    #[cfg(target_os = "macos")]
+    let run_warning_settings = settings.clone();
+    #[cfg(target_os = "macos")]
+    let run_warning_job_id = job.id.clone();
+    #[cfg(target_os = "macos")]
     let (cancel, rx, blocking) = start_cached_gen_stream_with_request_state_using(
         job.id.clone(),
         engine_id,
         0,
-        spec,
+        crate::generator_cache::GeneratorRequestLoad::from(spec).with_minimum(cell_minimum.clone()),
         format!("Checkpoint plan {checkpoint_id:?} load failed"),
         load_generator,
         move |model,
@@ -2804,7 +2837,7 @@ pub(super) async fn generate_checkpoint_plan_stream(
                     if cancel.is_cancelled() {
                         return Ok(None);
                     }
-                    let evaluation = crate::mlx_fit_gate::evaluate_request(
+                    let evaluation = crate::mlx_fit_gate::evaluate_request_with_minimum(
                         model,
                         &memory_plan,
                         &memory_inputs,
@@ -2812,7 +2845,24 @@ pub(super) async fn generate_checkpoint_plan_stream(
                         loaded_policy.offload_policy,
                         warm_policy.take(),
                         external_committed_bytes,
+                        cell_minimum.as_ref(),
+                        exact_replay_pin.as_ref(),
                     )?;
+                    if let Some(warning) =
+                        crate::admission::image::below_minimum_warning_for_mlx_evaluation(
+                            &evaluation,
+                            cell_minimum.as_ref(),
+                            exact_replay_pin.as_ref(),
+                        )
+                    {
+                        crate::progress::spawn_report_memory_warning(
+                            &run_warning_runtime,
+                            run_warning_api.clone(),
+                            run_warning_settings.clone(),
+                            run_warning_job_id.clone(),
+                            warning,
+                        );
+                    }
                     request_cache_state = gen_core::MemoryCacheState::Warm;
                     let _request_memory_limit = evaluation
                         .process_limit_bytes

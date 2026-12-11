@@ -43,6 +43,7 @@ export function evaluatePredicate(predicate, ctx = {}) {
   }
   if ("adapter" in predicate) return model?.adapter === predicate.adapter;
   if ("generator" in predicate) return readField(features, "id") === predicate.generator;
+  if ("modelId" in predicate) return model?.id === predicate.modelId;
   if ("modelField" in predicate) return isEnabledValue(readField(model, predicate.modelField));
   if ("modelNotFalse" in predicate) return readField(model, predicate.modelNotFalse) !== false;
   if ("modelContains" in predicate) {

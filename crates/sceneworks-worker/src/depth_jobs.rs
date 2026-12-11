@@ -190,7 +190,34 @@ where
         .await
         .ok();
     let declaration = DepthAdmission::from_payload(&job.payload, ADMISSION_LANE)?;
-    admission_decision(&declaration, &plan, available_gb)?;
+    let manifest_entry = job
+        .payload
+        .get("modelManifestEntry")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        "iris_3b_depth",
+        &manifest_entry,
+        ADMISSION_LANE,
+        "fp16",
+        plan.model_width,
+        plan.model_height,
+        1,
+        0,
+        0,
+        "image_depth",
+        false,
+    );
+    if let Some(warning) = admission_decision_with_minimum(
+        &declaration,
+        &plan,
+        available_gb,
+        cell_minimum.as_ref(),
+        None,
+    )? {
+        crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+    }
 
     // SW-7063 (`LANE-4` / `M11`): stage both `.npy` and `.preview.png` companion privately under
     // `<project>/.staging/attempts/<job_id>/<attempt_id>/assets/depth/...` so zero public files
@@ -602,11 +629,23 @@ const ADMISSION_LANE: &str = "candle";
 
 /// Admit or refuse BEFORE loading. Never shrinks the requested resolution: a refusal names the
 /// numbers and the explicit alternative (a smaller cap).
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn admission_decision(
     declaration: &DepthAdmission,
     plan: &DepthInputPlan,
     available_gb: Option<f64>,
 ) -> WorkerResult<()> {
+    admission_decision_with_minimum(declaration, plan, available_gb, None, None).map(|_| ())
+}
+
+/// Minimum-aware Iris-3B depth admission (`SW-7419` / `MMA-3`, `D4`, `D8`, `E5`).
+pub(crate) fn admission_decision_with_minimum(
+    declaration: &DepthAdmission,
+    plan: &DepthInputPlan,
+    available_gb: Option<f64>,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+    exact_replay: Option<&sceneworks_core::admission::ExactReplayPin>,
+) -> WorkerResult<Option<sceneworks_core::admission::MemoryWarning>> {
     let pixels = u64::from(plan.model_width) * u64::from(plan.model_height);
     let needed_gb = declaration.predicted_peak_gb(pixels);
     let backend = if cfg!(target_os = "macos") {
@@ -614,8 +653,15 @@ pub(crate) fn admission_decision(
     } else {
         "candle"
     };
-    let decision = crate::admission::utility::admit_iris_depth(backend, needed_gb, available_gb);
-    match decision {
+    let resolved = crate::admission::utility::admit_iris_depth_with_minimum(
+        backend,
+        needed_gb,
+        available_gb,
+        None,
+        minimum,
+        exact_replay,
+    );
+    match resolved.decision {
         crate::admission::AdmissionDecision::Refuse(refusal) => {
             let detail = if refusal.reason_code == "budget_probe_unavailable" {
                 "the GPU memory budget is unavailable; refusing an unbounded depth run".to_owned()
@@ -635,7 +681,7 @@ pub(crate) fn admission_decision(
                 refusal.with_message(format!("[{MEMORY_ADMISSION}] {detail}")),
             ))
         }
-        _ => Ok(()),
+        _ => Ok(resolved.warning),
     }
 }
 

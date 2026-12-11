@@ -890,7 +890,14 @@ fn partial_work_prices_only_the_stages_it_runs() {
     let (_, floor) = est.unified_floor();
     let sum: u64 = est.stages.iter().map(|s| s.total_bytes()).sum();
     assert!(floor < sum);
-    // A longer recording costs more, up to the fixed 300 s window.
+    // Every active recording zero-pads to the fixed 300 s SheetSage2 window
+    // (`estimate_pinned_window_memory`, OPT-21 / SW-7448): any positive duration prices the full
+    // padded 300 s window (strictly above an empty 0 s window) and caps at one window.
+    let empty = priced(
+        &transcription_shape(&entry, Yue2Tier::Q4, 0).unwrap(),
+        Yue2Backend::Metal,
+        Yue2Controls::production(),
+    );
     let longer = priced(
         &transcription_shape(&entry, Yue2Tier::Q4, 300).unwrap(),
         Yue2Backend::Metal,
@@ -901,12 +908,11 @@ fn partial_work_prices_only_the_stages_it_runs() {
         Yue2Backend::Metal,
         Yue2Controls::production(),
     );
-    assert!(
-        longer
-            .stage(Yue2Stage::Transcription)
-            .unwrap()
-            .total_bytes()
-            > stage.total_bytes()
+    assert!(stage.total_bytes() > empty.stage(Yue2Stage::Transcription).unwrap().total_bytes());
+    assert_eq!(
+        longer.stage(Yue2Stage::Transcription),
+        Some(stage),
+        "180 s and 300 s both pad to the fixed 300 s window"
     );
     assert_eq!(
         longer.stage(Yue2Stage::Transcription),
@@ -2596,4 +2602,587 @@ fn corrected_metal_lease_blocks_concurrent_admission_below_observed_usage() {
             );
         }
     }
+}
+
+#[test]
+fn sw7423_e5_decide_with_minimum_upgrades_to_optimized_below_measured_minimum_preserving_pins() {
+    const GIB: u64 = 1 << 30;
+    let pins = Yue2Pins {
+        offload_ar: None,
+        attention: None,
+        decode: Some(DecodePin::Core(4)),
+    };
+    let s = Yue2Shape {
+        tier: Yue2Tier::Q4,
+        precision: Yue2Precision::Default,
+        ar: Yue2ArMode::Native,
+        text_tokens: 512,
+        work: Yue2Work::Generate {
+            planning: Yue2Planning::Off,
+            semantic_max_tokens: 4000,
+            cfg: false,
+        },
+        decoder_bytes: 530_546_498,
+        transcription_secs: None,
+        transcriber_bytes: 0,
+        pins,
+    };
+    // Ample budget so `decide` admits with production (non-optimized) controls, while a higher
+    // `measured_minimum_bytes` puts the live budget below the measured minimum (`!live_covers_minimum`).
+    let ample_cuda = Yue2Budget::Dedicated {
+        free_bytes: 24 * GIB,
+        total_bytes: 24 * GIB,
+        reclaimable_bytes: 0,
+        host_available_bytes: Some(64 * GIB),
+        gpu_id: "0".to_owned(),
+        compute_cap: None,
+    };
+    let base_admit = admitted(decide("yue2", &s, Some(&ample_cuda), 0));
+    assert!(
+        !base_admit.controls.offload_ar,
+        "sanity: ample budget chooses non-offload production controls"
+    );
+    let expected_opt = Yue2Controls::optimized(Yue2Backend::Cuda, pins);
+    assert_eq!(
+        expected_opt.decode_core_frames, 4,
+        "explicit decode pin preserved"
+    );
+    assert!(
+        expected_opt.offload_ar,
+        "unpinned offload upgrades to optimized"
+    );
+
+    // E5 on Admit: below measured minimum -> upgraded to optimized controls (pins preserved).
+    match decide_with_minimum("yue2", &s, Some(&ample_cuda), 0, Some(30 * GIB)) {
+        Yue2Admission::Admit(est) => assert_eq!(est.controls, expected_opt),
+        other => panic!("expected Admit upgraded to optimized controls under E5, got {other:?}"),
+    }
+
+    // E5 on AdmitAfterEvict: budget needs eviction for `decide`, and even after reclaim is still
+    // below `measured_minimum_bytes` -> AdmitAfterEvict upgraded to optimized controls (pins preserved).
+    let evict_metal = Yue2Budget::Unified {
+        backend: Yue2Backend::Metal,
+        capacity_bytes: 32 * GIB,
+        resident_bytes: 28 * GIB,
+        reclaimable_bytes: 28 * GIB,
+    };
+    assert!(matches!(
+        decide("yue2", &s, Some(&evict_metal), 0),
+        Yue2Admission::AdmitAfterEvict(_)
+    ));
+    let expected_metal_opt = Yue2Controls::optimized(Yue2Backend::Metal, pins);
+    assert_eq!(expected_metal_opt.decode_core_frames, 4);
+    match decide_with_minimum("yue2", &s, Some(&evict_metal), 0, Some(40 * GIB)) {
+        Yue2Admission::AdmitAfterEvict(est) => assert_eq!(est.controls, expected_metal_opt),
+        other => panic!(
+            "expected AdmitAfterEvict upgraded to optimized controls under E5, got {other:?}"
+        ),
+    }
+
+    // Negative control: when live budget covers `measured_minimum_bytes`, `decide`'s cheaper
+    // controls are preserved unchanged.
+    match decide_with_minimum("yue2", &s, Some(&ample_cuda), 0, Some(4 * GIB)) {
+        Yue2Admission::Admit(est) => assert_eq!(est.controls, base_admit.controls),
+        other => panic!("expected Admit keeping production controls above minimum, got {other:?}"),
+    }
+}
+
+#[test]
+fn sw7423_d4_transcription_honors_measured_anchor_on_host_and_unified_budgets() {
+    use sceneworks_core::memory_anchor::{
+        packaged_memory_anchors, AnchorBackend, AnchorRole, AudioMemoryAnchor,
+    };
+
+    const GIB: u64 = 1 << 30;
+    let mut store = packaged_memory_anchors().expect("packaged store").clone();
+    let measured_candle = 2 * GIB;
+    let measured_mlx = 2 * GIB + (256 << 20);
+    store.audio_anchors = vec![
+        AudioMemoryAnchor {
+            id: "yue2_transcription:candle:f32:transcribe:opt".to_owned(),
+            model_id: "yue2_transcription".to_owned(),
+            backend: AnchorBackend::Candle,
+            tier: "f32".to_owned(),
+            mode: "transcribe".to_owned(),
+            anchor_role: AnchorRole::Optimized,
+            anchor_tokens: 7_500,
+            anchor_duration_secs: Some(300),
+            peak_bytes: measured_candle,
+            host_peak_bytes: None,
+            bytes_per_token: 65_536,
+            fixed_floor_bytes: Some(1_500_000_000),
+            max_tokens: Some(7_500),
+            source: None,
+        },
+        AudioMemoryAnchor {
+            id: "yue2_transcription:mlx:f32:transcribe:opt".to_owned(),
+            model_id: "yue2_transcription".to_owned(),
+            backend: AnchorBackend::Mlx,
+            tier: "f32".to_owned(),
+            mode: "transcribe".to_owned(),
+            anchor_role: AnchorRole::Optimized,
+            anchor_tokens: 7_500,
+            anchor_duration_secs: Some(300),
+            peak_bytes: measured_mlx,
+            host_peak_bytes: None,
+            bytes_per_token: 65_536,
+            fixed_floor_bytes: Some(1_500_000_000),
+            max_tokens: Some(7_500),
+            source: None,
+        },
+    ];
+
+    let source_bytes = 256 << 20;
+    let analytic_needed = 5 * GIB;
+
+    // Dedicated (HostRam): live host budget covers `measured_candle + source_bytes` but is well
+    // below `analytic_needed` -> D4 admits without post-source-guard refusal.
+    let min_candle = transcription_measured_minimum_bytes(&store, Yue2Backend::Cuda, 300)
+        .expect("measured candle transcription anchor");
+    assert_eq!(min_candle, measured_candle);
+    let host_budget_exact = Yue2Budget::Dedicated {
+        free_bytes: 0,
+        total_bytes: 0,
+        reclaimable_bytes: 0,
+        host_available_bytes: Some(min_candle + source_bytes),
+        gpu_id: "0".to_owned(),
+        compute_cap: None,
+    };
+    assert!(transcription_host_fit(analytic_needed, &host_budget_exact, 0).is_err());
+    assert_eq!(
+        transcription_admits_with_minimum(
+            analytic_needed,
+            source_bytes,
+            &host_budget_exact,
+            0,
+            Some(min_candle),
+        ),
+        Some(min_candle + source_bytes)
+    );
+    // 1 byte below `measured_min + source_bytes` refuses.
+    let host_budget_short = Yue2Budget::Dedicated {
+        free_bytes: 0,
+        total_bytes: 0,
+        reclaimable_bytes: 0,
+        host_available_bytes: Some(min_candle + source_bytes - 1),
+        gpu_id: "0".to_owned(),
+        compute_cap: None,
+    };
+    assert_eq!(
+        transcription_admits_with_minimum(
+            analytic_needed,
+            source_bytes,
+            &host_budget_short,
+            0,
+            Some(min_candle),
+        ),
+        None
+    );
+
+    // Unified (Metal): live unified budget covers `measured_mlx + source_bytes` -> D4 admits.
+    let min_mlx = transcription_measured_minimum_bytes(&store, Yue2Backend::Metal, 300)
+        .expect("measured mlx transcription anchor");
+    assert_eq!(min_mlx, measured_mlx);
+    let unified_exact = metal(min_mlx + source_bytes);
+    assert!(transcription_host_fit(analytic_needed, &unified_exact, 0).is_err());
+    assert_eq!(
+        transcription_admits_with_minimum(
+            analytic_needed,
+            source_bytes,
+            &unified_exact,
+            0,
+            Some(min_mlx),
+        ),
+        Some(min_mlx + source_bytes)
+    );
+}
+
+#[test]
+fn sw7423_yue2_anchor_mode_keys_align_between_minimum_and_check() {
+    use sceneworks_core::admission::{yue2_anchor_mode, MinimumLookupContext, MinimumRegistry};
+    use sceneworks_core::contracts::JobType;
+    use sceneworks_core::memory_anchor::{
+        packaged_memory_anchors, AnchorBackend, AnchorRole, AudioMemoryAnchor,
+    };
+    use sceneworks_core::yue2_score::jobs::Yue2JobKind;
+
+    let mut store = packaged_memory_anchors().expect("packaged store").clone();
+    store.audio_anchors.clear();
+    let mode_peaks = [
+        ("create", 3_100_000_000u64),
+        ("cover", 3_200_000_000u64),
+        ("from_plan", 3_300_000_000u64),
+        ("render_version", 3_400_000_000u64),
+        ("plan", 3_500_000_000u64),
+        ("decode", 3_600_000_000u64),
+    ];
+    for (mode, peak) in mode_peaks {
+        store.audio_anchors.push(AudioMemoryAnchor {
+            id: format!("yue2:candle:q4:{mode}:opt"),
+            model_id: "yue2".to_owned(),
+            backend: AnchorBackend::Candle,
+            tier: "q4".to_owned(),
+            mode: mode.to_owned(),
+            anchor_role: AnchorRole::Optimized,
+            anchor_tokens: 4_000,
+            anchor_duration_secs: Some(60),
+            peak_bytes: peak,
+            host_peak_bytes: None,
+            bytes_per_token: 0,
+            fixed_floor_bytes: Some(peak),
+            max_tokens: Some(16_384),
+            source: None,
+        });
+    }
+
+    let registry = MinimumRegistry::default_providers();
+    let base_shape = |work: Yue2Work| Yue2Shape {
+        tier: Yue2Tier::Q4,
+        precision: Yue2Precision::Default,
+        ar: Yue2ArMode::Native,
+        text_tokens: 300,
+        work,
+        decoder_bytes: 530_546_498,
+        transcription_secs: None,
+        transcriber_bytes: 0,
+        pins: Yue2Pins::default(),
+    };
+
+    let request_with_song = |configure: fn(&mut gen_core::SongParams)| {
+        let mut req = default_request();
+        let audio = req.audio.get_or_insert_with(Default::default);
+        let song = audio.song.get_or_insert_with(Default::default);
+        configure(song);
+        req
+    };
+    let req_create = default_request();
+    let req_cover = request_with_song(|song| {
+        song.cover = Some(gen_core::SongCover {
+            mode: gen_core::SongCoverMode::Full,
+            score: "X:1\nK:C\nCDEF|".to_owned(),
+            keep: None,
+            translated_from: None,
+        });
+    });
+    let req_from_plan = request_with_song(|song| {
+        song.plan = Some(gen_core::SavedPlan {
+            dir: std::path::PathBuf::from("plan_dir"),
+            identity: None,
+        });
+    });
+    let req_render_version = request_with_song(|song| {
+        song.score = Some("X:1\nK:C\nCDEF|".to_owned());
+    });
+    let req_plan = request_with_song(|song| {
+        song.plan_only = true;
+    });
+    let req_decode = request_with_song(|song| {
+        song.cached_latents = Some(std::path::PathBuf::from("latents_dir"));
+    });
+
+    let gen_work = Yue2Work::Generate {
+        planning: Yue2Planning::Sample { max_tokens: 1000 },
+        semantic_max_tokens: 2000,
+        cfg: false,
+    };
+
+    let cases: Vec<(Yue2JobKind, &str, u64, Value, &GenerationRequest, Yue2Work)> = vec![
+        (
+            Yue2JobKind::Create,
+            "create",
+            3_100_000_000,
+            json!({ "model": "yue2", "yue2": { "kind": "create", "tier": "q4", "lyrics": "hi" } }),
+            &req_create,
+            gen_work,
+        ),
+        (
+            Yue2JobKind::Cover,
+            "cover",
+            3_200_000_000,
+            json!({ "model": "yue2", "yue2": { "kind": "cover", "tier": "q4", "lyrics": "hi", "cover": { "score": "X:1" } } }),
+            &req_cover,
+            gen_work,
+        ),
+        (
+            Yue2JobKind::FromPlan,
+            "from_plan",
+            3_300_000_000,
+            json!({ "model": "yue2", "yue2": { "kind": "fromPlan", "tier": "q4", "planJobId": "p1" } }),
+            &req_from_plan,
+            gen_work,
+        ),
+        (
+            Yue2JobKind::RenderVersion,
+            "render_version",
+            3_400_000_000,
+            json!({ "model": "yue2", "yue2": { "kind": "renderVersion", "tier": "q4", "versionId": "v1" } }),
+            &req_render_version,
+            gen_work,
+        ),
+        (
+            Yue2JobKind::Plan,
+            "plan",
+            3_500_000_000,
+            json!({ "model": "yue2", "yue2": { "kind": "plan", "tier": "q4", "lyrics": "hi" } }),
+            &req_plan,
+            Yue2Work::PlanOnly {
+                planning: Yue2Planning::Sample { max_tokens: 1000 },
+            },
+        ),
+        (
+            Yue2JobKind::Decode,
+            "decode",
+            3_600_000_000,
+            json!({ "model": "yue2", "yue2": { "kind": "decode", "tier": "q4", "sourceJobId": "s1" } }),
+            &req_decode,
+            Yue2Work::DecodeCached { frames: 2000 },
+        ),
+    ];
+
+    for (kind, expected_mode, expected_peak, payload, request, work) in cases {
+        assert_eq!(yue2_anchor_mode(kind), expected_mode);
+        let computed = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::AudioGenerate,
+                payload.as_object().unwrap(),
+                "candle",
+                Some(&store),
+            ))
+            .resolved()
+            .expect("resolved minimum")
+            .clone();
+        let s = base_shape(work);
+        let (inferred_mode, _, _) = anchor_lookup_params(request, &s, None);
+        let (explicit_mode, _, _) = anchor_lookup_params(request, &s, Some(kind));
+        assert_eq!(inferred_mode, expected_mode);
+        assert_eq!(explicit_mode, expected_mode);
+        let from_check_inferred =
+            measured_minimum_for_request(&store, "yue2", Yue2Backend::Cuda, request, &s, None);
+        let from_check_explicit = measured_minimum_for_request(
+            &store,
+            "yue2",
+            Yue2Backend::Cuda,
+            request,
+            &s,
+            Some(kind),
+        );
+        assert_eq!(computed.minimum_bytes, expected_peak);
+        assert_eq!(from_check_inferred, Some(expected_peak));
+        assert_eq!(from_check_explicit, Some(expected_peak));
+    }
+}
+
+#[cfg(native_lane)]
+#[test]
+fn opt21_portable_transcription_window_formula_matches_sheetsage2_provider() {
+    use crate::inference_runtime::audio_providers::candle_audio_sheetsage2::provider::estimate_pinned_window_memory;
+
+    let weights = transcriber_bytes(&builtin_yue2_entry()).unwrap();
+    for seconds in [0, 1, 30, 180, 300, 900] {
+        let engine = estimate_pinned_window_memory(weights, seconds);
+        let portable = pinned_transcription_window_bytes_portable(weights, seconds);
+        assert_eq!(
+            portable,
+            (engine.weight_bytes, engine.peak_working_bytes()),
+            "portable formula diverged from candle-audio-sheetsage2 at {seconds} s"
+        );
+    }
+}
+
+#[test]
+fn opt21_transcription_terms_charge_zero_vram_on_cpu_and_full_window_on_gpu() {
+    let weights = transcriber_bytes(&builtin_yue2_entry()).unwrap();
+    let (w, peak) = pinned_transcription_window_bytes(weights, 300);
+    let total = w + peak;
+
+    let cpu_stage = Yue2StageResidency {
+        stage: Yue2Stage::Transcription,
+        terms: transcription_terms(300, weights, Yue2Backend::Cpu),
+    };
+    assert_eq!(cpu_stage.device_bytes(), 0, "CPU fallback uses 0 VRAM");
+    assert_eq!(cpu_stage.host_bytes(), total);
+
+    let cuda_stage = Yue2StageResidency {
+        stage: Yue2Stage::Transcription,
+        terms: transcription_terms(300, weights, Yue2Backend::Cuda),
+    };
+    assert_eq!(cuda_stage.device_bytes(), total);
+    assert_eq!(cuda_stage.host_bytes(), w);
+
+    let metal_stage = Yue2StageResidency {
+        stage: Yue2Stage::Transcription,
+        terms: transcription_terms(300, weights, Yue2Backend::Metal),
+    };
+    assert_eq!(metal_stage.device_bytes(), total);
+    assert_eq!(metal_stage.host_bytes(), 0);
+}
+
+#[test]
+fn opt21_droppable_gpu_rung_engages_when_ample_and_drops_to_cpu_when_tight_or_optimized() {
+    let weights = transcriber_bytes(&builtin_yue2_entry()).unwrap();
+    let (w, peak) = pinned_transcription_window_bytes(weights, 180);
+    let window_total = w + peak;
+    let source_bytes = 64 << 20;
+    let cpu_needed = window_total + source_bytes;
+    let cuda_reserve = dedicated_reserve_bytes();
+
+    // 1. Dedicated CUDA with ample VRAM + host RAM and not optimized -> engages GPU rung.
+    let cuda_ample = Yue2Budget::Dedicated {
+        free_bytes: window_total + cuda_reserve,
+        total_bytes: 24 << 30,
+        reclaimable_bytes: 0,
+        host_available_bytes: Some(cpu_needed),
+        gpu_id: "0".into(),
+        compute_cap: Some(8.9),
+    };
+    let gpu_plan =
+        plan_transcription_admission(weights, 180, source_bytes, &cuda_ample, 0, 0, None, false)
+            .expect("ample CUDA admits");
+    assert_eq!(gpu_plan.target, TranscriptionDeviceTarget::AcceleratorOrCpu);
+    assert_eq!(gpu_plan.leased_device_bytes, window_total);
+    assert_eq!(gpu_plan.leased_host_bytes, w + source_bytes);
+    assert!(!gpu_plan.optimized_composition);
+
+    // 2. Same ample CUDA budget in optimized composition -> drops GPU rung to CPU (0 VRAM).
+    let opt_plan =
+        plan_transcription_admission(weights, 180, source_bytes, &cuda_ample, 0, 0, None, true)
+            .expect("optimized composition admits on CPU");
+    assert_eq!(opt_plan.target, TranscriptionDeviceTarget::Cpu);
+    assert_eq!(opt_plan.leased_device_bytes, 0);
+    assert_eq!(opt_plan.leased_host_bytes, cpu_needed);
+    assert!(opt_plan.optimized_composition);
+
+    // 3. Tight CUDA VRAM (1 byte below GPU window + reserve, or 0 VRAM) + ample host RAM ->
+    //    never refuses a job that fits on CPU; drops cleanly to CPU with 0 discrete VRAM.
+    for free_bytes in [window_total + cuda_reserve - 1, 0] {
+        let cuda_tight = Yue2Budget::Dedicated {
+            free_bytes,
+            total_bytes: 8 << 30,
+            reclaimable_bytes: 0,
+            host_available_bytes: Some(cpu_needed),
+            gpu_id: "0".into(),
+            compute_cap: Some(8.9),
+        };
+        let cpu_fallback = plan_transcription_admission(
+            weights,
+            180,
+            source_bytes,
+            &cuda_tight,
+            0,
+            0,
+            None,
+            false,
+        )
+        .expect("tight VRAM still admits on CPU");
+        assert_eq!(cpu_fallback.target, TranscriptionDeviceTarget::Cpu);
+        assert_eq!(cpu_fallback.leased_device_bytes, 0);
+        assert_eq!(cpu_fallback.leased_host_bytes, cpu_needed);
+    }
+
+    // 4. D4 measured-minimum fallback (host RAM below analytic, above measured min) even with
+    //    ample VRAM -> forces optimized composition and drops GPU rung to CPU.
+    let measured_min = 2 << 30;
+    let cuda_d4 = Yue2Budget::Dedicated {
+        free_bytes: 24 << 30,
+        total_bytes: 24 << 30,
+        reclaimable_bytes: 0,
+        host_available_bytes: Some(measured_min + source_bytes),
+        gpu_id: "0".into(),
+        compute_cap: Some(8.9),
+    };
+    let d4_plan = plan_transcription_admission(
+        weights,
+        180,
+        source_bytes,
+        &cuda_d4,
+        0,
+        0,
+        Some(measured_min),
+        false,
+    )
+    .expect("D4 measured minimum admits on CPU");
+    assert_eq!(d4_plan.target, TranscriptionDeviceTarget::Cpu);
+    assert!(d4_plan.optimized_composition);
+    assert_eq!(d4_plan.leased_device_bytes, 0);
+    assert_eq!(d4_plan.leased_host_bytes, measured_min + source_bytes);
+
+    // 5. Metal unified memory: ample unified budget engages Metal GPU; tight exact-CPU budget or
+    //    optimized composition falls back cleanly to CPU.
+    let metal_ample = metal(cpu_needed + METAL_PROCESS_RESERVE_BYTES);
+    let metal_gpu =
+        plan_transcription_admission(weights, 180, source_bytes, &metal_ample, 0, 0, None, false)
+            .expect("ample Metal admits");
+    assert_eq!(
+        metal_gpu.target,
+        TranscriptionDeviceTarget::AcceleratorOrCpu
+    );
+    assert_eq!(
+        metal_gpu.leased_device_bytes,
+        window_total + METAL_PROCESS_RESERVE_BYTES
+    );
+    assert_eq!(metal_gpu.leased_host_bytes, source_bytes);
+
+    let metal_opt =
+        plan_transcription_admission(weights, 180, source_bytes, &metal_ample, 0, 0, None, true)
+            .expect("Metal optimized admits on CPU");
+    assert_eq!(metal_opt.target, TranscriptionDeviceTarget::Cpu);
+    assert_eq!(metal_opt.leased_device_bytes, 0);
+    assert_eq!(metal_opt.leased_host_bytes, cpu_needed);
+
+    let metal_exact_cpu = metal(cpu_needed);
+    let metal_tight = plan_transcription_admission(
+        weights,
+        180,
+        source_bytes,
+        &metal_exact_cpu,
+        0,
+        0,
+        None,
+        false,
+    )
+    .expect("tight Metal falls back to CPU");
+    assert_eq!(metal_tight.target, TranscriptionDeviceTarget::Cpu);
+    assert_eq!(metal_tight.leased_device_bytes, 0);
+    assert_eq!(metal_tight.leased_host_bytes, cpu_needed);
+}
+
+#[test]
+fn compressed_audio_decode_cap_never_mixes_dedicated_vram_into_host_ram_or_starves_metal() {
+    let weights = transcriber_bytes(&builtin_yue2_entry()).unwrap();
+    let (w, peak) = pinned_transcription_window_bytes(weights, 300);
+    let window_total = w + peak;
+
+    // CUDA host with ample VRAM (24 GiB) and modest host RAM (6 GiB): even if another lease holds
+    // ~4.23 GiB of discrete VRAM + ~3.2 GiB of host RAM, `transcription_decode_cap_from_budget`
+    // must subtract ONLY `live_host` from `host_available_bytes` (never discrete `live_device`).
+    let cuda_modest_host = Yue2Budget::Dedicated {
+        free_bytes: 24 << 30,
+        total_bytes: 24 << 30,
+        reclaimable_bytes: 0,
+        host_available_bytes: Some(6 << 30),
+        gpu_id: "0".into(),
+        compute_cap: Some(8.9),
+    };
+    let cap = transcription_decode_cap_from_budget(&cuda_modest_host, window_total, w)
+        .expect("Dedicated VRAM lease must not starve host compressed decode cap");
+    assert_eq!(cap, ((6u64 << 30) - w) / 2);
+
+    // Metal unified host with 6.50 GiB free (just above window_total + METAL_PROCESS_RESERVE):
+    // compressed preflight reserves only the CPU baseline (`optimized_composition = true`), leaving
+    // ample decode headroom instead of starving ffmpeg decode under a premature GPU lease.
+    let metal_6_5g = metal(6_979_321_856); // 6.50 GiB
+    let preflight = plan_transcription_admission(weights, 300, 0, &metal_6_5g, 0, 0, None, true)
+        .expect("compressed preflight admits on CPU baseline");
+    assert_eq!(preflight.target, TranscriptionDeviceTarget::Cpu);
+    assert_eq!(preflight.leased_device_bytes, 0);
+    let metal_cap = transcription_decode_cap_from_budget(
+        &metal_6_5g,
+        preflight.leased_device_bytes,
+        preflight.leased_host_bytes,
+    )
+    .expect("Metal compressed decode cap remains generous under CPU preflight lease");
+    assert!(
+        metal_cap >= 1 << 30,
+        "expected >= 1 GiB compressed decode cap on 6.5 GiB free Metal, got {metal_cap}"
+    );
 }

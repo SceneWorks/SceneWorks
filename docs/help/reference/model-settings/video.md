@@ -118,6 +118,13 @@ How strongly the clip follows your prompt (classifier-free guidance). Higher val
 - **Models:** 6 of 13: Bernini, SCAIL-2, Wan2.2, Wan2.2 14B (I2V), Wan2.2 14B (T2V), Wan2.2 VACE-Fun (A14B).
 - **Setting key:** `advanced.guidanceScale`
 
+### Diffusion step caching
+
+Optional TeaCache / First-Block Cache acceleration for supported multi-step diffusion transformers. Off by default; skips transformer block evaluations on low-change denoising steps for faster renders with slight output differences.
+
+- **Models:** 7 of 13, all except Bernini, Krea Realtime 14B, MiniMax-H3, MiniMax-H3 References, SCAIL-2, Stable Video Diffusion.
+- **Setting key:** `advanced.stepCache`
+
 ### Transformer
 
 Chooses the LTX-2.5 transformer, and appears when LTX-2.5 is selected. **Distilled (default, 8 steps)** is the fast default. **Dev (guided, 30 steps)** runs the guided 30-step transformer followed by the bundled distilled refinement pass, so it is slower; it is also the only LTX-2.5 choice that shows **Negative prompt**.

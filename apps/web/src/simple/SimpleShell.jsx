@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { subscribeJobSubmitWarnings } from "../api/jobs.js";
 import { Icon } from "../components/Icons.jsx";
 import { Logo } from "../components/Logo.jsx";
 import { ConfirmHost } from "../appConfirm.jsx";
@@ -301,6 +302,10 @@ export function SimpleShell({
     toastTimer.current = setTimeout(() => setToastText(null), TOAST_MS);
   }, []);
 
+  useEffect(
+    () => subscribeJobSubmitWarnings((_warning, _job, text) => toast(text)),
+    [toast],
+  );
   // Hand off to a full-workspace screen: point the workspace at `view` AND flip the shell,
   // because setting the view alone would do nothing visible from in here. Refuses (with a
   // reason) when the viewport has Simple locked on, so a control can never look inert.

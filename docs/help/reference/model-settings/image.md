@@ -143,6 +143,13 @@ How the model applies **Guidance**. **CFG (standard)** is ordinary classifier-fr
 - **Models:** 4 of 51: Illustrious-XL v1.0 (anime), Illustrious-XL v2.0 (anime), RealVisXL (photoreal SDXL), Stable Diffusion XL.
 - **Setting key:** `advanced.guidanceMethod`
 
+### Diffusion step caching
+
+Optional TeaCache / First-Block Cache acceleration for supported multi-step diffusion transformers. Off by default; skips transformer block evaluations on low-change denoising steps for faster renders with slight output differences.
+
+- **Models:** 5 of 51: FLUX.2 [dev], Ideogram 4, Qwen Image 2.1, Stable Diffusion 3.5 Large, Stable Diffusion 3.5 Medium.
+- **Setting key:** `advanced.stepCache`
+
 ### Low-res start
 
 Runs the first part of the render on a smaller canvas, then enlarges it, adds fresh noise and finishes at full size. **Low-res steps (K)** sets how many steps run small (by default half the steps), and **Low-res scale** sets how small, from 0.25 to 0.9 (default 0.5). The **Resolved grid** line shows both sizes. It is available in Text mode and turns off when multi-phase denoise, structure control or poses are in use.

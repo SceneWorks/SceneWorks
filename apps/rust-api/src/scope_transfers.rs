@@ -1333,6 +1333,7 @@ mod tests {
                 duplicate_of_job_id: None,
                 attempts: 0,
                 initial_status: None,
+                memory_warning: None,
             })
             .unwrap();
         drop(submission);
@@ -1388,6 +1389,7 @@ mod tests {
                 duplicate_of_job_id: None,
                 attempts: 0,
                 initial_status: None,
+                memory_warning: None,
             })
             .unwrap();
         let (status, _) = request(

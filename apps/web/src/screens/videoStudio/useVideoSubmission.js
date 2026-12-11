@@ -80,6 +80,8 @@ export function useVideoSubmission({
   flashAttn,
   // SW-6132: the resolved `advanced.lossyAttention` block (null when off / unsupported).
   lossyAttention,
+  // SW-7444 / OPT-17: explicit user opt-in diffusion step caching (`null` when off / unsupported).
+  stepCache,
   supportsTextEncoderSelection,
   selectedTextEncoderModel,
   defaultTextEncoderId,
@@ -254,6 +256,8 @@ export function useVideoSubmission({
         ...(flashAttn === false ? { flashAttn: false } : {}),
         // SW-6132: only an explicit lossy attention opt-in is sent; absent is the exact path.
         ...(lossyAttention ? { lossyAttention } : {}),
+        // SW-7444 / OPT-17: explicit user opt-in diffusion step caching; omitted when off.
+        ...(stepCache ? { stepCache } : {}),
         ...(supportsPromptEnhancement && enhancePrompt
           ? { enhancePrompt: true }
           : {}),
