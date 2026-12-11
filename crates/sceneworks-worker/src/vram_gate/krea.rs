@@ -1360,7 +1360,7 @@ fn krea_turbo_fit_priced_with_pag(
                 1,
                 None,
                 crate::candle_memory_strategy::resident_growth_extrapolates(
-                    &provider_contract,
+                    provider_contract,
                     &growth,
                 ),
             )?;

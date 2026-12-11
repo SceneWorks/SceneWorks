@@ -1298,7 +1298,7 @@ pub(crate) fn evaluate_shared_image_inner_priced_with_resources_and_minimum(
             pair.resident_load_peak_bytes,
         )
     });
-    let resident_basis = resident_endpoint.as_ref().map_or(
+    let mut resident_basis = resident_endpoint.as_ref().map_or(
         crate::memory_strategy::CandidateBasis::Measured,
         |candidate| candidate.basis,
     );
@@ -1315,6 +1315,11 @@ pub(crate) fn evaluate_shared_image_inner_priced_with_resources_and_minimum(
     // large resident request was priced as a 1 MP one. Where the model's resident growth was
     // measured at two sizes, price the request from it (plus the same manifest headroom the row
     // carries) and never below the row. A certified artifact only: the anchors describe its bytes.
+    //
+    // The grown figure is the overlay-free base anchor's, so the request's runtime adapter bytes
+    // are charged on top of it, as the row's own price already carries them. Where it is the
+    // binding price, the candidate is a derived estimate, not a measurement: it pays the image
+    // law's admission allowance and reports itself as anchor-derived.
     if artifact_is_certified && resident_endpoint.is_none() {
         let store: Option<&sceneworks_core::memory_anchor::MemoryAnchorStore> =
             match ladder_anchors_override
@@ -1328,9 +1333,15 @@ pub(crate) fn evaluate_shared_image_inner_priced_with_resources_and_minimum(
             super::grown_resident_peak_bytes(store, model_id, tier_key, &contract, geometry)
         });
         if let Some(grown) = grown {
-            let padded =
-                grown.saturating_add((crate::vram_gate::HEADROOM_GB * BYTES_PER_GIB).ceil() as u64);
-            resident.predicted_peak_bytes = resident.predicted_peak_bytes.max(padded);
+            let padded = grown
+                .saturating_add(runtime_overlay_bytes)
+                .saturating_add((crate::vram_gate::HEADROOM_GB * BYTES_PER_GIB).ceil() as u64);
+            if padded > resident.predicted_peak_bytes {
+                resident.predicted_peak_bytes = padded;
+                resident_basis = crate::memory_strategy::CandidateBasis::EstimateAnchorDerived {
+                    lane: crate::memory_strategy::AnchorDerivationLane::Image,
+                };
+            }
         }
     }
     // sc-18097: estimate-floor candidates for every implemented optimized rung, so an unmeasured
