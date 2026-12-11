@@ -22556,6 +22556,78 @@
       }
     },
     {
+      "id": "regime:flux_dev:mlx:bf16:base:base:optimized:flux1-dev-bf16-mlx-shared-ladder-v1:imc-e813720430eed8a9c8dc",
+      "modelQuantId": "flux_dev:mlx:bf16",
+      "modelId": "flux_dev",
+      "modelFamily": "flux",
+      "route": "flux1_dev",
+      "provider": "flux1_dev",
+      "backend": "mlx",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/flux-dev-bf16-mlx-optimized-evidence.json",
+        "sha256": "f9c5adf7b006f2e01abe6e27b854ecb04ebdfbc11ea02f1f85e8cb1c95b00bb3",
+        "recordId": "imc-e813720430eed8a9c8dc",
+        "calibrationFingerprint": "flux1-dev-bf16-mlx-shared-ladder-v1",
+        "loaderClosureDigest": "1e9c9bc2364974a7fc4c1569955f3c340e833a2c04238c1c0d60256e092dd5a7"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 35425195530,
+        "denoise": 35963193322,
+        "decode": 39609708518
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 37432980166,
+        "denoise": 41773339054,
+        "decode": 65397518914
+      },
+      "overallAllocatorEnvelopeBytes": 65397518914,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 11416734204,
+        "transformer": 22161895809,
+        "decoder": 167772160
+      },
+      "modeComponentBytes": {
+        "character_image": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 57,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:flux_dev:mlx:q4:base:base:optimized:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-158d641aeced8a18b63b",
       "modelQuantId": "flux_dev:mlx:q4",
       "modelId": "flux_dev",
