@@ -13263,7 +13263,7 @@
       "stagedResidencyStructurallyNotApplicable": true
     },
     {
-      "id": "sensenova_u1_8b:mlx:q4:base:base:sensenova-u1-quality-q4-mlx-shared-ladder-v1:imc-623341bc53f0139b199a",
+      "id": "sensenova_u1_8b:mlx:q4:base:base:sensenova-u1-quality-q4-mlx-shared-ladder-v1:imc-57e7f0af3ba60fb1a2a8",
       "modelQuantId": "sensenova_u1_8b:mlx:q4",
       "modelId": "sensenova_u1_8b",
       "modelFamily": "sensenova-u1",
@@ -13291,11 +13291,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/sensenova-u1-8b-q4-mlx-evidence.json",
-        "sha256": "c0c750616b50b17627025a387db1e1dbd03bc7e2aadd2e94c984dd3007758cbf",
-        "recordId": "imc-623341bc53f0139b199a",
+        "path": "docs/calibration/sw-f398/sensenova-u1-8b-q4-mlx-evidence.json",
+        "sha256": "6d2cd99205c1af0f5e6dfb5c40a7896573de18eed09decdd5d469a4ea37e2510",
+        "recordId": "imc-57e7f0af3ba60fb1a2a8",
         "calibrationFingerprint": "sensenova-u1-quality-q4-mlx-shared-ladder-v1",
-        "loaderClosureDigest": "41d74b46cd3781e343a7a5925a7433079ad646a7ad4ea91f43d09275124dd044"
+        "loaderClosureDigest": "fe27a256455cd0df261e184b76edff9d6da707decd7b5671448507ff150fb021"
       },
       "geometry": {
         "width": 1024,
@@ -13304,16 +13304,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 23620312,
-        "denoise": 12139424880,
-        "decode": 10491175720
+        "conditioning": 11829837876,
+        "denoise": 13676830516,
+        "decode": 11870335016
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 23620372,
-        "denoise": 14910913600,
-        "decode": 13482898192
+        "conditioning": 11829837936,
+        "denoise": 17061802608,
+        "decode": 15580857196
       },
-      "overallAllocatorEnvelopeBytes": 15131147352,
+      "overallAllocatorEnvelopeBytes": 17387352696,
       "componentBytes": {
         "conditioning": 0,
         "transformer": 11824472971,
