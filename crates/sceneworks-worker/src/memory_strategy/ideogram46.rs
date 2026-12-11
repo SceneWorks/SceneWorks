@@ -109,12 +109,12 @@ impl Demand {
                 native_inventory_sha256: digest,
             },
         )?;
-        #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-        use runtime_cuda::memory_helpers::ideogram::prompt_token_count;
-        #[cfg(target_os = "macos")]
-        use runtime_macos::memory_helpers::ideogram::prompt_token_count;
-        let tokens =
-            prompt_token_count(spec, &self.prompt, !self.geometry.references.is_empty()).ok()?;
+        let tokens = crate::inference_runtime::memory_helpers::ideogram::prompt_token_count(
+            spec,
+            &self.prompt,
+            !self.geometry.references.is_empty(),
+        )
+        .ok()?;
         Some(Pricing {
             demand: self,
             endpoints,

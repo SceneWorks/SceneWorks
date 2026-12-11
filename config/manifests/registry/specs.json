@@ -50480,6 +50480,147 @@
   },
   "ideogram_4_6_dev": {
     "evidence": {},
+    "featureDetails": {
+      "bounded_attention": {
+        "applicable": true,
+        "class": "equivalent",
+        "feature_id": "bounded_attention",
+        "hook_points": [
+          "attention_block"
+        ],
+        "memory_effect": {
+          "extra_resident_weight_bytes": 0,
+          "introduces_denoise_phase_boundary": false,
+          "introduces_pass_boundary": false,
+          "retains_single_pass_schedule": true,
+          "transition_residency": "none"
+        },
+        "parameter_schema": {
+          "max_score_elements": {
+            "default": 67108864,
+            "max": 4294967295,
+            "min": 1,
+            "required": true,
+            "type": "integer_range"
+          },
+          "version": 1
+        },
+        "reasons": [],
+        "relations": {
+          "after": [
+            "hires_fix"
+          ],
+          "before": [
+            "trajectory_observer"
+          ],
+          "conflicts_with_axes": [],
+          "conflicts_with_features": [],
+          "requires_capabilities": [
+            "attention_op"
+          ],
+          "requires_features": []
+        },
+        "version": 1
+      },
+      "bounded_decode": {
+        "applicable": true,
+        "class": "equivalent",
+        "feature_id": "bounded_decode",
+        "hook_points": [
+          "phase_transition"
+        ],
+        "memory_effect": {
+          "extra_resident_weight_bytes": 0,
+          "introduces_denoise_phase_boundary": false,
+          "introduces_pass_boundary": false,
+          "retains_single_pass_schedule": true,
+          "transition_residency": "none"
+        },
+        "parameter_schema": {
+          "overlap": {
+            "default": 0,
+            "max": 4095,
+            "min": 0,
+            "required": true,
+            "type": "integer_range"
+          },
+          "tile_edge": {
+            "default": 512,
+            "max": 4096,
+            "min": 16,
+            "required": true,
+            "type": "integer_range"
+          },
+          "version": 1
+        },
+        "reasons": [],
+        "relations": {
+          "after": [
+            "hires_fix"
+          ],
+          "before": [
+            "trajectory_observer"
+          ],
+          "conflicts_with_axes": [],
+          "conflicts_with_features": [],
+          "requires_capabilities": [
+            "tiling_law"
+          ],
+          "requires_features": []
+        },
+        "version": 1
+      },
+      "head_chunked_attention": {
+        "applicable": true,
+        "class": "equivalent",
+        "feature_id": "head_chunked_attention",
+        "hook_points": [
+          "attention_block"
+        ],
+        "memory_effect": {
+          "extra_resident_weight_bytes": 0,
+          "introduces_denoise_phase_boundary": false,
+          "introduces_pass_boundary": false,
+          "retains_single_pass_schedule": true,
+          "transition_residency": "none"
+        },
+        "parameter_schema": {
+          "head_chunk_size": {
+            "default": 8,
+            "max": 256,
+            "min": 1,
+            "required": true,
+            "type": "integer_range"
+          },
+          "version": 1
+        },
+        "reasons": [],
+        "relations": {
+          "after": [
+            "hires_fix"
+          ],
+          "before": [
+            "trajectory_observer"
+          ],
+          "conflicts_with_axes": [],
+          "conflicts_with_features": [],
+          "requires_capabilities": [
+            "attention_op"
+          ],
+          "requires_features": []
+        },
+        "version": 1
+      }
+    },
+    "features": {
+      "bounded_attention": true,
+      "bounded_decode": true,
+      "head_chunked_attention": true
+    },
+    "previewByBackend": {
+      "candle": true,
+      "mlx": false
+    },
     "product": {
       "adapter": "mlx_ideogram_4_6_dev",
       "candle": {},
@@ -50531,6 +50672,92 @@
           "repo": "ideogram-ai/Ideogram-4.6-dev",
           "revision": "3293483fef40536b15b2edbb9696ecb870432493",
           "variant": "bf16"
+        },
+        {
+          "estimatedSizeBytes": 37968686254,
+          "files": [
+            "magic_prompt_lora/adapter_config.json",
+            "magic_prompt_lora/adapter_model.safetensors",
+            "magic_prompt_lora/chat_template.jinja",
+            "magic_prompt_lora/generation_config.json",
+            "magic_prompt_lora/lm_head.safetensors",
+            "magic_prompt_lora/processor_config.json",
+            "magic_prompt_lora/system_prompts.json",
+            "magic_prompt_lora/tokenizer.json",
+            "magic_prompt_lora/tokenizer_config.json",
+            "model_index.json",
+            "model_licenses/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL",
+            "scheduler/scheduler_config.json",
+            "text_encoder/config.json",
+            "text_encoder/model.safetensors",
+            "tokenizer/chat_template.jinja",
+            "tokenizer/tokenizer.json",
+            "tokenizer/tokenizer_config.json",
+            "transformer/config.json",
+            "transformer/diffusion_pytorch_model-00001-of-00002.safetensors",
+            "transformer/diffusion_pytorch_model-00002-of-00002.safetensors",
+            "transformer/diffusion_pytorch_model.safetensors.index.json",
+            "vae/config.json",
+            "vae/diffusion_pytorch_model.safetensors"
+          ],
+          "footprint": {
+            "diskSizeBytes": 49497144926
+          },
+          "localDerivation": {
+            "conversion": "ideogram-4-6-affine-cpu-g64-v1-q4",
+            "fromVariant": "bf16",
+            "reason": "SceneWorks derives this pack on the user’s machine from the verified gated Ideogram 4.6 Dev snapshot.",
+            "weightsBytes": 6779,
+            "weightsFile": "ideogram-affine-pack.json",
+            "weightsSha256": "e7e949ecaaeddd96505d26b3fa22bdfa2a412db4821bfd0fbc53a7b22e501b46"
+          },
+          "provider": "huggingface",
+          "repo": "ideogram-ai/Ideogram-4.6-dev",
+          "revision": "3293483fef40536b15b2edbb9696ecb870432493",
+          "variant": "q4"
+        },
+        {
+          "estimatedSizeBytes": 37968686254,
+          "files": [
+            "magic_prompt_lora/adapter_config.json",
+            "magic_prompt_lora/adapter_model.safetensors",
+            "magic_prompt_lora/chat_template.jinja",
+            "magic_prompt_lora/generation_config.json",
+            "magic_prompt_lora/lm_head.safetensors",
+            "magic_prompt_lora/processor_config.json",
+            "magic_prompt_lora/system_prompts.json",
+            "magic_prompt_lora/tokenizer.json",
+            "magic_prompt_lora/tokenizer_config.json",
+            "model_index.json",
+            "model_licenses/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL",
+            "scheduler/scheduler_config.json",
+            "text_encoder/config.json",
+            "text_encoder/model.safetensors",
+            "tokenizer/chat_template.jinja",
+            "tokenizer/tokenizer.json",
+            "tokenizer/tokenizer_config.json",
+            "transformer/config.json",
+            "transformer/diffusion_pytorch_model-00001-of-00002.safetensors",
+            "transformer/diffusion_pytorch_model-00002-of-00002.safetensors",
+            "transformer/diffusion_pytorch_model.safetensors.index.json",
+            "vae/config.json",
+            "vae/diffusion_pytorch_model.safetensors"
+          ],
+          "footprint": {
+            "diskSizeBytes": 57610175208
+          },
+          "localDerivation": {
+            "conversion": "ideogram-4-6-affine-cpu-g64-v1-q8",
+            "fromVariant": "bf16",
+            "reason": "SceneWorks derives this pack on the user’s machine from the verified gated Ideogram 4.6 Dev snapshot.",
+            "weightsBytes": 6971,
+            "weightsFile": "ideogram-affine-pack.json",
+            "weightsSha256": "a746ed8c087a74b558872a9a025f235c5533175f522f90da46973a4f50f5545f"
+          },
+          "provider": "huggingface",
+          "repo": "ideogram-ai/Ideogram-4.6-dev",
+          "revision": "3293483fef40536b15b2edbb9696ecb870432493",
+          "variant": "q8"
         },
         {
           "estimatedSizeBytes": 18251209862,
@@ -50802,7 +51029,357 @@
         ]
       }
     },
-    "routes": {},
+    "routes": {
+      "candle": {
+        "backend": "candle",
+        "conditioning": [
+          "reference",
+          "multiReference"
+        ],
+        "family": "ideogram",
+        "features": {
+          "bounded_attention": {
+            "applicable": true,
+            "class": "equivalent",
+            "feature_id": "bounded_attention",
+            "hook_points": [
+              "attention_block"
+            ],
+            "memory_effect": {
+              "extra_resident_weight_bytes": 0,
+              "introduces_denoise_phase_boundary": false,
+              "introduces_pass_boundary": false,
+              "retains_single_pass_schedule": true,
+              "transition_residency": "none"
+            },
+            "parameter_schema": {
+              "max_score_elements": {
+                "default": 67108864,
+                "max": 4294967295,
+                "min": 1,
+                "required": true,
+                "type": "integer_range"
+              },
+              "version": 1
+            },
+            "reasons": [],
+            "relations": {
+              "after": [
+                "hires_fix"
+              ],
+              "before": [
+                "trajectory_observer"
+              ],
+              "conflicts_with_axes": [],
+              "conflicts_with_features": [],
+              "requires_capabilities": [
+                "attention_op"
+              ],
+              "requires_features": []
+            },
+            "version": 1
+          },
+          "bounded_decode": {
+            "applicable": true,
+            "class": "equivalent",
+            "feature_id": "bounded_decode",
+            "hook_points": [
+              "phase_transition"
+            ],
+            "memory_effect": {
+              "extra_resident_weight_bytes": 0,
+              "introduces_denoise_phase_boundary": false,
+              "introduces_pass_boundary": false,
+              "retains_single_pass_schedule": true,
+              "transition_residency": "none"
+            },
+            "parameter_schema": {
+              "overlap": {
+                "default": 0,
+                "max": 4095,
+                "min": 0,
+                "required": true,
+                "type": "integer_range"
+              },
+              "tile_edge": {
+                "default": 512,
+                "max": 4096,
+                "min": 16,
+                "required": true,
+                "type": "integer_range"
+              },
+              "version": 1
+            },
+            "reasons": [],
+            "relations": {
+              "after": [
+                "hires_fix"
+              ],
+              "before": [
+                "trajectory_observer"
+              ],
+              "conflicts_with_axes": [],
+              "conflicts_with_features": [],
+              "requires_capabilities": [
+                "tiling_law"
+              ],
+              "requires_features": []
+            },
+            "version": 1
+          },
+          "head_chunked_attention": {
+            "applicable": true,
+            "class": "equivalent",
+            "feature_id": "head_chunked_attention",
+            "hook_points": [
+              "attention_block"
+            ],
+            "memory_effect": {
+              "extra_resident_weight_bytes": 0,
+              "introduces_denoise_phase_boundary": false,
+              "introduces_pass_boundary": false,
+              "retains_single_pass_schedule": true,
+              "transition_residency": "none"
+            },
+            "parameter_schema": {
+              "head_chunk_size": {
+                "default": 8,
+                "max": 256,
+                "min": 1,
+                "required": true,
+                "type": "integer_range"
+              },
+              "version": 1
+            },
+            "reasons": [],
+            "relations": {
+              "after": [
+                "hires_fix"
+              ],
+              "before": [
+                "trajectory_observer"
+              ],
+              "conflicts_with_axes": [],
+              "conflicts_with_features": [],
+              "requires_capabilities": [
+                "attention_op"
+              ],
+              "requires_features": []
+            },
+            "version": 1
+          }
+        },
+        "id": "ideogram_4_6_dev",
+        "modality": "image",
+        "samplers": [],
+        "schedulers": [
+          "flow_match_euler"
+        ],
+        "supported_guidance_methods": [],
+        "supported_quants": [
+          "q4",
+          "q8"
+        ],
+        "supports_lokr": true,
+        "supports_lora": true,
+        "supports_preview": true,
+        "supports_prompt_enhancement": true
+      },
+      "mlx": {
+        "backend": "mlx",
+        "conditioning": [
+          "reference",
+          "multiReference"
+        ],
+        "family": "ideogram",
+        "features": {
+          "block_residency": {
+            "applicable": true,
+            "class": "equivalent",
+            "feature_id": "block_residency",
+            "hook_points": [
+              "attention_block"
+            ],
+            "memory_effect": {
+              "extra_resident_weight_bytes": 0,
+              "introduces_denoise_phase_boundary": false,
+              "introduces_pass_boundary": false,
+              "retains_single_pass_schedule": true,
+              "transition_residency": "none"
+            },
+            "parameter_schema": {
+              "version": 1,
+              "window_size": {
+                "default": 1,
+                "max": 34,
+                "min": 1,
+                "required": true,
+                "type": "integer_range"
+              }
+            },
+            "reasons": [],
+            "relations": {
+              "after": [
+                "hires_fix"
+              ],
+              "before": [
+                "trajectory_observer"
+              ],
+              "conflicts_with_axes": [],
+              "conflicts_with_features": [],
+              "requires_capabilities": [
+                "streamable_block_layout"
+              ],
+              "requires_features": []
+            },
+            "version": 1
+          },
+          "bounded_attention": {
+            "applicable": true,
+            "class": "equivalent",
+            "feature_id": "bounded_attention",
+            "hook_points": [
+              "attention_block"
+            ],
+            "memory_effect": {
+              "extra_resident_weight_bytes": 0,
+              "introduces_denoise_phase_boundary": false,
+              "introduces_pass_boundary": false,
+              "retains_single_pass_schedule": true,
+              "transition_residency": "none"
+            },
+            "parameter_schema": {
+              "max_score_elements": {
+                "default": 67108864,
+                "max": 4294967295,
+                "min": 1,
+                "required": true,
+                "type": "integer_range"
+              },
+              "version": 1
+            },
+            "reasons": [],
+            "relations": {
+              "after": [
+                "hires_fix"
+              ],
+              "before": [
+                "trajectory_observer"
+              ],
+              "conflicts_with_axes": [],
+              "conflicts_with_features": [],
+              "requires_capabilities": [
+                "attention_op"
+              ],
+              "requires_features": []
+            },
+            "version": 1
+          },
+          "bounded_decode": {
+            "applicable": true,
+            "class": "equivalent",
+            "feature_id": "bounded_decode",
+            "hook_points": [
+              "phase_transition"
+            ],
+            "memory_effect": {
+              "extra_resident_weight_bytes": 0,
+              "introduces_denoise_phase_boundary": false,
+              "introduces_pass_boundary": false,
+              "retains_single_pass_schedule": true,
+              "transition_residency": "none"
+            },
+            "parameter_schema": {
+              "overlap": {
+                "default": 0,
+                "max": 4095,
+                "min": 0,
+                "required": true,
+                "type": "integer_range"
+              },
+              "tile_edge": {
+                "default": 512,
+                "max": 4096,
+                "min": 16,
+                "required": true,
+                "type": "integer_range"
+              },
+              "version": 1
+            },
+            "reasons": [],
+            "relations": {
+              "after": [
+                "hires_fix"
+              ],
+              "before": [
+                "trajectory_observer"
+              ],
+              "conflicts_with_axes": [],
+              "conflicts_with_features": [],
+              "requires_capabilities": [
+                "tiling_law"
+              ],
+              "requires_features": []
+            },
+            "version": 1
+          },
+          "head_chunked_attention": {
+            "applicable": true,
+            "class": "equivalent",
+            "feature_id": "head_chunked_attention",
+            "hook_points": [
+              "attention_block"
+            ],
+            "memory_effect": {
+              "extra_resident_weight_bytes": 0,
+              "introduces_denoise_phase_boundary": false,
+              "introduces_pass_boundary": false,
+              "retains_single_pass_schedule": true,
+              "transition_residency": "none"
+            },
+            "parameter_schema": {
+              "head_chunk_size": {
+                "default": 8,
+                "max": 256,
+                "min": 1,
+                "required": true,
+                "type": "integer_range"
+              },
+              "version": 1
+            },
+            "reasons": [],
+            "relations": {
+              "after": [
+                "hires_fix"
+              ],
+              "before": [
+                "trajectory_observer"
+              ],
+              "conflicts_with_axes": [],
+              "conflicts_with_features": [],
+              "requires_capabilities": [
+                "attention_op"
+              ],
+              "requires_features": []
+            },
+            "version": 1
+          }
+        },
+        "id": "ideogram_4_6_dev",
+        "modality": "image",
+        "samplers": [],
+        "schedulers": [],
+        "supported_guidance_methods": [],
+        "supported_quants": [
+          "q4",
+          "q8"
+        ],
+        "supports_lokr": false,
+        "supports_lora": true,
+        "supports_preview": false,
+        "supports_prompt_enhancement": true
+      }
+    },
     "routing": {
       "candle_lora": false,
       "candle_quant": false,

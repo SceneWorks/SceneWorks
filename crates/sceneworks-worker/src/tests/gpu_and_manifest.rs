@@ -76,6 +76,24 @@ fn selected_compute_capability_never_borrows_a_later_gpu_row() {
     assert_eq!(parse_selected_compute_cap("N/A\n"), None);
 }
 
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[test]
+fn ideogram46_publisher_tiers_advertise_from_the_shipped_registry() {
+    use crate::gpu::ideogram46_worker_tiers;
+    use sceneworks_core::image_request::ideogram46::ID;
+
+    assert!(crate::engines::mlx_model(ID).is_some());
+    let tiers = |cap| ideogram46_worker_tiers(cap).collect::<Vec<_>>();
+    assert!(tiers(None).is_empty());
+    assert!(tiers(Some(7.5)).is_empty());
+    assert_eq!(tiers(Some(8.0)), ["ideogram_4_6_nf4"]);
+    assert_eq!(tiers(Some(8.6)), ["ideogram_4_6_nf4"]);
+    assert_eq!(
+        tiers(Some(8.9)),
+        ["ideogram_4_6_fp8", "ideogram_4_6_nf4", "ideogram_4_6_convrot"]
+    );
+}
+
 /// SW-6135: the W4A8 tier floors at compute cap **8.0** (Ampere sm_80, the int8 `mma.sync`
 /// instruction its fused GEMM issues) — lower than INT8-ConvRot's sm_89 and NVFP4's sm_120.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]

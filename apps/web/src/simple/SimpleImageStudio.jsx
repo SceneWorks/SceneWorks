@@ -442,10 +442,11 @@ export function SimpleImageStudio() {
 
   // The ORDERED list the render conditions on: the armed reference first (it is the one the tile
   // shows), then the extras in the order the user arranged them.
-  const orderedReferenceIds = useMemo(
-    () => ((mossEdit ? referenceAssetId != null : Boolean(referenceAssetId)) ? [referenceAssetId, ...extraReferenceIds] : [...extraReferenceIds]),
-    [referenceAssetId, extraReferenceIds, mossEdit],
-  );
+  const usesReferenceSlots = mossEdit || (dev && mode === "edit_image");
+  const orderedReferenceIds = useMemo(() => {
+    const hasFirstSlot = usesReferenceSlots ? referenceAssetId != null : Boolean(referenceAssetId);
+    return hasFirstSlot ? [referenceAssetId, ...extraReferenceIds] : [...extraReferenceIds];
+  }, [referenceAssetId, extraReferenceIds, usesReferenceSlots]);
   // The tile owns the first slot, so a reorder or removal writes back through BOTH pieces of state
   // rather than letting them drift apart.
   const writeOrderedReferences = (next) => {

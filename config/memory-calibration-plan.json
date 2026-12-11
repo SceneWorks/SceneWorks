@@ -73,7 +73,7 @@
       "evidenceScope": "authoritative",
       "fixture": "sw-7490-mlx-q4-1024-seed16402-step12",
       "loadShape": "eager_materialization",
-      "calibrationFingerprint": "ideogram-4-6-dev-q4-mlx-shared-ladder-v1",
+      "calibrationFingerprint": "ideogram4-mlx-registry-behavior-v1-dev-bf16-q4-affine-g64",
       "strategy": {
         "rung": "resident",
         "engagedRungs": [
@@ -96,7 +96,7 @@
       "evidenceScope": "authoritative",
       "fixture": "sw-7490-mlx-q4-1024-seed16402-step12",
       "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "ideogram-4-6-dev-q4-mlx-shared-ladder-v1",
+      "calibrationFingerprint": "ideogram4-mlx-registry-behavior-v1-dev-bf16-q4-affine-g64",
       "strategy": {
         "rung": "bounded_transformer_residency",
         "engagedRungs": [
@@ -130,7 +130,7 @@
       "evidenceScope": "authoritative",
       "fixture": "sw-7490-mlx-q8-1024-seed16402-step12",
       "loadShape": "eager_materialization",
-      "calibrationFingerprint": "ideogram-4-6-dev-q8-mlx-shared-ladder-v1",
+      "calibrationFingerprint": "ideogram4-mlx-registry-behavior-v1-dev-bf16-q8-affine-g64",
       "strategy": {
         "rung": "resident",
         "engagedRungs": [
@@ -153,7 +153,7 @@
       "evidenceScope": "authoritative",
       "fixture": "sw-7490-mlx-q8-1024-seed16402-step12",
       "loadShape": "deferred_materialization",
-      "calibrationFingerprint": "ideogram-4-6-dev-q8-mlx-shared-ladder-v1",
+      "calibrationFingerprint": "ideogram4-mlx-registry-behavior-v1-dev-bf16-q8-affine-g64",
       "strategy": {
         "rung": "bounded_transformer_residency",
         "engagedRungs": [

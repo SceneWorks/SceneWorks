@@ -242,7 +242,7 @@ const REQUEST_MEMORY_STRATEGY_KEYS = [
 // Apache-2.0 draft SceneWorks/qwen4-35b-a3b-dflash2-domain@8852177e… (192 keys; every other row unchanged).
 // The digest moves with any honest re-record; what it guards is a HAND EDIT of the evidence file,
 // which is why it is pinned here rather than recomputed.
-const CURRENT_DOWNLOAD_EVIDENCE_SHA256 = "d7414c7e54a368a2cd14e1bcb9afbd3db231d4a8ec0fb4bba4a39b97d0d19f68";
+const CURRENT_DOWNLOAD_EVIDENCE_SHA256 = "c087274d9758e0ea7f9b987f494eb27cfe3cad76bd6dea38a946f746377c638d";
 const LEGACY_DOWNLOAD_EVIDENCE_SHA256 = "9eda09eeacb9386167ca4a080b4805b9c7dd3cd5134ca037ce342ad434b17e0b";
 const SCAIL2_REFERENCE_DELTA_FLOOR = 1e-6;
 

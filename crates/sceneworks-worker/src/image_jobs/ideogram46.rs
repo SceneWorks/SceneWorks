@@ -47,25 +47,24 @@ fn downloads() -> Option<&'static Value> {
         .get("downloads")
 }
 
+pub(crate) fn snapshot_row(tier: &str, companion: bool) -> Option<&'static Value> {
+    use sceneworks_core::model_artifacts::{artifact_selection, platform_tiers};
+    downloads()?.as_array()?.iter().find(|row| {
+        row.get("variant").and_then(Value::as_str) == Some(tier)
+            && artifact_selection::is_co_requisite_download(row) == companion
+            && artifact_selection::is_supported_model_download(row)
+            && !artifact_selection::is_pending_artifact_download(row)
+            && platform_tiers::download_visible_on_os(row, std::env::consts::OS)
+    })
+}
+
 fn snapshot(settings: &Settings, tier: &str, companion: bool) -> WorkerResult<PathBuf> {
-    let rows = downloads().and_then(Value::as_array);
-    let row = rows
-        .into_iter()
-        .flatten()
-        .find(|row| {
-            row.get("variant").and_then(Value::as_str) == Some(tier)
-                && row
-                    .get("coRequisite")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false)
-                    == companion
-        })
-        .ok_or_else(|| {
-            WorkerError::InvalidPayload(format!(
-                "{ID}: {tier} has no declared {} package",
-                if companion { "companion" } else { "primary" }
-            ))
-        })?;
+    let row = snapshot_row(tier, companion).ok_or_else(|| {
+        WorkerError::InvalidPayload(format!(
+            "{ID}: {tier} has no declared {} package",
+            if companion { "companion" } else { "primary" }
+        ))
+    })?;
     sceneworks_core::model_artifacts::artifact_selection::ideogram46_snapshot_dir(
         &settings.data_dir,
         row,

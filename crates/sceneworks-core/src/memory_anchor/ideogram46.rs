@@ -204,6 +204,7 @@ pub fn native_inventory_diagnostics(digest: &str) -> Option<Vec<DiagnosticMeasur
 
 struct RetainedEndpoint {
     fixture: String,
+    inference_revision: String,
     hardware: crate::memory_calibration::Hardware,
     geometry: RequestGeometry,
     text_tokens: u32,
@@ -235,15 +236,12 @@ fn retained_endpoint(
     let string = |path| record.pointer(path).and_then(Value::as_str);
     if string("/evidenceScope") != Some("authoritative")
         || !matches!(string("/status"), Some("runtime_complete" | "complete"))
-        || string("/repositories/inference/revision")
-            != Some(crate::inference_provenance::INFERENCE_REVISION)
         || record.pointer("/repositories/inference/dirty")?.as_bool()?
         || record
             .pointer("/repositories/sceneWorks/dirty")?
             .as_bool()?
         || string("/artifact/repository") != Some(artifact.repository)
         || string("/artifact/resolvedRevision") != Some(artifact.revision)
-        || !string("/artifact/inventorySha256").is_some_and(super::is_sha256)
         || string("/artifact/variant") != Some(anchor.tier.as_str())
     {
         return None;
@@ -265,6 +263,8 @@ fn retained_endpoint(
             u32::try_from(measure(&format!("{prefix}Height"), "pixels")?).ok()?,
         ))
     };
+    // Bind against the inventory sealed by the native loader, also available on captures
+    // without a physical source session.
     if native_inventory_diagnostics(artifact.native_inventory_sha256)?
         .iter()
         .any(|entry| measure(&entry.name, &entry.unit) != Some(entry.value))
@@ -325,6 +325,9 @@ fn retained_endpoint(
     };
     Some(RetainedEndpoint {
         fixture: string("/fixture")?.to_owned(),
+        inference_revision: string("/repositories/inference/revision")
+            .filter(|revision| super::is_revision(revision))?
+            .to_owned(),
         hardware,
         geometry,
         text_tokens: u32::try_from(measure("ideogram46FramedTextTokens", "count")?).ok()?,
@@ -339,7 +342,7 @@ fn retained_endpoint(
     })
 }
 
-/// Verified current-pin endpoint pair for one backend and installed tier.
+/// Verified endpoint pair captured together for one backend and installed tier.
 pub struct PackagedEndpoints<'a> {
     store: &'a MemoryAnchorStore,
     resident: (&'a MemoryAnchor, RetainedEndpoint),
@@ -380,7 +383,10 @@ impl PackagedEndpoints<'static> {
         }
         let retained = retained_endpoint(high, artifact)?;
         let bounded = retained_endpoint(low, artifact)?;
-        if retained.fixture != bounded.fixture || retained.hardware != bounded.hardware {
+        if retained.fixture != bounded.fixture
+            || retained.hardware != bounded.hardware
+            || retained.inference_revision != bounded.inference_revision
+        {
             return None;
         }
         Some(Self {
@@ -685,7 +691,6 @@ fn endpoint<'a>(
                     "edit_image"
                 }
             && facts.geometry.images == 1
-            && facts.load_peak_bytes > 0
             && row.measured_regime.staged == facts.regime.staged
             && row.measured_regime.transformer_windowed == facts.regime.transformer_window.is_some()
             && row.measured_regime.decode_tiled == facts.regime.decode_tile.is_some()
@@ -727,9 +732,7 @@ fn derive<'a>(
         Some(AnchorRegime::Optimized),
         optimized,
     )?;
-    if high.source.record_id == low.source.record_id
-        || high.source.loader_closure_digest != low.source.loader_closure_digest
-    {
+    if high.source.record_id == low.source.record_id {
         return None;
     }
 

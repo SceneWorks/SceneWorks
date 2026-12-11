@@ -6016,6 +6016,14 @@ export async function measureAnchor(row, context) {
   const sourceRoot = row.sourceCapture ? ["--source-root", rawLogDir] : [];
   try {
     await exec(process.execPath, [HARNESS, "check", "--input", captureOutput, ...sourceRoot], { log });
+    if (row.modelId === "ideogram_4_6_dev") {
+      const { records } = JSON.parse(await readFile(captureOutput, "utf8"));
+      const [record] = records;
+      if (records.length !== 1 || !["runtime_complete", "complete"].includes(record.status)) {
+        const blockers = record?.diagnostics?.blockers?.join("; ");
+        fail(blockers || "Ideogram 4.6 anchor did not complete a measured render");
+      }
+    }
   } catch (error) {
     return finish("check_failed", failureReason(error));
   }

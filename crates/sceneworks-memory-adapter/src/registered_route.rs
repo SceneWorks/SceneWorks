@@ -1744,7 +1744,15 @@ fn resolve_memory_contract(
         // tests; fall back to `memory_strategy_contract` when a route has not adopted
         // `structure.memory_contract` yet.
         match registry.weights_free_memory_contract(id, spec) {
-            Ok(Some(contract)) => return Ok(Some(contract)),
+            Ok(Some(mut contract)) => {
+                if catalog.backend == "mlx" && id == sceneworks_core::image_request::ideogram46::ID
+                {
+                    // Dev's weights-free identity describes registry behavior. The loaded
+                    // generator checks the production calibration after authenticating its files.
+                    contract.calibration = None;
+                }
+                return Ok(Some(contract));
+            }
             Ok(None) => {}
             Err(error) => {
                 // If the route has no generator/composed registration under this id (e.g. a

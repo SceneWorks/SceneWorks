@@ -2,7 +2,7 @@ import React, { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AppContext } from "../context/AppContext.js";
 import { SimpleShell } from "./SimpleShell.jsx";
-import { mountRoot, unmountRoot } from "../testUtils/dom.js";
+import { click, mountRoot, unmountRoot } from "../testUtils/dom.js";
 
 vi.mock("../api.js", async (importOriginal) => ({
   ...await importOriginal(), apiFetch: vi.fn(async () => ({})),
@@ -14,6 +14,36 @@ beforeEach(() => {
   global.IS_REACT_ACT_ENVIRONMENT = true;
   window.localStorage.clear();
   ({ container, root } = mountRoot());
+});
+
+it("adds and fills the first Ideogram edit reference slot", async () => {
+  const model = {
+    id: "ideogram_4_6_dev", name: "Ideogram 4.6 Dev", type: "image", installState: "installed",
+    usable: true, capabilities: ["text_to_image", "edit_image"], defaults: { resolution: "1024x1024" },
+    limits: { resolutions: ["1024x1024"] }, ui: { multiReference: true },
+  };
+  const image = { id: "ref", projectId: "project-1", type: "image", displayName: "Reference.png" };
+  const context = {
+    activeProject: { id: "project-1", name: "Default" }, assets: [image], recentImageAssets: [image],
+    recentVideoAssets: [], jobs: [], imageModels: [model], models: [model], videoModels: [],
+    audioModels: [], loras: [], imageLocalJobs: [], videoLocalJobs: [], audioLocalJobs: [],
+    visibleWorkers: [], macCapabilities: null, setActiveView: vi.fn(),
+  };
+  await act(async () => root.render(<AppContext.Provider value={context}>
+    <SimpleShell accent="teal" onAccentChange={() => {}} onModeChange={() => {}}
+      onSimpleDefaultChange={() => {}} simpleDefault />
+  </AppContext.Provider>));
+  const button = (scope, name) => [...scope.querySelectorAll("button")].find((node) => node.textContent === name);
+  await click(button(container, "Edit"));
+  const picker = [...container.querySelectorAll("legend")]
+    .find((legend) => legend.textContent === "Ordered reference images").parentElement;
+  await click(button(picker, "Add reference image"));
+  await click(button(picker, "Select image"));
+  const dialog = document.body.querySelector('[role="dialog"]');
+  expect(dialog.textContent).toContain("Choose image 1");
+  await click(dialog.querySelector('small[title="ref"]').closest('[role="option"]'));
+  await click(button(dialog, "Use Selection"));
+  expect(picker.querySelector('.asset-preview-chip small[title="ref"]')).toBeTruthy();
 });
 afterEach(async () => {
   await unmountRoot(root, container);

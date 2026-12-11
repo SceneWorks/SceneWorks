@@ -159,8 +159,9 @@
         {
           "file": "crates/sceneworks-core/src/lora_family.rs",
           "op": "replace",
-          "old": "moss_base_model,\n        network_type,",
-          "new": "moss_base_model: None,\n        network_type,"
+          "anchor": "pub fn read_adapter_metadata(",
+          "old": "AdapterFileMetadata {\n        moss_base_model,",
+          "new": "AdapterFileMetadata {\n        moss_base_model: None,"
         }
       ]
     },

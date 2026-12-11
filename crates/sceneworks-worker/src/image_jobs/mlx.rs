@@ -682,8 +682,9 @@ pub(super) async fn generate_stream_using(
             attach_manifest_text_encoder(unattached_spec, engine_id, request, settings)?;
         let mut spec = attached_spec.into_load_spec();
         if engine_id == sceneworks_core::image_request::ideogram46::ID {
-            let paths = runtime_macos::memory_helpers::ideogram::memory_admission_files(&spec)
-                .map_err(|error| {
+            let paths =
+                crate::inference_runtime::memory_helpers::ideogram::memory_admission_files(&spec)
+                    .map_err(|error| {
                     crate::classify_engine_error("Ideogram 4.6 load inventory", error)
                 })?;
             let pins = paths
