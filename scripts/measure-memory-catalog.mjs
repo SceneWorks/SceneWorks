@@ -1853,7 +1853,9 @@ export const PROVIDER_FAMILIES = Object.freeze({
         // same directory — declaring them twice would only duplicate the reason string.
         bf16: {
           env: "MINIMAX_H3_UPSTREAM", repo: "MiniMaxAI/MiniMax-H3", layout: "flat",
-          requiredTierFiles: MINIMAX_TIER_DIT_FILES,
+          // `candle-gen-minimax-h3` requires `transformer_ref/` per task (ref2va only), and the
+          // upstream dense `MiniMaxAI/MiniMax-H3` snapshot ships only `transformer/config.json`.
+          requiredTierFiles: ["transformer/config.json"],
         },
         // q4/q8 are the Candle-native GGML twin (`SceneWorks/minimax-h3-candle`): derived from the
         // manifest's windows/linux rows by `candleTwinRepo` (SW-7285), never declared here.
