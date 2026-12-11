@@ -654,6 +654,15 @@ impl ProjectStore {
             "duration": Value::Null,
             "fps": Value::Null
         });
+        // Dataset image edits choose their output ratio from this response. Measure the
+        // stored, normalized file with the same header-only reader used by datasets;
+        // client provenance and the original pre-transcode upload are not authoritative.
+        if media_type == "image" {
+            if let Some((width, height)) = crate::media_convert::image_dimensions(&media_path) {
+                file["width"] = json!(width);
+                file["height"] = json!(height);
+            }
+        }
         // An audio upload's `file` block additionally carries the clip facts the audio tile, the
         // transport and the waveform all read — the SAME three fields `build_audio_sidecar_parts`
         // writes for an Audio Studio render, so the two doors an audio asset can come through
@@ -762,7 +771,7 @@ impl ProjectStore {
                 object.insert("extra".to_owned(), Value::Object(extra));
             }
         }
-        self.inherit_model_provenance(&project_path, &mut asset)?;
+        self.inherit_model_provenance(project_id, &mut asset)?;
         let sidecar_path = media_path.with_extension("sceneworks.json");
         write_json(&sidecar_path, &asset)?;
         // Once the sidecar is durable, index repair can recover it even when indexing fails.

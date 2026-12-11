@@ -409,7 +409,7 @@ function block(overrides = {}) {
   return {
     proposer: 'block_draft', verify: 'linear', targetPasses: 40, rowsCheckedPerPass: 4.5,
     acceptedTokensPerPass: 2.4, draftFallback: null, fallbacks: [],
-    draft: { repo: 'SceneWorks/qwen3.8-27b-dflash2', revision: '9030fabfb5e3ca0c5c180f84927af86aa9f9a2e9',
+    draft: { repo: 'SceneWorks/qwen3.8-27b-dflash2-domain', revision: '7e2ad844c0abefffd6f84340c7ed7bb654f4df3e',
       format: 'dflash2', precision: 'q4' },
     ...overrides,
   };

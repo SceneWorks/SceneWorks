@@ -1014,9 +1014,10 @@ fn vace_fun_cold_load_admission(
             let budget = crate::admission::budget::probe_candle_vram_fresh_blocking(&gpu_id)
                 .ok()
                 .ok_or_else(|| {
-                    WorkerError::InvalidPayload(
-                        "Wan2.2 VACE-Fun admission could not read free GPU VRAM from nvidia-smi; refusing the uncalibrated dual-expert load."
-                            .to_owned(),
+                    crate::admission::memory_probe_refusal(
+                        crate::admission::BudgetDomain::DeviceVram,
+                        "wan_vace_fun_load",
+                        "Wan2.2 VACE-Fun admission could not read free GPU VRAM from nvidia-smi; refusing the uncalibrated dual-expert load.",
                     )
                 })?;
             match crate::vram_gate::video_weights_fit_error_with_minimum(
@@ -1971,13 +1972,19 @@ fn comfyui_wan_vram_preflight_with_minimum(
     const CUDA_HEADROOM_GB: f64 = crate::fit_gate::dedicated_vram_reserve().gb;
     let needed = bytes as f64 / GIB + CUDA_HEADROOM_GB;
     if budget.free_gb + f64::EPSILON < needed {
-        return Err(WorkerError::InvalidPayload(format!(
+        return Err(crate::admission::memory_refusal_gb(
+            crate::admission::BudgetDomain::DeviceVram,
+            "comfyui_wan_weights",
+            needed,
+            budget.free_gb,
+            format!(
             "ComfyUI Wan2.2 A14B needs at least ~{} GB of VRAM admission budget for its supplied \
              experts and supporting weights, but GPU {gpu_id} has ~{} GB available. Use smaller \
              quantized ComfyUI experts, close other GPU workloads, or run on a larger GPU.",
             needed.ceil() as u64,
             budget.free_gb.round() as u64,
-        )));
+        ),
+        ));
     }
     Ok(paths)
 }

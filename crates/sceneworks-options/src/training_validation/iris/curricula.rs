@@ -329,6 +329,9 @@ fn validate_dist(value: &Value) -> Result<(), TrainingPlanError> {
     Ok(())
 }
 
+/// The Iris 3B patch size in pixels (`model.patch_size`); `shape_align` must be a multiple of it.
+const IRIS_PATCH_SIZE: u64 = 16;
+
 /// Validate one S11 option value against the domain the engine accepts. `None` when `key` is not
 /// an S11 key (the caller's own validation then decides).
 pub(super) fn validate_curricula_option(
@@ -347,7 +350,17 @@ pub(super) fn validate_curricula_option(
         "tracking" => validate_tracking(value),
         "shape_policy" => one_of(key, value, &SHAPE_POLICIES),
         "aspect_ratio_bucket" => one_of(key, value, &BUCKET_TABLES),
-        "shape_align" => whole(key, value, 1).map(drop),
+        // The trainer requires a multiple of the Iris 3B patch size (16 px) (SW-7507).
+        "shape_align" => whole(key, value, 1).and_then(|align| {
+            if align.is_multiple_of(IRIS_PATCH_SIZE) {
+                Ok(())
+            } else {
+                Err(invalid(format!(
+                    "advanced.iris.shape_align must be a multiple of the {IRIS_PATCH_SIZE}-pixel \
+                     patch size, got {align}."
+                )))
+            }
+        }),
         "shape_max_ratio" => finite_in(key, value, |x| x >= 1.0, "at least 1").map(drop),
         "rope_aspect" => one_of(key, value, &ROPE_ASPECTS),
         "repa" => validate_repa(value),
@@ -919,11 +932,20 @@ mod tests {
             json!({"dist": {"ddp": {"bucket_cap_mb": 50}}}),
             json!({"dist": {"reduce_dtype": "fp16"}}),
             json!({"stage": "../x"}),
+            // SW-7507: the area policy's alignment must be a multiple of the 16 px patch.
+            json!({"shape_policy": "area", "shape_align": 24}),
         ] {
             assert!(
                 check(&config_with(bad.clone())).is_err(),
                 "{bad} must be refused"
             );
+        }
+        // The same area policy with a patch-multiple alignment is accepted.
+        for align in [16, 32, 48] {
+            check(&config_with(
+                json!({"shape_policy": "area", "shape_align": align}),
+            ))
+            .unwrap_or_else(|error| panic!("shape_align {align}: {error}"));
         }
     }
 

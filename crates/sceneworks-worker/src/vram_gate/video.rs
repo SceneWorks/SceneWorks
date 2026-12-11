@@ -132,7 +132,7 @@ pub(super) fn mochi_too_big_error(
     weights_gb: f64,
     gpu_id: &str,
 ) -> WorkerError {
-    WorkerError::InvalidPayload(format!(
+    crate::admission::memory_refusal_gb(crate::admission::BudgetDomain::DeviceVram, "video_decode", needed_gb, available_gb, format!(
         "{model_label} needs ~{needed} GB of VRAM to render a {frames}-frame {width}x{height} clip \
          (~{weights} GB of weights, held resident for the whole run, plus an untiled VAE decode whose \
          peak grows with clip length) but GPU {gpu_id} has ~{available} GB available. Shorten the \
@@ -832,7 +832,7 @@ pub(super) fn video_peak_too_big_error(
     available_gb: f64,
     gpu_id: &str,
 ) -> WorkerError {
-    WorkerError::InvalidPayload(format!(
+    crate::admission::memory_refusal_gb(crate::admission::BudgetDomain::DeviceVram, "video_peak", needed_gb, available_gb, format!(
         "{model_label} needs ~{needed} GB of VRAM to render at its {tier_key} tier (the measured peak of \
          the whole render — the resident weights plus the denoise and VAE-decode transient, at whatever \
          component residency the engine uses) but GPU {gpu_id} has ~{available} GB available. \
@@ -872,7 +872,7 @@ pub(super) fn video_weights_too_big_error(
     weights_gb: f64,
     gpu_id: &str,
 ) -> WorkerError {
-    WorkerError::InvalidPayload(format!(
+    crate::admission::memory_refusal_gb(crate::admission::BudgetDomain::DeviceVram, "video_weights", needed_gb, available_gb, format!(
         "{model_label} needs at least ~{needed} GB of VRAM just to hold its weights (~{weights} GB, \
          every component held resident for the whole run — this engine does not stage components) but \
          GPU {gpu_id} has ~{available} GB available. Select a smaller quant tier, or run on a GPU with \

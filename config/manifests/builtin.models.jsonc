@@ -9680,6 +9680,11 @@
       "type": "video",
       "adapter": "ltx_video",
       "capabilities": ["image_to_video", "text_to_video", "first_last_frame", "extend_clip", "video_bridge", "replace_person"],
+      // SW-7506: the distilled engine on both backends declares no guidance axis and no negative
+      // branch (`supports_guidance` / `supports_negative_prompt` false on the mlx-gen-ltx and
+      // candle-gen-ltx LTX-2.3 routes; guidance is distilled in), and the worker sends neither, so
+      // the studios hide Guidance and Negative prompt for it.
+      "video": { "supportsGuidance": false, "supportsNegativePrompt": false },
       // Native turnkey source (sc-5608 / sc-13870): every platform downloads the packed q4 LTX
       // tier plus its sibling Gemma encoder from the SceneWorks HF org. MLX consumes it on macOS;
       // candle consumes the same layout for generation and QLoRA training on Windows/Linux NVIDIA.
@@ -9886,6 +9891,9 @@
       // the cross-platform LTX choice.
       "macOnly": true,
       "capabilities": ["image_to_video", "text_to_video", "first_last_frame", "extend_clip", "video_bridge", "replace_person"],
+      // SW-7506: Eros runs on the same MLX LTX-2.3 engine as base LTX-2.3, which declares no
+      // guidance axis and no negative branch, so the studios hide both controls for it too.
+      "video": { "supportsGuidance": false, "supportsNegativePrompt": false },
       "downloads": [
         {
           // MLX requires the external Gemma-3-12B encoder. Provision the same pinned shared bundle
@@ -12023,7 +12031,7 @@
       // still says exactly this and is owned by sc-19541.
       "requiresLicenseAcknowledgment": true,
       "licenseUrl": "https://huggingface.co/MiniMaxAI/MiniMax-H3",
-      "licenseNotice": "MiniMax-H3's weights, and the video and audio they produce, are governed by the MiniMax H3 Community License Agreement — not by SceneWorks' own AGPL-3.0 licence. That agreement grants a NON-TRANSFERABLE licence (§II) and defines a \"Licensee\" as whoever uses the model (§I.9), so it binds you directly and SceneWorks' authorization from MiniMax does not stand in for yours. Four of its terms decide whether you may use this model at all. (1) APPLICABLE TERRITORY (§I.3, §I.5, §V.4): the agreement's default Applicable Territory is worldwide excluding the European Union, the United Kingdom, the Republic of Korea, and the United States of America. Separately, MiniMax has confirmed in writing that it authorizes SceneWorks to use MiniMax H3 and MiniMax H3 Works, conditioned on SceneWorks' continued compliance with the commitments in its request; which provision of the agreement that confirmation is given under is not stated here. Questions about your own use go to MiniMax at api@minimax.io (§IV.1). (2) ACCEPTABLE USE POLICY (§V.1 and Exhibit A): twenty prohibited uses, of which item 12 requires you to clearly and prominently disclose that content is machine-generated whenever you publish it to a public environment — SceneWorks does not write that disclosure into your files, so making it is yours to do. (3) ADDITIONAL COMMERCIAL TERMS (§IV.1): separate prior written authorization from MiniMax is required if your commercial products and services generate more than 20 million US dollars in yearly revenue. (4) NO IMPROVING OTHER AI MODELS (§V.3): you may not use the Works or any of their Outputs or results to improve any other artificial intelligence model, other than MiniMax H3 or its Model Derivatives. SceneWorks ships a LoRA trainer, dataset captioning and a training studio, so this is the restriction the product's own features are most likely to reach — training a different model on MiniMax-H3 renders is what §V.3 forbids. Read the full text under About → Licenses before downloading.",
+      "licenseNotice": "MiniMax-H3's weights, and the video and audio they produce, are governed by the MiniMax H3 Community License Agreement — not by SceneWorks' own AGPL-3.0 licence. That agreement grants a NON-TRANSFERABLE licence (§II) and defines a \"Licensee\" as whoever uses the model (§I.9), so it binds you directly and SceneWorks' authorization from MiniMax does not stand in for yours. Four of its terms decide whether you may use this model at all. (1) APPLICABLE TERRITORY (§I.3, §I.5, §V.4): the agreement's default Applicable Territory is worldwide excluding the European Union, the United Kingdom, the Republic of Korea, and the United States of America. Separately, MiniMax has confirmed in writing that it authorizes SceneWorks to use MiniMax H3 and MiniMax H3 Works, conditioned on SceneWorks' continued compliance with the commitments in its request; which provision of the agreement that confirmation is given under is not stated here. Questions about your own use go to MiniMax at api@minimax.io (§IV.1). (2) ACCEPTABLE USE POLICY (§V.1 and Exhibit A): twenty prohibited uses, of which item 12 requires you to clearly and prominently disclose that content is machine-generated whenever you publish it to a public environment — SceneWorks does not write that disclosure into your files, so making it is yours to do. (3) ADDITIONAL COMMERCIAL TERMS (§IV.1): separate prior written authorization from MiniMax is required if your commercial products and services generate more than 20 million US dollars in yearly revenue. (4) NO IMPROVING OTHER AI MODELS (§V.3): you may not use the Works or any of their Outputs or results to improve any other artificial intelligence model, other than MiniMax H3 or its Model Derivatives. SceneWorks ships a LoRA trainer, dataset captioning and a training studio, so this is the restriction the product's own features are most likely to reach — training a different model on MiniMax-H3 renders is what §V.3 forbids. Read the full text under System → Licenses before downloading.",
       "downloads": [
         // sc-25773 — optional learned attention predictor; dense H3 stays usable without it.
         {
@@ -12961,7 +12969,7 @@
       // there is no credential to demand) and why §V.2 requires the notification.
       "requiresLicenseAcknowledgment": true,
       "licenseUrl": "https://huggingface.co/MiniMaxAI/MiniMax-H3",
-      "licenseNotice": "MiniMax-H3's weights, and the video and audio they produce, are governed by the MiniMax H3 Community License Agreement — not by SceneWorks' own AGPL-3.0 licence. That agreement grants a NON-TRANSFERABLE licence (§II) and defines a \"Licensee\" as whoever uses the model (§I.9), so it binds you directly and SceneWorks' authorization from MiniMax does not stand in for yours. Four of its terms decide whether you may use this model at all. (1) APPLICABLE TERRITORY (§I.3, §I.5, §V.4): the agreement's default Applicable Territory is worldwide excluding the European Union, the United Kingdom, the Republic of Korea, and the United States of America. Separately, MiniMax has confirmed in writing that it authorizes SceneWorks to use MiniMax H3 and MiniMax H3 Works, conditioned on SceneWorks' continued compliance with the commitments in its request; which provision of the agreement that confirmation is given under is not stated here. Questions about your own use go to MiniMax at api@minimax.io (§IV.1). (2) ACCEPTABLE USE POLICY (§V.1 and Exhibit A): twenty prohibited uses, of which item 12 requires you to clearly and prominently disclose that content is machine-generated whenever you publish it to a public environment — SceneWorks does not write that disclosure into your files, so making it is yours to do. (3) ADDITIONAL COMMERCIAL TERMS (§IV.1): separate prior written authorization from MiniMax is required if your commercial products and services generate more than 20 million US dollars in yearly revenue. (4) NO IMPROVING OTHER AI MODELS (§V.3): you may not use the Works or any of their Outputs or results to improve any other artificial intelligence model, other than MiniMax H3 or its Model Derivatives. SceneWorks ships a LoRA trainer, dataset captioning and a training studio, so this is the restriction the product's own features are most likely to reach — training a different model on MiniMax-H3 renders is what §V.3 forbids. Read the full text under About → Licenses before downloading.",
+      "licenseNotice": "MiniMax-H3's weights, and the video and audio they produce, are governed by the MiniMax H3 Community License Agreement — not by SceneWorks' own AGPL-3.0 licence. That agreement grants a NON-TRANSFERABLE licence (§II) and defines a \"Licensee\" as whoever uses the model (§I.9), so it binds you directly and SceneWorks' authorization from MiniMax does not stand in for yours. Four of its terms decide whether you may use this model at all. (1) APPLICABLE TERRITORY (§I.3, §I.5, §V.4): the agreement's default Applicable Territory is worldwide excluding the European Union, the United Kingdom, the Republic of Korea, and the United States of America. Separately, MiniMax has confirmed in writing that it authorizes SceneWorks to use MiniMax H3 and MiniMax H3 Works, conditioned on SceneWorks' continued compliance with the commitments in its request; which provision of the agreement that confirmation is given under is not stated here. Questions about your own use go to MiniMax at api@minimax.io (§IV.1). (2) ACCEPTABLE USE POLICY (§V.1 and Exhibit A): twenty prohibited uses, of which item 12 requires you to clearly and prominently disclose that content is machine-generated whenever you publish it to a public environment — SceneWorks does not write that disclosure into your files, so making it is yours to do. (3) ADDITIONAL COMMERCIAL TERMS (§IV.1): separate prior written authorization from MiniMax is required if your commercial products and services generate more than 20 million US dollars in yearly revenue. (4) NO IMPROVING OTHER AI MODELS (§V.3): you may not use the Works or any of their Outputs or results to improve any other artificial intelligence model, other than MiniMax H3 or its Model Derivatives. SceneWorks ships a LoRA trainer, dataset captioning and a training studio, so this is the restriction the product's own features are most likely to reach — training a different model on MiniMax-H3 renders is what §V.3 forbids. Read the full text under System → Licenses before downloading.",
       "downloads": [
         // sc-25773 — optional learned attention predictor; dense H3 stays usable without it.
         {
@@ -13451,7 +13459,7 @@
       // naming a gated repo must carry the flag.
       "requiresLicenseAcknowledgment": true,
       "licenseUrl": "https://huggingface.co/MiniMaxAI/MiniMax-H3-Image/blob/492fd8c4eca666f1085f57e30738c1e0d86b3439/LICENSE",
-      "licenseNotice": "MiniMax-H3-Image's weights, and the images they produce, are governed by the MiniMax-H3-Image Community License Agreement (dated November 10, 2026) — not by SceneWorks' own AGPL-3.0 licence, and not by the separate MiniMax H3 Community License that covers the MiniMax-H3 video model. The agreement grants a NON-TRANSFERABLE licence (§II) and defines a \"Licensee\" as whoever uses the model (§I.9), so it binds you directly; SceneWorks' own acceptance does not stand in for yours. Five of its terms decide whether and how you may use this model. (1) APPLICABLE TERRITORY (§I.3, §I.5, §V.4): use of the model, its derivatives and their Outputs is authorized only within the Applicable Territory, which is worldwide excluding the European Union, the United Kingdom, the Republic of Korea, and the United States of America. No written authorization from MiniMax for this model is recorded in SceneWorks; questions about your own use go to MiniMax. (2) ACCEPTABLE USE POLICY (§V.1 and Exhibit A): twenty prohibited uses, of which item 12 requires you to clearly and prominently disclose that content is machine-generated whenever you publish it to a public environment — SceneWorks does not write that disclosure into your files, so making it is yours to do. (3) ADDITIONAL COMMERCIAL TERMS (§IV.1): you must obtain separate prior written authorization from MiniMax, requested through https://platform.minimax.io/license, if the annualized revenue of you and your affiliates exceeds 1 million US dollars, or if you provide a Hosted Service to any third party — a much lower threshold than MiniMax-H3's. (4) ATTRIBUTION (§IV.2): a commercial product or service that uses the model must prominently display \"MiniMax-H3-Image\" on its user interface. (5) NO IMPROVING OTHER AI MODELS (§V.3): you may not use the Works or any of their Outputs or results to improve any other artificial intelligence model, other than MiniMax-H3-Image or its Model Derivatives. SceneWorks ships a LoRA trainer, dataset captioning and a training studio, so this is the restriction the product's own features are most likely to reach. The text encoder this model reads is the same Qwen3-VL-32B download MiniMax-H3 uses, under the Apache License 2.0. Read the full text under About → Licenses before downloading.",
+      "licenseNotice": "MiniMax-H3-Image's weights, and the images they produce, are governed by the MiniMax-H3-Image Community License Agreement (dated November 10, 2026) — not by SceneWorks' own AGPL-3.0 licence, and not by the separate MiniMax H3 Community License that covers the MiniMax-H3 video model. The agreement grants a NON-TRANSFERABLE licence (§II) and defines a \"Licensee\" as whoever uses the model (§I.9), so it binds you directly; SceneWorks' own acceptance does not stand in for yours. Five of its terms decide whether and how you may use this model. (1) APPLICABLE TERRITORY (§I.3, §I.5, §V.4): use of the model, its derivatives and their Outputs is authorized only within the Applicable Territory, which is worldwide excluding the European Union, the United Kingdom, the Republic of Korea, and the United States of America. No written authorization from MiniMax for this model is recorded in SceneWorks; questions about your own use go to MiniMax. (2) ACCEPTABLE USE POLICY (§V.1 and Exhibit A): twenty prohibited uses, of which item 12 requires you to clearly and prominently disclose that content is machine-generated whenever you publish it to a public environment — SceneWorks does not write that disclosure into your files, so making it is yours to do. (3) ADDITIONAL COMMERCIAL TERMS (§IV.1): you must obtain separate prior written authorization from MiniMax, requested through https://platform.minimax.io/license, if the annualized revenue of you and your affiliates exceeds 1 million US dollars, or if you provide a Hosted Service to any third party — a much lower threshold than MiniMax-H3's. (4) ATTRIBUTION (§IV.2): a commercial product or service that uses the model must prominently display \"MiniMax-H3-Image\" on its user interface. (5) NO IMPROVING OTHER AI MODELS (§V.3): you may not use the Works or any of their Outputs or results to improve any other artificial intelligence model, other than MiniMax-H3-Image or its Model Derivatives. SceneWorks ships a LoRA trainer, dataset captioning and a training studio, so this is the restriction the product's own features are most likely to reach. The text encoder this model reads is the same Qwen3-VL-32B download MiniMax-H3 uses, under the Apache License 2.0. Read the full text under System → Licenses before downloading.",
       "downloads": [
         {
           "provider": "huggingface",
@@ -14718,14 +14726,14 @@
         },
         {
           "provider": "huggingface",
-          "repo": "SceneWorks/qwen3.8-27b-dflash2",
-          "revision": "9030fabfb5e3ca0c5c180f84927af86aa9f9a2e9",
+          "repo": "SceneWorks/qwen3.8-27b-dflash2-domain",
+          "revision": "7e2ad844c0abefffd6f84340c7ed7bb654f4df3e",
           "coRequisite": true,
           "required": "soft",
           "license": "Apache-2.0",
           "files": ["config.json", "model.safetensors", "LICENSE"],
-          "estimatedSizeBytes": 3848830679,
-          "footprint": { "diskSizeBytes": 3848830679 }
+          "estimatedSizeBytes": 3848830774,
+          "footprint": { "diskSizeBytes": 3848830774 }
         }
       ],
       // SW-7208 (SW-F374 E7): the expander can also run the abliterated Qwen3.8-27B describer
@@ -14762,7 +14770,7 @@
       "gated": false,
       "requiresLicenseAcknowledgment": true,
       "licenseUrl": "https://huggingface.co/MiniMaxAI/MiniMax-H3-Image/blob/492fd8c4eca666f1085f57e30738c1e0d86b3439/LICENSE",
-      "licenseNotice": "MiniMax-H3-Image-PE, MiniMax-H3-Image's prompt expander, is governed by the MiniMax-H3-Image Community License Agreement (dated November 10, 2026) — the same agreement as MiniMax-H3-Image, not SceneWorks' own AGPL-3.0 licence. Its weights and its prompt files are both MiniMax Materials; SceneWorks reads the prompts from MiniMax's own repository on your machine and never copies them. The agreement grants a NON-TRANSFERABLE licence (§II) and binds whoever uses the model (§I.9), so SceneWorks' own acceptance does not stand in for yours. (1) APPLICABLE TERRITORY (§I.3, §I.5, §V.4): use is authorized only within the Applicable Territory, which is worldwide excluding the European Union, the United Kingdom, the Republic of Korea, and the United States of America. No written authorization from MiniMax for this model is recorded in SceneWorks. (2) ACCEPTABLE USE POLICY (§V.1 and Exhibit A): twenty prohibited uses; item 12 requires you to clearly and prominently disclose that content is machine-generated whenever you publish it to a public environment. (3) ADDITIONAL COMMERCIAL TERMS (§IV.1): you must obtain separate prior written authorization from MiniMax, requested through https://platform.minimax.io/license, if the annualized revenue of you and your affiliates exceeds 1 million US dollars, or if you provide a Hosted Service to any third party. (4) ATTRIBUTION (§IV.2): a commercial product or service that uses the model must prominently display \"MiniMax-H3-Image\" on its user interface. (5) NO IMPROVING OTHER AI MODELS (§V.3): you may not use the Works or any of their Outputs or results — expanded prompts included — to improve any other artificial intelligence model, other than MiniMax-H3-Image or its Model Derivatives. The expander is an OPTIONAL download: MiniMax-H3-Image generates normally without it, and installing it only adds an Expand prompt action you choose to run. Read the full text under About → Licenses before downloading.",
+      "licenseNotice": "MiniMax-H3-Image-PE, MiniMax-H3-Image's prompt expander, is governed by the MiniMax-H3-Image Community License Agreement (dated November 10, 2026) — the same agreement as MiniMax-H3-Image, not SceneWorks' own AGPL-3.0 licence. Its weights and its prompt files are both MiniMax Materials; SceneWorks reads the prompts from MiniMax's own repository on your machine and never copies them. The agreement grants a NON-TRANSFERABLE licence (§II) and binds whoever uses the model (§I.9), so SceneWorks' own acceptance does not stand in for yours. (1) APPLICABLE TERRITORY (§I.3, §I.5, §V.4): use is authorized only within the Applicable Territory, which is worldwide excluding the European Union, the United Kingdom, the Republic of Korea, and the United States of America. No written authorization from MiniMax for this model is recorded in SceneWorks. (2) ACCEPTABLE USE POLICY (§V.1 and Exhibit A): twenty prohibited uses; item 12 requires you to clearly and prominently disclose that content is machine-generated whenever you publish it to a public environment. (3) ADDITIONAL COMMERCIAL TERMS (§IV.1): you must obtain separate prior written authorization from MiniMax, requested through https://platform.minimax.io/license, if the annualized revenue of you and your affiliates exceeds 1 million US dollars, or if you provide a Hosted Service to any third party. (4) ATTRIBUTION (§IV.2): a commercial product or service that uses the model must prominently display \"MiniMax-H3-Image\" on its user interface. (5) NO IMPROVING OTHER AI MODELS (§V.3): you may not use the Works or any of their Outputs or results — expanded prompts included — to improve any other artificial intelligence model, other than MiniMax-H3-Image or its Model Derivatives. The expander is an OPTIONAL download: MiniMax-H3-Image generates normally without it, and installing it only adds an Expand prompt action you choose to run. Read the full text under System → Licenses before downloading.",
       "defaults": {},
       "limits": {},
       "loraCompatibility": {
@@ -15809,14 +15817,14 @@
         },
         {
           "provider": "huggingface",
-          "repo": "SceneWorks/qwen3.8-27b-dflash2",
-          "revision": "9030fabfb5e3ca0c5c180f84927af86aa9f9a2e9",
+          "repo": "SceneWorks/qwen3.8-27b-dflash2-domain",
+          "revision": "7e2ad844c0abefffd6f84340c7ed7bb654f4df3e",
           "coRequisite": true,
           "required": "soft",
           "license": "Apache-2.0",
           "files": ["config.json", "model.safetensors", "LICENSE"],
-          "estimatedSizeBytes": 3848830679,
-          "footprint": { "diskSizeBytes": 3848830679 }
+          "estimatedSizeBytes": 3848830774,
+          "footprint": { "diskSizeBytes": 3848830774 }
         }
       ],
       "paths": {
@@ -16034,18 +16042,20 @@
           "estimatedSizeBytes": 113660189412,
           "footprint": { "diskSizeBytes": 113660189412 }
         },
-        // The DFlash2 block draft (D6), published. RadixArk's repository declares no licence, so it
-        // downloads from there and SceneWorks must not re-host it. Soft: the model runs without it.
+        // Domain-adapted Apache-2.0 DFlash2 block draft for Qwen4-35B-A3B: LoRA-distilled on
+        // SceneWorks/qwen4-35b-a3b-heretic-candle/bf16 onto upstream Apache-2.0
+        // RadixArk/Qwen4-35B-A3B-Dflash2@162f0a55c9d0649a91eaf7d4514df15f6c5c95c8. Soft: the
+        // model runs without it.
         {
           "provider": "huggingface",
-          "repo": "RadixArk/Qwen4-35B-A3B-Dflash2",
-          "revision": "cb9d9b21871526620506c9a6fb4d3f5ffff1bdc7",
+          "repo": "SceneWorks/qwen4-35b-a3b-dflash2-domain",
+          "revision": "8852177e00438f39fcfeffd6f6c391ac6f9a0633",
           "coRequisite": true,
           "required": "soft",
-          "license": "unspecified",
-          "files": ["config.json", "model.safetensors"],
-          "estimatedSizeBytes": 790328424,
-          "footprint": { "diskSizeBytes": 790328424 }
+          "license": "Apache-2.0",
+          "files": ["config.json", "model.safetensors", "LICENSE"],
+          "estimatedSizeBytes": 790340069,
+          "footprint": { "diskSizeBytes": 790340069 }
         }
       ],
       "paths": {
@@ -16070,6 +16080,376 @@
           "sources": [
             { "label": "Qwen4-35B-A3B-heretic model card", "url": "https://huggingface.co/aimeri/Qwen4-35B-A3B-heretic" },
             { "label": "Qwen4-35B-A3B (base) model card", "url": "https://huggingface.co/Qwen/Qwen4-35B-A3B" }
+          ]
+        }
+      }
+    },
+    {
+      // Vision Describer (Gemma 4 31B), SW-F397 (E10–E14).
+      // Three tiers (q4, q8, bf16), all hosted by SceneWorks from
+      // huihui-ai/Huihui-gemma-4-31B-it-abliterated-v2 (rev 7db456ef, Apache-2.0), an abliterated
+      // build of google/gemma-4-31B-it (rev 842da379, Apache-2.0), with DIFFERENCES_FROM_OFFICIAL.json
+      // verifying the vision encoder, projector and token embeddings are untouched.
+      // Memory floors live in config/manifests/registry/evidence.json. Both lanes' floors are
+      // measured on the published tiers:
+      //   candle (measured AT4 CUDA runs 47735264374, 47735627159, 47731483884): q4 24, q8 40, bf16 80 GB
+      //   mlx (measured AT4 on Apple M3 Ultra `nax-macos-2`):
+      //     q4 36 — 19.33 GiB loaded (`residentMemoryBytes`: 20.76 GB), 23.78 GiB peak footprint,
+      //             21.44 GiB MLX active, 4.45 GiB working memory (run 47761662380; tightened-floor
+      //             rerun 47770367593).
+      //     q8 48 — 32.98 GiB loaded (`residentMemoryBytes`: 35.41 GB), 37.40 GiB peak footprint,
+      //             35.07 GiB MLX active, 4.42 GiB working memory (run 47761671556; tightened-floor
+      //             rerun 47770378136).
+      //     bf16 96 — 59.79 GiB loaded (`residentMemoryBytes`: 64.20 GB), 64.65 GiB peak footprint,
+      //               62.28 GiB MLX active, 4.86 GiB working memory; passed at 96 GiB & 128 GiB
+      //               (run 47761680290).
+      "id": "vision_describe_gemma4_31b",
+      "autoDownload": false,
+      "macOnly": false,
+      "name": "Vision Describer (Gemma 4 31B)",
+      "family": "vision-caption",
+      "type": "utility",
+      "adapter": "prompt-refine",
+      "capabilities": [],
+      "downloads": [
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/gemma-4-31b-it-abliterated-v2-mlx",
+          "revision": "15eee66236b2e1912dd3ed86d22c3e242c2a3a20",
+          "variant": "q4",
+          "default": true,
+          "license": "Apache-2.0",
+          "files": [
+            "q4/config.json",
+            "q4/chat_template.jinja",
+            "q4/generation_config.json",
+            "q4/processor_config.json",
+            "q4/tokenizer.json",
+            "q4/tokenizer_config.json",
+            "q4/model.safetensors.index.json",
+            "q4/model-*.safetensors"
+          ],
+          "platforms": ["macos"],
+          "estimatedSizeBytes": 19157936009,
+          "footprint": { "diskSizeBytes": 19157936009 }
+        },
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/gemma-4-31b-it-abliterated-v2-mlx",
+          "revision": "15eee66236b2e1912dd3ed86d22c3e242c2a3a20",
+          "variant": "q8",
+          "license": "Apache-2.0",
+          "files": [
+            "q8/config.json",
+            "q8/chat_template.jinja",
+            "q8/generation_config.json",
+            "q8/processor_config.json",
+            "q8/tokenizer.json",
+            "q8/tokenizer_config.json",
+            "q8/model.safetensors.index.json",
+            "q8/model-*.safetensors"
+          ],
+          "platforms": ["macos"],
+          "estimatedSizeBytes": 33801299711,
+          "footprint": { "diskSizeBytes": 33801299711 }
+        },
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/gemma-4-31b-it-abliterated-v2-mlx",
+          "revision": "15eee66236b2e1912dd3ed86d22c3e242c2a3a20",
+          "variant": "bf16",
+          "license": "Apache-2.0",
+          "files": [
+            "bf16/config.json",
+            "bf16/chat_template.jinja",
+            "bf16/generation_config.json",
+            "bf16/processor_config.json",
+            "bf16/tokenizer.json",
+            "bf16/tokenizer_config.json",
+            "bf16/model.safetensors.index.json",
+            "bf16/model-*.safetensors"
+          ],
+          "platforms": ["macos"],
+          "estimatedSizeBytes": 62578648687,
+          "footprint": { "diskSizeBytes": 62578648687 }
+        },
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/gemma-4-31b-it-abliterated-v2-candle",
+          "revision": "74a7f2ad2a92be3c4167e0329a0a90befdc15fa8",
+          "variant": "q4",
+          "default": true,
+          "license": "Apache-2.0",
+          "files": [
+            "q4/config.json",
+            "q4/chat_template.jinja",
+            "q4/generation_config.json",
+            "q4/processor_config.json",
+            "q4/tokenizer.json",
+            "q4/tokenizer_config.json",
+            "q4/model.safetensors.index.json",
+            "q4/model-*.safetensors"
+          ],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 19157767486,
+          "footprint": { "diskSizeBytes": 19157767486 }
+        },
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/gemma-4-31b-it-abliterated-v2-candle",
+          "revision": "74a7f2ad2a92be3c4167e0329a0a90befdc15fa8",
+          "variant": "q8",
+          "license": "Apache-2.0",
+          "files": [
+            "q8/config.json",
+            "q8/chat_template.jinja",
+            "q8/generation_config.json",
+            "q8/processor_config.json",
+            "q8/tokenizer.json",
+            "q8/tokenizer_config.json",
+            "q8/model.safetensors.index.json",
+            "q8/model-*.safetensors"
+          ],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 33801131460,
+          "footprint": { "diskSizeBytes": 33801131460 }
+        },
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/gemma-4-31b-it-abliterated-v2-candle",
+          "revision": "74a7f2ad2a92be3c4167e0329a0a90befdc15fa8",
+          "variant": "bf16",
+          "license": "Apache-2.0",
+          "files": [
+            "bf16/config.json",
+            "bf16/chat_template.jinja",
+            "bf16/generation_config.json",
+            "bf16/processor_config.json",
+            "bf16/tokenizer.json",
+            "bf16/tokenizer_config.json",
+            "bf16/model.safetensors.index.json",
+            "bf16/model-*.safetensors"
+          ],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 62578648687,
+          "footprint": { "diskSizeBytes": 62578648687 }
+        },
+        // Google's KV-shared assistant draft model (0.97 GB BF16, Apache-2.0, D3). Soft: the model
+        // runs without it when absent or when it does not fit beside the target.
+        {
+          "provider": "huggingface",
+          "repo": "google/gemma-4-31B-it-assistant",
+          "revision": "627c5ec1458b9086b841a91e0512fd31fd2fbbf1",
+          "coRequisite": true,
+          "required": "soft",
+          "license": "Apache-2.0",
+          "files": [
+            "config.json",
+            "generation_config.json",
+            "model.safetensors",
+            "tokenizer.json",
+            "tokenizer_config.json"
+          ],
+          "estimatedSizeBytes": 971215445,
+          "footprint": { "diskSizeBytes": 971215445 }
+        }
+      ],
+      "paths": {
+        "model": "${HF_CACHE}/SceneWorks/gemma-4-31b-it-abliterated-v2-mlx"
+      },
+      "defaults": {},
+      "limits": {},
+      "mlx": {},
+      "candle": {},
+      "loraCompatibility": {
+        "families": [],
+        "types": []
+      },
+      "ui": {
+        "label": "Vision Describer (Gemma 4 31B)",
+        "description": "Dense 31B vision-language model for Create Prompt Batch from Dataset and Prompt from image. Abliterated build with reduced refusals. Optional download; each tier downloads independently. Runs in-process on the native worker.",
+        "recommendedFor": ["dataset_batch_describe"],
+        "promptGuide": {
+          "title": "Vision Captioner Guide",
+          "path": "/prompt-guides/vision-caption.md",
+          "sources": [
+            { "label": "Huihui-gemma-4-31B-it-abliterated-v2 model card", "url": "https://huggingface.co/huihui-ai/Huihui-gemma-4-31B-it-abliterated-v2" },
+            { "label": "Gemma 4 31B (base) model card", "url": "https://huggingface.co/google/gemma-4-31B-it" }
+          ]
+        }
+      }
+    },
+    {
+      // Vision Describer (Gemma 4 26B-A4B), SW-F397 (E10–E14).
+      // Three tiers (q4, q8, bf16), all hosted by SceneWorks from
+      // huihui-ai/Huihui-gemma-4-26B-A4B-it-abliterated (rev bfa65800, Apache-2.0), an abliterated
+      // build of google/gemma-4-26B-A4B-it (rev 4d7ae498, Apache-2.0).
+      // Memory floors live in config/manifests/registry/evidence.json. Both lanes' floors are
+      // measured on the published tiers:
+      //   candle (measured AT4 CUDA runs 47731463135, 47731477431, 47731490511): q4 20, q8 32, bf16 64 GB
+      //   mlx (measured AT4 on Apple M3 Ultra `nax-macos-2`):
+      //     q4 32 — 15.33 GiB loaded (`residentMemoryBytes`: 16.46 GB), 17.87 GiB peak footprint,
+      //             16.07 GiB MLX active, 2.54 GiB working memory; passed at 32 GiB & 128 GiB,
+      //             cleanly refused at 24 GiB (run 47761690020).
+      //     q8 48 — 26.74 GiB loaded (`residentMemoryBytes`: 28.71 GB), 29.27 GiB peak footprint,
+      //             27.47 GiB MLX active, 2.53 GiB working memory; passed at 48 GiB & 128 GiB,
+      //             cleanly refused at 36 GiB (run 47761699579).
+      //     bf16 64 — 48.77 GiB loaded (`residentMemoryBytes`: 52.37 GB), 51.30 GiB peak footprint,
+      //               49.49 GiB MLX active, 2.53 GiB working memory (run 47761708292; tightened-floor
+      //               rerun 47770387996).
+      "id": "vision_describe_gemma4_26b_a4b",
+      "autoDownload": false,
+      "macOnly": false,
+      "name": "Vision Describer (Gemma 4 26B-A4B)",
+      "family": "vision-caption",
+      "type": "utility",
+      "adapter": "prompt-refine",
+      "capabilities": [],
+      "downloads": [
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/gemma-4-26b-a4b-it-abliterated-mlx",
+          "revision": "37f82424c0544e6a2598721e5857cba7269fe714",
+          "variant": "q4",
+          "default": true,
+          "license": "Apache-2.0",
+          "files": [
+            "q4/config.json",
+            "q4/chat_template.jinja",
+            "q4/generation_config.json",
+            "q4/processor_config.json",
+            "q4/tokenizer.json",
+            "q4/tokenizer_config.json",
+            "q4/model.safetensors.index.json",
+            "q4/model-*.safetensors"
+          ],
+          "platforms": ["macos"],
+          "estimatedSizeBytes": 15757416149,
+          "footprint": { "diskSizeBytes": 15757416149 }
+        },
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/gemma-4-26b-a4b-it-abliterated-mlx",
+          "revision": "37f82424c0544e6a2598721e5857cba7269fe714",
+          "variant": "q8",
+          "license": "Apache-2.0",
+          "files": [
+            "q8/config.json",
+            "q8/chat_template.jinja",
+            "q8/generation_config.json",
+            "q8/processor_config.json",
+            "q8/tokenizer.json",
+            "q8/tokenizer_config.json",
+            "q8/model.safetensors.index.json",
+            "q8/model-*.safetensors"
+          ],
+          "platforms": ["macos"],
+          "estimatedSizeBytes": 27999131302,
+          "footprint": { "diskSizeBytes": 27999131302 }
+        },
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/gemma-4-26b-a4b-it-abliterated-mlx",
+          "revision": "37f82424c0544e6a2598721e5857cba7269fe714",
+          "variant": "bf16",
+          "license": "Apache-2.0",
+          "files": [
+            "bf16/config.json",
+            "bf16/chat_template.jinja",
+            "bf16/generation_config.json",
+            "bf16/processor_config.json",
+            "bf16/tokenizer.json",
+            "bf16/tokenizer_config.json",
+            "bf16/model.safetensors.index.json",
+            "bf16/model-*.safetensors"
+          ],
+          "platforms": ["macos"],
+          "estimatedSizeBytes": 51644302499,
+          "footprint": { "diskSizeBytes": 51644302499 }
+        },
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/gemma-4-26b-a4b-it-abliterated-candle",
+          "revision": "06916164011b273b632fba214acb576d59f24161",
+          "variant": "q4",
+          "default": true,
+          "license": "Apache-2.0",
+          "files": [
+            "q4/config.json",
+            "q4/chat_template.jinja",
+            "q4/generation_config.json",
+            "q4/processor_config.json",
+            "q4/tokenizer.json",
+            "q4/tokenizer_config.json",
+            "q4/model.safetensors.index.json",
+            "q4/model-*.safetensors"
+          ],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 15757307226,
+          "footprint": { "diskSizeBytes": 15757307226 }
+        },
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/gemma-4-26b-a4b-it-abliterated-candle",
+          "revision": "06916164011b273b632fba214acb576d59f24161",
+          "variant": "q8",
+          "license": "Apache-2.0",
+          "files": [
+            "q8/config.json",
+            "q8/chat_template.jinja",
+            "q8/generation_config.json",
+            "q8/processor_config.json",
+            "q8/tokenizer.json",
+            "q8/tokenizer_config.json",
+            "q8/model.safetensors.index.json",
+            "q8/model-*.safetensors"
+          ],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 27999022328,
+          "footprint": { "diskSizeBytes": 27999022328 }
+        },
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/gemma-4-26b-a4b-it-abliterated-candle",
+          "revision": "06916164011b273b632fba214acb576d59f24161",
+          "variant": "bf16",
+          "license": "Apache-2.0",
+          "files": [
+            "bf16/config.json",
+            "bf16/chat_template.jinja",
+            "bf16/generation_config.json",
+            "bf16/processor_config.json",
+            "bf16/tokenizer.json",
+            "bf16/tokenizer_config.json",
+            "bf16/model.safetensors.index.json",
+            "bf16/model-*.safetensors"
+          ],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 51644302499,
+          "footprint": { "diskSizeBytes": 51644302499 }
+        }
+      ],
+      "paths": {
+        "model": "${HF_CACHE}/SceneWorks/gemma-4-26b-a4b-it-abliterated-mlx"
+      },
+      "defaults": {},
+      "limits": {},
+      "mlx": {},
+      "candle": {},
+      "loraCompatibility": {
+        "families": [],
+        "types": []
+      },
+      "ui": {
+        "label": "Vision Describer (Gemma 4 26B-A4B)",
+        "description": "Mixture-of-experts 26B vision-language model (~4B active parameters per token) for Create Prompt Batch from Dataset and Prompt from image. Abliterated build with reduced refusals. Optional download; each tier downloads independently. Runs in-process on the native worker.",
+        "recommendedFor": ["dataset_batch_describe"],
+        "promptGuide": {
+          "title": "Vision Captioner Guide",
+          "path": "/prompt-guides/vision-caption.md",
+          "sources": [
+            { "label": "Huihui-gemma-4-26B-A4B-it-abliterated model card", "url": "https://huggingface.co/huihui-ai/Huihui-gemma-4-26B-A4B-it-abliterated" },
+            { "label": "Gemma 4 26B-A4B (base) model card", "url": "https://huggingface.co/google/gemma-4-26B-A4B-it" }
           ]
         }
       }
@@ -19168,7 +19548,7 @@
       "gated": false,
       "requiresLicenseAcknowledgment": true,
       "licenseUrl": "https://huggingface.co/ShootTheSound/Fizgig-MiniMax-H3-Image-Training-Adapter/blob/f1a4547596faeb98bae568dd28da296c49fbe0a1/LICENSE",
-      "licenseNotice": "The MiniMax-H3-Image de-distill training adapter is a Model Derivative of MiniMax-H3-Image, so it is governed by the MiniMax-H3-Image Community License Agreement (dated November 10, 2026), the same agreement as MiniMax-H3-Image itself, not by SceneWorks' own AGPL-3.0 licence. SceneWorks applies it only while training a MiniMax-H3-Image LoRA and never renders with it. The agreement grants a NON-TRANSFERABLE licence (§II) and binds whoever uses the model (§I.9), so SceneWorks' own acceptance does not stand in for yours. (1) APPLICABLE TERRITORY (§I.3, §I.5, §V.4): use of the model, its derivatives and their Outputs is authorized only within the Applicable Territory, which is worldwide excluding the European Union, the United Kingdom, the Republic of Korea, and the United States of America. (2) ACCEPTABLE USE POLICY (§V.1 and Exhibit A), including clearly and prominently disclosing machine-generated content you publish. (3) ADDITIONAL COMMERCIAL TERMS (§IV.1): separate prior written authorization from MiniMax, requested through https://platform.minimax.io/license, if the annualized revenue of you and your affiliates exceeds 1 million US dollars or if you provide a Hosted Service to any third party. (4) ATTRIBUTION (§IV.2): a commercial product or service that uses the model must prominently display \"MiniMax-H3-Image\" on its user interface. (5) NO IMPROVING OTHER AI MODELS (§V.3): the Works and their Outputs may be used to improve only MiniMax-H3-Image or its Model Derivatives; this adapter and the LoRAs it helps train are such derivatives and inherit these terms. Read the full text under About → Licenses before downloading.",
+      "licenseNotice": "The MiniMax-H3-Image de-distill training adapter is a Model Derivative of MiniMax-H3-Image, so it is governed by the MiniMax-H3-Image Community License Agreement (dated November 10, 2026), the same agreement as MiniMax-H3-Image itself, not by SceneWorks' own AGPL-3.0 licence. SceneWorks applies it only while training a MiniMax-H3-Image LoRA and never renders with it. The agreement grants a NON-TRANSFERABLE licence (§II) and binds whoever uses the model (§I.9), so SceneWorks' own acceptance does not stand in for yours. (1) APPLICABLE TERRITORY (§I.3, §I.5, §V.4): use of the model, its derivatives and their Outputs is authorized only within the Applicable Territory, which is worldwide excluding the European Union, the United Kingdom, the Republic of Korea, and the United States of America. (2) ACCEPTABLE USE POLICY (§V.1 and Exhibit A), including clearly and prominently disclosing machine-generated content you publish. (3) ADDITIONAL COMMERCIAL TERMS (§IV.1): separate prior written authorization from MiniMax, requested through https://platform.minimax.io/license, if the annualized revenue of you and your affiliates exceeds 1 million US dollars or if you provide a Hosted Service to any third party. (4) ATTRIBUTION (§IV.2): a commercial product or service that uses the model must prominently display \"MiniMax-H3-Image\" on its user interface. (5) NO IMPROVING OTHER AI MODELS (§V.3): the Works and their Outputs may be used to improve only MiniMax-H3-Image or its Model Derivatives; this adapter and the LoRAs it helps train are such derivatives and inherit these terms. Read the full text under System → Licenses before downloading.",
       "ui": {
         "label": "MiniMax-H3-Image Training Adapter",
         "description": "Fizgig de-distill training adapter for MiniMax-H3-Image (rank 16). Applied to MiniMax-H3-Image only while training a LoRA so it learns your subject instead of un-distilling the 6-step base into blurry, ghosted samples; removed for previews and generation - not a generation model. Governed by the MiniMax-H3-Image Community License Agreement, which you must accept before downloading.",
@@ -19214,7 +19594,7 @@
       "gated": false,
       "requiresLicenseAcknowledgment": true,
       "licenseUrl": "https://huggingface.co/MiniMaxAI/MiniMax-H3-Image/blob/492fd8c4eca666f1085f57e30738c1e0d86b3439/LICENSE",
-      "licenseNotice": "The ostris MiniMax-H3-Image de-distill training adapter is a Model Derivative of MiniMax-H3-Image, so it is governed by the MiniMax-H3-Image Community License Agreement (dated November 10, 2026), the same agreement as MiniMax-H3-Image itself, not by SceneWorks' own AGPL-3.0 licence. SceneWorks applies it only while training a MiniMax-H3-Image LoRA and never renders with it. The agreement grants a NON-TRANSFERABLE licence (§II) and binds whoever uses the model (§I.9), so SceneWorks' own acceptance does not stand in for yours. (1) APPLICABLE TERRITORY (§I.3, §I.5, §V.4): use of the model, its derivatives and their Outputs is authorized only within the Applicable Territory, which is worldwide excluding the European Union, the United Kingdom, the Republic of Korea, and the United States of America. (2) ACCEPTABLE USE POLICY (§V.1 and Exhibit A), including clearly and prominently disclosing machine-generated content you publish. (3) ADDITIONAL COMMERCIAL TERMS (§IV.1): separate prior written authorization from MiniMax, requested through https://platform.minimax.io/license, if the annualized revenue of you and your affiliates exceeds 1 million US dollars or if you provide a Hosted Service to any third party. (4) ATTRIBUTION (§IV.2): a commercial product or service that uses the model must prominently display \"MiniMax-H3-Image\" on its user interface. (5) NO IMPROVING OTHER AI MODELS (§V.3): the Works and their Outputs may be used to improve only MiniMax-H3-Image or its Model Derivatives; this adapter and the LoRAs it helps train are such derivatives and inherit these terms. Read the full text under About → Licenses before downloading.",
+      "licenseNotice": "The ostris MiniMax-H3-Image de-distill training adapter is a Model Derivative of MiniMax-H3-Image, so it is governed by the MiniMax-H3-Image Community License Agreement (dated November 10, 2026), the same agreement as MiniMax-H3-Image itself, not by SceneWorks' own AGPL-3.0 licence. SceneWorks applies it only while training a MiniMax-H3-Image LoRA and never renders with it. The agreement grants a NON-TRANSFERABLE licence (§II) and binds whoever uses the model (§I.9), so SceneWorks' own acceptance does not stand in for yours. (1) APPLICABLE TERRITORY (§I.3, §I.5, §V.4): use of the model, its derivatives and their Outputs is authorized only within the Applicable Territory, which is worldwide excluding the European Union, the United Kingdom, the Republic of Korea, and the United States of America. (2) ACCEPTABLE USE POLICY (§V.1 and Exhibit A), including clearly and prominently disclosing machine-generated content you publish. (3) ADDITIONAL COMMERCIAL TERMS (§IV.1): separate prior written authorization from MiniMax, requested through https://platform.minimax.io/license, if the annualized revenue of you and your affiliates exceeds 1 million US dollars or if you provide a Hosted Service to any third party. (4) ATTRIBUTION (§IV.2): a commercial product or service that uses the model must prominently display \"MiniMax-H3-Image\" on its user interface. (5) NO IMPROVING OTHER AI MODELS (§V.3): the Works and their Outputs may be used to improve only MiniMax-H3-Image or its Model Derivatives; this adapter and the LoRAs it helps train are such derivatives and inherit these terms. Read the full text under System → Licenses before downloading.",
       "ui": {
         "label": "MiniMax-H3-Image Training Adapter (ostris)",
         "description": "ostris de-distill training adapter for MiniMax-H3-Image (rank 16, the one ai-toolkit trains this model with) — the training presets' default. Applied to MiniMax-H3-Image only while training a LoRA so it learns your subject instead of un-distilling the 6-step base into blurry, ghosted samples; removed for previews and generation - not a generation model. Governed by the MiniMax-H3-Image Community License Agreement, which you must accept before downloading.",

@@ -5,6 +5,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { projectFileUrl } from "../api/media.js";
 import { VideoSourcePickerField } from "../components/AssetPicker.jsx";
 import { AssetMedia } from "../components/assetMedia.jsx";
+import { HelpLink } from "../help/HelpLink.jsx";
 import { StudioUpdateBadge, StudioUpdateNotice, updateOptionLabel } from "../components/StudioUpdateNotice.jsx";
 // sc-20262: whether the selected replacement engine actually consumes `replacementMode`. Defined
 // in the validation module rather than here so this panel and `VideoStudio.jsx` (which stops SENDING
@@ -545,6 +546,7 @@ export function ReplacePersonPanel({
         <div className="guidance-strip warning" role="status">
           <strong>Not ready</strong>
           <span>{readinessNotice}</span>
+          <HelpLink anchor="replace-person" topic="video-studio" />
         </div>
       ) : null}
 
@@ -579,7 +581,10 @@ export function ReplacePersonPanel({
           ))}
         </div>
       ) : (
-        <div className="empty-panel compact-panel">Analyze a source clip to extract a selection frame.</div>
+        <div className="empty-panel compact-panel">
+          Analyze a source clip to extract a selection frame.{" "}
+          <HelpLink anchor="analyze-source" topic="video-studio" />
+        </div>
       )}
 
       <div className="control-grid compact-controls">

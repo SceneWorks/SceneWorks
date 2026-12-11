@@ -10564,3 +10564,70 @@ fn sw7426_fail_worker_jobs_terminated_with_oom_persists_same_typed_error_and_rel
         .expect("restarted worker claims job2");
     assert_eq!(claimed2.id, job2.id);
 }
+
+/// SW-7505: a failure that records a typed refusal (`admissionRefusal`, `validationRefusal`) adds
+/// it to the stored result; every key the worker reported during the run stays. A failure that
+/// posts any other result still replaces it.
+#[test]
+fn a_refusal_failure_adds_its_refusal_to_the_stored_result() {
+    let store = store("refusal-failure-merges-result");
+    register_image_worker(&store);
+    let update = |failed: bool, result: serde_json::Value| ProgressUpdate {
+        status: if failed {
+            JobStatus::Failed
+        } else {
+            JobStatus::Running
+        },
+        stage: if failed {
+            ProgressStage::Failed
+        } else {
+            ProgressStage::Running
+        },
+        progress: if failed { 1.0 } else { 0.5 },
+        message: "update".to_owned(),
+        error: failed.then(|| "refused".to_owned()),
+        result: Some(object(result)),
+        eta_seconds: None,
+        peak_gpu_memory_pct: None,
+        peak_gpu_load_pct: None,
+        backend: None,
+        worker_id: Some("worker-1".to_owned()),
+    };
+    let refusal = json!({ "reasonCode": "insufficient_memory", "domain": "device_vram",
+        "neededBytes": 9, "availableBytes": 4 });
+    for key in ["admissionRefusal", "validationRefusal"] {
+        let created = store
+            .create_job(image_job(object(json!({ "prompt": "p" }))))
+            .expect("job creates");
+        store.claim_portable("worker-1").expect("claim ok");
+        store
+            .update_job_progress(
+                &created.id,
+                update(false, json!({ "seed": 7, "phase": "denoise" })),
+            )
+            .expect("mid-run progress");
+        store
+            .update_job_progress(&created.id, update(true, json!({ key: refusal.clone() })))
+            .expect("refusal failure");
+        let job = store.get_job(&created.id).expect("job loads");
+        assert_eq!(job.status, JobStatus::Failed, "{key}");
+        assert_eq!(job.result.get(key), Some(&refusal), "{key}");
+        assert_eq!(job.result.get("seed"), Some(&json!(7)), "{key}");
+        assert_eq!(job.result.get("phase"), Some(&json!("denoise")), "{key}");
+    }
+
+    // Any other failure result keeps replacing the stored one.
+    let created = store
+        .create_job(image_job(object(json!({ "prompt": "p" }))))
+        .expect("job creates");
+    store.claim_portable("worker-1").expect("claim ok");
+    store
+        .update_job_progress(&created.id, update(false, json!({ "seed": 7 })))
+        .expect("mid-run progress");
+    store
+        .update_job_progress(&created.id, update(true, json!({ "partial": true })))
+        .expect("plain failure");
+    let job = store.get_job(&created.id).expect("job loads");
+    assert_eq!(job.result.get("seed"), None);
+    assert_eq!(job.result.get("partial"), Some(&json!(true)));
+}

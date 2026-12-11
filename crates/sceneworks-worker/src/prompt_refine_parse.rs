@@ -43,6 +43,13 @@ pub(super) struct RefineRequest {
     )>,
     /// Admitted plan produced when Loop resolved its weights inside `AdmissionPipeline` (`SW-7421`).
     pub(super) loop_admitted: Option<crate::admission::utility::LlmVlmAdmitted>,
+    /// Any tiered describer and resolved tier loaded by this refine job (`SW-7363`), so BF16
+    /// Candle/CUDA TP=2 upgrade and warm TP=2 cache reuse apply to all Qwen3.8/Qwen4 refine tasks
+    /// (including `ImageDescribe`, `ImageCaption`, `VideoMotionDescribe`, `FilmPlan`, and `Rewrite`).
+    pub(super) describer_tier: Option<(
+        &'static sceneworks_core::dataset_batch_describe::TieredDescriber,
+        &'static str,
+    )>,
 }
 
 /// A MiniMax-H3-Image expansion: the request `core_llm::minimax_h3_image_pe` assembled from the
@@ -384,6 +391,7 @@ pub(super) async fn parse_refine_request(
     };
     let mut describer_block_draft = None;
     let mut floor_check = None;
+    let mut describer_tier = None;
     let mut describer_load = None;
     let mut loop_admitted = None;
     // Image and clip description can run any tiered describer. The film planner and the refiner
@@ -427,6 +435,7 @@ pub(super) async fn parse_refine_request(
             let tier = describer
                 .resolve_tier(requested)
                 .map_err(WorkerError::InvalidPayload)?;
+            describer_tier = Some((describer, tier));
             if task.is_vision() && describer.floor_checked_from_image {
                 floor_check = Some((describer, tier));
             }
@@ -634,5 +643,6 @@ pub(super) async fn parse_refine_request(
         describer_load,
         floor_check,
         loop_admitted,
+        describer_tier,
     })
 }

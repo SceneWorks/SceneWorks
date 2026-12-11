@@ -438,8 +438,10 @@ fn admitted(decision: Yue2Admission) -> Yue2Estimate {
 
 fn refused(decision: Yue2Admission) -> String {
     match decision {
-        Yue2Admission::Refuse(WorkerError::InvalidPayload(message)) => message,
-        other => panic!("expected an InvalidPayload refusal, got {other:?}"),
+        Yue2Admission::Refuse(
+            error @ (WorkerError::InvalidPayload(_) | WorkerError::AdmissionRefused(_)),
+        ) => error.to_string(),
+        other => panic!("expected a user-facing refusal, got {other:?}"),
     }
 }
 
@@ -2746,11 +2748,7 @@ fn sw7423_d4_transcription_honors_measured_anchor_on_host_and_unified_budgets() 
         gpu_id: "0".to_owned(),
         compute_cap: None,
     };
-    assert!(!transcription_host_fit(
-        analytic_needed,
-        &host_budget_exact,
-        0
-    ));
+    assert!(transcription_host_fit(analytic_needed, &host_budget_exact, 0).is_err());
     assert_eq!(
         transcription_admits_with_minimum(
             analytic_needed,
@@ -2786,7 +2784,7 @@ fn sw7423_d4_transcription_honors_measured_anchor_on_host_and_unified_budgets() 
         .expect("measured mlx transcription anchor");
     assert_eq!(min_mlx, measured_mlx);
     let unified_exact = metal(min_mlx + source_bytes);
-    assert!(!transcription_host_fit(analytic_needed, &unified_exact, 0));
+    assert!(transcription_host_fit(analytic_needed, &unified_exact, 0).is_err());
     assert_eq!(
         transcription_admits_with_minimum(
             analytic_needed,

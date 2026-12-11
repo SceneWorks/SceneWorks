@@ -131,6 +131,9 @@ import {
 } from "./imageEditor/ImageEditorToolPanel.jsx";
 import { EditorDepthPanel } from "./imageEditor/EditorDepthPanel.jsx";
 import { EditorDlss5Panel } from "./imageEditor/EditorDlss5Panel.jsx";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView, useRestoredSubView } from "../help/useHelpSubView.js";
+import { imageEditorHelp } from "./imageEditor/imageEditor.help.js";
 
 import { editTransparencyFor, imageBytesCarryAlpha } from "../qwenAlpha.js";
 
@@ -543,6 +546,24 @@ export function ImageEditor() {
   const [edits, setEdits] = useState([]);
 
   const [savedAssetId, setSavedAssetId] = useState(null);
+  // Help sub-view (SW-7499): the shortcuts list while open, then the selected tool once an image
+  // is open (with no image the tools are idle and the page section applies). Back from Help
+  // reopens the image (E4, SW-7511): the last saved copy or the library image, else the opened
+  // upload or blank canvas. Unsaved edits are not kept: Help only opens once the page leave guard
+  // below has had them discarded.
+  const workingSource = working?.source;
+  const keptImage = useMemo(() => {
+    const assetId = savedAssetId ?? (workingSource?.kind === "asset" ? workingSource.assetId : null);
+    if (assetId) return { assetId };
+    const blob = workingSource?.originalUpload ?? workingSource?.originalExport?.blob;
+    return blob ? { blob, kind: workingSource.kind, name: workingSource.name } : null;
+  }, [savedAssetId, workingSource]);
+  useHelpSubView(imageEditorHelp, {
+    dialog: shortcutsOpen ? "shortcuts" : null,
+    tool: working ? tool : null,
+  }, keptImage);
+  const restoredImage = useRestoredSubView(imageEditorHelp);
+  const restoredTool = useRestoredSubView(imageEditorHelp, "tool");
   // An in-flight AI op (upscale now; AI-edit / detail later) on the working image.
   // The seam (sc-2432): stage the working bitmap as a scratch asset, run a worker
   // job against it, load the result back, then purge the scratch + result so the
@@ -1115,8 +1136,8 @@ export function ImageEditor() {
         const res = await mediaResponseWithTicketRetry(() => assetUrl(asset), { signal: controller.signal });
         if (!res.ok) throw new Error(`Failed to load asset (${res.status})`);
         const blob = await res.blob();
-        if (!isCurrent()) return;
-        await openFromBlob(blob, {
+        if (!isCurrent()) return false;
+        return await openFromBlob(blob, {
           kind: "asset",
           assetId: asset.id,
           projectId: asset.projectId,
@@ -1903,6 +1924,28 @@ export function ImageEditor() {
     else if (key === "boxes") selectBoxTool();
     else setTool(key);
   }
+  // Back from Help (E4, SW-7511): reopen the kept image, then select its tool once the open has
+  // reset the overlays.
+  const restoringRef = useRef(null);
+  useEffect(() => {
+    if (!restoredImage) return;
+    const restoring = { tool: restoredTool };
+    restoringRef.current = restoring;
+    const opening = restoredImage.assetId
+      ? openAsset(restoredImage.assetId)
+      : openFromBlob(restoredImage.blob, { kind: restoredImage.kind, name: restoredImage.name });
+    opening.then((opened) => {
+      if (!opened && restoringRef.current === restoring) restoringRef.current = null;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    const restoring = restoringRef.current;
+    if (!working || !restoring) return;
+    restoringRef.current = null;
+    if (restoring.tool) selectTool(restoring.tool);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [working]);
   // Accordion header: clicking the open tool collapses it; any other selects + expands.
   function onAccordionHead(key) {
     if (tool === key) setAccCollapsed((v) => !v);
@@ -2831,6 +2874,9 @@ export function ImageEditor() {
                     start a blank layout
                   </button>{" "}
                   to compose with boxes.
+                </p>
+                <p className="ie-note">
+                  <HelpLink anchor="opening-an-image" topic="image-editor" />
                 </p>
               </>
             )}

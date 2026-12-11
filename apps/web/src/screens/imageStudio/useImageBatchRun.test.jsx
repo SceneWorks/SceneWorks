@@ -1,13 +1,17 @@
 import React, { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { mountRoot, unmountRoot } from "../../testUtils/dom.js";
-import { createImageBatchRuntime, useImageBatchController, useImageBatchRun } from "./useImageBatchRun.js";
+import { useBatchController } from "../../hooks/useBatchController.js";
+import { useImageBatchRun } from "./useImageBatchRun.js";
+import { createImageBatchRuntime, DATASET_SOURCE_CONCURRENCY, promptBatchSize } from "./imageBatchRuntime.js";
 import { validatePortableBatch } from "../../portableValidation.js";
 import { emptyCaption, serializeCaption } from "../../ideogramCaption.js";
+import { resolveDatasetBatchSource } from "./datasetBatch.js";
 import { CREATE_JOB_DEFINITIONS, makeCreateJob } from "../../createJob.js";
 import { submitJobRequest } from "../../api/jobs.js";
 import { createModelLibraryGate, MODEL_LIBRARY_UNAVAILABLE_CODE, setModelLibraryHandler } from "../../modelLibrary.js";
 vi.mock("../../api/jobs.js", async (original) => ({ ...await original(), submitJobRequest: vi.fn() }));
+vi.mock("./datasetBatch.js", () => ({ resolveDatasetBatchSource: vi.fn() }));
 vi.mock("../../portableValidation.js", () => ({
   MAX_VALIDATION_BATCH: 32,
   validatePortableBatch: vi.fn(),
@@ -19,6 +23,7 @@ beforeEach(() => {
   vi.mocked(validatePortableBatch).mockReset();
   vi.mocked(validatePortableBatch).mockImplementation(async ({ requests }) => requests.map(() => ({ state: "valid" })));
   vi.mocked(submitJobRequest).mockReset();
+  vi.mocked(resolveDatasetBatchSource).mockReset().mockImplementation(async ({ datasetId, item }) => ({ id: `dataset-item:${datasetId}:${item.id}`, file: { width: 1000, height: 1000 } }));
 });
 afterEach(() => unmountRoot(root, container));
 
@@ -42,7 +47,7 @@ it("continues a bounded batch after Image Studio unmounts and restores progress 
     const [jobs, setJobs] = React.useState([]);
     navigate = setVisible;
     updateJobs = setJobs;
-    controller = useImageBatchController({ activeProject: { id: "project" }, jobs, jobAction });
+    controller = useBatchController({ activeProject: { id: "project" }, jobs, jobAction });
     return visible ? <Page backgroundImageBatch={controller} /> : <span data-page="queue" />;
   }
   await act(async () => root.render(<Shell />));
@@ -149,6 +154,137 @@ function runtimeBatch(overrides = {}) {
   };
   return { runtime, plan, state: () => state };
 }
+
+function datasetRuntime(overrides = {}) {
+  return runtimeBatch({
+    resolutionOptions: ["1024x1024"],
+    datasetBatch: {
+      datasetId: "photos", prompt: "[16:9] Turn {{red|blue}} into gold\nKeep the subject",
+      items: [{ id: "a", path: "a.png" }, { id: "b", path: "b.png" }],
+    },
+    batchJobCount: 2,
+    buildBatchJobRequest: (prompt, { editSourceAssetId } = {}) => ({ prompt, sourceAssetId: editSourceAssetId, count: 1 }),
+    createImageJob: vi.fn(async (request) => ({ id: request.sourceAssetId, status: "queued" })),
+    ...overrides,
+  });
+}
+
+it("queues every dataset image up front with a literal shared prompt, without waiting for earlier edits", async () => {
+  const { runtime, plan, state } = datasetRuntime();
+  // Queueing finishes while no edit has even started: nothing waits on a terminal job.
+  await runtime.runBatch(plan);
+  expect(plan.createImageJob.mock.calls.map(([request]) => request)).toEqual([
+    { prompt: plan.datasetBatch.prompt, sourceAssetId: "dataset-item:photos:a", count: 1 },
+    { prompt: plan.datasetBatch.prompt, sourceAssetId: "dataset-item:photos:b", count: 1 },
+  ]);
+  expect(validatePortableBatch).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(validatePortableBatch).mock.calls[0][0].requests).toHaveLength(2);
+  expect(state()).toMatchObject({ submitting: false, total: 2, submitted: 2, activeJobIds: ["dataset-item:photos:a", "dataset-item:photos:b"] });
+  runtime.observeJobs([{ id: "dataset-item:photos:a", status: "failed" }, { id: "dataset-item:photos:b", status: "running" }]);
+  runtime.observeJobs([{ id: "dataset-item:photos:a", status: "failed" }, { id: "dataset-item:photos:b", status: "completed" }]);
+  expect(state()).toMatchObject({ total: 2, submitted: 2, completed: 1, failed: 1, activeJobIds: [] });
+});
+
+it("looks up dataset sources with bounded concurrency and queues each window once they resolve", async () => {
+  const items = Array.from({ length: 10 }, (_, index) => ({ id: `i${index}`, path: `i${index}.png` }));
+  const pending = [];
+  let inFlight = 0;
+  let peak = 0;
+  vi.mocked(resolveDatasetBatchSource).mockImplementation(({ datasetId, item }) => new Promise((resolve) => {
+    inFlight += 1;
+    peak = Math.max(peak, inFlight);
+    pending.push(() => { inFlight -= 1; resolve({ id: `dataset-item:${datasetId}:${item.id}`, file: { width: 1000, height: 1000 } }); });
+  }));
+  const { runtime, plan, state } = datasetRuntime({ datasetBatch: { datasetId: "photos", prompt: "Gold", items }, batchJobCount: 10 });
+  const running = runtime.runBatch(plan);
+  while (resolveDatasetBatchSource.mock.calls.length < items.length || pending.length) {
+    await vi.waitFor(() => expect(pending.length).toBeGreaterThan(0));
+    pending.shift()();
+  }
+  await running;
+  expect(peak).toBe(DATASET_SOURCE_CONCURRENCY);
+  expect(validatePortableBatch).toHaveBeenCalledTimes(1);
+  expect(plan.createImageJob.mock.calls.map(([request]) => request.sourceAssetId)).toEqual(items.map((item) => `dataset-item:photos:${item.id}`));
+  expect(state()).toMatchObject({ submitting: false, submitted: 10, failed: 0 });
+});
+
+it("expands a structured dataset caption once, then validates the remaining images together", async () => {
+  const caption = { ...emptyCaption(), high_level_description: "Make it gold" };
+  const items = Array.from({ length: 5 }, (_, index) => ({ id: `i${index}`, path: `i${index}.png` }));
+  const { runtime, plan, state } = datasetRuntime({
+    structuredPromptModel: true, onMagicExpand: vi.fn(async () => caption),
+    datasetBatch: { datasetId: "photos", prompt: "Gold", items }, batchJobCount: 5,
+    buildBatchJobRequest: (prompt, { promptToSend, editSourceAssetId } = {}) => ({ prompt: promptToSend ?? prompt, sourceAssetId: editSourceAssetId, count: 1 }),
+  });
+  await runtime.runBatch(plan);
+  expect(plan.onMagicExpand).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(validatePortableBatch).mock.calls.map(([call]) => call.requests.length)).toEqual([1, 4]);
+  expect(plan.createImageJob.mock.calls.map(([request]) => request.prompt)).toEqual(items.map(() => serializeCaption(caption)));
+  expect(state()).toMatchObject({ submitting: false, submitted: 5 });
+});
+
+it("stops a queued dataset batch by cancelling every edit that has not finished", async () => {
+  const { runtime, plan, state } = datasetRuntime();
+  const cancel = vi.fn();
+  runtime.commit("project", [], cancel);
+  await runtime.runBatch(plan);
+  runtime.observeJobs([{ id: "dataset-item:photos:a", status: "completed" }]);
+  runtime.cancelBatchRun();
+  expect(cancel).toHaveBeenCalledTimes(1);
+  expect(cancel).toHaveBeenCalledWith({ id: "dataset-item:photos:b", status: "queued" }, "cancel");
+  expect(state().submitting).toBe(false);
+});
+
+it("stops during dataset source lookup without enqueueing an edit", async () => {
+  let finish;
+  vi.mocked(resolveDatasetBatchSource).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const { runtime, plan } = datasetRuntime();
+  const running = runtime.runBatch(plan);
+  await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+  const signal = vi.mocked(resolveDatasetBatchSource).mock.calls[0][0].signal;
+  runtime.cancelBatchRun();
+  expect(signal.aborted).toBe(true);
+  finish("late-source");
+  await running;
+  expect(plan.createImageJob).not.toHaveBeenCalled();
+  // Both sources were already being looked up concurrently; neither is queued after Stop.
+  expect(resolveDatasetBatchSource).toHaveBeenCalledTimes(2);
+});
+
+it("records a missing dataset file and continues to the next image", async () => {
+  vi.mocked(resolveDatasetBatchSource).mockRejectedValueOnce(new Error("Dataset file missing"));
+  const { runtime, plan, state } = datasetRuntime();
+  await runtime.runBatch(plan);
+  expect(plan.createImageJob).toHaveBeenCalledTimes(1);
+  expect(state()).toMatchObject({ firstError: "Dataset file missing", failed: 1 });
+  expect(plan.createImageJob.mock.calls[0][0].sourceAssetId).toBe("dataset-item:photos:b");
+  runtime.observeJobs([{ id: "dataset-item:photos:b", status: "completed" }]);
+  expect(state()).toMatchObject({ total: 2, completed: 1, failed: 1 });
+});
+
+it("uses each dataset file's actual ratio, preferring the largest supported size within 10%", async () => {
+  vi.mocked(resolveDatasetBatchSource).mockImplementation(async ({ datasetId, item }) => ({
+    id: `dataset-item:${datasetId}:${item.id}`, file: item.id === "a" ? { width: 300, height: 200 } : { width: 200, height: 300 },
+  }));
+  const { runtime, plan } = datasetRuntime({
+    resolutionOptions: ["1024x1024", "1536x1024", "1664x1152", "1024x1536", "1152x1664", "2048x1024"],
+    buildBatchJobRequest: (prompt, { resolution, editSourceAssetId }) => ({ prompt, sourceAssetId: editSourceAssetId, count: 1, ...resolution }),
+  });
+  await runtime.runBatch(plan);
+  expect(plan.createImageJob).toHaveBeenCalledTimes(2);
+  expect(plan.createImageJob.mock.calls[0][0]).toMatchObject({ width: 1664, height: 1152 });
+  expect(plan.createImageJob.mock.calls[1][0]).toMatchObject({ width: 1152, height: 1664 });
+  expect(vi.mocked(validatePortableBatch).mock.calls.flatMap(([call]) => call.requests.map((request) => [request.width, request.height])))
+    .toEqual([[1664, 1152], [1152, 1664]]);
+});
+
+it("reports unreadable input dimensions instead of silently using the Studio size", async () => {
+  vi.mocked(resolveDatasetBatchSource).mockResolvedValue({ id: "missing-size", file: {} });
+  const { runtime, plan, state } = datasetRuntime();
+  await runtime.runBatch(plan);
+  expect(plan.createImageJob).not.toHaveBeenCalled();
+  expect(state()).toMatchObject({ failed: 2, submitting: false, firstError: expect.stringContaining("dimensions") });
+});
 
 it.each(["krea_2", "flux_dev", "sdxl"])("validates 148 direct prompts in five calls for %s", async (model) => {
   const prompts = Array.from({ length: 148 }, (_, index) => `prompt ${index}`);
@@ -575,4 +711,12 @@ it("does not rewrite later structured prompts after a validation refusal", async
   expect(plan.onMagicExpand).toHaveBeenCalledTimes(1);
   expect(plan.createImageJob).not.toHaveBeenCalled();
   expect(state()).toMatchObject({ submitted: 1, failed: 1, firstError: refusal.detail, submitting: false });
+});
+
+it("packs floor(cap / count) prompts per native job, 1 without a cap", () => {
+  const iris = { image: { maxPromptBatchImages: 8 } };
+  expect(promptBatchSize(iris, 1)).toBe(8);
+  expect(promptBatchSize(iris, 4)).toBe(2);
+  expect(promptBatchSize(iris, 8)).toBe(1);
+  expect(promptBatchSize({}, 1)).toBe(1);
 });

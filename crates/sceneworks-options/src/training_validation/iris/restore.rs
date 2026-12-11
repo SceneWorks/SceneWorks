@@ -578,15 +578,16 @@ pub fn validate_restore_config(config: &TrainingConfig) -> Result<(), TrainingPl
         }
     }
     super::validate_iris_optimizer_precision_consistency(config, RESTORE_OPTIONS_KEY, &options)?;
-    let full = network_type(config) == "full";
-    if full
+    // Both restoration trainers apply the init only to LoRA factors (SW-7507): a full fine-tune
+    // has no adapter and a LoKr adapter ignores it.
+    if network_type(config) != "lora"
         && options
             .get("lora_init")
             .is_some_and(|value| !value.is_null())
     {
         return Err(invalid(
-            "advanced.iris_restore.lora_init initializes a LoRA / LoKr adapter; a full fine-tune \
-             has none.",
+            "advanced.iris_restore.lora_init initializes a LoRA adapter; a full fine-tune has no \
+             adapter and a LoKr adapter ignores it.",
         ));
     }
     let ema_enabled = options
@@ -760,6 +761,18 @@ mod tests {
         lora.advanced.insert("networkType".into(), json!("lora"));
         lora.advanced["iris_restore"]["lora_init"] = json!("kaiming");
         validate_restore_config(&lora).expect("HYPIR's LoRA arm");
+    }
+
+    /// SW-7507: a LoKr adapter ignores the init, so the request is refused rather than silently
+    /// inert. *Mutation that reds this:* refusing `lora_init` only for a full fine-tune.
+    #[test]
+    fn a_lokr_adapter_refuses_the_lora_init() {
+        let mut lokr = config();
+        lokr.advanced.insert("networkType".into(), json!("lokr"));
+        validate_restore_config(&lokr).expect("LoKr without an init");
+        lokr.advanced["iris_restore"]["lora_init"] = json!("gaussian");
+        let error = validate_restore_config(&lokr).expect_err("LoKr ignores the init");
+        assert!(error.to_string().contains("lora_init"), "{error}");
     }
 
     #[test]

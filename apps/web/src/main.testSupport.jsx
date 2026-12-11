@@ -150,6 +150,8 @@ export function withTrainingDataSetsLibraryContext(p) {
       createTrainingDatasetSubjectMaskJob: p.createSubjectMaskJob,
       loadTrainingDatasetSubjectMasks: p.loadSubjectMasks,
       uploadTrainingDatasetSubjectMask: p.uploadSubjectMask,
+      removeTrainingDatasetSubjectMask: p.removeSubjectMask,
+      removeLtxPreparedBundle: p.removeLtxPreparedBundle,
       createTrainingJob: p.createTrainingJob,
       trainingPresets: { presets: p.trainingPresets },
       trainingPresetsError: p.trainingPresetsError,

@@ -3,13 +3,15 @@
 // - explicit empty string (desktop embedded build, served by the API itself) →
 //   same-origin, so fetches hit the API's actual port with no CORS
 // - unset (local Vite dev) → the historical localhost:8000 default
-const configuredApiBaseUrl = import.meta.env.VITE_API_BASE_URL;
-export const API_BASE_URL =
+// PURE: reading window.location is a property access the bundler must otherwise treat as a
+// possible side effect. That made the shipped VITE_API_BASE_URL="" build keep every
+// `export *` of the api.js barrel, pulling api/workflowsTraining.js into first paint.
+export const API_BASE_URL = /* @__PURE__ */ ((configuredApiBaseUrl) =>
   configuredApiBaseUrl === undefined
     ? "http://localhost:8000"
     : configuredApiBaseUrl === "" && typeof window !== "undefined"
       ? window.location.origin
-      : configuredApiBaseUrl;
+      : configuredApiBaseUrl)(import.meta.env.VITE_API_BASE_URL);
 
 // True for the DOMException fetch raises when an AbortController aborts a
 // request. Callers treat this as "request superseded", not a real error.
@@ -104,7 +106,13 @@ export async function apiFetch(path, token, options = {}) {
   const { responseType, ...fetchOptions } = options;
   const response = await fetchResource(`${API_BASE_URL}${path}`, { ...fetchOptions, headers });
   const payload = response.status === 204 ? null : response.ok && responseType === "blob"
-    ? await response.blob() : await response.json().catch(() => null);
+    ? await response.blob() : await response.json().catch((error) => {
+      // An empty or non-JSON body reads as no payload. A body that could not be READ is a
+      // failed request, not an empty answer: a large 2xx response whose connection dropped (or
+      // whose request was aborted) mid-body must never reach a caller as a successful `null`.
+      if (response.ok && error?.name !== "SyntaxError") throw error;
+      return null;
+    });
   if (!response.ok) {
     const detail = payload?.detail;
     const message =

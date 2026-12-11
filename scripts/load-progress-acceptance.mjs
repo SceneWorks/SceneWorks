@@ -17,11 +17,29 @@ export const CUDA_CASES = ['image_cuda', 'audio', 'training'];
 const senseNovaCases = ['sensenova_q4', 'sensenova_q8', 'sensenova_bf16', 'sensenova_bf16_product'];
 // SW-F394 AT5: Qwen4-35B-A3B installed through the app and run in both image-to-prompt features.
 export const QWEN4_CASES = ['qwen4_q4', 'qwen4_q8', 'qwen4_bf16'];
+// SW-F397 AT5: Gemma 4 31B and 26B-A4B installed through the app and run in both image-to-prompt features.
+export const GEMMA4_CASES = [
+  'gemma4_31b_q4', 'gemma4_31b_q8', 'gemma4_31b_bf16',
+  'gemma4_26b_a4b_q4', 'gemma4_26b_a4b_q8', 'gemma4_26b_a4b_bf16',
+];
+export const TIERED_DESCRIBER_CASES = [...QWEN4_CASES, ...GEMMA4_CASES];
 export const VIDEO_MOTION_CASE = 'qwen4_video_motion';
 export const LTX_CATALOG_CASE = 'ltx25_catalog_training';
-export const CASES = [...NATIVE_CASES, 'cuda_all', 'ort_cpu', ...senseNovaCases, ...QWEN4_CASES, VIDEO_MOTION_CASE, LTX_CATALOG_CASE];
-const usesQwen4Install = selectedCase => selectedCase === VIDEO_MOTION_CASE || QWEN4_CASES.includes(selectedCase);
+export const CASES = [...NATIVE_CASES, 'cuda_all', 'ort_cpu', ...senseNovaCases, ...TIERED_DESCRIBER_CASES, VIDEO_MOTION_CASE, LTX_CATALOG_CASE];
+const usesTieredDescriberInstall = selectedCase => selectedCase === VIDEO_MOTION_CASE || TIERED_DESCRIBER_CASES.includes(selectedCase);
 const qwen4Model = 'vision_describe_qwen4_35b_a3b';
+function tieredDescriberCase(selectedCase) {
+  if (QWEN4_CASES.includes(selectedCase)) {
+    return { family: 'qwen4', model: qwen4Model, tier: selectedCase.slice('qwen4_'.length) };
+  }
+  if (selectedCase?.startsWith('gemma4_31b_')) {
+    return { family: 'gemma4_31b', model: 'vision_describe_gemma4_31b', tier: selectedCase.slice('gemma4_31b_'.length) };
+  }
+  if (selectedCase?.startsWith('gemma4_26b_a4b_')) {
+    return { family: 'gemma4_26b_a4b', model: 'vision_describe_gemma4_26b_a4b', tier: selectedCase.slice('gemma4_26b_a4b_'.length) };
+  }
+  return null;
+}
 // The labels the Qwen4 cases run on (workflow `runs-on`); `mac_runner` names the Mac label set.
 export const QWEN4_RUNNERS = {
   mlx: ['self-hosted', 'macOS', 'ARM64', 'real-weights', 'cv-validation'],
@@ -104,10 +122,10 @@ export function admission(env, platform = process.platform, { execute = true } =
       assert(QWEN4_MAC_RUNNERS.includes(env.LOAD_PROGRESS_MAC_RUNNER ?? 'cv-validation'), 'LTX catalog training requires cv-validation');
       if (execute) assert(env.GITHUB_ACTIONS === 'true' && env.RUNNER_ENVIRONMENT === 'self-hosted' && env.RUNNER_NAME === 'nax-macos-2',
         'LTX catalog training requires the secondary cv-validation Actions runner');
-    } else if (QWEN4_CASES.includes(env.LOAD_PROGRESS_CASE)) {
+    } else if (TIERED_DESCRIBER_CASES.includes(env.LOAD_PROGRESS_CASE)) {
       assert(QWEN4_MAC_RUNNERS.includes(env.LOAD_PROGRESS_MAC_RUNNER ?? 'cv-validation'), 'mac_runner must be cv-validation or nax-macos-2');
       if (execute) assert(env.GITHUB_ACTIONS === 'true' && env.RUNNER_ENVIRONMENT === 'self-hosted' && env.RUNNER_NAME && env.RUNNER_NAME !== 'nax-macos',
-        'Qwen4 MLX execution requires the self-hosted cv-validation Actions runner, never the dev Mac');
+        'Tiered describer MLX execution requires the self-hosted cv-validation Actions runner, never the dev Mac');
     } else if (execute && senseNovaCases.includes(env.LOAD_PROGRESS_CASE)) {
       const runner = env.LOAD_PROGRESS_MAC_GO === 'true' ? 'nax-macos' : 'nax-macos-2';
       assert(env.GITHUB_ACTIONS === 'true' && env.RUNNER_ENVIRONMENT === 'self-hosted' && env.RUNNER_NAME === runner,
@@ -119,7 +137,8 @@ export function admission(env, platform = process.platform, { execute = true } =
     for (const key of ['SCENEWORKS_GPU_ID', 'CUDA_VISIBLE_DEVICES', 'NVIDIA_VISIBLE_DEVICES']) assert.equal(env[key], '1', `${key}=1 required`);
     assert.equal(env.CUDA_DEVICE_ORDER, 'PCI_BUS_ID');
   }
-  const family = senseNovaCases.includes(env.LOAD_PROGRESS_CASE) ? 'sensenova' : QWEN4_CASES.includes(env.LOAD_PROGRESS_CASE) ? 'qwen4' : env.LOAD_PROGRESS_CASE;
+  const tiered = tieredDescriberCase(env.LOAD_PROGRESS_CASE);
+  const family = senseNovaCases.includes(env.LOAD_PROGRESS_CASE) ? 'sensenova' : tiered ? tiered.family : env.LOAD_PROGRESS_CASE;
   return `tests::load_progress_acceptance::${family}`;
 }
 export function workflowEnvironment(env, platform = process.platform) {
@@ -150,13 +169,13 @@ export function dispatchOptions(inputs, dispatchedSha) {
   const cpu=options.case==='ort_cpu';
   if(cpu) assert.equal(inputs.backend,'candle','ORT CPU requires the Windows candle compiler');
   const backend=cpu?'cpu':inputs.backend==='mlx'?'mlx':'cuda', platform=backend==='mlx'?'darwin':'win32';
-  // Qwen4 installs into its own empty hub; every other GPU case reads an existing frozen hub.
-  if(!cpu && !usesQwen4Install(options.case)) assert(typeof options.hf_hub_cache==='string' && (platform==='win32'?path.win32:path.posix).isAbsolute(options.hf_hub_cache), 'absolute existing HF hub cache required');
+  // Qwen4 / Gemma 4 install into their own empty hub; every other GPU case reads an existing frozen hub.
+  if(!cpu && !usesTieredDescriberInstall(options.case)) assert(typeof options.hf_hub_cache==='string' && (platform==='win32'?path.win32:path.posix).isAbsolute(options.hf_hub_cache), 'absolute existing HF hub cache required');
   assert(!/[\r\n]/.test(options.hf_hub_cache??''), 'invalid cache path');
   const selected={case:options.case,backend,hf_hub_cache:cpu?'':options.hf_hub_cache??'',build_only:options.build_only??true,mac_go:options.mac_go??false};
   // The hosted selector cannot attest the destination machine. Both runner preflight and the
   // native entry check it on-site. Legacy dev Mac execution still requires the explicit go here.
-  const requireExecutionApproval = !selected.build_only && !senseNovaCases.includes(selected.case) && !usesQwen4Install(selected.case) && selected.case !== LTX_CATALOG_CASE;
+  const requireExecutionApproval = !selected.build_only && !senseNovaCases.includes(selected.case) && !usesTieredDescriberInstall(selected.case) && selected.case !== LTX_CATALOG_CASE;
   admission({LOAD_PROGRESS_CASE:selected.case,LOAD_PROGRESS_SOURCE_SHA:inputs.ref,LOAD_PROGRESS_INFERENCE_SHA:inputs.inference_sha,LOAD_PROGRESS_OUTPUT:platform==='win32'?'C:/load-progress':'/tmp/load-progress',LOAD_PROGRESS_MAC_GO:String(selected.mac_go),LOAD_PROGRESS_BACKEND:backend,SCENEWORKS_GPU_ID:cpu?'cpu':'1',CUDA_VISIBLE_DEVICES:cpu?'':'1',NVIDIA_VISIBLE_DEVICES:cpu?'':'1',CUDA_DEVICE_ORDER:'PCI_BUS_ID'},platform,{execute:requireExecutionApproval});
   return selected;
 }
@@ -211,16 +230,19 @@ export async function cacheInventory(hub, selectedCase, manifest = null, platfor
 }
 const catalogModels = async () => JSON.parse(stripJsoncComments(await readFile(path.join(root,'config/manifests/builtin.models.jsonc'),'utf8'))).models;
 const tierPrefix = (row) => `${row.variant}/`;
-// The rows a Qwen4 tier install requests on `platform`: the tier's own row and the co-requisites
-// every tier shares (the block draft). Each primary pattern lies in the tier's folder; every other
-// tier's row is listed as excluded. Catalog data only: nothing is read from a hub or downloaded.
-export async function qwen4InstallPlan(selectedCase, platform = process.platform, manifest = null) {
-  assert(usesQwen4Install(selectedCase), 'Qwen4 case required');
+// The rows a tiered describer (Qwen4 or Gemma 4) tier install requests on `platform`: the tier's
+// own row and the co-requisites every tier shares (e.g. DFlash2 for Qwen4, Google's assistant for
+// Gemma 4 31B, none for Gemma 4 26B-A4B). Each primary pattern lies in the tier's folder; every
+// other tier's row is listed as excluded. Catalog data only: nothing is read from a hub or downloaded.
+export async function tieredDescriberInstallPlan(selectedCase, platform = process.platform, manifest = null) {
+  assert(usesTieredDescriberInstall(selectedCase), 'Gemma 4 or Qwen4 case required');
   if (selectedCase === VIDEO_MOTION_CASE) assert.equal(platform, 'win32', 'CUDA case needs Windows');
-  const tier = selectedCase === VIDEO_MOTION_CASE ? 'q4' : selectedCase.slice('qwen4_'.length);
+  const { model, tier } = selectedCase === VIDEO_MOTION_CASE
+    ? { model: qwen4Model, tier: 'q4' }
+    : tieredDescriberCase(selectedCase);
   const os = platform === 'darwin' ? 'macos' : 'windows';
-  const entry = (manifest ?? await catalogModels()).find(model => model.id === qwen4Model);
-  assert(entry, 'shipped Qwen4 entry missing');
+  const entry = (manifest ?? await catalogModels()).find(item => item.id === model);
+  assert(entry, `shipped ${model} entry missing`);
   const rows = entry.downloads.filter(row => !row.platforms || row.platforms.includes(os));
   const primaries = rows.filter(row => row.coRequisite !== true);
   const selected = primaries.filter(row => row.variant === tier);
@@ -234,9 +256,10 @@ export async function qwen4InstallPlan(selectedCase, platform = process.platform
   const excluded = primaries.filter(row => row.variant !== tier);
   for (const row of excluded) assert(row.files.every(file => file.startsWith(tierPrefix(row))), `every ${row.variant} pattern must lie in ${row.variant}/`);
   const install = [...selected, ...companions].map(row => ({repo:row.repo, revision:row.revision, variant:row.variant ?? null, coRequisite:row.coRequisite === true, files:row.files, estimatedSizeBytes:row.estimatedSizeBytes ?? 0}));
-  return {model:qwen4Model, tier, os, install, plannedBytes:install.reduce((sum, row) => sum + row.estimatedSizeBytes, 0),
+  return {model, tier, os, install, plannedBytes:install.reduce((sum, row) => sum + row.estimatedSizeBytes, 0),
     excluded:excluded.map(row => ({repo:row.repo, variant:row.variant, files:row.files}))};
 }
+export const qwen4InstallPlan = tieredDescriberInstallPlan;
 // Training opens Dev/q4. The portable source guard still binds and checks the complete q4
 // download (both trees), plus the one audio encoder selected by automatic preparation.
 export async function ltxCatalogAssetPlan(platform = process.platform, manifest = null) {
@@ -333,7 +356,7 @@ export async function resolveInstallFiles(plan, fetchImpl = fetch) {
 }
 // The runner labels and command the workflow uses for a selected dispatch (mirrors its runs-on).
 export function pinnedModelDispatch(selectedCase, backend, {buildOnly = false, macRunner = 'cv-validation'} = {}) {
-  assert((usesQwen4Install(selectedCase) || selectedCase === LTX_CATALOG_CASE) && ['mlx','cuda'].includes(backend));
+  assert((usesTieredDescriberInstall(selectedCase) || selectedCase === LTX_CATALOG_CASE) && ['mlx','cuda'].includes(backend));
   if (selectedCase === VIDEO_MOTION_CASE) assert.equal(backend, 'cuda', 'CUDA case needs Windows');
   assert(QWEN4_MAC_RUNNERS.includes(macRunner));
   const node = `node scripts/load-progress-acceptance.mjs${buildOnly ? ' --build-only' : ''}`;
@@ -341,6 +364,8 @@ export function pinnedModelDispatch(selectedCase, backend, {buildOnly = false, m
     : `python -I scripts/ci/windows_cuda_execution.py --actor load-progress-acceptance --budget-minutes ${QWEN4_CUDA_BUDGET_MINUTES} --cuda-ordinals 0 --probe-visible 1 --require-physical-index 1 -- ${node}`;
   return {runsOn:QWEN4_RUNNERS[backend], command};
 }
+export const tieredDescriberDispatch = pinnedModelDispatch;
+export const qwen4Dispatch = pinnedModelDispatch;
 export const QWEN4_CUDA_BUDGET_MINUTES = 400;
 
 export function needsPublicProvision(caseName, cache, {buildOnly, checkOnly}) {
@@ -470,9 +495,9 @@ export async function run(env = process.env, { checkOnly = false, buildOnly = fa
       receipt.device = {gpuId:'1',cudaVisibleDevices:'1',nvidiaVisibleDevices:'1',cudaDeviceOrder:'PCI_BUS_ID'};
     }
     await persist();
-    const qwen4 = usesQwen4Install(env.LOAD_PROGRESS_CASE);
+    const tieredDescriber = usesTieredDescriberInstall(env.LOAD_PROGRESS_CASE);
     const ltx = env.LOAD_PROGRESS_CASE === LTX_CATALOG_CASE;
-    if (checkOnly && !senseNovaCases.includes(env.LOAD_PROGRESS_CASE) && !qwen4 && !ltx) { receipt.status='checked-no-model-execution'; return receipt; }
+    if (checkOnly && !senseNovaCases.includes(env.LOAD_PROGRESS_CASE) && !tieredDescriber && !ltx) { receipt.status='checked-no-model-execution'; return receipt; }
     if (ltx) {
       receipt.assetPlan = await ltxCatalogAssetPlan();
       if (!buildOnly) {
@@ -489,9 +514,9 @@ export async function run(env = process.env, { checkOnly = false, buildOnly = fa
         }
         assert.equal(receipt.cache.missing.length, 0, 'the pinned LTX training assets must be present; see controller.json');
       }
-    } else if (qwen4) {
+    } else if (tieredDescriber) {
       // The run installs the tier itself into an empty hub under the output (disk checked after the build).
-      receipt.installPlan = await qwen4InstallPlan(env.LOAD_PROGRESS_CASE);
+      receipt.installPlan = await tieredDescriberInstallPlan(env.LOAD_PROGRESS_CASE);
       await persist();
     } else if (!buildOnly && !cpu) {
       receipt.cache=await cacheInventory(env.HF_HUB_CACHE,env.LOAD_PROGRESS_CASE); await persist();
@@ -557,7 +582,7 @@ export async function run(env = process.env, { checkOnly = false, buildOnly = fa
       receipt.status='passed'; return receipt;
     }
     const executable=receipt.binary.path;
-    if (qwen4) {
+    if (tieredDescriber) {
       // After the build, which may itself have used the margin: the tier and the margin must fit now.
       const disk = await statfs(output);
       receipt.disk = {freeBytes:disk.bavail * disk.bsize, requiredBytes:receipt.installPlan.plannedBytes + QWEN4_FREE_MARGIN_BYTES};
@@ -573,7 +598,7 @@ export async function run(env = process.env, { checkOnly = false, buildOnly = fa
       const selection = JSON.parse(await readFile(path.join(evidence, 'case', 'catalog-selection.json'), 'utf8'));
       validateLtxCatalogReceipt(result, receipt, selection);
     }
-    // The test-only Qwen4 setup stop point (LOAD_PROGRESS_QWEN4_SETUP_ONLY) never counts as acceptance.
+    // The test-only setup stop point (LOAD_PROGRESS_QWEN4_SETUP_ONLY) never counts as acceptance.
     assert.notEqual(result.setupOnly, true, 'a setup-only run is not an acceptance run');
     if (result.case === VIDEO_MOTION_CASE) {
       assert.equal(result.sourceSha, receipt.sourceSha);
@@ -585,7 +610,7 @@ export async function run(env = process.env, { checkOnly = false, buildOnly = fa
       assert.equal(result.motionCaption?.visibleMotionDescribed, true);
       assert.equal(result.motionCaption?.sourceUnchanged, true);
     }
-    if (senseNovaCases.includes(result.case) || QWEN4_CASES.includes(result.case)) {
+    if (senseNovaCases.includes(result.case) || TIERED_DESCRIBER_CASES.includes(result.case)) {
       assert.equal(result.sourceSha, receipt.sourceSha);
       assert.equal(result.inferenceSha, receipt.inferenceSha);
       const selected = receipt.installPlan ?? receipt.cache;
@@ -598,18 +623,18 @@ export async function run(env = process.env, { checkOnly = false, buildOnly = fa
       assert.equal(formatted.skipped.length, 0);
       const prompts = formatted.text.split('\n---\n');
       assert.equal(prompts.length, 2);
-      assert(prompts.every(prompt => prompt.startsWith('[3:2]\nDescription: ')), 'Studio batch formatting lost a scene or its aspect ratio');
-      const exported = serializePromptBatchExport({name:QWEN4_CASES.includes(result.case) ? 'Qwen4 describer acceptance' : 'SenseNova product acceptance', prompts, variables:[]});
+      assert(prompts.every(prompt => /^\[3:2\]\n(?:Description|Pose|Style|Camera|Composition|Lighting|Environment): /.test(prompt)), 'Studio batch formatting lost a scene or its aspect ratio');
+      const exported = serializePromptBatchExport({name:QWEN4_CASES.includes(result.case) ? 'Qwen4 describer acceptance' : GEMMA4_CASES.includes(result.case) ? 'Gemma 4 describer acceptance' : 'SenseNova product acceptance', prompts, variables:[]});
       assert.deepEqual(fromPromptBatchImport(exported).prompts, prompts);
       await writeFile(path.join(evidence,'studio-prompt-batch.json'), exported);
     }
-    if (QWEN4_CASES.includes(result.case)) {
+    if (TIERED_DESCRIBER_CASES.includes(result.case)) {
       // (d) The API's default describer is the one the web app names when nothing is chosen.
       const {VISION_CAPTION_MODEL_ID, VISION_CAPTION_MODEL_REPO} = await import('../apps/web/src/constants.js');
       assert.deepEqual([result.defaultDescriber?.catalogId, result.defaultDescriber?.model], [VISION_CAPTION_MODEL_ID, VISION_CAPTION_MODEL_REPO]);
       // The test's own removal is recorded; the controller's finally and the workflow remove what it left.
     }
-    if (['sensenova_q4','sensenova_bf16_product',...QWEN4_CASES].includes(result.case)) {
+    if (['sensenova_q4','sensenova_bf16_product',...TIERED_DESCRIBER_CASES].includes(result.case)) {
       const {validateVisionCaption} = await import('../apps/web/src/ideogramCaption.js');
       const validation = validateVisionCaption(result.structuredCaption);
       assert(validation.ok, `Studio rejected the generated structured caption: ${JSON.stringify(validation)}`);
@@ -619,7 +644,7 @@ export async function run(env = process.env, { checkOnly = false, buildOnly = fa
   } catch(error) { receipt.status='failed'; receipt.error=error.message; throw error; }
   finally {
     // The native test removes its hub itself; this covers a test that failed or died before that.
-    if (usesQwen4Install(env.LOAD_PROGRESS_CASE)) receipt.removedHubs = await removeQwen4Hubs(output).catch(error => [`failed: ${error.message}`]);
+    if (usesTieredDescriberInstall(env.LOAD_PROGRESS_CASE)) receipt.removedHubs = await removeQwen4Hubs(output).catch(error => [`failed: ${error.message}`]);
     receipt.finishedAt=new Date().toISOString(); await persist();
   }
 }
@@ -639,16 +664,16 @@ export async function removeQwen4Hubs(output) {
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   if (process.argv.includes('--help')) {
-    process.stdout.write('Set LOAD_PROGRESS_CASE=image_mlx|image_cuda|audio|training|cuda_all|ort_cpu|sensenova_q4|sensenova_q8|sensenova_bf16|sensenova_bf16_product|qwen4_q4|qwen4_q8|qwen4_bf16|qwen4_video_motion|ltx25_catalog_training, LOAD_PROGRESS_SOURCE_SHA, LOAD_PROGRESS_INFERENCE_SHA, LOAD_PROGRESS_OUTPUT. SenseNova MLX uses the secondary rw-llm Actions runner unless an explicit dev Mac go selects the primary; other MLX cases require LOAD_PROGRESS_MAC_GO=true; Windows GPU cases use physical GPU1. ort_cpu uses CPU only with empty CUDA/NVIDIA visibility and GPU_ID=cpu. --check-only validates source/device metadata; --build-only compiles ignored tests without model execution. cuda_all runs the three existing CUDA jobs sequentially with one shared build target. Qwen4 cases install their tier through the app into an empty run-owned hub (MLX on the cv-validation runner); qwen4_video_motion runs one CUDA q4 clip caption. --plan --case qwen4_q4 --backend mlx|cuda [--resolve] prints the dispatch and the files the install requests without running anything. Use --plan --case ltx25_catalog_training --backend mlx|cuda --resolve to inspect the required frozen training assets. Run at the final clean pin pair.\n');
+    process.stdout.write('Set LOAD_PROGRESS_CASE=image_mlx|image_cuda|audio|training|cuda_all|ort_cpu|sensenova_q4|sensenova_q8|sensenova_bf16|sensenova_bf16_product|qwen4_q4|qwen4_q8|qwen4_bf16|gemma4_31b_q4|gemma4_31b_q8|gemma4_31b_bf16|gemma4_26b_a4b_q4|gemma4_26b_a4b_q8|gemma4_26b_a4b_bf16|qwen4_video_motion|ltx25_catalog_training, LOAD_PROGRESS_SOURCE_SHA, LOAD_PROGRESS_INFERENCE_SHA, LOAD_PROGRESS_OUTPUT. SenseNova MLX uses the secondary rw-llm Actions runner unless an explicit dev Mac go selects the primary; other MLX cases require LOAD_PROGRESS_MAC_GO=true; Windows GPU cases use physical GPU1. ort_cpu uses CPU only with empty CUDA/NVIDIA visibility and GPU_ID=cpu. --check-only validates source/device metadata; --build-only compiles ignored tests without model execution. cuda_all runs the three existing CUDA jobs sequentially with one shared build target. Qwen4 and Gemma 4 cases install their tier through the app into an empty run-owned hub (MLX on the cv-validation runner); qwen4_video_motion runs one CUDA q4 clip caption. --plan --case <qwen4_*|gemma4_*> --backend mlx|cuda [--resolve] prints the dispatch and the files the install requests without running anything. Use --plan --case ltx25_catalog_training --backend mlx|cuda --resolve to inspect the required frozen training assets. Run at the final clean pin pair.\n');
   } else if (process.argv.includes('--plan')) {
-    // Metadata-only dry run of a Qwen4 dispatch: labels, command and the files the install requests.
+    // Metadata-only dry run of a tiered describer (Qwen4 / Gemma 4) or LTX catalog dispatch: labels, command and the files the install requests.
     try {
       const arg = (name, fallback) => { const at = process.argv.indexOf(name); return at < 0 ? fallback : process.argv[at + 1]; };
       const selectedCase = arg('--case'), backend = arg('--backend', selectedCase === VIDEO_MOTION_CASE ? 'cuda' : 'mlx');
       assert(['mlx','cuda'].includes(backend), 'native backend required');
       const platform = backend === 'mlx' ? 'darwin' : 'win32';
       const ltx = selectedCase === LTX_CATALOG_CASE;
-      const plan = ltx ? await ltxCatalogAssetPlan(platform) : await qwen4InstallPlan(selectedCase, platform);
+      const plan = ltx ? await ltxCatalogAssetPlan(platform) : await tieredDescriberInstallPlan(selectedCase, platform);
       const report = {case:selectedCase, backend, ...pinnedModelDispatch(selectedCase, backend, {macRunner:arg('--mac-runner','cv-validation')}), ...(ltx ? {assetPlan:plan} : {installPlan:plan})};
       if (process.argv.includes('--resolve')) report.resolved = await resolveInstallFiles(plan);
       process.stdout.write(JSON.stringify(report, null, 2) + '\n');

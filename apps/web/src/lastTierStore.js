@@ -37,7 +37,7 @@ function persistToServer(map) {
 }
 
 // Seed the localStorage instant-paint cache from the durable server copy on launch (App.jsx, after
-// GET /api/v1/ui-preferences). Without this, `readLastTier` would miss a pick made in a previous session
+// the token-gated GET /api/v1/ui-preferences/private). Without this, `readLastTier` would miss a pick made in a previous session
 // once the desktop origin — and its localStorage — changed. Overwrites the cache with the server map,
 // which is authoritative across launches (the cache is only ever a within-session mirror of it).
 export function seedLastTiersFromServer(map) {

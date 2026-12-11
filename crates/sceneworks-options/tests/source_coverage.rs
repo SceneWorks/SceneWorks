@@ -2285,11 +2285,13 @@ fn js_coverage(file: &str, source: &str) -> Coverage {
         };
         if let Some(key) = key {
             // This hook's return value is UI state; these properties never belong to the
-            // request's advanced map. Match exact path/key rather than excluding the file.
+            // request's advanced map (`setNegativePrompt` is the negative prompt box's setter,
+            // handed to the Prompt Builder action). Match exact path/key rather than excluding
+            // the file.
             if file == "apps/web/src/screens/characterPanels.jsx"
                 && matches!(
                     key.as_str(),
-                    "buildAdvanced" | "seedValue" | "supportsNegativePrompt"
+                    "buildAdvanced" | "seedValue" | "supportsNegativePrompt" | "setNegativePrompt"
                 )
             {
                 continue;
@@ -2446,9 +2448,13 @@ fn windows_source_paths_preserve_scoped_rules_and_reject_unknown_keys() {
     let character_file = source_path(Path::new(r"apps\web\src\screens\characterPanels.jsx"));
     let character = js_coverage(
         &character_file,
-        "advanced.buildAdvanced(); advanced.seedValue; advanced.supportsNegativePrompt;",
+        "advanced.buildAdvanced(); advanced.seedValue; advanced.supportsNegativePrompt; advanced.setNegativePrompt;",
     );
     assert!(character.reads.is_empty());
+    // The exemption is this file's alone: the same setter read elsewhere is still an option read.
+    let other_file = source_path(Path::new(r"apps\web\src\screens\otherPanels.jsx"));
+    let other = js_coverage(&other_file, "advanced.setNegativePrompt;");
+    assert_eq!(other.reads.len(), 1);
     let training_file = source_path(Path::new(r"apps\web\src\training\trainingConfig.js"));
     let training = js_coverage(
         &training_file,

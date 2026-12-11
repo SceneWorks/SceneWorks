@@ -3,6 +3,7 @@ import { useMediaTicket } from "../hooks/useMediaTicket.js";
 import { canContinueTraining, ContinueTrainingAction } from "./ContinueTrainingAction.jsx";
 import { AssetVedaOutcome, VedaOutcome } from "./VedaOutcome.jsx";
 import React, { useEffect, useMemo, useState } from "react";
+import { trackedLazy, trackedLazyImport } from "./LazyScreen.jsx";
 import { actionStatuses, terminalStatuses } from "../jobTypes.js";
 import { formatSeconds, liveElapsedSeconds, percent } from "../formatting.js";
 // m:ss transport clock — shared with the Audio Studio's take deck (epic 14361) so both
@@ -22,6 +23,10 @@ import { LikenessBadge } from "./LikenessBadge.jsx";
 import { AudioTrackBadge } from "./AudioTrackBadge.jsx";
 import { assetBatchIndex } from "../jobResultAssets.js";
 import { ModelAttribution } from "./ModelAttribution.jsx";
+// A failed job's link to the memory admission topic (SW-7505). It loads only for a card with an
+// error, which keeps the help link out of the initial bundle; a chunk that fails to load shows none.
+const MemoryRefusalHelp = React.lazy(() => trackedLazyImport(() => import("./MemoryRefusalHelp.jsx"))
+  .then((module) => ({ default: module.MemoryRefusalHelp }), () => ({ default: () => null })));
 // Keep chunk failures local to this optional result detail. A retry must create a new lazy
 // component: React.lazy caches rejected imports as well as successful ones.
 export class PrefixKvCacheDetailBoundary extends React.Component {
@@ -29,10 +34,7 @@ export class PrefixKvCacheDetailBoundary extends React.Component {
     return import("./PrefixKvCacheDetail.jsx");
   }
 
-  createDetail = () => React.lazy(() =>
-    PrefixKvCacheDetailBoundary.loadDetail()
-      .then((module) => ({ default: module.PrefixKvCacheDetail })),
-  );
+  createDetail = () => trackedLazy(() => PrefixKvCacheDetailBoundary.loadDetail(), "PrefixKvCacheDetail");
 
   state = { error: null, Detail: this.createDetail() };
 
@@ -136,7 +138,7 @@ const STATUS_LABEL = {
   pending_workflow: "Creating source image",
   running: "Running",
   completed: "Complete",
-  canceled: "Cancelled",
+  canceled: "Canceled",
   failed: "Failed",
   interrupted: "Interrupted",
 };
@@ -960,6 +962,11 @@ export function WorkerProgressCard({
       ) : null}
       {job.error ? (
         <p className="worker-progress-card__message error">{job.error}</p>
+      ) : null}
+      {job.error && job.result?.admissionRefusal ? (
+        <React.Suspense fallback={null}>
+          <MemoryRefusalHelp className="worker-progress-card__help" job={job} />
+        </React.Suspense>
       ) : null}
       {/* sc-25908: which prompt path the render ran (cached / prefill) for a provider that prices
           a prefix KV cache; renders nothing for every other job. */}

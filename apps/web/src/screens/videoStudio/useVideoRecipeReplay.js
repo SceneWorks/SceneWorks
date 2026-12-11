@@ -1,5 +1,5 @@
 import { emptyAppearance, normalizeAppearance } from "../../data/appearanceCatalog.js";
-import { DEFAULT_MOTION, LTX25_AUTO_DURATION_MIN_SECONDS, LTX25_AUTO_DURATION_MAX_SECONDS, amoralTextEncoderId, clampLtx25AutoDurationSeconds, clampLtx25TemporalUpsampleRounds } from "./videoTierHelpers.js";
+import { LTX25_AUTO_DURATION_MIN_SECONDS, LTX25_AUTO_DURATION_MAX_SECONDS, amoralTextEncoderId, clampLtx25AutoDurationSeconds, clampLtx25TemporalUpsampleRounds } from "./videoTierHelpers.js";
 import { useEffect } from "react";
 import { noPresetId } from "../../presetUtils.js";
 import { VIDEO_MODES } from "../../modelEligibility.js";
@@ -41,27 +41,19 @@ export function useVideoRecipeReplay({
   setSampler,
   setScheduler,
   setSchedulerShift,
-  setMotion,
-  setLtxPipeline,
-  setDistilledVariant,
   setTransformerVariant,
   setVaeDecoder,
   setAutoDuration,
   setAutoDurationMinSeconds,
   setAutoDurationMaxSeconds,
   setTemporalUpsampleRounds,
-  setPrecision,
   setEnhancePrompt,
   setFlashAttn,
   setLossyAttention,
   setStepCache,
   setTextEncoderModel,
   model,
-  setQuantization,
   setLightning,
-  setLtxVideoCfg,
-  setLtxVideoStg,
-  setLtxVideoRescale,
   setVideoConditioningStrength,
   setBridgeRightVideoConditioningStrength,
   videoModels,
@@ -178,9 +170,6 @@ export function useVideoRecipeReplay({
     setSampler(rawSettings.sampler ?? "default");
     setScheduler(rawSettings.scheduler ?? "default");
     setSchedulerShift(rawSettings.schedulerShift ?? "");
-    setMotion(rawSettings.motion ?? DEFAULT_MOTION);
-    setLtxPipeline(rawSettings.ltxPipeline ?? "auto");
-    setDistilledVariant(rawSettings.distilledVariant ?? "1.1");
     setTransformerVariant(rawSettings.transformerVariant ?? "distilled");
     setVaeDecoder(rawSettings.vaeDecoder === "diffusion" ? "diffusion" : "conv");
     setAutoDuration(rawSettings.autoDuration === true);
@@ -199,7 +188,6 @@ export function useVideoRecipeReplay({
     setTemporalUpsampleRounds(
       clampLtx25TemporalUpsampleRounds(rawSettings.temporalUpsampleRounds),
     );
-    setPrecision(rawSettings.precision ?? "fp8");
     setEnhancePrompt(rawSettings.enhancePrompt === true);
     // SW-7276: only an explicit opt-out is recorded; absent means the default, on.
     setFlashAttn?.(rawSettings.flashAttn !== false);
@@ -212,11 +200,7 @@ export function useVideoRecipeReplay({
         (rawSettings.useUncensoredEnhancer === true ? amoralTextEncoderId : null),
       recipe.model && recipeModelAvailable ? recipe.model : model,
     );
-    setQuantization(rawSettings.quantization ?? "auto");
     setLightning(rawSettings.lightning ?? true);
-    setLtxVideoCfg(rawSettings.videoCfgGuidanceScale ?? "");
-    setLtxVideoStg(rawSettings.videoStgGuidanceScale ?? "");
-    setLtxVideoRescale(rawSettings.videoRescaleScale ?? "");
     setVideoConditioningStrength(rawSettings.videoConditioningStrength ?? "");
     setBridgeRightVideoConditioningStrength(rawSettings.bridgeRightVideoConditioningStrength ?? "");
 

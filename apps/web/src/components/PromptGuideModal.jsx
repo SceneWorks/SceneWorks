@@ -8,7 +8,7 @@ import { safeExternalUrl } from "../urls.js";
 // and renders it inside the shared Modal. `guide` is the resolved metadata
 // ({ title, path, sources? }); callers pass a generic fallback when the selected
 // model declares none.
-export function PromptGuideModal({ guide, modelName, onClose }) {
+export function PromptGuideModal({ guide, modelName, onClose, help = true }) {
   const [state, setState] = useState({ status: "loading", content: "" });
 
   useEffect(() => {
@@ -36,7 +36,7 @@ export function PromptGuideModal({ guide, modelName, onClose }) {
     .filter((source) => source.href);
 
   return (
-    <Modal className="prompt-guide-modal" labelledBy="prompt-guide-title" onClose={onClose}>
+    <Modal className="prompt-guide-modal" help={help} labelledBy="prompt-guide-title" onClose={onClose}>
       <header className="prompt-guide-head">
         <div>
           <p className="eyebrow">{modelName ? `${modelName} · Prompt guide` : "Prompt guide"}</p>

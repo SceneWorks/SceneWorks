@@ -1816,13 +1816,13 @@ fn a_qwen38_request_carries_its_tier_into_the_result_and_shares_the_vision_promp
 fn the_qwen38_load_names_its_block_draft_and_the_result_carries_the_decode_record() {
     use crate::block_draft::BlockDraftChoice;
     let draft = BlockDraftChoice {
-        repo: "SceneWorks/qwen3.8-27b-dflash2".to_owned(),
-        revision: "9030fabfb5e3ca0c5c180f84927af86aa9f9a2e9".to_owned(),
+        repo: "SceneWorks/qwen3.8-27b-dflash2-domain".to_owned(),
+        revision: "7e2ad844c0abefffd6f84340c7ed7bb654f4df3e".to_owned(),
         dir: PathBuf::from("/hub/dflash2"),
         precision: "q4",
+        lm_head_precision: None,
         decided_for: "Mlx q4".to_owned(),
         auto_keeps_mtp: None,
-        draft_lm_head_quantize: None,
         verify: gen_core::core_llm::SpeculativeVerify::Linear,
     };
     let (spec, _) = vision_describer_load(Path::new("/hub/q4-full"), Some(&draft));
@@ -2120,7 +2120,7 @@ fn a_qwen38_tier_that_cannot_fit_is_refused_by_its_lane_floor() {
 
     let error = describer_fit_refusal(&QWEN38_27B_DESCRIBER, "q8", Some(38.0), Some(32.0))
         .expect_err("too big");
-    assert!(matches!(error, WorkerError::InvalidPayload(_)), "{error}");
+    assert!(matches!(error, WorkerError::AdmissionRefused(_)), "{error}");
     assert!(
         error.to_string().ends_with(
             "The q8 tier of the Qwen3.8 27B describer needs 38.0 GB of memory, but this worker \
@@ -5598,32 +5598,38 @@ fn the_fit_check_before_verification_reads_the_tier_its_handler_checks() {
 /// download): a tiered describer's batch and both "Prompt from image" tasks, and Loop's batch,
 /// prompt refinement and training caption. `(job, refusal the check makes)` per tier.
 fn guarded_describer_jobs() -> Vec<(JobSnapshot, String)> {
+    use sceneworks_core::dataset_batch_describe::{GEMMA4_26B_A4B_DESCRIBER, GEMMA4_31B_DESCRIBER};
     use sceneworks_core::loop_utility;
     let tripwire = json!({"kind": "explicit_download"});
-    let describer = &QWEN4_35B_A3B_DESCRIBER;
     let mut jobs = Vec::new();
-    for tier in describer.tiers {
-        let refusal = format!("The {tier} tier of the {} needs ", describer.display_name());
-        for (job_type, payload) in [
-            (
-                "dataset_batch_describe",
-                json!({"model": describer.repo, "variant": tier}),
-            ),
-            (
-                "prompt_refine",
-                json!({"task": "image_describe", "model": describer.repo, "variant": tier,
-                    "imagePath": "absent.png"}),
-            ),
-            (
-                "prompt_refine",
-                json!({"task": "image_caption", "model": describer.repo, "variant": tier,
-                    "imagePath": "absent.png"}),
-            ),
-        ] {
-            let mut job = describer_job(job_type, describer, payload);
-            job.payload
-                .insert("modelArtifactOperation".to_owned(), tripwire.clone());
-            jobs.push((job, refusal.clone()));
+    for describer in [
+        &QWEN4_35B_A3B_DESCRIBER,
+        &GEMMA4_31B_DESCRIBER,
+        &GEMMA4_26B_A4B_DESCRIBER,
+    ] {
+        for tier in describer.tiers {
+            let refusal = format!("The {tier} tier of the {} needs ", describer.display_name());
+            for (job_type, payload) in [
+                (
+                    "dataset_batch_describe",
+                    json!({"model": describer.repo, "variant": tier}),
+                ),
+                (
+                    "prompt_refine",
+                    json!({"task": "image_describe", "model": describer.repo, "variant": tier,
+                        "imagePath": "absent.png"}),
+                ),
+                (
+                    "prompt_refine",
+                    json!({"task": "image_caption", "model": describer.repo, "variant": tier,
+                        "imagePath": "absent.png"}),
+                ),
+            ] {
+                let mut job = describer_job(job_type, describer, payload);
+                job.payload
+                    .insert("modelArtifactOperation".to_owned(), tripwire.clone());
+                jobs.push((job, refusal.clone()));
+            }
         }
     }
     let loop_entry = crate::test_env::shipped_catalog_entry(loop_utility::MODEL_ID);
@@ -5646,7 +5652,7 @@ fn guarded_describer_jobs() -> Vec<(JobSnapshot, String)> {
                     "modelNameOrPath": loop_utility::MODEL_REPO, "variant": tier}),
             ),
         ] {
-            let mut job = describer_job(job_type, describer, payload);
+            let mut job = describer_job(job_type, &QWEN4_35B_A3B_DESCRIBER, payload);
             job.payload
                 .insert("modelManifestEntries".to_owned(), entry.clone());
             job.payload
@@ -5964,9 +5970,9 @@ fn opt1_and_opt5_select_layer_residency_and_batch_size_from_resident_vs_optimize
         revision: "9030fabfb5e3ca0c5c180f84927af86aa9f9a2e9".to_owned(),
         dir: PathBuf::from("/hub/dflash2"),
         precision: "q8",
+        lm_head_precision: Some("q8"),
         decided_for: "Mlx bf16".to_owned(),
         auto_keeps_mtp: None,
-        draft_lm_head_quantize: Some(Quantize::Q8),
         verify: SpeculativeVerify::Linear,
     };
 
@@ -6197,9 +6203,9 @@ fn opt5_batched_describe_forwards_speculation_aggregates_proposer_counters_and_s
         revision: "9030fabfb5e3ca0c5c180f84927af86aa9f9a2e9".to_owned(),
         dir: PathBuf::from("/hub/dflash2"),
         precision: "q8",
+        lm_head_precision: Some("q8"),
         decided_for: "Mlx bf16".to_owned(),
         auto_keeps_mtp: None,
-        draft_lm_head_quantize: Some(gen_core::core_llm::Quantize::Q8),
         verify: SpeculativeVerify::Linear,
     };
 
@@ -6459,4 +6465,466 @@ fn vision_captioner_with_composition_clears_and_guards_mtp_head_source() {
         kept.load_key().0.mtp_head_source.as_deref(),
         Some("/hub/loop-mtp")
     );
+}
+
+/// SW-7415 (E11, D2): Gemma 4 31B and 26B-A4B vision requests set `image_soft_token_budget` to
+/// `560`, Fast sends thinking off, Thorough sends thinking on, and neither text-only condense nor
+/// Qwen3.8/Qwen4/VisionCaptioner/Loop set `image_soft_token_budget`.
+#[test]
+fn gemma4_describe_requests_carry_560_soft_token_budget_and_review_modes() {
+    use gen_core::core_llm::gemma4::ImageSoftTokenBudget;
+    use gen_core::core_llm::{
+        ImageRef, KvCompressionPolicy, Speculative, TextLlmCapabilities, ThinkingMode,
+    };
+    use sceneworks_core::dataset_batch_describe::{
+        GEMMA4_26B_A4B_DESCRIBER, GEMMA4_31B_DESCRIBER, QWEN38_27B_DESCRIBER,
+        QWEN4_35B_A3B_DESCRIBER,
+    };
+
+    let caps = TextLlmCapabilities {
+        supports_vision: true,
+        supports_thinking: true,
+        image_soft_token_budgets: ImageSoftTokenBudget::SUPPORTED.to_vec(),
+        ..Default::default()
+    };
+    let dummy_image = || ImageRef::new(16, 16, vec![0u8; 16 * 16 * 3]).unwrap();
+
+    for describer in [&GEMMA4_31B_DESCRIBER, &GEMMA4_26B_A4B_DESCRIBER] {
+        let model = DescribeModel::from_payload(Some(describer.repo)).unwrap();
+        assert_eq!(model, DescribeModel::Tiered(describer));
+        assert_eq!(model.speculative(), Some(Speculative::Auto));
+        assert_eq!(
+            model.image_soft_token_budget(),
+            Some(ImageSoftTokenBudget::B560)
+        );
+
+        let fast = describe_request_for_model(
+            model,
+            "sys".to_owned(),
+            "usr".to_owned(),
+            dummy_image(),
+            &caps,
+            DescribeReviewMode::Fast,
+            CancelFlag::new(),
+            KvCompressionPolicy::Off,
+        );
+        assert_eq!(
+            fast.image_soft_token_budget,
+            Some(ImageSoftTokenBudget::B560)
+        );
+        assert_eq!(fast.thinking, ThinkingMode::Disabled);
+        assert_eq!(fast.speculative, Some(Speculative::Auto));
+
+        let thorough = describe_request_for_model(
+            model,
+            "sys".to_owned(),
+            "usr".to_owned(),
+            dummy_image(),
+            &caps,
+            DescribeReviewMode::Thorough,
+            CancelFlag::new(),
+            KvCompressionPolicy::Off,
+        );
+        assert_eq!(
+            thorough.image_soft_token_budget,
+            Some(ImageSoftTokenBudget::B560)
+        );
+        assert_eq!(thorough.thinking, ThinkingMode::Enabled);
+
+        // Text-only condense never sets `image_soft_token_budget`.
+        let condense = condense_request(
+            model.speculative(),
+            "sys".to_owned(),
+            "usr".to_owned(),
+            CancelFlag::new(),
+            KvCompressionPolicy::Off,
+        );
+        assert_eq!(condense.image_soft_token_budget, None);
+    }
+
+    // Qwen3.8, Qwen4, VisionCaptioner, and Loop never set `image_soft_token_budget`.
+    for other in [
+        DescribeModel::VisionCaptioner,
+        DescribeModel::JoyCaption,
+        DescribeModel::Loop,
+        DescribeModel::Tiered(&QWEN38_27B_DESCRIBER),
+        DescribeModel::Tiered(&QWEN4_35B_A3B_DESCRIBER),
+    ] {
+        assert_eq!(other.image_soft_token_budget(), None, "{other:?}");
+        let req = describe_request_for_model(
+            other,
+            "sys".to_owned(),
+            "usr".to_owned(),
+            dummy_image(),
+            &caps,
+            DescribeReviewMode::Fast,
+            CancelFlag::new(),
+            KvCompressionPolicy::Off,
+        );
+        assert_eq!(req.image_soft_token_budget, None, "{other:?}");
+    }
+}
+
+#[tokio::test]
+async fn vision_captioner_describer_retries_an_all_empty_json_reply() {
+    use sceneworks_core::dataset_batch_describe::GEMMA4_26B_A4B_DESCRIBER;
+    let real_describer = VisionCaptionerDescriber::new(
+        DescribeModel::Tiered(&GEMMA4_26B_A4B_DESCRIBER),
+        PathBuf::from("/tmp/unused"),
+        "job-empty-retry".to_owned(),
+    );
+    assert_eq!(
+        real_describer.parse_retries(),
+        VISION_CAPTIONER_PARSE_RETRIES
+    );
+
+    struct RetryingStrictStub {
+        inner: StubDescriber,
+    }
+    impl BatchDescriber for RetryingStrictStub {
+        fn describe(
+            &self,
+            image: image::DynamicImage,
+            prompt: &DescribePrompt,
+            cancel: CancelFlag,
+        ) -> DescribeFuture {
+            self.inner.describe(image, prompt, cancel)
+        }
+        fn parse_retries(&self) -> usize {
+            VISION_CAPTIONER_PARSE_RETRIES
+        }
+    }
+
+    let (url, api) = spawn_stub_api().await;
+    let stage = stage(url);
+    let empty_object = r#"{"description":"","style":"","camera":"","composition":"","lighting":"","environment":"","pose":[]}"#;
+    let two_fields = r#"{"description":"","style":"minimalist digital graphic","camera":"","composition":"a blue square centered in the frame","lighting":"","environment":"","pose":[]}"#;
+    let describer = RetryingStrictStub {
+        inner: StubDescriber::new(vec![
+            Ok(Ok(empty_object.to_owned())),
+            Ok(Ok(two_fields.to_owned())),
+        ]),
+    };
+    run_job(
+        &stage,
+        one_image_payload(&stage, VISION_CAPTIONER_REPO),
+        &describer,
+    )
+    .await
+    .expect("completes after retry");
+    let calls = describer.inner.calls.lock().unwrap();
+    assert_eq!(calls.len(), 2, "one retry");
+    assert!(
+        !calls[0].1.contains(EMPTY_REPLY_RETRY_NOTE),
+        "attempt 0 keeps the unmodified user prompt"
+    );
+    assert!(
+        calls[1].1.contains(EMPTY_REPLY_RETRY_NOTE),
+        "retry after an all-empty reply appends the non-empty guidance"
+    );
+    drop(calls);
+    let completed = terminal(&api, "completed");
+    assert_eq!(completed["message"], "Described 1 image(s).");
+    let item = &stored_items(&api)[0];
+    assert_eq!(item["failed"], false);
+    assert_eq!(item["style"], "minimalist digital graphic");
+    assert_eq!(item["composition"], "a blue square centered in the frame");
+}
+
+#[test]
+fn bf16_tp2_plan_admits_dual_32gb_for_qwen38_and_dual_48gb_for_qwen4_while_preserving_fallbacks() {
+    use sceneworks_core::dataset_batch_describe::{
+        GEMMA4_31B_DESCRIBER, QWEN38_27B_DESCRIBER, QWEN4_35B_A3B_DESCRIBER,
+    };
+
+    // Dual 32 GB GPUs (30.5 GB free each): Qwen3.8-27B BF16 doesn't fit on 1 card (60 GB) -> TP=2!
+    assert_eq!(
+        resolve_bf16_tp2_plan(
+            &QWEN38_27B_DESCRIBER,
+            "bf16",
+            Some(60.0),
+            Some(30.5),
+            Some([30.5, 31.0]),
+            Some([32.0, 32.0]),
+            false,
+        ),
+        Bf16Tp2Plan::TensorParallel2 {
+            per_gpu_needed_gb: 30.0,
+            min_pair_available_gb: 30.5,
+        }
+    );
+
+    // Dual 32 GB GPUs with a 15 GB cached generator on GPU 0 (free=16, total=32): auto-TP=2 still
+    // engages so the admission path evicts the cached generator before checking final free VRAM.
+    assert_eq!(
+        resolve_bf16_tp2_plan(
+            &QWEN38_27B_DESCRIBER,
+            "bf16",
+            Some(60.0),
+            Some(16.0),
+            Some([16.0, 31.0]),
+            Some([32.0, 32.0]),
+            false,
+        ),
+        Bf16Tp2Plan::TensorParallel2 {
+            per_gpu_needed_gb: 30.0,
+            min_pair_available_gb: 16.0,
+        }
+    );
+
+    // Dual 24 GB GPUs (total=24 < 30): auto-TP=2 does not engage (preserves single-GPU refusal).
+    assert_eq!(
+        resolve_bf16_tp2_plan(
+            &QWEN38_27B_DESCRIBER,
+            "bf16",
+            Some(60.0),
+            Some(23.0),
+            Some([23.0, 23.0]),
+            Some([24.0, 24.0]),
+            false,
+        ),
+        Bf16Tp2Plan::SingleGpu
+    );
+
+    // Single 32 GB GPU (no peer card): stays SingleGpu -> preserves single-GPU refusal & q4 fallback.
+    assert_eq!(
+        resolve_bf16_tp2_plan(
+            &QWEN38_27B_DESCRIBER,
+            "bf16",
+            Some(60.0),
+            Some(30.5),
+            None,
+            None,
+            false,
+        ),
+        Bf16Tp2Plan::SingleGpu
+    );
+
+    // Single 96 GB card (90 GB free): fits on 1 card -> stays SingleGpu unless explicitly forced.
+    assert_eq!(
+        resolve_bf16_tp2_plan(
+            &QWEN38_27B_DESCRIBER,
+            "bf16",
+            Some(60.0),
+            Some(90.0),
+            Some([90.0, 90.0]),
+            Some([96.0, 96.0]),
+            false,
+        ),
+        Bf16Tp2Plan::SingleGpu
+    );
+    assert_eq!(
+        resolve_bf16_tp2_plan(
+            &QWEN38_27B_DESCRIBER,
+            "bf16",
+            Some(60.0),
+            Some(90.0),
+            Some([90.0, 90.0]),
+            Some([96.0, 96.0]),
+            true,
+        ),
+        Bf16Tp2Plan::TensorParallel2 {
+            per_gpu_needed_gb: 30.0,
+            min_pair_available_gb: 90.0,
+        }
+    );
+
+    // Dual 48 GB GPUs (44 GB free each): Qwen4-35B-A3B BF16 (76 GB single / 40 GB per GPU) -> TP=2!
+    assert_eq!(
+        resolve_bf16_tp2_plan(
+            &QWEN4_35B_A3B_DESCRIBER,
+            "bf16",
+            Some(76.0),
+            Some(44.0),
+            Some([44.0, 45.0]),
+            Some([48.0, 48.0]),
+            false,
+        ),
+        Bf16Tp2Plan::TensorParallel2 {
+            per_gpu_needed_gb: 40.0,
+            min_pair_available_gb: 44.0,
+        }
+    );
+
+    // Quantized q4/q8 tiers and non-Qwen35 models (Gemma 4) never engage TP=2.
+    assert_eq!(
+        resolve_bf16_tp2_plan(
+            &QWEN38_27B_DESCRIBER,
+            "q4",
+            Some(20.0),
+            Some(16.0),
+            Some([16.0, 16.0]),
+            Some([32.0, 32.0]),
+            true,
+        ),
+        Bf16Tp2Plan::SingleGpu
+    );
+    assert_eq!(
+        resolve_bf16_tp2_plan(
+            &GEMMA4_31B_DESCRIBER,
+            "bf16",
+            Some(64.0),
+            Some(30.5),
+            Some([30.5, 30.5]),
+            Some([32.0, 32.0]),
+            true,
+        ),
+        Bf16Tp2Plan::SingleGpu
+    );
+
+    // Asymmetric dual-96 GiB host: GPU 0 has 50 GiB free (+ 30 GiB cached generator), GPU 1 has
+    // only 10 GiB free. Automatic TP=2 probes and evicts the generator (GPU 0 -> 80 GiB, GPU 1
+    // stays 10 GiB < 30 GiB), then must fall through to single-GPU admission (which admits 80 >= 65)
+    // instead of refusing; explicit TP=2 refuses because the requested pair is short.
+    assert_eq!(
+        resolve_bf16_tp2_plan(
+            &QWEN38_27B_DESCRIBER,
+            "bf16",
+            Some(65.0),
+            Some(50.0),
+            Some([50.0, 10.0]),
+            Some([96.0, 96.0]),
+            false,
+        ),
+        Bf16Tp2Plan::TensorParallel2 {
+            per_gpu_needed_gb: 30.0,
+            min_pair_available_gb: 10.0,
+        }
+    );
+    assert_eq!(
+        decide_tp2_post_probe(false, 30.0, 10.0),
+        Tp2PostProbeDecision::FallThroughSingleGpu
+    );
+    assert_eq!(
+        decide_tp2_post_probe(true, 30.0, 10.0),
+        Tp2PostProbeDecision::RefuseExplicitTp2
+    );
+    assert_eq!(
+        decide_tp2_post_probe(false, 30.0, 31.0),
+        Tp2PostProbeDecision::AdmitTp2
+    );
+    // And single-GPU admission after generator eviction admits GPU 0's 80 GiB >= 65 GiB floor.
+    assert!(describer_fit_refusal(&QWEN38_27B_DESCRIBER, "bf16", Some(65.0), Some(80.0)).is_ok());
+}
+
+#[test]
+fn gpu_pair_parsing_and_selection_supports_explicit_pairs_and_single_fallback() {
+    use crate::admission::budget::apply_vram_cap_to_pair;
+    use crate::fit_gate::VramBudget;
+    use crate::gpu::{
+        explicit_tp2_gpu_pair, parse_gpu_id_list, primary_gpu_id,
+        select_tp2_pair_budgets_for_visible,
+    };
+    use crate::refine_model_cache::cached_refiner_gpu_credits_gb;
+    use crate::DiscoveredGpu;
+    use sceneworks_core::contracts::WorkerUtilizationSnapshot;
+
+    assert_eq!(parse_gpu_id_list("0,1"), vec!["0", "1"]);
+    assert_eq!(primary_gpu_id("0,1"), "0");
+    assert_eq!(explicit_tp2_gpu_pair("0,1"), Some(("0", "1")));
+    assert_eq!(explicit_tp2_gpu_pair("0,0"), None);
+    assert_eq!(explicit_tp2_gpu_pair("0"), None);
+
+    let make_gpu = |id: &str, free_mb: u64, total_mb: u64| DiscoveredGpu {
+        id: id.to_owned(),
+        name: format!("GPU {id}"),
+        capabilities: Vec::new(),
+        utilization: Some(WorkerUtilizationSnapshot {
+            memory_free_mb: Some(free_mb),
+            memory_total_mb: Some(total_mb),
+            memory_used_mb: Some(total_mb - free_mb),
+            gpu_load_percent: None,
+        }),
+    };
+    let gpus = vec![
+        make_gpu("0", 31_744, 32_768),
+        make_gpu("1", 30_720, 32_768),
+        make_gpu("2", 47_104, 49_152),
+    ];
+    let pair = select_tp2_pair_budgets_for_visible("0,1", &gpus[..2], None)
+        .expect("explicit pair resolves");
+    assert!((pair[0].0 - 31.0).abs() < 1e-6);
+    assert!((pair[1].0 - 30.0).abs() < 1e-6);
+
+    // Unset CUDA_VISIBLE_DEVICES: logical ordinals [0, 1] are physical GPUs 0 and 1.
+    let auto_pair =
+        select_tp2_pair_budgets_for_visible("0", &gpus[..2], None).expect("peer discovered");
+    assert!((auto_pair[0].0 - 31.0).abs() < 1e-6);
+    assert!((auto_pair[1].0 - 30.0).abs() < 1e-6);
+
+    // Supervisor-spawned single-GPU worker (CUDA_VISIBLE_DEVICES="0" on a 2-GPU host): must NOT
+    // report a TP=2 pair, because candle-llm can only see 1 CUDA device.
+    assert!(select_tp2_pair_budgets_for_visible("0", &gpus[..2], Some("0")).is_none());
+    assert!(select_tp2_pair_budgets_for_visible("0", &gpus[..2], Some("")).is_none());
+    assert!(select_tp2_pair_budgets_for_visible("0", &gpus[..2], Some("-1")).is_none());
+
+    // CUDA_VISIBLE_DEVICES="1,0" with selector "0,1" must keep logical CUDA ordinal order [gpu1, gpu0]
+    // so a resident TP=1 refiner on logical GPU 0 (physical GPU 1) credits physical GPU 1, not GPU 0.
+    let reordered_gpus = vec![
+        make_gpu("0", 31_744, 32_768), // physical 0 = logical 1 (free 31 GB)
+        make_gpu("1", 12_288, 32_768), // physical 1 = logical 0 (free 12 GB, holds 20 GB TP=1 refiner)
+    ];
+    let reordered = select_tp2_pair_budgets_for_visible("0,1", &reordered_gpus, Some("1,0"))
+        .expect("reordered visibility keeps logical order");
+    assert!((reordered[0].0 - 12.0).abs() < 1e-6);
+    assert!((reordered[1].0 - 31.0).abs() < 1e-6);
+    let (credit_g0, credit_g1) = cached_refiner_gpu_credits_gb(20.0, 1);
+    let credited_0 = crate::fit_gate::with_reclaimable(
+        VramBudget {
+            free_gb: reordered[0].0,
+            total_gb: reordered[0].1,
+        },
+        credit_g0,
+    );
+    let credited_1 = crate::fit_gate::with_reclaimable(
+        VramBudget {
+            free_gb: reordered[1].0,
+            total_gb: reordered[1].1,
+        },
+        credit_g1,
+    );
+    assert!((credited_0.free_gb - 32.0).abs() < 1e-6);
+    assert!((credited_1.free_gb - 31.0).abs() < 1e-6);
+
+    // CUDA_VISIBLE_DEVICES="1,2" on a 3-GPU host maps logical ordinals [0, 1] to physical [1, 2].
+    let mapped = select_tp2_pair_budgets_for_visible("1,2", &gpus, Some("1,2"))
+        .expect("visible pair [1,2] resolves");
+    assert!((mapped[0].0 - 30.0).abs() < 1e-6);
+    assert!((mapped[1].0 - 46.0).abs() < 1e-6);
+    // Logical "0,1" also matches when CUDA_VISIBLE_DEVICES="1,2" exposes those two cards.
+    let mapped_logical = select_tp2_pair_budgets_for_visible("0,1", &gpus, Some("1,2"))
+        .expect("logical 0,1 resolves to visible [1,2]");
+    assert!((mapped_logical[0].0 - 30.0).abs() < 1e-6);
+    assert!((mapped_logical[1].0 - 46.0).abs() < 1e-6);
+    // Requesting "1,2" when CUDA_VISIBLE_DEVICES is unset fails closed because candle-llm opens
+    // logical ordinals 0 and 1 (physical 0 and 1), not physical 1 and 2.
+    assert!(select_tp2_pair_budgets_for_visible("1,2", &gpus, None).is_none());
+
+    // Single-GPU host returns None so single-GPU fallback stays intact.
+    assert!(select_tp2_pair_budgets_for_visible("0", &gpus[..1], None).is_none());
+
+    // SCENEWORKS_CUDA_VRAM_CAP_GB caps both cards and never fabricates a second card from None.
+    let capped = apply_vram_cap_to_pair(
+        Some([
+            VramBudget {
+                free_gb: 94.0,
+                total_gb: 96.0,
+            },
+            VramBudget {
+                free_gb: 92.0,
+                total_gb: 96.0,
+            },
+        ]),
+        Some(24.0),
+    )
+    .expect("capped pair");
+    assert_eq!(capped[0].free_gb, 24.0);
+    assert_eq!(capped[0].total_gb, 24.0);
+    assert_eq!(capped[1].free_gb, 24.0);
+    assert_eq!(capped[1].total_gb, 24.0);
+    assert!(apply_vram_cap_to_pair(None, Some(24.0)).is_none());
+
+    // TP-aware refiner credit splits TP=2 across both cards and keeps TP=1 solely on GPU 0.
+    assert_eq!(cached_refiner_gpu_credits_gb(20.0, 1), (20.0, 0.0));
+    assert_eq!(cached_refiner_gpu_credits_gb(70.0, 2), (35.0, 35.0));
 }

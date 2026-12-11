@@ -1,21 +1,98 @@
 import { describe, expect, it } from "vitest";
 
 import { summarize } from "../validation/issues.js";
+import { datasetCoverAsset } from "./datasetPaths.js";
 import {
   appendReferences,
+  assetDisplayName,
   captionDraftsFromDataset,
+  captionSourceLabel,
   datasetOwnedAssets,
+  datasetPickerAssets,
   datasetPayload,
   datasetReferenceAssets,
   datasetReferenceCap,
+  datasetHealth,
   datasetSaveValidation,
+  duplicateFilenameAssetIds,
   editPairDatasetIssues,
+  isDatasetItemExtrasMerge,
+  mergeDatasetItemExtras,
   preserveUneditedDatasetCaptions,
   referenceDraftsDiffer,
   referenceDraftsFromDataset,
   selectionAfterDuplicateRemoval,
   trainingTargetReferenceCap,
 } from "./datasetHelpers.js";
+
+// SW-7468: one label source for the caption card and the large viewer.
+describe("captionSourceLabel", () => {
+  it.each([
+    ["manual", undefined, "Manual"],
+    [undefined, undefined, "Manual"],
+    ["imported", undefined, "Imported"],
+    ["auto", undefined, "Auto"],
+    ["auto", "subjectOnly", "Auto · subject only"],
+    ["auto", "triggerOnly", "Auto · trigger words"],
+  ])("labels source %s (mode %s) as %s", (source, mode, label) => {
+    expect(captionSourceLabel(source, mode)).toBe(label);
+  });
+});
+
+describe("duplicate filenames", () => {
+  const image = (id, path) => ({ id, type: "image", file: { path } });
+  const assets = [image("a", "one/Photo.png"), image("b", "two/photo.png"), image("c", "c.png"), image("d", "three/PHOTO.png")];
+
+  it("names every member in a case-insensitive filename collision, not just the extras", () => {
+    expect([...duplicateFilenameAssetIds(assets)].sort()).toEqual(["a", "b", "d"]);
+    expect(duplicateFilenameAssetIds([image("x", "x.png")]).size).toBe(0);
+  });
+
+  it("agrees with the health count on what collides", () => {
+    const health = datasetHealth({ activeDataset: null, imageAssets: assets, selectedAssetIds: assets.map((asset) => asset.id) });
+    expect(health.duplicateFilenames).toBe(2);
+  });
+
+  // SW-7471: dataset-owned items and uploads store unique generated paths, but their display name is
+  // the original file name the card shows, so that is what collides. A Library asset's display name
+  // is a prompt excerpt, so it keeps its file name: repeated generations of one prompt are not
+  // duplicate files.
+  it("keys dataset-owned and uploaded items on their shown file name and Library assets on their file", () => {
+    const dataset = {
+      id: "ds",
+      items: [
+        { id: "i10", path: "images/item_0010.png", displayName: "kolors-teahouse.png" },
+        { id: "i11", path: "images/item_0011.png", displayName: "Kolors-Teahouse.PNG" },
+        { id: "i12", path: "images/item_0012.png", displayName: "garden.png" },
+      ],
+    };
+    const owned = datasetOwnedAssets(dataset, "p", []);
+    const upload = (id, path) => ({ id, type: "image", datasetOnly: true, displayName: "pond.png", file: { path } });
+    const generation = (id, path) => ({ id, type: "image", displayName: "a misty teahouse at dawn… prompt #1", file: { path } });
+    const uploads = [upload("up-1", "training/uploads/u1.png"), upload("up-2", "training/uploads/u2.png")];
+    const library = [generation("lib-1", "assets/2026/gen_0001.png"), generation("lib-2", "assets/2026/gen_0002.png")];
+    const members = [...owned, ...uploads, ...library];
+    expect(owned.map(assetDisplayName)).toEqual(["kolors-teahouse.png", "Kolors-Teahouse.PNG", "garden.png"]);
+
+    const ids = duplicateFilenameAssetIds(members);
+    expect([...ids].sort()).toEqual([owned[0].id, owned[1].id, "up-1", "up-2"].sort());
+    expect(ids.has("lib-1") || ids.has("lib-2")).toBe(false);
+    const health = datasetHealth({ activeDataset: dataset, imageAssets: members, selectedAssetIds: members.map((asset) => asset.id) });
+    expect(health.duplicateFilenames).toBe(2);
+  });
+});
+
+// SW-7471: a video dataset's cover is a clip with no generated poster.
+describe("datasetCoverAsset", () => {
+  it("marks a video dataset's cover as a dataset-owned clip and keeps an image cover an image", () => {
+    expect(datasetCoverAsset({ coverPath: "training/datasets/v/videos/a.mp4", modality: "video" }, "p")).toEqual({
+      projectId: "p", type: "video", datasetOwned: true, file: { path: "training/datasets/v/videos/a.mp4", mimeType: "video/mp4" },
+    });
+    expect(datasetCoverAsset({ coverPath: "training/datasets/i/images/a.png", modality: "image" }, "p"))
+      .toEqual({ projectId: "p", type: "image", file: { path: "training/datasets/i/images/a.png" } });
+    expect(datasetCoverAsset({ modality: "video" }, "p")).toBeNull();
+  });
+});
 
 describe("background caption results", () => {
   const manual = (text) => ({ text, source: "manual", triggerWords: [] });
@@ -479,5 +556,47 @@ it("saves video captions with the owned clip and provenance intact", () => {
       caption: { text: "My motion caption", source: "manual" },
       videoSource: activeDataset.items[0].videoSource,
     }],
+  });
+});
+
+describe("dataset source files", () => {
+  it("uses saved edited pixels with distinct keys for copies of the same library original", () => {
+    const original = { id: "original", file: { path: "assets/original.png" } };
+    const items = [{ id: "one", assetId: "original", path: "images/cropped.png", displayName: "Cropped" }];
+    const first = datasetPickerAssets({ id: "first", items }, "p", [original])[0];
+    const second = datasetPickerAssets({ id: "second", items }, "p", [original])[0];
+    expect(first.id).not.toBe(second.id);
+    expect(first).toMatchObject({ datasetOwned: true, projectId: "p", displayName: "Cropped", file: { path: "training/datasets/first/images/cropped.png" } });
+    expect(datasetPickerAssets({ id: "legacy", items: [{ assetId: "original" }, { assetId: "missing" }] }, "p", [original])).toEqual([original]);
+  });
+});
+
+// SW-7468 review: an immediate per-item extras answer changes only that item's extras and the version.
+describe("mergeDatasetItemExtras", () => {
+  const current = {
+    id: "ds", version: 3, name: "Set",
+    items: [
+      { id: "a", caption: { text: "a" }, ltxPreparedBundlePath: "prepared/a.safetensors", ltxPreparedBundleSize: 9 },
+      { id: "b", caption: { text: "b" } },
+    ],
+  };
+  it("folds in that item's extras fields and the version, leaving everything else", () => {
+    const answered = {
+      id: "ds", version: 5, name: "Renamed on server",
+      items: [{ id: "a", caption: { text: "server" }, irisDepth: { path: "sidecars/a.depth.npy" } }, { id: "b", caption: { text: "server b" } }],
+    };
+    const merged = mergeDatasetItemExtras(current, answered, "a");
+    expect(merged).toEqual({
+      id: "ds", version: 5, name: "Set",
+      items: [{ id: "a", caption: { text: "a" }, irisDepth: { path: "sidecars/a.depth.npy" } }, current.items[1]],
+    });
+    expect(merged.items[1]).toBe(current.items[1]);
+    expect(isDatasetItemExtrasMerge(merged)).toBe(true);
+    expect(isDatasetItemExtrasMerge(current)).toBe(false);
+  });
+  it("ignores an answer for another dataset or an item the editor no longer has", () => {
+    expect(mergeDatasetItemExtras(current, { id: "other", version: 9, items: [{ id: "a" }] }, "a")).toBe(current);
+    expect(mergeDatasetItemExtras(current, { id: "ds", version: 9, items: [{ id: "z" }] }, "z")).toBe(current);
+    expect(mergeDatasetItemExtras(null, { id: "ds", items: [] }, "a")).toBeNull();
   });
 });

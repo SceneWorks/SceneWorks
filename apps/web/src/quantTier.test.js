@@ -1043,6 +1043,33 @@ describe("tiered describer tiers in the Model Manager", () => {
     expect(suggestTier(model, 96, mac)).toBe("bf16");
     expect(suggestTier(model, 23.99, { model, backend: "candle" })).toBe("q4");
   });
+
+  it("offers Gemma 4 31B and 26B-A4B each tier from its own floor", () => {
+    const gemma31 = catalogModel("vision_describe_gemma4_31b");
+    const mac31 = { model: gemma31, backend: "mlx" };
+    expect(tierFits(variantOf(gemma31, "q4"), 32, mac31)).toBe(false);
+    expect(suggestTier(gemma31, 36, mac31)).toBe("q4");
+    expect(tierFits(variantOf(gemma31, "q4"), 36, mac31)).toBe(true);
+    expect(tierFits(variantOf(gemma31, "q8"), 36, mac31)).toBe(false);
+    expect(suggestTier(gemma31, 48, mac31)).toBe("q8");
+    expect(suggestTier(gemma31, 96, mac31)).toBe("bf16");
+    const card31 = { model: gemma31, backend: "candle" };
+    expect(suggestTier(gemma31, 24, card31)).toBe("q4");
+    expect(tierFits(variantOf(gemma31, "q8"), 24, card31)).toBe(false);
+    expect(suggestTier(gemma31, 40, card31)).toBe("q8");
+    expect(suggestTier(gemma31, 80, card31)).toBe("bf16");
+
+    const gemma26 = catalogModel("vision_describe_gemma4_26b_a4b");
+    const mac26 = { model: gemma26, backend: "mlx" };
+    expect(tierFits(variantOf(gemma26, "q4"), 24, mac26)).toBe(false);
+    expect(suggestTier(gemma26, 32, mac26)).toBe("q4");
+    expect(suggestTier(gemma26, 48, mac26)).toBe("q8");
+    expect(suggestTier(gemma26, 64, mac26)).toBe("bf16");
+    const card26 = { model: gemma26, backend: "candle" };
+    expect(suggestTier(gemma26, 20, card26)).toBe("q4");
+    expect(suggestTier(gemma26, 32, card26)).toBe("q8");
+    expect(suggestTier(gemma26, 64, card26)).toBe("bf16");
+  });
 });
 
 // sc-24112 review — the per-tier floors reach the Model Manager's fit questions, driven off the

@@ -53,6 +53,10 @@ pub(super) fn routes() -> Router<AppState> {
                 .delete(delete_training_dataset),
         )
         .route(
+            "/api/v1/projects/:project_id/training/datasets/:dataset_id/items",
+            post(append_training_dataset_items),
+        )
+        .route(
             "/api/v1/projects/:project_id/training/datasets/:dataset_id/video-export",
             get(crate::catalogs::local_videos::export_video_dataset),
         )
@@ -74,7 +78,9 @@ pub(super) fn routes() -> Router<AppState> {
         )
         .route(
             "/api/v1/projects/:project_id/training/datasets/:dataset_id/items/:item_id/ltx-prepared-bundle",
-            post(upload_ltx_prepared_bundle).layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES)),
+            post(upload_ltx_prepared_bundle)
+                .delete(delete_ltx_prepared_bundle)
+                .layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES)),
         )
         // Iris depth / restoration dataset sidecars + the pre-launch dataset check (sc-25687/8).
         .route(
@@ -135,6 +141,7 @@ pub(super) fn routes() -> Router<AppState> {
         .route(
             "/api/v1/projects/:project_id/training/datasets/:dataset_id/items/:item_id/subject-mask",
             post(upload_training_dataset_subject_mask)
+                .delete(delete_training_dataset_subject_mask)
                 .layer(DefaultBodyLimit::max(MAX_SUBJECT_MASK_MULTIPART_BODY_BYTES)),
         )
         .route(

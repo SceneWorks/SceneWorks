@@ -389,6 +389,7 @@ fn normalize_prompt_batch_for_write(
     validate_prompt_batch_prompts(object.get("prompts"))?;
     validate_prompt_batch_variables(object.get("variables"))?;
     validate_prompt_batch_last_values(object.get("lastValues"))?;
+    validate_prompt_batch_negative_prompts(object.get("negativePrompts"))?;
     if let Some(tags) = object.get("tags") {
         let tags: Vec<String> = serde_json::from_value(tags.clone())
             .map_err(|_| ApiError::bad_request("Asset tags must be an array of strings"))?;
@@ -460,6 +461,23 @@ fn validate_prompt_batch_variables(value: Option<&Value>) -> Result<(), ApiError
                 ));
             }
         }
+    }
+    Ok(())
+}
+
+/// A Batch Roulette batch's own negative phrases per prompt line (SW-7483): an object mapping a
+/// prompt to its negative text. Image Studio adds a line's entry to that line's job only.
+fn validate_prompt_batch_negative_prompts(value: Option<&Value>) -> Result<(), ApiError> {
+    let Some(value) = value else {
+        return Ok(());
+    };
+    let valid = value
+        .as_object()
+        .is_some_and(|map| map.values().all(Value::is_string));
+    if !valid {
+        return Err(ApiError::bad_request(
+            "Prompt batch negativePrompts must map each prompt to a string",
+        ));
     }
     Ok(())
 }

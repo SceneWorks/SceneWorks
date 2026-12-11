@@ -805,11 +805,35 @@ async fn output_evidence(
         Ok(json!({"file":name,"sha256":sha(&bytes),"bytes":bytes.len(),"rms":rms,"asset":asset}))
     }
 }
+/// The tiered describer (Qwen4 or Gemma 4) and tier named by `case`, if this case runs the
+/// fresh-hub tiered-describer acceptance (SW-F394 / SW-F397 AT5).
+fn tiered_describer_case(
+    case: &str,
+) -> Option<(
+    &'static sceneworks_core::dataset_batch_describe::TieredDescriber,
+    &str,
+)> {
+    use sceneworks_core::dataset_batch_describe::{
+        GEMMA4_26B_A4B_DESCRIBER, GEMMA4_31B_DESCRIBER, QWEN4_35B_A3B_DESCRIBER,
+    };
+    if case == "qwen4_video_motion" {
+        None
+    } else if let Some(tier) = case.strip_prefix("qwen4_") {
+        Some((&QWEN4_35B_A3B_DESCRIBER, tier))
+    } else if let Some(tier) = case.strip_prefix("gemma4_31b_") {
+        Some((&GEMMA4_31B_DESCRIBER, tier))
+    } else if let Some(tier) = case.strip_prefix("gemma4_26b_a4b_") {
+        Some((&GEMMA4_26B_A4B_DESCRIBER, tier))
+    } else {
+        None
+    }
+}
 /// The model whose frozen snapshot a case reads from the runner's hub, if any. SenseNova checks its
-/// own selected tier, and Qwen4 installs its tier into an empty hub after this point.
+/// own selected tier, and Qwen4 / Gemma 4 install their tier into an empty hub after this point.
 fn frozen_weights_model(case: &str) -> Option<&'static str> {
     if case.starts_with("sensenova_")
-        || case.starts_with("qwen4_")
+        || tiered_describer_case(case).is_some()
+        || case == "qwen4_video_motion"
         || case == ltx_catalog_training::CASE
     {
         None
@@ -934,7 +958,7 @@ async fn run(case: &str) {
             Ok("self-hosted")
         );
         assert_eq!(std::env::var("RUNNER_NAME").as_deref(), Ok("nax-macos-2"));
-    } else if case.starts_with("qwen4_") {
+    } else if tiered_describer_case(case).is_some() {
         // The cv-validation Actions runner; never the dev Mac, whose GPU is not a CI resource.
         // The setup-only stop point executes no model and downloads no weight, so it may run anywhere.
         if !qwen4_describer::setup_only() {
@@ -980,10 +1004,16 @@ async fn run(case: &str) {
     let state = temp.keep();
     settings.host_os = std::env::consts::OS.into();
     seed_acceptance_manifests(&settings).unwrap();
-    // SW-F394 AT5: the Qwen4 install writes into an empty run-owned hub, removed afterwards.
-    let qwen4_hub = case
-        .starts_with("qwen4_")
-        .then(|| fresh_qwen4_hub(&settings));
+    // SW-F394 / SW-F397 AT5: Qwen4 / Gemma 4 install writes into an empty run-owned hub, removed
+    // afterwards.
+    let tiered_describer = tiered_describer_case(case);
+    let describer_for_metadata = tiered_describer
+        .map(|(describer, _)| describer)
+        .or_else(|| {
+            (case == "qwen4_video_motion")
+                .then_some(&sceneworks_core::dataset_batch_describe::QWEN4_35B_A3B_DESCRIBER)
+        });
+    let qwen4_hub = describer_for_metadata.map(|_| fresh_qwen4_hub(&settings));
     let mut qwen4_app = None;
     let mut ltx_app = None;
     let app = if case == ltx_catalog_training::CASE {
@@ -1002,14 +1032,14 @@ async fn run(case: &str) {
         let (app, state) = create_app_with_state(settings.clone()).unwrap();
         sensenova_product::configure_metadata(&state, ledger);
         app
-    } else if qwen4_hub.is_some() {
+    } else if let Some(describer) = describer_for_metadata {
         // Every row this platform may install is served from real metadata before the app exists.
         let os = std::env::consts::OS;
-        let ledger = qwen4_describer::publisher_metadata(&root, os)
+        let ledger = qwen4_describer::publisher_metadata(&root, os, describer)
             .await
             .unwrap();
         receipt["rowsServed"] =
-            json!({ os: qwen4_describer::check_rows_served(&ledger, os).unwrap() });
+            json!({ os: qwen4_describer::check_rows_served(&ledger, os, describer).unwrap() });
         let (app, state) = create_app_with_state(settings.clone()).unwrap();
         let requests = qwen4_describer::configure_metadata(&state, ledger);
         qwen4_app = Some((state, requests));
@@ -1090,11 +1120,7 @@ async fn run(case: &str) {
             )
             .await;
         }
-        if let (Some(tier), Some((_, hub)), Some((state, _))) = (
-            case.strip_prefix("qwen4_"),
-            qwen4_hub.as_ref(),
-            qwen4_app.as_ref(),
-        ) {
+        if let (Some((_, hub)), Some((state, _))) = (qwen4_hub.as_ref(), qwen4_app.as_ref()) {
             if case == "qwen4_video_motion" {
                 return qwen4_describer::exercise_video_motion(
                     &api,
@@ -1106,18 +1132,21 @@ async fn run(case: &str) {
                 )
                 .await;
             }
-            return qwen4_describer::exercise(
-                &api,
-                state,
-                &worker,
-                &ledger,
-                &root,
-                project,
-                tier,
-                hub,
-                &mut receipt,
-            )
-            .await;
+            if let Some((describer, tier)) = tiered_describer {
+                return qwen4_describer::exercise(
+                    &api,
+                    state,
+                    &worker,
+                    &ledger,
+                    &root,
+                    project,
+                    describer,
+                    tier,
+                    hub,
+                    &mut receipt,
+                )
+                .await;
+            }
         }
         let submitted = submit(&api, &root, project, case).await?;
         receipt["submittedJob"] = submitted.clone();
@@ -1223,6 +1252,42 @@ async fn qwen4() {
     assert!(matches!(
         case.as_str(),
         "qwen4_q4" | "qwen4_q8" | "qwen4_bf16"
+    ));
+    #[cfg(target_os = "windows")]
+    assert!(
+        std::env::var("SW_CI_CUDA_EXECUTION_ACTIVE")
+            .ok()
+            .and_then(|value| value.parse::<u32>().ok())
+            .is_some_and(|pid| pid > 0),
+        "physical GPU1 execution supervisor required"
+    );
+    run(&case).await;
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "SW-F397 AT5 dedicated Gemma 4 31B describer real-weight app acceptance"]
+async fn gemma4_31b() {
+    let case = std::env::var("LOAD_PROGRESS_CASE").unwrap();
+    assert!(matches!(
+        case.as_str(),
+        "gemma4_31b_q4" | "gemma4_31b_q8" | "gemma4_31b_bf16"
+    ));
+    #[cfg(target_os = "windows")]
+    assert!(
+        std::env::var("SW_CI_CUDA_EXECUTION_ACTIVE")
+            .ok()
+            .and_then(|value| value.parse::<u32>().ok())
+            .is_some_and(|pid| pid > 0),
+        "physical GPU1 execution supervisor required"
+    );
+    run(&case).await;
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "SW-F397 AT5 dedicated Gemma 4 26B-A4B describer real-weight app acceptance"]
+async fn gemma4_26b_a4b() {
+    let case = std::env::var("LOAD_PROGRESS_CASE").unwrap();
+    assert!(matches!(
+        case.as_str(),
+        "gemma4_26b_a4b_q4" | "gemma4_26b_a4b_q8" | "gemma4_26b_a4b_bf16"
     ));
     #[cfg(target_os = "windows")]
     assert!(
@@ -1688,7 +1753,18 @@ fn a_qwen4_case_reads_no_frozen_snapshot_from_its_empty_hub() {
     let settings = test_settings(&temp);
     seed_acceptance_manifests(&settings).unwrap();
     let (guard, hub) = fresh_qwen4_hub(&settings);
-    for case in ["qwen4_q4", "qwen4_q8", "qwen4_bf16"] {
+    for case in [
+        "qwen4_q4",
+        "qwen4_q8",
+        "qwen4_bf16",
+        "gemma4_31b_q4",
+        "gemma4_31b_q8",
+        "gemma4_31b_bf16",
+        "gemma4_26b_a4b_q4",
+        "gemma4_26b_a4b_q8",
+        "gemma4_26b_a4b_bf16",
+        "qwen4_video_motion",
+    ] {
         assert_eq!(frozen_weights_model(case), None);
         assert_eq!(frozen_weights(case, &settings).unwrap(), None, "{case}");
     }

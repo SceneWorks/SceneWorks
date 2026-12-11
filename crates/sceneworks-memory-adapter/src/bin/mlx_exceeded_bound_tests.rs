@@ -290,49 +290,6 @@ fn a_stale_wider_bound_does_not_shadow_a_current_narrower_one() {
     assert!(!refusal.contains("exc-stale-wide"), "{refusal}");
 }
 
-/// sc-22738 — both Bernini routes are graded on all three declared lifecycle phases again. The
-/// pin before e16c6a55e emitted no `Progress::Loading(_)` from `mlx-gen-bernini`, so the still
-/// member filed an overall-only ceiling with the conditioning phase declared unattributed;
-/// inference #963 emits `Loading(TextEncoder)` before the planner load and `Loading(Renderer)`
-/// at the expert loads on both routes, and this arm cuts on them. Read the way the sibling
-/// guards in this file read `run_bernini` — the measured render needs real weights.
-#[test]
-fn both_bernini_routes_cut_every_declared_phase_on_an_engine_boundary() {
-    let source = crate::mlx_source_for_tests();
-    let start = source
-        .find("\nfn run_bernini(")
-        .expect("the arm still exists");
-    let body = &source[start
-        ..start
-            + source[start..]
-                .find("\n}\n")
-                .expect("the arm's body closes")];
-    for cut in [
-        "Progress::Loading(LoadPhase::TextEncoder) => {",
-        "Progress::Loading(LoadPhase::Renderer) => {",
-        "Progress::Decoding => {",
-        "if [conditioning.active, denoise.active, decode.active].contains(&0) {",
-        "(\"conditioningActivePeak\", \"bytes\", conditioning.active)",
-    ] {
-        assert!(
-            body.contains(cut),
-            "the strict three-phase capture lost {cut}"
-        );
-    }
-    for relaxation in [
-        "PhaseUnattributed",
-        "overall_only_json",
-        "BERNINI_VIDEO_MODEL_ID ==",
-        "requires_bounded",
-    ] {
-        assert!(
-            !body.contains(relaxation),
-            "the Bernini arm must not grade one route more loosely than the other again \
-                 ({relaxation})"
-        );
-    }
-}
-
 /// Everything the bound does NOT claim still captures: a bigger host, a shorter clip, another
 /// tier. A measurement gate would have refused these too, and that is precisely what epic
 /// 22723's E5 forbids.

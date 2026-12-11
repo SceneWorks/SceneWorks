@@ -114,6 +114,7 @@ const KREA_CONTROL_ESTIMATE_REVISION: &str = "krea-control-geometry-adapters-est
 const KREA_CONTROL_ATTN_CHUNK_SIZE: u32 = 128 * 1024 * 1024;
 const KREA_CONTROL_DECODE_TILE_EDGE: u32 = 512;
 const KREA_CONTROL_DECODE_OVERLAP: u32 = 128;
+const KREA_CONTROL_TRANSFORMER_WINDOW_SIZE: u32 = 1;
 
 /// The outcome of walking the Krea control fit ladder. `Unknown` = no signal (no `candle.control` block,
 /// or a non-NVIDIA host) ⇒ never block — exactly like [`crate::vram_gate::FitDecision::Unknown`].
@@ -387,6 +388,9 @@ fn control_parameters(
         attention_chunk_size: contract
             .engages(strategy, MemoryStrategy::BoundedAttention)
             .then_some(KREA_CONTROL_ATTN_CHUNK_SIZE),
+        transformer_window_size: contract
+            .engages(strategy, MemoryStrategy::BoundedTransformerResidency)
+            .then_some(KREA_CONTROL_TRANSFORMER_WINDOW_SIZE),
         ..Default::default()
     }
 }

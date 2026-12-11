@@ -10,6 +10,7 @@ import { withImageStudioContext, FakeEventSource, response, settle } from "./mai
 import { styleTextForId } from "./data/styleCatalog.js";
 import { composeStyledPrompt } from "./styleComposer.js";
 import { writeWorkflowEmbedNoticeSeen } from "./workflowEmbed.js";
+import { waitForLazyWork } from "./lazyWork.js";
 
 const MOSS_MODEL = JSON5.parse(readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../../../config/manifests/builtin.models.jsonc"), "utf8"))
   .models.find((model) => model.id === "moss_image_sft");
@@ -46,11 +47,14 @@ describe("SceneWorks app shell", () => {
     });
   });
 
-  afterEach(() => {
-    act(() => {
+  // A batch still running cancels its jobs on unmount through the lazily loaded job actions:
+  // wait for them before the stubs go.
+  afterEach(async () => {
+    await act(async () => {
       root?.unmount();
     });
     container.remove();
+    await act(async () => waitForLazyWork());
     vi.restoreAllMocks();
   });
 

@@ -2,6 +2,7 @@ import { downloadSizeText } from "../formatting.js";
 import React from "react";
 import { WorkerProgressCard } from "./WorkerProgressCard.jsx";
 import { terminalStatuses } from "../constants.js";
+import { HelpLink } from "../help/HelpLink.jsx";
 
 // Per-Studio model-availability gate (sc-5947). When a Studio has no installed model that
 // supports its functions, it renders this instead of its body: a short explanation plus the
@@ -102,6 +103,9 @@ export function ModelAvailabilityGate({
             Browse all models
           </button>
         ) : null}
+        <HelpLink anchor="when-a-page-needs-a-model" topic="models">
+          How model downloads work
+        </HelpLink>
       </div>
     </section>
   );

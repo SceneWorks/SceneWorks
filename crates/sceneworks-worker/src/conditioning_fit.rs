@@ -376,13 +376,19 @@ fn too_big_error(
             "render without conditioning".to_owned(),
         )
     };
-    WorkerError::InvalidPayload(format!(
-        "{what} needs at least ~{floor} GB of VRAM — {breakdown} — but GPU {gpu_id} has ~{available} \
-         GB available. That is the weights alone, before the denoise and VAE-decode transients, so \
-         this render cannot fit. Select a smaller quant tier, {lever}, or run on a GPU with more VRAM.",
-        floor = round_gb(floor_gb),
-        available = round_gb(available_gb),
-    ))
+    crate::admission::memory_refusal_gb(
+        crate::admission::BudgetDomain::DeviceVram,
+        "conditioning_weights_floor",
+        floor_gb,
+        available_gb,
+        format!(
+            "{what} needs at least ~{floor} GB of VRAM — {breakdown} — but GPU {gpu_id} has ~{available} \
+             GB available. That is the weights alone, before the denoise and VAE-decode transients, so \
+             this render cannot fit. Select a smaller quant tier, {lever}, or run on a GPU with more VRAM.",
+            floor = round_gb(floor_gb),
+            available = round_gb(available_gb),
+        ),
+    )
 }
 
 /// One decimal place. The overlay term is often ~1 GB (an IP-Adapter is far smaller than its base), and

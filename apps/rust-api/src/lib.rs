@@ -66,7 +66,8 @@ use sceneworks_core::training::{
     TrainingTargetRegistry,
 };
 use sceneworks_core::training_store::{
-    DatasetItemRepoint, TrainingCaptionSidecarsResult, TrainingDatasetBatchRenameInput,
+    DatasetItemRepoint, TrainingCaptionSidecarsResult, TrainingDatasetAppendItemsInput,
+    TrainingDatasetAppendItemsResult, TrainingDatasetBatchRenameInput,
     TrainingDatasetCaptionSidecarsInput, TrainingDatasetCreateInput, TrainingDatasetMutationResult,
     TrainingDatasetSummary, TrainingDatasetUpdateInput,
 };
@@ -161,8 +162,8 @@ use catalogs::{
 mod assets;
 use assets::{
     delete_asset, get_asset, get_asset_poster, import_asset, list_assets, move_asset_to_character,
-    move_asset_to_library, purge_asset, sweep_stale_asset_uploads, update_asset_status,
-    update_asset_tags, write_upload_field_to_temp_file,
+    move_asset_to_library, purge_asset, purge_assets, sweep_stale_asset_uploads,
+    update_asset_status, update_asset_tags, write_upload_field_to_temp_file,
 };
 mod workflows;
 use workflows::{get_asset_workflow, inspect_workflow, max_inspect_multipart_body_bytes};
@@ -177,11 +178,12 @@ mod iris_task_training;
 mod iris_training;
 mod training;
 use training::{
-    batch_rename_training_dataset_items, create_training_dataset,
+    append_training_dataset_items, batch_rename_training_dataset_items, create_training_dataset,
     create_training_dataset_analysis_job, create_training_dataset_batch_describe_job,
     create_training_dataset_caption_job, create_training_dataset_face_analysis_job,
     create_training_dataset_parquet_import_job, create_training_dataset_subject_mask_job,
-    create_training_dataset_upscale_job, create_training_job, delete_training_dataset,
+    create_training_dataset_upscale_job, create_training_job, delete_ltx_prepared_bundle,
+    delete_training_dataset, delete_training_dataset_subject_mask,
     finalize_training_dataset_parquet_import, get_training_dataset, get_training_dataset_readiness,
     get_training_dataset_readiness_progress, get_training_dataset_subject_masks,
     list_training_dataset_batch_describe_jobs, list_training_datasets, list_training_presets,
@@ -224,10 +226,10 @@ mod tickets;
 use tickets::{create_media_ticket, EventTicketContext, TicketResponse, TicketStore};
 mod dto;
 use dto::{
-    AccessResponse, AssetPurgeQuery, AssetsQuery, AudioJobRequest, CatalogDeleteQuery,
-    CharacterCreateRequest, CharacterLookRequest, CharacterLookUpdateRequest, CharacterLoraRequest,
-    CharacterLoraUpdateRequest, CharacterReferenceRequest, CharacterReferenceUpdateRequest,
-    CharacterTestRequest, CharacterUpdateRequest, CharactersQuery,
+    AccessResponse, AssetBatchPurgeBody, AssetPurgeQuery, AssetsQuery, AudioJobRequest,
+    CatalogDeleteQuery, CharacterCreateRequest, CharacterLookRequest, CharacterLookUpdateRequest,
+    CharacterLoraRequest, CharacterLoraUpdateRequest, CharacterReferenceRequest,
+    CharacterReferenceUpdateRequest, CharacterTestRequest, CharacterUpdateRequest, CharactersQuery,
     ConditionalComponentsDownloadRequest, CreateEventTicketRequest, DatasetAnalysisJobRequest,
     DatasetBatchDescribeJobRequest, DatasetEmbeddingsBody, DatasetFaceAnalysisJobRequest,
     DatasetFaceRecordsBody, DatasetImageFixBody, DatasetParquetImportJobRequest,
@@ -324,12 +326,17 @@ use prompt_batches::{
     create_prompt_batch, delete_prompt_batch, duplicate_prompt_batch, get_prompt_batch,
     list_prompt_batches, update_prompt_batch,
 };
+mod prompt_builds;
+use prompt_builds::{
+    create_prompt_build, delete_prompt_build, get_prompt_build, list_prompt_builds,
+    update_prompt_build,
+};
 mod styles;
 use styles::{list_appearance, list_styles};
 mod credentials;
 use credentials::{delete_credential, list_credentials, set_credential};
 mod preferences;
-use preferences::{get_ui_preferences, set_ui_preferences};
+use preferences::{get_private_ui_preferences, get_ui_preferences, set_ui_preferences};
 mod loop_utility;
 mod prompts;
 use prompts::create_prompt_refine_job;
@@ -1582,6 +1589,7 @@ fn create_app_with_state_mode(
             StartupMaintenance::complete()
         },
         progress_side_effects_lock: Arc::new(AsyncMutex::new(())),
+        terminal_commit_tails: Arc::new(Mutex::new(HashMap::new())),
         catalog_scan_supervisor: Arc::new(catalog_scan_supervisor::CatalogScanSupervisor::default()),
         film_controller_shutdown,
         api_shutdown,

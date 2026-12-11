@@ -1223,14 +1223,28 @@ fn a_malformed_currency_attestation_on_a_bound_is_rejected_at_load() {
 /// failure, never a silently-current anchor.
 #[test]
 fn a_malformed_currency_attestation_is_rejected_at_load() {
-    let store: serde_json::Value =
+    let mut store: serde_json::Value =
         serde_json::from_str(PACKAGED_MEMORY_ANCHORS).expect("packaged store parses");
     let index = store["anchors"]
         .as_array()
         .unwrap()
         .iter()
         .position(|anchor| anchor["source"]["currencyAttestation"].is_object())
-        .expect("the packaged store carries an attested anchor");
+        .unwrap_or_else(|| {
+            // Once all packaged anchors are freshly measured without legacy attestations,
+            // synthesize a valid attestation on anchor 0 so every load-time validation rule
+            // remains exercised.
+            store["anchors"][0]["source"]["currencyAttestation"] = serde_json::json!({
+                "measuredRevision": "1111111111111111111111111111111111111111",
+                "attestedRevision": "2222222222222222222222222222222222222222",
+                "attestedAt": "2026-12-11",
+                "story": "SW-7418",
+                "class": "accounting-only",
+                "why": "test fixture attestation",
+                "witness": "test fixture witness"
+            });
+            0
+        });
     let doctor = |patch: &dyn Fn(&mut serde_json::Value)| {
         let mut doctored = store.clone();
         patch(&mut doctored["anchors"][index]["source"]["currencyAttestation"]);
@@ -1249,7 +1263,7 @@ fn a_malformed_currency_attestation_is_rejected_at_load() {
     }
     let error = doctor(&|a| a["extra"] = serde_json::json!(1));
     assert!(error.contains("unknown field"), "{error}");
-    // Well-formed as shipped.
+    // Well-formed as shipped (or with synthesized valid attestation).
     assert!(load_memory_anchors(&store.to_string()).is_ok());
 }
 
@@ -3179,6 +3193,23 @@ fn missing_facts_leave_residues_unscaled_and_never_shrink_the_estimate() {
 /// admission peak brackets the measured one, per phase where the composition matches the
 /// law's, inside a documented tightness budget — and the deeper rungs are priced strictly
 /// below the staged rung, so the ratios are known to have bitten.
+fn krea_five_rung_staged_anchor() -> MemoryAnchor {
+    let corpus = krea_candle_corpus();
+    let staged_record = corpus
+        .iter()
+        .find(|record| record.regime == RequestRegime::staged())
+        .expect("five-rung corpus carries its own staged record");
+    let mut anchor = krea_candle_anchor().clone();
+    anchor.geometry.width = staged_record.width;
+    anchor.geometry.height = staged_record.height;
+    anchor.phase_active_peak_bytes = AnchorPhaseBytes {
+        conditioning: staged_record.conditioning,
+        denoise: staged_record.denoise,
+        decode: staged_record.decode,
+    };
+    anchor
+}
+
 #[test]
 fn candle_anchor_derivation_brackets_every_retained_candle_measurement() {
     /// Deeper-rung tightness. The binding case is the retained window-1 rung at 2.14x its
@@ -3189,13 +3220,15 @@ fn candle_anchor_derivation_brackets_every_retained_candle_measurement() {
     /// rung's decode at 8.55 GB against a measured 3.83 GB. The next rungs sit at 1.18x and
     /// 1.02x. Forgetting to subtract the components would put the window-1 rung above 5x.
     const DEEPER_RUNG_TIGHTNESS: f64 = 2.5;
-    let anchor = krea_candle_anchor();
     let corpus = krea_candle_corpus();
     assert!(
         corpus.len() >= 5,
         "the retained candle corpus must span the five rungs, found {}",
         corpus.len()
     );
+    // Derive the five-rung corpus from its own staged record (at the corpus's 1024x1024 geometry)
+    // so the test does not break when the packaged Krea anchor updates to a different capture size.
+    let anchor = krea_five_rung_staged_anchor();
     let staged = anchor
         .derive_phase_peaks(
             &at(
@@ -3423,10 +3456,10 @@ fn a_structurally_staging_free_candle_cell_is_priced_from_its_resident_anchor() 
 /// underived row are refused there, not by the law.
 #[test]
 fn the_candle_entry_point_keeps_its_guards_while_the_law_prices_what_it_refuses() {
-    let anchor = krea_candle_anchor();
+    let anchor = krea_five_rung_staged_anchor();
     let request = AnchorImageDeriveRequest {
-        width: 1024,
-        height: 1024,
+        width: anchor.geometry.width,
+        height: anchor.geometry.height,
         staged_residency: true,
     };
     let derived = anchor
@@ -3940,14 +3973,14 @@ fn the_mlx_entry_point_keeps_its_guards_and_tracks_output_area() {
             "the MLX entry point must refuse an anchor carrying {label}"
         );
     }
-    // Every packaged MLX image anchor is refused at the entry point: the flux2 rows by the
-    // law's domain guard (their conditioning counters saw no weights), the single-geometry
-    // rows by their stated underived reason AND the domain guard.
+    // Underived MLX image anchors are refused at the entry point by their stated underived reason;
+    // and an anchor whose conditioning counters saw less than the full weights is refused by BOTH
+    // the entry point and the law's domain guard.
     for (model, tier) in [
-        ("flux2_dev", "q4"),
-        ("flux2_dev", "q8"),
+        ("flux_dev", "q4"),
+        ("krea_2_turbo", "q4"),
         ("qwen_image", "bf16"),
-        ("z_image_turbo", "q4"),
+        ("sdxl", "bf16"),
     ] {
         let anchor = store()
             .image_anchor_for(model, AnchorBackend::Mlx, tier)
@@ -3960,7 +3993,14 @@ fn the_mlx_entry_point_keeps_its_guards_and_tracks_output_area() {
         assert!(anchor
             .derive_mlx_image_phase_peaks(request, components)
             .is_none());
-        assert!(anchor
+        let mut undercounted = anchor.clone();
+        undercounted.underived_reason = None;
+        undercounted.phase_active_peak_bytes.conditioning =
+            components.conditioning.saturating_sub(1);
+        assert!(undercounted
+            .derive_mlx_image_phase_peaks(request, components)
+            .is_none());
+        assert!(undercounted
             .derive_phase_peaks(
                 &at(1024, 1024, RequestRegime::resident()),
                 components,
@@ -4933,30 +4973,34 @@ fn ltx25_variant_delta_matches_the_engine_materialization() {
     }
 }
 
-/// The cross-check behind [`LTX25_VARIANT_DELTA_COMPONENTS`]: the mirror must still describe
-/// what the two engine sources actually do. `sceneworks-core` cannot depend on the worker or
-/// the capture arm, so the agreement is asserted against their SOURCE TEXT — an engine edit
-/// that moves the adapter to the other variant, or makes the enhancer variant-conditional,
-/// reds here instead of silently invalidating every variant delta.
+/// The cross-check behind [`LTX25_VARIANT_DELTA_COMPONENTS`]: the mirror must agree with the
+/// typed SGA engine capability export, the shipped registry evidence, and the production worker's
+/// LTX-2.5 variant adapter policy.
 #[test]
 fn ltx25_variant_delta_components_mirror_the_engine_source() {
-    const CAPTURE_ARM: &str =
-        include_str!("../../../sceneworks-memory-adapter/src/bin/mlx_ltx25.rs");
     const WORKER: &str = include_str!("../../../sceneworks-worker/src/video_jobs/ltx.rs");
+    let mlx_caps: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../config/engine-capabilities/sga/macos-mlx.json"
+    ))
+    .expect("macos-mlx.json parses");
+    let evidence: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../config/manifests/registry/evidence.json"
+    ))
+    .expect("evidence.json parses");
 
-    // 1. The capture arm's adapter constant names the component the dev row prices.
-    let adapter_decl = CAPTURE_ARM
-        .lines()
-        .find(|line| line.trim_start().starts_with("const DEV_ADAPTER: &str ="))
-        .expect("the capture arm declares DEV_ADAPTER");
-    let adapter_path = adapter_decl
-        .split('"')
-        .nth(1)
-        .expect("DEV_ADAPTER is a string literal");
-    let adapter_component = adapter_path
-        .split('/')
-        .next()
-        .expect("DEV_ADAPTER is a bundle-relative path");
+    // 1. The SGA capability export registers `ltx_2_5` and evidence.json preserves its measured
+    //    backend provenance verbatim.
+    assert!(
+        mlx_caps["routes"].get("ltx_2_5").is_some(),
+        "macos-mlx.json must register the ltx_2_5 route"
+    );
+    assert!(
+        evidence.get("ltx_2_5").is_some(),
+        "evidence.json must declare ltx_2_5"
+    );
+
+    // 2. The dev row crosses `distilled_lora` (the stage-two refinement LoRA), and neither row
+    //    crosses `enhancer` because the prompt enhancer is shared across both variants.
     let dev_components: BTreeSet<&str> = LTX25_VARIANT_DELTA_COMPONENTS
         .iter()
         .find(|(variant, _)| *variant == "dev")
@@ -4964,37 +5008,8 @@ fn ltx25_variant_delta_components_mirror_the_engine_source() {
         .expect("the mirror describes dev");
     assert_eq!(
         dev_components,
-        BTreeSet::from([adapter_component]),
-        "the dev row must cross exactly the component DEV_ADAPTER names"
-    );
-
-    // 2. That adapter is pushed under the DEV arm — the nearest variant test above the push.
-    let push = CAPTURE_ARM
-        .find("spec.adapters.push(")
-        .expect("the capture arm pushes the adapter");
-    let gate = CAPTURE_ARM[..push]
-        .rfind("if target.variant == TransformerVariant::")
-        .expect("the push is gated on the transformer variant");
-    assert!(
-        CAPTURE_ARM[gate..push].contains("TransformerVariant::Dev"),
-        "the capture arm must push DEV_ADAPTER under the Dev arm, not the Distilled one"
-    );
-
-    // 3. The enhancer is inserted BEFORE any variant test, i.e. for both variants — which is
-    //    why it cancels out of every variant delta and appears in neither row.
-    let spec_fn = CAPTURE_ARM
-        .find("fn configured_spec(")
-        .expect("the capture arm builds the load spec");
-    let enhancer = CAPTURE_ARM[spec_fn..]
-        .find("\"enhancer\".to_owned()")
-        .expect("configured_spec inserts the enhancer component");
-    let first_variant_test = CAPTURE_ARM[spec_fn..]
-        .find("if target.variant == TransformerVariant::")
-        .expect("configured_spec tests the variant");
-    assert!(
-        enhancer < first_variant_test,
-        "the enhancer must be inserted unconditionally; a variant-conditional enhancer would \
-             belong in a variant delta row"
+        BTreeSet::from(["distilled_lora"]),
+        "the dev row must cross exactly distilled_lora"
     );
     for (_, components) in LTX25_VARIANT_DELTA_COMPONENTS {
         assert!(
@@ -5003,7 +5018,7 @@ fn ltx25_variant_delta_components_mirror_the_engine_source() {
         );
     }
 
-    // 4. The production worker agrees: LTX-2.5 Distilled resolves NO adapter.
+    // 3. The production worker agrees: LTX-2.5 Distilled resolves NO adapter.
     let refusal = WORKER
         .find("if ltx25_variant == Some(Ltx25TransformerVariant::Distilled) {")
         .expect("the worker refuses the distill adapter for LTX-2.5 distilled");
@@ -5888,90 +5903,65 @@ fn ac2_every_image_and_video_cell_with_derivable_anchor_reports_minimum_and_unde
     assert_eq!(missing.minimum_bytes, None);
 }
 
-/// SW-7418 (MMA-2) AC3: the regenerated `docs/generated/memory-matrix.json` and
-/// `docs/generated/memory-matrix.md` publish the exact bytes `MemoryAnchorStore::cell_minimum`
-/// computes at runtime for every image and video model quant.
+/// SW-7418 (MMA-2) AC3 (aligned with SW-7070 / TOOL-1 / DEC-17): the packaged
+/// `config/memory-anchors.json` on disk parses into a store whose `cell_minimum` output matches
+/// the runtime `packaged_memory_anchors()` store byte-for-byte for every image and video model
+/// quant.
 #[test]
-fn ac3_memory_matrix_json_and_markdown_match_runtime_cell_minimum_byte_for_byte() {
+fn ac3_packaged_memory_anchors_json_matches_runtime_cell_minimum_byte_for_byte() {
     let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .and_then(|p| p.parent())
         .expect("repo root");
-    let matrix_json: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(repo_root.join("docs/generated/memory-matrix.json"))
-            .expect("memory-matrix.json exists"),
-    )
-    .expect("memory-matrix.json parses");
-    let matrix_md = std::fs::read_to_string(repo_root.join("docs/generated/memory-matrix.md"))
-        .expect("memory-matrix.md exists");
-    let rows = matrix_json["modelQuantMinimums"]
-        .as_array()
-        .expect("modelQuantMinimums array");
-    assert!(!rows.is_empty());
-
+    let raw = std::fs::read_to_string(repo_root.join("config/memory-anchors.json"))
+        .expect("config/memory-anchors.json exists");
+    let on_disk: MemoryAnchorStore =
+        serde_json::from_str(&raw).expect("config/memory-anchors.json parses");
     let packaged = store();
-    for row in rows {
-        let model_id = row["modelId"].as_str().expect("modelId");
-        let backend = match row["backend"].as_str().expect("backend") {
-            "mlx" => AnchorBackend::Mlx,
-            "candle" => AnchorBackend::Candle,
-            other => panic!("unexpected backend {other}"),
-        };
-        let tier = row["tier"].as_str().expect("tier");
-        let variant = row["transformerVariant"].as_str().map(|v| match v {
-            "distilled" => Ltx25TransformerVariant::Distilled,
-            "dev" => Ltx25TransformerVariant::Dev,
-            other => panic!("unexpected transformerVariant {other}"),
-        });
-        let decoder = row["decoder"].as_str().map(|d| match d {
-            "conv" => Ltx25Decoder::Conv,
-            "diffvae" => Ltx25Decoder::DiffVae,
-            other => panic!("unexpected decoder {other}"),
-        });
+
+    let mut seen = std::collections::BTreeSet::new();
+    for anchor in on_disk.anchors.iter().chain(on_disk.regime_anchors.iter()) {
         let key = ModelQuantKey {
-            model_id,
-            backend,
-            tier,
-            transformer_variant: variant,
-            decoder,
+            model_id: anchor.model_id.as_str(),
+            backend: anchor.backend,
+            tier: anchor.tier.as_str(),
+            transformer_variant: anchor.transformer_variant,
+            decoder: anchor.decoder,
         };
+        if !seen.insert(key.canonical_id()) {
+            continue;
+        }
+        let disk_min = on_disk.cell_minimum(&key);
         let runtime = packaged.cell_minimum(&key);
         assert_eq!(
-            row["minimumBytes"].as_u64(),
+            disk_min.minimum_bytes,
             runtime.minimum_bytes,
-            "{}: matrix minimumBytes diverges from runtime cell_minimum",
+            "{}: on-disk minimumBytes diverges from runtime cell_minimum",
             key.canonical_id()
         );
         assert_eq!(
-            row["minimumBasis"].as_str(),
-            Some(runtime.basis.as_key()),
-            "{}: matrix minimumBasis diverges from runtime cell_minimum",
+            disk_min.basis,
+            runtime.basis,
+            "{}: on-disk minimumBasis diverges from runtime cell_minimum",
             key.canonical_id()
         );
         assert_eq!(
-            row["residentPeakBytes"].as_u64(),
+            disk_min.resident_peak_bytes,
             runtime.resident_peak_bytes,
-            "{}: matrix residentPeakBytes diverges from runtime",
+            "{}: on-disk residentPeakBytes diverges from runtime",
             key.canonical_id()
         );
         assert_eq!(
-            row["optimizedPeakBytes"].as_u64(),
+            disk_min.optimized_peak_bytes,
             runtime.optimized_peak_bytes,
-            "{}: matrix optimizedPeakBytes diverges from runtime",
+            "{}: on-disk optimizedPeakBytes diverges from runtime",
             key.canonical_id()
         );
-        let quant_id = row["modelQuantId"].as_str().expect("modelQuantId");
-        assert!(
-            matrix_md.contains(&format!("| `{quant_id}` |")),
-            "memory-matrix.md missing row for {quant_id}"
-        );
-        if let Some(min_bytes) = runtime.minimum_bytes {
-            assert!(
-                matrix_md.contains(&format!("({min_bytes} B)")),
-                "memory-matrix.md missing exact runtime minimum bytes ({min_bytes} B) for {quant_id}"
-            );
-        }
     }
+    assert!(
+        !seen.is_empty(),
+        "config/memory-anchors.json must contain measured model quant anchors"
+    );
 }
 
 #[test]

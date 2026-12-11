@@ -200,7 +200,7 @@ describe("SceneWorks app shell", () => {
     });
     await settle();
 
-    expect(container.textContent).toContain("Cancelled");
+    expect(container.querySelector(".worker-progress-card__status.canceled").textContent).toBe("Canceled");
     expect(container.textContent).toContain("Canceled before a worker started.");
     expect(container.textContent).not.toContain("Queued");
     expect(container.textContent).not.toContain("Waiting for an available GPU worker.");

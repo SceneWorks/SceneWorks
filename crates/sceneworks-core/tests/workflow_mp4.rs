@@ -564,7 +564,7 @@ fn the_person_replacement_fields_are_withheld_from_a_shared_video() {
             "replacementMode": "full_person_replace_outfit",
             "sourceClipAssetId": "asset_0011",
             "advanced": {
-                "motion": "handheld",
+                "transformerVariant": "dev",
                 "replacementModeLabel": "Full Person, Replace Outfit",
                 "selectedPersonTrack": {
                     "id": "track_9f3c1b2a",
@@ -602,7 +602,10 @@ fn the_person_replacement_fields_are_withheld_from_a_shared_video() {
 
     // The knob that IS generation intent still travels, so this is a targeted withholding rather
     // than the whole map being dropped.
-    assert_eq!(share.advanced.get("motion"), Some(&json!("handheld")));
+    assert_eq!(
+        share.advanced.get("transformerVariant"),
+        Some(&json!("dev"))
+    );
     // The mode itself travels — "this was a person replacement" is already implied by the mode,
     // which the recipe cannot omit without lying about what was run. What is withheld is WHO and
     // HOW: the track, the person's name, and the replacement mode.
@@ -713,7 +716,7 @@ fn the_gated_video_builder_refuses_an_over_ceiling_envelope() {
     for index in 0..4_000 {
         advanced.insert(format!("motion{index}"), json!("x".repeat(180)));
     }
-    advanced.insert("motion".to_owned(), json!("x".repeat(180)));
+    advanced.insert("transformerVariant".to_owned(), json!("x".repeat(180)));
     let mut facts = facts();
     facts.prompt = "y".repeat(16 * 1024);
     let share = build_video_workflow_share_from(

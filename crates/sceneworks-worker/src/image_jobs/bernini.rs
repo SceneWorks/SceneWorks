@@ -54,7 +54,7 @@ use serde_json::json;
 //
 // Two tasks: t2i (text→image, no conditioning) and i2i (`edit_image` — the source image, resolved
 // from `sourceAssetId`, is handed to the engine as a `Conditioning::Reference`; the planner ViT/VAE-
-// encodes it at its own native resolution, so the worker does NOT pre-fit it to the output W×H). The
+// encodes it after the shared caller-selected Crop/Pad framing). The
 // worker forces `frames:1` + `video_mode:"t2i"|"i2i"` so the engine returns `GenerationOutput::Images`
 // (a single still) rather than a clip. No LoRA (the descriptor reports `supports_lora:false`); steps +
 // guidance flow through the standard resolvers (the descriptor advertises `supports_guidance:true` +
@@ -93,6 +93,43 @@ pub(super) fn bernini_image_engine_task(mode: &str) -> &'static str {
     } else {
         "t2i"
     }
+}
+
+/// Shared by both native still lanes: frame the owned Edit source before planner encoding.
+pub(super) fn resolve_bernini_image_conditioning(
+    request: &ImageRequest,
+    settings: &Settings,
+    project_path: &Path,
+) -> WorkerResult<Vec<Conditioning>> {
+    if bernini_image_engine_task(&request.mode) != "i2i" {
+        return Ok(Vec::new());
+    }
+    let source_id = request
+        .source_asset_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            WorkerError::InvalidPayload(
+                "bernini_image edit_image requires a source image (sourceAssetId).".to_owned(),
+            )
+        })?;
+    let image = load_reference_image(
+        &settings.data_dir,
+        &request.project_id,
+        source_id,
+        project_path,
+    )?;
+    let image = super::geometry::fit_reference_image(
+        image,
+        request.width,
+        request.height,
+        &request.fit_mode,
+    )?;
+    Ok(vec![Conditioning::Reference {
+        image,
+        strength: None,
+    }])
 }
 
 /// MLX quantization for a Bernini image load: Q4 default (the validated 64 GB-fitting tier, sc-4709
@@ -304,34 +341,11 @@ pub(super) async fn generate_bernini_image_stream(
     let task = bernini_image_engine_task(&request.mode);
 
     // i2i (`edit_image`): resolve the source image into the engine's `Conditioning::Reference`. The
-    // engine ViT/VAE-encodes it at native resolution (no worker-side fit), and ignores the reference
+    // shared resolver applies caller framing before ViT/VAE encoding. The engine ignores reference
     // strength (planner-guided structural re-render, not a denoise-strength img2img). t2i has no
     // conditioning. The routing gate (`bernini_image_mlx_eligible`) already requires a `sourceAssetId`
     // for `edit_image`, so this is defense in depth.
-    let conditioning: Vec<Conditioning> = if task == "i2i" {
-        let source_id = request
-            .source_asset_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .ok_or_else(|| {
-                WorkerError::InvalidPayload(
-                    "bernini_image edit_image requires a source image (sourceAssetId).".to_owned(),
-                )
-            })?;
-        let image = load_reference_image(
-            &settings.data_dir,
-            &request.project_id,
-            source_id,
-            project_path,
-        )?;
-        vec![Conditioning::Reference {
-            image,
-            strength: None,
-        }]
-    } else {
-        Vec::new()
-    };
+    let conditioning = resolve_bernini_image_conditioning(request, settings, project_path)?;
 
     let raw_settings =
         bernini_image_raw_settings(request, &repo, steps, quant_bits, guidance, task);
@@ -708,34 +722,11 @@ pub(super) async fn generate_candle_bernini_image_stream(
     let offload_policy = gen_core::OffloadPolicy::Resident;
 
     // i2i (`edit_image`): resolve the source image into the engine's `Conditioning::Reference` (the
-    // engine ViT/VAE-encodes it at native resolution, no worker-side fit, and ignores the reference
-    // strength — a planner-guided structural re-render). t2i has no conditioning. The routing gate
+    // shared resolver applies caller framing before ViT/VAE encoding; reference strength is ignored
+    // for this planner-guided structural re-render). t2i has no conditioning. The routing gate
     // (`bernini_image_edit_candle_eligible`) already requires a `sourceAssetId` for `edit_image`, so
     // this is defense in depth. Mirrors the MLX path exactly.
-    let conditioning: Vec<Conditioning> = if task == "i2i" {
-        let source_id = request
-            .source_asset_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .ok_or_else(|| {
-                WorkerError::InvalidPayload(
-                    "bernini_image edit_image requires a source image (sourceAssetId).".to_owned(),
-                )
-            })?;
-        let image = load_reference_image(
-            &settings.data_dir,
-            &request.project_id,
-            source_id,
-            project_path,
-        )?;
-        vec![Conditioning::Reference {
-            image,
-            strength: None,
-        }]
-    } else {
-        Vec::new()
-    };
+    let conditioning = resolve_bernini_image_conditioning(request, settings, project_path)?;
 
     let raw_settings = bernini_image_raw_settings(request, &repo, steps, tier_bits, guidance, task);
     let count = request.count as usize;

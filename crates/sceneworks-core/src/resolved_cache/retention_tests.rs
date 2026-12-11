@@ -1656,3 +1656,91 @@ fn completed_journal_reads_and_runtime_loads_skip_weight_hashing() {
         .unwrap()
         .is_some());
 }
+
+/// Publishes a derived entry (a saved runtime quantization, say) whose single output holds
+/// `bytes`, produced from the existing `input` directory.
+fn publish_derived(store: &ResolvedCacheStore, input: &Path, name: &str, bytes: &[u8]) -> String {
+    let identity =
+        ArtifactIdentity::pinned("sceneworks-weight-quantization/projection", REV_C, name).unwrap();
+    let member = ResolvedBundleMember {
+        role: ArtifactMemberRole::Primary,
+        component_id: None,
+        source: identity.clone(),
+        tier: None,
+        source_subpath: PathBuf::new(),
+        destination: PathBuf::new(),
+        files: vec![ArtifactFile::new("weights.bin").unwrap()],
+    };
+    let plan = DerivedArtifactPlan::new(identity, vec![member]).unwrap();
+    let reservation = match store
+        .reserve_derived(&plan, input, "fixture/dit.safetensors", "fixture:model")
+        .unwrap()
+    {
+        ReservationOutcome::Acquired(reservation) => *reservation,
+        _ => panic!("fixture derived reservation must acquire"),
+    };
+    reservation.prepare_for_materialization().unwrap();
+    std::fs::write(reservation.staging_path().join("weights.bin"), bytes).unwrap();
+    reservation.publish_produced(&plan).unwrap();
+    plan.cache_key().unwrap()
+}
+
+/// Size pressure takes every evictable source copy before any derived entry, however recently the
+/// copy was used, and keeps LRU order within each group. A source copy costs one re-read of its
+/// library to get back; a derived entry costs its producer's full compute. Under plain LRU a fresh
+/// copy of a model pushed out that model's own saved quantizations, the next load rebuilt them,
+/// and the rebuilt set pushed the copy out again.
+///
+/// Failing mutation: drop the `derived` sort in `enforce_retention` and the older derived entry is
+/// evicted in the copy's place.
+#[test]
+fn size_pressure_evicts_source_copies_before_older_derived_entries() {
+    let scratch = TempDir::new().unwrap();
+    let library = scratch.path().join("library");
+    let store = ResolvedCacheStore::open(&scratch.path().join("data")).unwrap();
+    let copy = flat_candidate(&library, "SceneWorks/m-a", REV_A, "q8", b"0123456789");
+    materialize_complete(&store, &library, &copy);
+    let input = scratch.path().join("input");
+    std::fs::create_dir(&input).unwrap();
+    let oldest = publish_derived(&store, &input, "oldest", b"derived-weights-0");
+    let older = publish_derived(&store, &input, "older", b"derived-weights-1");
+    stamp_activity(&store, &oldest, Some(1_000), 500);
+    stamp_activity(&store, &older, Some(2_000), 500);
+    stamp_activity(&store, &copy.cache_key, Some(3_000), 500);
+
+    let bytes_copy = measured_bytes(&store, &copy.cache_key);
+    let total = store
+        .enforce_retention(&policy(u64::MAX, 1_000_000), 10_000)
+        .unwrap()
+        .complete_bytes_before;
+    // One byte short: the newest entry, the copy, is the one to go.
+    let report = store
+        .enforce_retention(&policy(total - 1, 1_000_000), 10_000)
+        .unwrap();
+    assert!(report.failed.is_empty(), "{:?}", report.failed);
+    assert_eq!(
+        report
+            .evicted
+            .iter()
+            .map(|record| (record.cache_key.as_str(), record.cause.clone()))
+            .collect::<Vec<_>>(),
+        vec![(copy.cache_key.as_str(), EvictionCause::SizePressure)]
+    );
+    assert!(report.limit_satisfied);
+    assert!(store.lookup_complete(&oldest).unwrap().is_some());
+    assert!(store.lookup_complete(&older).unwrap().is_some());
+
+    // With no copy left, derived entries go in LRU order.
+    let report = store
+        .enforce_retention(&policy(total - bytes_copy - 1, 1_000_000), 10_000)
+        .unwrap();
+    assert_eq!(
+        report
+            .evicted
+            .iter()
+            .map(|record| record.cache_key.as_str())
+            .collect::<Vec<_>>(),
+        vec![oldest.as_str()]
+    );
+    assert!(store.lookup_complete(&older).unwrap().is_some());
+}

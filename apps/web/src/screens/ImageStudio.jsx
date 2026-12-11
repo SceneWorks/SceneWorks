@@ -1,5 +1,5 @@
 import { useAppDomainValue } from "../context/useAppDomainValue.js";
-import { createPromptComposer, createImageRequestBuilder, createBatchMagicExpand, createBatchExpansion } from "./imageStudio/imageRequestPlan.js";
+import { createPromptComposer, createImageRequestBuilder, createBatchMagicExpand, createBatchExpansion, imageDatasetSourceSettings } from "./imageStudio/imageRequestPlan.js";
 import { loopUtilityModel } from "../loopUtility.js";
 import { useAppearance } from "../hooks/useAppearance.js";
 import { composeNegativePrompt } from "../data/appearanceCatalog.js";
@@ -31,11 +31,13 @@ import { useMossImageTransition } from "./imageStudio/useMossImageTransition.js"
 import { useMossImageState } from "./imageStudio/useMossImageState.js";
 import { useImageRecipeReplay } from "./imageStudio/useImageRecipeReplay.js";
 import { useImageBatchRun } from "./imageStudio/useImageBatchRun.js";
+import { useDatasetBatchState } from "./imageStudio/useDatasetBatchState.js";
 
 import { mossAdvancedIssue, mossPositivePromptIssue } from "../mossImageAdvancedValidation.js";
 import { isMossImage, mossDefaults, mossEightStep, mossFlowSampling, mossWireOptions, mossPresetWithOrdinarySettings, mossEditWireOptions, mossEditReferenceIds, mossEditControlsError } from "../mossImage.js";
 import { MossReferencePicker } from "../components/MossReferencePicker.jsx";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { trackedLazy } from "../components/LazyScreen.jsx";
 import { ImageEditSourcePickerField } from "../components/AssetPicker.jsx";
 
 import { AssetMedia, assetUrl } from "../components/assetMedia.jsx";
@@ -43,7 +45,7 @@ import { Icon } from "../components/Icons.jsx";
 import { acceleratorLora, buildTurboFinishPhases, modelSupportsMultiPhase, multiPhaseIssues as computeMultiPhaseIssues, serializePhases } from "../imageMultiPhase.js";
 import { WorkPanel } from "../components/WorkPanel.jsx";
 
-import { iterateBatch, leadingResolutionTemplate, linkedGroupIssues, missingKeys, parsePromptResolution } from "../promptBatch.js";
+import { iterateBatch, leadingResolutionTemplate, linkedGroupIssues, missingKeys, parsePromptResolution, largestResolutionForRatio } from "../promptBatch.js";
 import {
   evaluateModelDimensions,
   dimensionConstraintMessage,
@@ -160,9 +162,15 @@ import {
 } from "./imageStudio/samplingControls.js";
 import { usePidState, useStrictControlState } from "./imageStudio/useImageControlState.js";
 import { ModelAvailabilityGate } from "../components/ModelAvailabilityGate.jsx";
-import { imageBatchValidation, imageGenerateValidation } from "../imageStudioValidation.js";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView } from "../help/useHelpSubView.js";
+import { imageStudioHelp } from "./imageStudio/imageStudio.help.js";
+import { imageBatchValidation, imageGenerateValidation, imageDatasetBatchValidation } from "../imageStudioValidation.js";
 import { useImageReferenceStatus } from "../hooks/useImageReferenceStatus.js";
+import { useDatasetSourceAssets } from "../hooks/useDatasetSourceAssets.js";
 import { useImageRefMods } from "./imageStudio/useImageRefMods.js";
+import { applyBuiltPrompt, mergeNegativePhrases, PROMPT_FORMAT_DIRECTIVES } from "./promptBuilder/returnPrompt.js";
+import { promptBuilderSupportsModel, useLaunchOutsidePromptBuilder, usePromptBuilderLaunch, usePromptBuilderReturn, usePromptBuilderStudioLaunch } from "./promptBuilder/usePromptBuilderLaunch.js";
 import { jobPresetId } from "../hooks/useRefModPreset.js";
 import { useH3Expander } from "../minimaxH3ImageExpand.js";
 import { usePortableBatchFeedback, usePortableFeedback } from "../hooks/usePortableFeedback.js";
@@ -177,13 +185,12 @@ import {
   controlOverlayBaseModelFor,
   visionCaptionModelUsable,
 } from "../modelEligibility.js";
-import { ControlPanel } from "../components/ControlPanel.jsx";
 import { pidToggleVisible } from "../pidEligibility.js";
 import { allPossibleTiers, installedTiers, isBelowFloor, modelQualityFloor, nativeTierEligibility, sourcePrecisionLabel, suggestTier, tierPickerOptions } from "../quantTier.js";
 import { useHostMemory } from "../hooks/useHostMemory.js";
 import { hostMemoryGbForBackend } from "../hostMemory.js";
 import { BATCH_EXPAND_MAX, H3_IMAGE_EXPAND_COPY } from "../minimaxH3ImageExpand.js";
-import { h3ImageExpanderAppliesTo, MAX_LISTED_JOBS, PROMPT_REFINE_MODEL_ID, qwenRewriterAppliesTo, QWEN_REWRITE_I2I_MODEL_ID, QWEN_REWRITE_T2I_MODEL_ID, VISION_CAPTION_MODEL_ID } from "../constants.js";
+import { BATCH_ACTIVE_JOB_LIMIT, BATCH_RENDER_CAP, h3ImageExpanderAppliesTo, PROMPT_REFINE_MODEL_ID, qwenRewriterAppliesTo, QWEN_REWRITE_I2I_MODEL_ID, QWEN_REWRITE_T2I_MODEL_ID, VISION_CAPTION_MODEL_ID } from "../constants.js";
 import { parseResolution, pickClosestResolution } from "../resolutionMatch.js";
 import { fitResolutionToEnvelope, resolutionEnvelope, resolutionFitsEnvelope } from "../aspectResolution.js";
 import { fitsResolutionOptions } from "../resolutionMemory.js";
@@ -213,10 +220,14 @@ import { batchClipNotice, fitPromptToLimit, imagePromptCharLimit } from "../imag
 import { fixedStepsForModel, guidanceDefaultFromModel, guidanceMethodDefaultFromModel, guidanceMethodOptionsFromModel, negativePromptInertAtGuidance, guidanceIsOff, patchGridHint, nativeResolutionHint, promptTokenLimitHint } from "../samplerOptions.js";
 
 // Fetched when its settings tab is first opened (SW-7367): only MiniMax-H3-Image shows it.
-const ImageRefModSettings = React.lazy(() => import("./imageStudio/ImageRefModSettings.jsx"));
+const ImageRefModSettings = trackedLazy(() => import("./imageStudio/ImageRefModSettings.jsx"));
+// Fetched when the Structure prompt tool first opens: the pose library picker and the control
+// overlay picker come with it, and most models never offer the tool (SW-F404 route budget).
+const ControlPanel = trackedLazy(() => import("../components/ControlPanel.jsx"), "ControlPanel");
 // Fetched only when Edit mode is active; keeps template corpus out of the initial Image Studio route chunk.
-const EditPromptTemplates = React.lazy(() =>
-  import("../components/EditPromptTemplates.jsx").then((mod) => ({ default: mod.EditPromptTemplates })),
+const EditPromptTemplates = trackedLazy(
+  () => import("../components/EditPromptTemplates.jsx"),
+  "EditPromptTemplates",
 );
 
 // Used only for models that don't declare limits.resolutions (e.g. user-imported).
@@ -242,20 +253,8 @@ const REFERENCE_TUNING_PRESET_KEYS = [
   "textStyleGain",
 ];
 
-// Above this many resolved images a batch run needs explicit confirmation, so a stray
-// value or an over-eager cross-product can't silently queue a huge job (sc-9957).
-// This is a CONFIRMATION threshold only: it never caps how many images a run may
-// resolve — an over-cap run just gets one "N images?" gate before it starts.
-const BATCH_RENDER_CAP = 100;
-// How many of a confirmed run's jobs may be in flight at once — the submit window
-// `waitForBatchSlot` holds the fan-out behind. Distinct from BATCH_RENDER_CAP: when the
-// two were one constant, confirming a 250-image run queued 100 jobs and then held the
-// remaining 150 until the first 100 finished, because the window could only refill as
-// jobs settled. The window only bounds the client's in-flight id set (the worker stays
-// serial either way), so it is the queue depth the app can hold and show — a run at or
-// under it queues in full the moment it is confirmed, and a larger run feeds in windows
-// of that size.
-const BATCH_ACTIVE_JOB_LIMIT = MAX_LISTED_JOBS;
+// The batch render cap and active-job limit are shared with Video and Character Studio
+// (constants.js, SW-7479).
 // How many resolved batch prompts the length note inspects (it is a note, not a gate).
 const BATCH_CLIP_SCAN_LIMIT = 5000;
 
@@ -334,12 +333,19 @@ export function ImageStudio() {
     jobAction,
     rememberLocalGenerationJob,
     setActiveView,
+    openPromptBuilder,
+    releasePromptBuilder,
     setPreviewAsset,
     presets = [],
     promptBatches = [],
     createPromptBatch,
     updatePromptBatch,
     deletePromptBatch,
+    trainingDatasets = [],
+    trainingDatasetsError = "",
+    loadingTrainingDatasets = false,
+    refreshTrainingDatasets,
+    loadTrainingDataset,
     requestedGpu,
     selectedAsset,
     setRequestedGpu,
@@ -392,7 +398,7 @@ export function ImageStudio() {
     () => (recentImageAssets ?? latestImageAssets).filter((asset) => !asset.status?.trashed),
     [recentImageAssets, latestImageAssets],
   );
-  const launchRequest = studioLaunch;
+  const launchRequest = useLaunchOutsidePromptBuilder(studioLaunch);
   const nonRecipeLaunchIdRef = useRef(null);
   const trackedLocalJobs = imageLocalJobs;
   const onCancelJob = (job) => jobAction(job, "cancel");
@@ -423,6 +429,8 @@ export function ImageStudio() {
   // plain-text / magic-prompt seed.
   const [caption, setCaption] = useState(() => saved.structuredCaption ?? emptyCaption());
   const [promptMode, setPromptMode] = useState(saved.promptMode ?? "form");
+  // SW-7474: set when a Prompt Builder return lands directive lines in the plain-text tab.
+  const [builderPlainNotice, setBuilderPlainNotice] = useState(false);
   // The magic-prompt backend (utility model id) that drafted the current caption, recorded in the
   // structured-prompt recipe (sc-5997). Null until the user runs magic-prompt.
   const [magicPromptBackend, setMagicPromptBackend] = useState(saved.magicPromptBackend ?? null);
@@ -436,13 +444,10 @@ export function ImageStudio() {
   };
   const [count, setCount] = useState(saved.count ?? 4);
 
-  // Batch Prompt Processing (epic 9952). Batch mode is orthogonal to the T2I/Edit/
-  // Character tab — it swaps the single prompt for a list of {{templated}} prompts run
-  // as one batch against the current settings. State persists like the rest of the
-  // studio; the fan-out on "Run batch" is wired in sc-9956 (slice 4).
+  // Text/Character batch templated prompts; Edit batches saved dataset images with one prompt.
   const {
     batchMode, setBatchMode, batchPromptsText, setBatchPromptsText,
-    batchTagsText, setBatchTagsText,
+    batchTagsText, setBatchTagsText, batchNegativePrompts,
     batchVariableValues, setBatchVariableValues, batchName, setBatchName,
     batchScope, setBatchScope, loadedBatchId, batchError, setBatchError,
     batchBusy, batchRun: localBatchRun, setBatchRun: localSetBatchRun, batchConfirmPending, setBatchConfirmPending,
@@ -450,6 +455,11 @@ export function ImageStudio() {
     handleLoadBatch, handleDeleteBatch, handleImportBatch, handleNewBatch,
   } = useBatchPromptState({ saved, createPromptBatch, updatePromptBatch, deletePromptBatch });
   const batchRun = backgroundImageBatch?.batchRun ?? localBatchRun;
+  const datasetBatchMode = batchMode && mode === "edit_image";
+  const datasetBatchState = useDatasetBatchState({
+    enabled: datasetBatchMode, projectId: activeProject?.id,
+    datasets: trainingDatasets, loadDataset: loadTrainingDataset, savedId: saved.batchDatasetId,
+  });
   const setBatchRun = backgroundImageBatch?.replaceBatchRun ?? localSetBatchRun;
 
   const [model, setModel] = useState(saved.model ?? imageModels[0]?.id ?? "z_image_turbo");
@@ -557,6 +567,13 @@ export function ImageStudio() {
   // band is model-specific, so no clamp beyond the slider's 0–1).
   const [img2imgReferenceAssetId, setImg2imgReferenceAssetId] = useState(saved.img2imgReferenceAssetId ?? "");
   const referenceChangeState = useRef(null);
+  const [editAspectPick, setEditAspectPick] = useState(null);
+  const requestEditAspectSnap = useCallback((referenceId, { editLaunch = false } = {}) => {
+    const current = referenceChangeState.current;
+    if (current && (current.mode === "edit_image" || editLaunch)) {
+      setEditAspectPick({ referenceId, scopeKey: current.editAspectScope });
+    }
+  }, []);
   const changeReference = useCallback((field, id, setter, explicit = true) => {
     const current = referenceChangeState.current;
     if (current?.available) {
@@ -578,10 +595,11 @@ export function ImageStudio() {
       }
     }
     setter(id);
-  }, []);
+    if (field === "sourceAssetId" && explicit) requestEditAspectSnap(id);
+  }, [requestEditAspectSnap]);
   const changeReferenceAssetId = useCallback((id, explicit = true) => changeReference("referenceAssetId", id, setReferenceAssetId, explicit), [changeReference]);
   const changeCharacterId = useCallback((id) => changeReference("characterId", id, setCharacterId), [changeReference]);
-  const changeSourceAssetId = useCallback((id) => changeReference("sourceAssetId", id, setSourceAssetId), [changeReference]);
+  const changeSourceAssetId = useCallback((id, explicit = true) => changeReference("sourceAssetId", id, setSourceAssetId, explicit), [changeReference]);
   const changeEditSecondAssetId = useCallback((id) => changeReference("editSecondAssetId", id, setEditSecondAssetId), [changeReference]);
   const changeImg2imgReferenceAssetId = useCallback((id) => changeReference("img2imgReferenceAssetId", id, setImg2imgReferenceAssetId), [changeReference]);
   const [img2imgStrength, setImg2imgStrength] = useState(saved.img2imgStrength ?? 0.5);
@@ -780,7 +798,7 @@ export function ImageStudio() {
       ),
     [assets, activeProject?.id],
   );
-  const editImageAssets = useMemo(
+  const catalogEditImageAssets = useMemo(
     () =>
       assets.filter(
         (asset) =>
@@ -791,6 +809,12 @@ export function ImageStudio() {
       ),
     [assets, activeProject?.id],
   );
+  const editImageAssets = useDatasetSourceAssets({
+    assets: catalogEditImageAssets,
+    assetIds: [...referenceAssetIds, sourceAssetId, editSecondAssetId, img2imgReferenceAssetId, referenceAssetId],
+    projectId: activeProject?.id,
+    token,
+  });
   const selectedAssetEditableSourceId = useMemo(
     () =>
       selectedAsset?.id && editImageAssets.some((asset) => asset.id === selectedAsset.id)
@@ -844,7 +868,7 @@ export function ImageStudio() {
 
   useEffect(() => {
     if (mode === "edit_image" && selectedAssetEditableSourceId) {
-      changeSourceAssetId(selectedAssetEditableSourceId);
+      changeSourceAssetId(selectedAssetEditableSourceId, false);
     }
   }, [mode, selectedAssetEditableSourceId, changeSourceAssetId]);
 
@@ -902,7 +926,8 @@ export function ImageStudio() {
       setModel(launchRequest.model);
     }
     if (launchRequest.mode === "edit_image" && selectedAssetEditableSourceId) {
-      changeSourceAssetId(selectedAssetEditableSourceId);
+      changeSourceAssetId(selectedAssetEditableSourceId, false);
+      requestEditAspectSnap(selectedAssetEditableSourceId, { editLaunch: true });
       pendingFlux3Binding.current = null;
       if (launchTargetsFlux3) {
         // A launch can switch models in this same commit, before changeSource sees the new model.
@@ -918,7 +943,7 @@ export function ImageStudio() {
     // launchTargetsFlux3 / launchTargetPending are read at launch time; the pending binding below
     // finishes the loading-catalog case without re-running the launch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [launchRequest, selectedAsset?.id, selectedAssetEditableSourceId, changeSourceAssetId]);
+  }, [launchRequest, selectedAsset?.id, selectedAssetEditableSourceId, changeSourceAssetId, requestEditAspectSnap]);
   useEffect(() => {
     const pending = pendingFlux3Binding.current;
     if (!pending) return;
@@ -987,12 +1012,65 @@ export function ImageStudio() {
   // selection can be stale until the snap effect runs; it must never become the
   // effective model for either rendering defaults or submitting a job.
   const selectedModel = availableModels.find((item) => item.id === model);
-  // An untouched negative draft follows the current model's curated default. Authored text,
+  // SW-7472: the full-window Prompt Builder returns its prompt into this box (Replace or Append);
+  // the studio stays mounted underneath, so every other setting is untouched. Unmounting this
+  // studio closes the builder it opened.
+  const launchPromptBuilder = usePromptBuilderLaunch({ openPromptBuilder, releasePromptBuilder });
+  // An untouched negative draft (null) follows the model's curated default. Authored text,
   // including a deliberately empty or replayed prompt, survives CFG and model changes.
-  const defaultNegativePrompt = seedsNegativeInMode(mode) && selectedModel?.image?.supportsNegativePrompt !== false
-    ? selectedModel?.ui?.defaultNegativePrompt
+  const defaultNegativeFor = (target) => {
+    const text = seedsNegativeInMode(mode) && target?.image?.supportsNegativePrompt !== false ? target?.ui?.defaultNegativePrompt : null;
+    return typeof text === "string" ? text : "";
+  };
+  const negativePrompt = negativePromptDraft ?? defaultNegativeFor(selectedModel);
+  // SW-7474: negative phrases are added to the target model's effective negative prompt (sent only
+  // where the model takes one) in Replace and Append alike; Replace replaces the positive prompt
+  // only. Directive lines for a structured model land in its plain-text tab, which is the box they
+  // fill; a structured caption written in the Builder tab stays, and a notice says Generate skips it.
+  // SW-7478: a Batch Roulette return carries the prompt batch the builder saved (`batch`). Edit mode
+  // ignores it (its batch is a dataset batch with one prompt). Otherwise it becomes the batch list,
+  // each prompt keeps its own negative phrases (the batch's `negativePrompts`, SW-7483), which the
+  // runner adds to that prompt's job only, leaving the studio's negative box as it was, and it runs
+  // (the effect after useImageBatchRun) unless a batch is running or no project is open. The
+  // builder turns Generate off in those cases (BatchRoulettePanel); this is the backstop: the list
+  // stays as it was and the batch panel says why. A single prompt goes into the prompt box:
+  // Text/Character Batch hides that box, so the return ends Batch.
+  const [rolledBatchRun, setRolledBatchRun] = useState(0);
+  const applyPromptBuilderResult = ({ prompt: built, negative, format, mode: returnMode, batch }, target = selectedModel) => {
+    setSubmitError("");
+    if (batch) {
+      if (mode === "edit_image") return;
+      setBatchMode(true);
+      if (batchRun?.submitting || !activeProject) return setBatchError("Batch Roulette did not start: a batch is running or no project is open.");
+      handleLoadBatch(batch);
+      setRolledBatchRun(1);
+    } else {
+      if (mode !== "edit_image") setBatchMode(false);
+      promptEdited.current = true;
+      setPrompt((current) => applyBuiltPrompt(current, built, returnMode, format));
+      if (format === PROMPT_FORMAT_DIRECTIVES) setPromptMode("plain");
+      setBuilderPlainNotice(format === PROMPT_FORMAT_DIRECTIVES);
+    }
+    if (negative && !batch) setNegativePrompt((draft) => mergeNegativePhrases(draft ?? defaultNegativeFor(target), negative));
+  };
+  const onPromptBuilderReturn = usePromptBuilderReturn(applyPromptBuilderResult);
+  const onOpenPromptBuilder = launchPromptBuilder && promptBuilderSupportsModel(selectedModel)
+    ? () => launchPromptBuilder({
+      studio: "image",
+      studioLabel: "Image Studio",
+      model: selectedModel,
+      onReturn: onPromptBuilderReturn,
+      // Whether this mode runs a Batch Roulette, and the batch list it would replace (batchRoulette.js).
+      batch: mode !== "edit_image",
+      batchText: batchPromptsText,
+    })
     : null;
-  const negativePrompt = negativePromptDraft ?? (typeof defaultNegativePrompt === "string" ? defaultNegativePrompt : "");
+  // SW-7473: the main-navigation entry's return lands here as a studio launch carrying the model
+  // picked with this studio and the builder's result.
+  usePromptBuilderStudioLaunch(studioLaunch, "Image", ({ model: launchModel, result }) => {
+    if (launchModel) handleModelChange(launchModel);
+    applyPromptBuilderResult(result, availableModels.find((item) => item.id === launchModel) ?? selectedModel);
+  });
   const selectedModelServesMode = Boolean(selectedModel);
   const tierOptions = useMemo(
     () => nativeTierEligibility(selectedModel, visibleWorkers),
@@ -1119,7 +1197,7 @@ export function ImageStudio() {
   // replace `count` variations), else `count`. Total batch image count feeds the run label
   // and the cardinality cap.
   const batchImagesPerPrompt = posePayload.length || count;
-  const batchTotal = batchJobCount * batchImagesPerPrompt;
+  const batchTotal = datasetBatchMode ? datasetBatchState.items.length : batchJobCount * batchImagesPerPrompt;
 
   // A pending large-run confirmation is for one specific total — reset it whenever the batch
   // size changes so the user always re-confirms against the current count.
@@ -1259,10 +1337,10 @@ export function ImageStudio() {
   if (mossEdit) {
     try {
       mossEditWireOptions(mossImageEdit);
-      mossEditReferenceIds({ referenceAssetIds });
+      if (!datasetBatchMode) mossEditReferenceIds({ referenceAssetIds });
       mossEditError = mossEditControlsError({ steps: stepsOverride, guidanceScale: guidanceOverride, schedulerShift, max_sequence_length: mossImage.max_sequence_length ?? 4096, training_shift: mossImage.training_shift ?? 1 });
-      mossEditError ||= mossAdvancedIssue(mossImageAdvanced, { assets, upscaleEnabled, prompt, prompts: mossPromptBatch, negativePrompt, count, width: widthOverride || Number(resolution.split("x")[0]), height: heightOverride || Number(resolution.split("x")[1]), context: mossImage.max_sequence_length ?? 4096 });
-      if (referenceAssetIds.some((id) => !editImageAssets.some((asset) => asset.id === id))) mossEditError = "A MOSS reference is missing from this project. Reacquire that exact slot before editing.";
+      mossEditError ||= mossAdvancedIssue(mossImageAdvanced, { assets, upscaleEnabled, prompt, prompts: datasetBatchMode ? [] : mossPromptBatch, negativePrompt, count: datasetBatchMode ? 1 : count, width: widthOverride || Number(resolution.split("x")[0]), height: heightOverride || Number(resolution.split("x")[1]), context: mossImage.max_sequence_length ?? 4096 });
+      if (!datasetBatchMode && referenceAssetIds.some((id) => !editImageAssets.some((asset) => asset.id === id))) mossEditError = "A MOSS reference is missing from this project. Reacquire that exact slot before editing.";
     } catch (error) { mossEditError = error.message; }
   }
   // Krea-style two-reference edit (epic 10871 P1.3): a model whose `ui.editReferences` adds an optional
@@ -1347,15 +1425,16 @@ export function ImageStudio() {
   const structuredActive = structuredPromptModel && promptMode !== "plain";
   // A non-empty caption: at least a high-level description, a background, or one
   // element carrying content — guards Generate against the empty-but-valid skeleton.
-  const captionHasContent = useMemo(() => {
-    if (!structuredActive) return false;
+  // `captionFilled` reads the caption in any tab (SW-7474's plain-text notice needs it there).
+  const captionFilled = useMemo(() => {
     const cd = caption?.compositional_deconstruction ?? {};
     if (String(caption?.high_level_description ?? "").trim()) return true;
     if (String(cd.background ?? "").trim()) return true;
     return (Array.isArray(cd.elements) ? cd.elements : []).some(
       (el) => (el?.desc && String(el.desc).trim()) || (el?.type === "text" && el?.text && String(el.text).trim()),
     );
-  }, [structuredActive, caption]);
+  }, [caption]);
+  const captionHasContent = Boolean(structuredActive) && captionFilled;
   // Reset the reference tuning to the selected model's declared defaults whenever the
   // model changes, so InstantID starts at its tuned 0.8/0.8 and Kolors at 0.6, and the
   // view angle never carries over to a model that doesn't support it.
@@ -1547,6 +1626,7 @@ export function ImageStudio() {
     (referenceWidth, referenceHeight) => {
       const match = pickClosestResolution(referenceWidth, referenceHeight, resolutionOptions);
       if (match) setResolution(match);
+      return match;
     },
     [resolutionOptions],
   );
@@ -1573,6 +1653,27 @@ export function ImageStudio() {
     onReferenceImageLoaded,
     snapKey: resolutionSnapKey,
     enabled: img2imgSnapEligible,
+  });
+  // Model changes are already keyed by resolutionSnapKey, including a launch that sets
+  // its target model and source together. Keep the request valid while that model settles.
+  const editAspectScope = JSON.stringify([activeProject?.id, launchRequest?.id]);
+  const firstEditImageId = (mossEdit || multiReference ? referenceAssetIds[0] : sourceAssetId) ?? "";
+  const onEditImageLoaded = useCallback((referenceWidth, referenceHeight) => {
+    if (onReferenceImageLoaded(referenceWidth, referenceHeight)) {
+      setWidthOverride("");
+      setHeightOverride("");
+      setReferenceDimensionIntent(null);
+    }
+  }, [onReferenceImageLoaded]);
+  // Only an explicit first-image selection requests a snap. Restored project/recipe geometry
+  // stays authoritative; the shared probe also guards refreshes and superseded selections.
+  useReferenceAspectSnap({
+    referenceId: editAspectPick?.referenceId ?? "",
+    assets: editImageAssets,
+    onReferenceImageLoaded: onEditImageLoaded,
+    snapKey: `${resolutionSnapKey}|${editAspectPick?.scopeKey ?? ""}`,
+    enabled: mode === "edit_image" && !datasetBatchMode &&
+      editAspectPick?.scopeKey === editAspectScope && editAspectPick?.referenceId === firstEditImageId,
   });
   // Sampler / scheduler menus declared by the model, gated to the ACTIVE backend
   // (epic 7114 P5): `macGatingActive` is the worker `mlx_required` master switch, so
@@ -1897,7 +1998,7 @@ export function ImageStudio() {
     [selectedPreset, generalStack, prompt, negativePrompt, resolutionOptions],
   );
   if (mossEdit && !mossEditError) mossEditError = mossPositivePromptIssue(mossImageAdvanced, {
-    prompt, prompts: mossPromptBatch,
+    prompt, prompts: datasetBatchMode ? [] : mossPromptBatch,
     effectivePrompt: composeImageJobPrompt({ promptToSend: composedStack.prompt, sendStructured: false, styleText: styleTextForId(effectiveStyleId), appearance: appearance.selection, model: selectedModel }).prompt,
   });
   const stackAddsNegative = generalStack.some((preset) => Boolean(preset?.defaults?.negativePrompt));
@@ -2159,7 +2260,9 @@ export function ImageStudio() {
   // Match the references actually emitted by buildImageJobRequest, not hidden/stale picker state.
   const jobReferences = imageJobReferences({ selectedModel, mode, multiReference, orderedCharacterReferences,
     editSecondPair, sourceAssetId, controlPreprocessSourceId, referenceAssetIds, referenceAssetId,
-    supportsImg2img, img2imgReferenceAssetId });
+    supportsImg2img, img2imgReferenceAssetId,
+    ...(datasetBatchMode && datasetBatchState.items.length
+      ? imageDatasetSourceSettings(datasetBatchState.items[0].id) : {}) });
   // The pictures the render will condition on, taken from the SAME canonical references
   // `buildImageJobRequest` emits (`jobReferences`), so a reference retained from another model on a
   // model with no img2img (MiniMax-H3-Image text-to-image) is not offered to the expander either.
@@ -2169,6 +2272,7 @@ export function ImageStudio() {
     saved,
     model: selectedModel,
     references: jobReferences,
+    previewEnabled: !datasetBatchMode,
     nativeCount: new Set(qwenRewriteReferenceIds).size,
     scheduler,
     token,
@@ -2184,6 +2288,14 @@ export function ImageStudio() {
     setSettingsTab,
   });
   const refModError = refModState.error;
+  // Help sub-view (SW-7499): the open settings tab, Batch and the mode; the open prompt tool is
+  // reported by ImagePromptComposer. Nothing is reported while the model gate covers the studio.
+  useHelpSubView(imageStudioHelp, modelReady ? {
+    dialog: guideOpen ? "guide" : null,
+    batch: datasetBatchMode ? "dataset" : batchMode ? "prompts" : null,
+    tab: settingsTab === "refmods" && !refModState.available ? null : settingsTab,
+    mode,
+  } : {});
   const qwenRewriteModel = useMemo(() => {
     if (!qwenRewriterAppliesTo(selectedModel)) return undefined;
     const id = qwenRewriteReferenceIds.length
@@ -2215,7 +2327,7 @@ export function ImageStudio() {
   // first, then the images are queued with the expansions (useImageBatchRun). Single-image
   // generation keeps the review-and-apply control. The batch runs the saved expander model; a
   // saved model that cannot run blocks Run batch with the same message the single control shows.
-  const h3BatchExpandOn = batchMode && h3ExpandAvailable && promptTool === "h3Expand";
+  const h3BatchExpandOn = batchMode && !datasetBatchMode && h3ExpandAvailable && promptTool === "h3Expand";
   const [h3BatchUseSizes, setH3BatchUseSizes] = useState(saved.h3BatchUseSizes ?? false);
   const h3BatchExpandTooMany = !h3BatchExpandOn
     ? ""
@@ -2228,9 +2340,9 @@ export function ImageStudio() {
     enabled: mode === "text_to_image" && supportsImg2img,
     assetId: img2imgReferenceAssetId,
     projectId: activeProject?.id,
-    assets,
+    assets: editImageAssets,
   });
-  const flux3LayoutAvailable = isFlux3ImageModel(selectedModel);
+  const flux3LayoutAvailable = isFlux3ImageModel(selectedModel) && !datasetBatchMode;
   const layoutAssetIds = orderedLayoutAssetIds(jobReferences);
   const layoutReferences = flux3LayoutAvailable
     ? reconcileLayoutReferences(flux3ReferenceSlots, layoutAssetIds) : [];
@@ -2243,17 +2355,21 @@ export function ImageStudio() {
   }
   // Stable change callbacks read the OLD complete sequence before their setter runs.
   // This snapshot also covers approved-reference fallback effects without changing effect cadence.
-  referenceChangeState.current = { available: flux3LayoutAvailable, model, mode, references: layoutReferences,
+  referenceChangeState.current = { available: flux3LayoutAvailable, model, mode, editAspectScope, references: layoutReferences,
     referenceAssetId, characterId, sourceAssetId, editSecondAssetId, img2imgReferenceAssetId };
   const orderedCharacterActive = flux3LayoutAvailable && mode === "character_image" && orderedCharacterReferences;
   const characterReferenceError = orderedCharacterActive && !referenceAssetIds.length
     ? "Select at least one reference image for this character request." : null;
+  const requestChangedFirstEditReference = (ids) => {
+    if ((ids[0] ?? "") !== (referenceAssetIds[0] ?? "")) requestEditAspectSnap(ids[0] ?? "");
+  };
   const changeReferenceAssetIds = (ids) => {
     if (flux3LayoutAvailable) {
       setFlux3Layout(bindLayoutReferenceIds(flux3Layout, layoutReferences));
       setFlux3ReferenceSlots(reconcileLayoutReferences(layoutReferences, ids));
     }
     setReferenceAssetIds(ids);
+    requestChangedFirstEditReference(ids);
     if (flux3LayoutAvailable && mode === "character_image") {
       setOrderedCharacterReferences(true);
       setReferenceAssetId(ids[0] ?? "");
@@ -2264,6 +2380,7 @@ export function ImageStudio() {
     setFlux3ReferenceSlots(moveLayoutReference(layoutReferences, from, to));
     const ids = moveLayoutReference(referenceAssetIds, from, to);
     setReferenceAssetIds(ids);
+    requestChangedFirstEditReference(ids);
     if (orderedCharacterActive) setReferenceAssetId(ids[0] ?? "");
   };
   const removeFlux3Reference = (index) => {
@@ -2271,6 +2388,7 @@ export function ImageStudio() {
     setFlux3ReferenceSlots(layoutReferences.filter((_, slotIndex) => slotIndex !== index));
     const ids = referenceAssetIds.filter((_, slotIndex) => slotIndex !== index);
     setReferenceAssetIds(ids);
+    requestChangedFirstEditReference(ids);
     if (orderedCharacterActive) setReferenceAssetId(ids[0] ?? "");
   };
   const flux3ReferenceRequest = isFlux3ReferenceRequest(selectedModel, Object.values(jobReferences).flat());
@@ -2646,7 +2764,9 @@ export function ImageStudio() {
     selectedPresetId,
     generalStackIds,
     batchMode,
+    batchDatasetId: datasetBatchState.datasetId,
     batchPromptsText,
+    batchNegativePrompts,
     batchTagsText,
     batchVariableValues,
     batchName,
@@ -2720,7 +2840,7 @@ export function ImageStudio() {
     if (chainedDenoisePassesError) return chainedDenoisePassesError;
     if (stepCacheError) return stepCacheError;
     if (macActiveModeBlock) return macActiveModeBlock.text;
-    const validity = kind === "batch" ? batchValidity : generateValidity;
+    const validity = kind === "batch" ? effectiveBatchValidity : generateValidity;
     if (!validity.ready) return validity.surfaced[0]?.message || "Complete the required fields before generating.";
     if (kind === "single" && structuredActive && !captionValidation?.ok) return "Review the caption before generating.";
     return null;
@@ -2729,7 +2849,11 @@ export function ImageStudio() {
   async function submit(event) {
     event.preventDefault();
     // Batch mode never routes a stray Enter through single generation.
-    if (batchMode || submitting) return;
+    if (batchMode) {
+      if (datasetBatchMode) runBatch(false);
+      return;
+    }
+    if (submitting) return;
     const error = preflightError("single");
     if (error) {
       setSubmitError(error);
@@ -2820,7 +2944,7 @@ export function ImageStudio() {
   const activeStyleText = styleTextForId(effectiveStyleId);
   const promptComposition = useAppDomainValue({
     generalStack, selectedPreset, resolutionOptions, mossEdit,
-    mossPromptBatchCount: mossPromptBatch.length, activeStyleText,
+    mossPromptBatchCount: datasetBatchMode ? 0 : mossPromptBatch.length, activeStyleText,
     appearance: appearance.selection, selectedModel,
   });
   const composeJobPrompt = useMemo(() => createPromptComposer(promptComposition), [promptComposition]);
@@ -2965,7 +3089,7 @@ export function ImageStudio() {
     composeJobPrompt, mossEdit, mossPromptBatch,
     stackResolution: generalStack.length > 0 && composedStack.resolution ? parseResolution(composedStack.resolution) : null,
     promptCharLimit, caption, magicPromptBackend,
-    batchTagsText,
+    batchTagsText, negativePromptEnabled: cfgNegativeEnabled,
   });
 
   // The Iris post-processing plan covers what the next run renders: the Studio size for a single
@@ -2975,16 +3099,18 @@ export function ImageStudio() {
       restorePlanBodyForRenders({
         width,
         height,
-        resolutions: batchMode
+        resolutions: datasetBatchMode
+          ? datasetBatchState.items.map((item) => largestResolutionForRatio(Number(item.width), Number(item.height), resolutionOptions))
+          : batchMode
           ? batchPrompts.map((line) => parsePromptResolution(line, resolutionOptions, sizeEnvelope).resolution)
           : [],
       }),
-    [batchMode, batchPrompts, height, width, resolutionOptions, sizeEnvelope],
+    [batchMode, datasetBatchMode, datasetBatchState.items, batchPrompts, height, width, resolutionOptions, sizeEnvelope],
   );
   const batchMissingKeys = missingKeys(batchPrompts, batchVariables);
   const batchGroupIssues = linkedGroupIssues(batchPrompts);
   let batchDimensionAdvice = null;
-  if (uiOnlyDimensionAdvice && batchMode && batchTotal > 0) {
+  if (uiOnlyDimensionAdvice && batchMode && !datasetBatchMode && batchTotal > 0) {
     for (const { prompt: directive } of iterateBatch(batchPrompts.map(leadingResolutionTemplate), batchVariables)) {
       const { resolution: itemResolution } = parsePromptResolution(directive, resolutionOptions, sizeEnvelope);
       const evaluation = evaluateModelDimensions({
@@ -3092,7 +3218,7 @@ export function ImageStudio() {
       // downloaded first. Both silently gate Generate — the empty picker / the source-band download
       // note are the visible affordances.
       editSourceMissing:
-        mode === "edit_image" && (multiReference ? !referenceAssetIds.length : !sourceAssetId),
+        mode === "edit_image" && !datasetBatchMode && (multiReference ? !referenceAssetIds.length : !sourceAssetId),
       editLoraMissing: editLoraRequiredMissing,
       presetMissing: presetValidationResult.missing,
       presetIncompatible: presetValidationResult.incompatible,
@@ -3120,6 +3246,7 @@ export function ImageStudio() {
       promptCharLimit,
       structuredStyledPrompt,
       mode,
+      datasetBatchMode,
       characterId,
       multiReference,
       referenceAssetIds,
@@ -3138,6 +3265,14 @@ export function ImageStudio() {
   );
   const batchValidity = useValidation(imageBatchValidation, batchDraft, undefined);
   const generateValidity = useValidation(imageGenerateValidation, generateDraft, undefined);
+  const datasetBatchValidity = useValidation(imageDatasetBatchValidation, {
+    generateDraft, datasetId: datasetBatchState.datasetId, total: batchTotal,
+    batchStructuredExpandBlocked,
+    loading: datasetBatchState.loading || loadingTrainingDatasets,
+    error: datasetBatchState.error || trainingDatasetsError || mossEditError,
+    tensorConditioning: mossEdit && Boolean(mossImageAdvanced.positive),
+  });
+  const effectiveBatchValidity = datasetBatchMode ? datasetBatchValidity : batchValidity;
   let portableDraft = null;
   // Build the outgoing request even when a separate form requirement is unmet. The portable
   // validator owns option refusals, including model geometry and reference limits.
@@ -3158,7 +3293,7 @@ export function ImageStudio() {
   );
   const portableRefusal = portableFeedback?.state === "invalid" ? portableFeedback.refusal : null;
   let portableBatchRevision = null;
-  if (batchMode && selectedModel && !structuredPromptModel && batchTotal > 0) {
+  if (batchMode && !datasetBatchMode && selectedModel && !structuredPromptModel && batchTotal > 0) {
     try {
       portableBatchRevision = JSON.stringify({
         common: buildBatchJobRequest(""), batchPrompts, batchVariables, resolutionOptions, sizeEnvelope,
@@ -3183,7 +3318,7 @@ export function ImageStudio() {
   // The batch items `buildBatchJobRequest` shortens to the model's prompt ceiling: a note beside
   // Run, never a gate. Bounded so a huge inline-alternation product cannot stall a render.
   const batchClipNoticeText = useMemo(() => {
-    if (!batchMode || structuredPromptModel || batchTotal === 0) return null;
+    if (!batchMode || datasetBatchMode || structuredPromptModel || batchTotal === 0) return null;
     const items = [];
     let total = 0;
     let index = 0;
@@ -3199,12 +3334,12 @@ export function ImageStudio() {
       }
     }
     return batchClipNotice({ items, total, limit: promptCharLimit, modelName: selectedModel?.name });
-  }, [batchMode, structuredPromptModel, batchTotal, batchPrompts, batchVariables, resolutionOptions,
+  }, [batchMode, datasetBatchMode, structuredPromptModel, batchTotal, batchPrompts, batchVariables, resolutionOptions,
     promptCharLimit, composeJobPrompt, selectedModel?.name]);
   // `submitting` is a busy gate, not a rule. `batchTotal === 0` is a requirement (silent),
   // already folded into batchValidity — no need to repeat it here.
   const batchRunDisabled =
-    !batchValidity.ready || ["invalid", "server-required"].includes(portableBatchFeedback?.result.state) || !selectedModelServesMode || replayTierUnavailable || Boolean(characterReferenceError) || !mossComponents.ready || Boolean(mossEditError) || Boolean(h3BatchExpandTooMany) || Boolean(batchRun?.submitting);
+    !effectiveBatchValidity.ready || ["invalid", "server-required"].includes(portableBatchFeedback?.result.state) || !selectedModelServesMode || replayTierUnavailable || Boolean(characterReferenceError) || !mossComponents.ready || Boolean(mossEditError) || Boolean(h3BatchExpandTooMany) || Boolean(batchRun?.submitting) || submitting;
   // The two conditions whose message has its own home stay explicit gates: a structured
   // caption's field errors live in the builder, and a Mac block prints its own note.
   const {
@@ -3230,7 +3365,11 @@ export function ImageStudio() {
   resolutionOptions,
   sizeEnvelope,
   structuredPromptModel,
-  batchJobCount,
+  batchJobCount: datasetBatchMode ? datasetBatchState.items.length : batchJobCount,
+  datasetBatch: datasetBatchMode ? {
+    datasetId: datasetBatchState.datasetId, items: datasetBatchState.items.map(({ id, path }) => ({ id, path })), prompt,
+  } : null,
+  batchNegativePrompts,
   selectedModel,
   token,
   buildBatchJobRequest,
@@ -3243,6 +3382,17 @@ export function ImageStudio() {
   }) : null,
   createImageJob
   });
+  // SW-7478: run a returned batch only on a render whose model defaults have settled. A
+  // main-navigation return that also switched the model renders once with the reset effect's
+  // values still queued; that render waits (bumping the counter) and the next one runs.
+  const rolledBatchModelSettled = advancedDefaultsModel.current === model;
+  useEffect(() => {
+    if (!rolledBatchRun) return;
+    if (!rolledBatchModelSettled) return setRolledBatchRun((count) => count + 1);
+    setRolledBatchRun(0);
+    runBatch(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rolledBatchRun]);
   const generateDisabled =
     submitting ||
     portableFeedbackBlocks(portableFeedback) ||
@@ -3279,39 +3429,41 @@ export function ImageStudio() {
   // toggle. The request wiring lives in submit() — controlMode / sourceAssetId|advanced.controlImage
   // / advanced.controlScale.
   const structurePanel = showControlPanel ? (
-    <ControlPanel
-      embedded
-      supportedModes={controlModes}
-      controlMode={activeControlMode}
-      onControlModeChange={setControlMode}
-      selectedPoseIds={selectedPoseIds}
-      onTogglePose={(id) =>
-        setSelectedPoseIds((ids) =>
-          ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id],
-        )
-      }
-      onClearPoses={() => setSelectedPoseIds([])}
-      loadUserPoses={loadUserPoses}
-      extraPoses={workflowPoses}
-      preferredPoseCategory={workflowPoses.length ? WORKFLOW_POSE_CATEGORY : null}
-      poseBlockText={macPoseBlock ? macPoseBlock.text : null}
-      controlImageAssetId={controlImageAssetId}
-      onControlImageChange={setControlImageAssetId}
-      controlImagePassthrough={effectiveControlPassthrough}
-      onControlImagePassthroughChange={setControlImagePassthrough}
-      controlImageAssets={
-        activeControlMode === "depth" ? [...depthControlAssets, ...editImageAssets] : editImageAssets
-      }
-      importAsset={importAsset}
-      projectId={activeProject?.id}
-      characters={characters}
-      controlScaleConfig={controlScaleConfig}
-      controlScale={effectiveControlScale}
-      onControlScaleChange={setControlScale}
-      controlOverlayBaseModel={controlOverlayBaseModel}
-      selectedOverlayId={controlOverlayId}
-      onOverlayChange={setControlOverlayId}
-    />
+    <React.Suspense fallback={<p className="muted">Loading Structure…</p>}>
+      <ControlPanel
+        embedded
+        supportedModes={controlModes}
+        controlMode={activeControlMode}
+        onControlModeChange={setControlMode}
+        selectedPoseIds={selectedPoseIds}
+        onTogglePose={(id) =>
+          setSelectedPoseIds((ids) =>
+            ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id],
+          )
+        }
+        onClearPoses={() => setSelectedPoseIds([])}
+        loadUserPoses={loadUserPoses}
+        extraPoses={workflowPoses}
+        preferredPoseCategory={workflowPoses.length ? WORKFLOW_POSE_CATEGORY : null}
+        poseBlockText={macPoseBlock ? macPoseBlock.text : null}
+        controlImageAssetId={controlImageAssetId}
+        onControlImageChange={setControlImageAssetId}
+        controlImagePassthrough={effectiveControlPassthrough}
+        onControlImagePassthroughChange={setControlImagePassthrough}
+        controlImageAssets={
+          activeControlMode === "depth" ? [...depthControlAssets, ...editImageAssets] : editImageAssets
+        }
+        importAsset={importAsset}
+        projectId={activeProject?.id}
+        characters={characters}
+        controlScaleConfig={controlScaleConfig}
+        controlScale={effectiveControlScale}
+        onControlScaleChange={setControlScale}
+        controlOverlayBaseModel={controlOverlayBaseModel}
+        selectedOverlayId={controlOverlayId}
+        onOverlayChange={setControlOverlayId}
+      />
+    </React.Suspense>
   ) : null;
 
   const panelValidationIssues = portableRefusal
@@ -3347,6 +3499,11 @@ export function ImageStudio() {
         </div>
       ) : null}
 
+      {builderPlainNotice && structuredPromptModel && promptMode === "plain" && captionFilled ? (
+        <p className="prompt-hint" role="status">
+          Generate will use the Prompt Builder prompt in Plain text, not the structured caption in the Builder tab.
+        </p>
+      ) : null}
       <ValidationSummary issues={panelValidationIssues} label="Generate errors" />
       {portableFeedbackStatus(portableFeedback) ? <p role="status">{portableFeedbackStatus(portableFeedback)}</p> : null}
       {portableFeedbackStatus(portableBatchFeedback?.result) ? <p role="status">{portableFeedbackStatus(portableBatchFeedback.result)}</p> : null}
@@ -3354,11 +3511,12 @@ export function ImageStudio() {
   );
 
   const settingsSummaries = imageSettingsTabSummaries({
+    datasetBatchMode,
     selectedModel,
     width,
     height,
     sizeEnvelope,
-    count,
+    count: datasetBatchMode ? 1 : count,
     showTierPicker,
     quantTier,
     userSelectedLoraCount,
@@ -3387,7 +3545,12 @@ export function ImageStudio() {
       ready={modelReady}
       initializing={modelCatalogStatus === "idle" || modelCatalogStatus === "loading"}
       title="Image Studio needs an image model"
-      description={refModState.notice ?? "Download a recommended image model to start generating."}
+      description={refModState.notice ?? (
+        <>
+          Download a recommended image model to start generating.{" "}
+          <HelpLink anchor="getting-an-image-model" topic="image-studio" />
+        </>
+      )}
       offers={modelOffers}
       downloadJobs={modelDownloadJobs}
       onDownload={createModelDownloadJob}
@@ -3410,6 +3573,11 @@ export function ImageStudio() {
             handleModeChange={handleModeChange}
             macModeTabBlock={macModeTabBlock}
             batchMode={batchMode}
+            datasetBatchMode={datasetBatchMode}
+            datasetBatchState={datasetBatchState}
+            datasets={trainingDatasets}
+            loadingDatasets={loadingTrainingDatasets}
+            refreshDatasets={refreshTrainingDatasets}
             setBatchMode={setBatchMode}
             openGuide={openGuide}
             onOpenPresets={onOpenPresets}
@@ -3436,7 +3604,7 @@ export function ImageStudio() {
             handleImportBatch={handleImportBatch}
             batchBusy={batchBusy}
             batchError={batchError}
-            batchValidity={batchValidity}
+            batchValidity={effectiveBatchValidity}
             portableBatchRefusal={portableBatchRefusal}
             batchClipNotice={batchClipNoticeText}
             portableBatchRefusalIndex={portableBatchFeedback?.index}
@@ -3459,6 +3627,7 @@ export function ImageStudio() {
             prompt={prompt}
             promptTextareaProps={promptTokenInsertion.textareaProps}
             setPromptFromUser={setPromptFromUser}
+            onOpenPromptBuilder={onOpenPromptBuilder}
             magicPrompt={magicPrompt}
             onMagicExpand={onMagicExpand}
             magicModelMissing={magicModelMissing}
@@ -3498,7 +3667,7 @@ export function ImageStudio() {
             setImg2imgStrength={setImg2imgStrength}
             img2imgStrength={img2imgStrength}
             imageDescribe={imageDescribe}
-            qwenRewriteAvailable={qwenRewriteAvailable}
+            qwenRewriteAvailable={!datasetBatchMode && qwenRewriteAvailable}
             onImageDescribe={onImageDescribe}
             promptGuide={promptGuide}
             model={model}
@@ -3507,7 +3676,7 @@ export function ImageStudio() {
             qwenRewriteReferenceIds={qwenRewriteReferenceIds}
             qwenRewriteModel={qwenRewriteModel}
             qwenRewritePrompt={qwenRewritePrompt}
-            h3ExpandAvailable={h3ExpandAvailable}
+            h3ExpandAvailable={!datasetBatchMode && h3ExpandAvailable}
             h3BatchExpandOn={h3BatchExpandOn}
             batchJobCount={batchJobCount}
             h3BatchExpandTooMany={h3BatchExpandTooMany}
@@ -3528,8 +3697,8 @@ export function ImageStudio() {
             <span className="eyebrow span-full studio-inputs-label">Inputs</span>
             {mode === "edit_image" || orderedCharacterActive ? (
               <>
-                {mossEdit ? <>
-                  <div className="span-full"><MossReferencePicker assets={editImageAssets} characters={characters} projectId={activeProject?.id} importAsset={importAsset} assetIds={referenceAssetIds} onChange={setReferenceAssetIds} max={maxStudioReferences} /></div>
+                {datasetBatchMode ? null : mossEdit ? <>
+                  <div className="span-full"><MossReferencePicker assets={editImageAssets} characters={characters} projectId={activeProject?.id} importAsset={importAsset} assetIds={referenceAssetIds} onChange={changeReferenceAssetIds} onFirstImageSelected={requestEditAspectSnap} max={maxStudioReferences} reuseDatasetSources /></div>
                   <GeneratedOptionControl
                     binding={{
                       className: "span-full",
@@ -3572,12 +3741,13 @@ export function ImageStudio() {
                     onChange={changeReferenceAssetIds}
                     projectId={activeProject?.id}
                     values={referenceAssetIds}
+                    reuseDatasetSources
                   /></div>
                 ) : null}
                 {/* sc-24113: the ORDER of these references is part of the request for a model whose
                     template numbers them, so show it and let the user change it. Instance owners
                     keep removal available through the last reference and the explicit empty state. */}
-                {mossEdit ? null : multiReference ? (
+                {datasetBatchMode || mossEdit ? null : multiReference ? (
                   <div className="span-2 studio-input-cell"><OrderedReferenceList
                     assetIds={referenceAssetIds}
                     itemKeys={flux3LayoutAvailable ? layoutReferences.map(({ id }) => id) : undefined}
@@ -3602,6 +3772,7 @@ export function ImageStudio() {
                       onChange={changeSourceAssetId}
                       projectId={activeProject?.id}
                       value={sourceAssetId}
+                      reuseDatasetSources
                     /></div>
                     {/* Optional second source for a two-reference edit (epic 10871 P1.3). Any two
                         images in a fixed order: the source above is image 1 (required); this is
@@ -3619,6 +3790,7 @@ export function ImageStudio() {
                           onChange={changeEditSecondAssetId}
                           projectId={activeProject?.id}
                           value={editSecondAssetId}
+                          reuseDatasetSources
                         /></div>
                         {editReferences.secondaryHint ? (
                           <p className="field-hint span-2">{editReferences.secondaryHint}</p>
@@ -3881,6 +4053,7 @@ export function ImageStudio() {
                 attentionLabel: "Model update available",
                 content: (
                   <ImageModelSettings
+                    datasetBatchMode={datasetBatchMode}
                     selectedModel={selectedModel}
                     setModel={handleModelChange}
                     model={model}
@@ -3951,7 +4124,11 @@ export function ImageStudio() {
                     toggleLora={toggleLora}
                     effectiveLoraWeight={effectiveLoraWeight}
                     setLoraWeight={setLoraWeight}
-                    loraEmptyMessage={loraEmptyMessage}
+                    loraEmptyMessage={(
+                      <>
+                        {loraEmptyMessage} <HelpLink anchor="loras" topic="image-studio" />
+                      </>
+                    )}
                     createLoraDownloadJob={createLoraDownloadJob}
                     activeProject={activeProject}
                     createLoraImportJob={createLoraImportJob}
@@ -4023,6 +4200,7 @@ export function ImageStudio() {
                 changed: settingsSummaries.samplingChanged,
                 content: (
                   <ImageSamplingSettings
+                    datasetBatchMode={datasetBatchMode}
                     mossEdit={mossEdit}
                     mossImageAdvanced={mossImageAdvanced}
                     setSeed={setSeed}

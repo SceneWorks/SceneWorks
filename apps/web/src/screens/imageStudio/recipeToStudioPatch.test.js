@@ -14,6 +14,13 @@ describe("recipeToStudioPatch", () => {
     expect(recipeToStudioPatch(request, context).values.recipeTierRequest).toEqual({ model: "new", tier: "q8" });
     expect(request.recipe.rawAdapterSettings.mlxQuantize).toBe(8);
   });
+  it.each(["edit_image", "character_image", "text_to_image"])("restores Fit for %s and clears an absent saved choice", (mode) => {
+    for (const fitMode of ["crop", "pad"]) {
+      expect(recipeToStudioPatch(launch({ fitMode }, { mode }), context).values.fitMode).toBe(fitMode);
+      expect(recipeToStudioPatch(launch({}, { mode, normalizedSettings: { fitMode } }), context).values.fitMode).toBe(fitMode);
+    }
+    expect(recipeToStudioPatch(launch({}, { mode }), context).values.fitMode).toBe("crop");
+  });
   it("normalizes a replay without mutating its source or clearing absent reference selections", () => {
     const request = launch({ styleId: "style", stylePrompt: "original prompt", strength: 0, usePid: true });
     const before = structuredClone(request);

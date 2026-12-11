@@ -8,10 +8,11 @@ use serde_json::Value;
 
 use crate::builtin_manifests::builtin_model_entry;
 use crate::contracts::JsonObject;
-use crate::hf_snapshot::huggingface_pinned_snapshot_dir;
+use crate::hf_snapshot::{huggingface_pinned_snapshot_dir, snapshot_tree_contains};
 use crate::model_artifacts::artifact_selection::{
-    is_pending_artifact_download, model_download_for_variant, retain_downloads_for_os,
+    is_pending_artifact_download, pattern_matches, retain_downloads_for_os,
 };
+use crate::model_artifacts::platform_tiers::{download_visible_on_os, tier_download_for_os};
 use crate::training::{
     minimax_h3_image_base_tier, TrainingConfig, MINIMAX_H3_IMAGE_BASE_TIERS as TIERS,
 };
@@ -42,9 +43,11 @@ fn entry_value(entry: &JsonObject) -> Value {
     Value::Object(entry.clone())
 }
 
+/// `tier`'s DiT row on this host's OS. No DiT tier is platform-split today, but a lookup by
+/// `variant` alone would take the first of a macOS/Windows pair, as the text encoder's did.
 #[doc(hidden)]
 pub fn primary_row(entry: &JsonObject, tier: &str) -> Option<Value> {
-    model_download_for_variant(&entry_value(entry), tier)
+    tier_download_for_os(&entry_value(entry), tier, std::env::consts::OS)
         .filter(|row| !is_pending_artifact_download(row))
 }
 
@@ -79,7 +82,6 @@ fn installed_tier_dir(data_dir: &Path, entry: &JsonObject, tier: &str) -> Option
     }
     let (repo, revision) = row_identity(&row)?;
     let snapshot = huggingface_pinned_snapshot_dir(data_dir, repo, revision)?;
-    let root = glob::Pattern::escape(&snapshot.to_string_lossy());
     let complete = row
         .get("files")
         .and_then(Value::as_array)
@@ -87,8 +89,15 @@ fn installed_tier_dir(data_dir: &Path, entry: &JsonObject, tier: &str) -> Option
         .flatten()
         .filter_map(Value::as_str)
         .all(|selector| {
-            glob::glob(&format!("{root}/{selector}"))
-                .is_ok_and(|mut paths| paths.any(|path| path.is_ok_and(|path| path.is_file())))
+            // Canonical Windows snapshots carry a verbatim (`\\?\`) prefix, which
+            // filesystem globs cannot traverse. Match catalog selectors against relative
+            // filenames, as Model Manager does, and keep the native path for file access.
+            snapshot_tree_contains(&snapshot, &|path| {
+                path.is_file()
+                    && path.strip_prefix(&snapshot).is_ok_and(|relative| {
+                        pattern_matches(selector, &relative.to_string_lossy().replace('\\', "/"))
+                    })
+            })
         });
     complete.then_some(dir)
 }
@@ -230,10 +239,27 @@ pub fn resolve_tier_dir(
     Ok(TIERS.into_iter().find_map(installed_dir))
 }
 
+/// `component`'s co-requisite rows that install on THIS host's OS.
 #[doc(hidden)]
 pub fn co_requisite_rows<'a>(
     entry: &'a JsonObject,
     component: &'a str,
+) -> impl Iterator<Item = &'a Value> + 'a {
+    co_requisite_rows_for_os(entry, component, std::env::consts::OS)
+}
+
+/// `component`'s co-requisite rows visible on `os` (an `std::env::consts::OS` spelling).
+///
+/// The packed `q4`/`q8` text-encoder rows are platform-split: an MLX-affine row scoped to
+/// `macos` and a Candle-native GGML twin scoped to `windows`/`linux`, with the same `variant`. The
+/// job's catalog entry carries BOTH, so a lookup by `variant` alone takes whichever row is listed
+/// first — the macOS one — and a CUDA worker loaded the MLX encoder the installer never fetches
+/// for it. Rows without `platforms` apply everywhere.
+#[doc(hidden)]
+pub fn co_requisite_rows_for_os<'a>(
+    entry: &'a JsonObject,
+    component: &'a str,
+    os: &'a str,
 ) -> impl Iterator<Item = &'a Value> + 'a {
     entry
         .get("downloads")
@@ -243,6 +269,7 @@ pub fn co_requisite_rows<'a>(
         .filter(move |row| {
             row.get("coRequisite").and_then(Value::as_bool) == Some(true)
                 && row.get("componentId").and_then(Value::as_str) == Some(component)
+                && download_visible_on_os(row, os)
         })
 }
 
@@ -273,7 +300,16 @@ fn load_root(data_dir: &Path, entry: &JsonObject) -> Result<PathBuf, String> {
 }
 
 fn text_encoder_dir(data_dir: &Path, entry: &JsonObject, tier: &str) -> Result<PathBuf, String> {
-    let row = co_requisite_rows(entry, TEXT_ENCODER_COMPONENT)
+    text_encoder_dir_for_os(data_dir, entry, tier, std::env::consts::OS)
+}
+
+fn text_encoder_dir_for_os(
+    data_dir: &Path,
+    entry: &JsonObject,
+    tier: &str,
+    os: &str,
+) -> Result<PathBuf, String> {
+    let row = co_requisite_rows_for_os(entry, TEXT_ENCODER_COMPONENT, os)
         .find(|row| {
             row.get("variant")
                 .and_then(Value::as_str)
@@ -413,4 +449,132 @@ pub fn minimax_h3_image_training_install_refusal(
     config: &TrainingConfig,
 ) -> Option<String> {
     minimax_h3_image_training_base(data_dir, config).err()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn canonical_snapshot_paths_resolve_installed_tiers_without_substitution() {
+        let temp = tempfile::tempdir().unwrap();
+        // Literal glob metacharacters in the cache root must not become selectors.
+        let hub = temp.path().join("cache [models]");
+        let revision = "0123456789abcdef0123456789abcdef01234567";
+        let snapshot = hub
+            .join("models--fixture--h3-image/snapshots")
+            .join(revision);
+        for file in [
+            "q8/transformer_diffusers/config.json",
+            "q8/transformer_diffusers/model.safetensors",
+            "transformer_diffusers/config.json",
+        ] {
+            let path = snapshot.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"fixture").unwrap();
+        }
+        // On Windows this is the verbatim path returned by confined source discovery.
+        let hub = std::fs::canonicalize(hub).unwrap();
+        let snapshot = std::fs::canonicalize(snapshot).unwrap();
+        let _cache =
+            crate::hf_home::test_support::CacheRootGuard::new(temp.path().to_path_buf(), hub);
+        let entry = json!({"id": MODEL_ID, "downloads": [
+            {"provider":"huggingface", "repo":"fixture/h3-image", "revision":revision,
+             "variant":"bf16", "files":["transformer_diffusers/*", "pdd_fused_heads.safetensors"]},
+            {"provider":"huggingface", "repo":"fixture/h3-image", "revision":revision,
+             "variant":"q8", "files":["q8/transformer_diffusers/*"]},
+            {"provider":"huggingface", "repo":"fixture/h3-image", "revision":revision,
+             "variant":"q4", "files":["q4/transformer_diffusers/*"]}
+        ]});
+        let entry = entry.as_object().unwrap();
+        assert_eq!(
+            resolve_tier_dir(entry, temp.path(), Some("q8")).unwrap(),
+            Some(snapshot.join("q8"))
+        );
+        assert_eq!(installed_render_tier(entry, temp.path()), Some("q8"));
+        assert!(resolve_tier_dir(entry, temp.path(), Some("q4"))
+            .unwrap_err()
+            .contains("q4 is not installed"));
+        // Q4 must remain loadable after source discovery starts returning canonical
+        // app-owned cache paths, just like Q8. Both tiers share the same resolver.
+        let q4 = snapshot.join("q4/transformer_diffusers");
+        std::fs::create_dir_all(&q4).unwrap();
+        std::fs::write(q4.join("config.json"), b"fixture").unwrap();
+        std::fs::write(q4.join("model.safetensors"), b"fixture").unwrap();
+        assert_eq!(
+            resolve_tier_dir(entry, temp.path(), Some("q4")).unwrap(),
+            Some(snapshot.join("q4"))
+        );
+        // A partial bf16 install must not displace q8; exact-file selectors still apply.
+        assert!(resolve_tier_dir(entry, temp.path(), Some("bf16")).is_err());
+        std::fs::write(snapshot.join("pdd_fused_heads.safetensors"), b"fixture").unwrap();
+        assert_eq!(installed_render_tier(entry, temp.path()), Some("bf16"));
+        std::fs::remove_file(snapshot.join("q8/transformer_diffusers/config.json")).unwrap();
+        assert!(resolve_tier_dir(entry, temp.path(), Some("q8")).is_err());
+    }
+
+    /// The packed text encoder is platform-split: the shipped entry declares an MLX-affine row for
+    /// macOS and a Candle-native GGML twin for Windows/Linux under the SAME `variant`, and the job
+    /// carries both. Each OS must load its own row, never the other's, even when only the other
+    /// OS's encoder happens to be on disk.
+    #[test]
+    fn the_packed_text_encoder_resolves_this_oss_row() {
+        fn te_rows<'a>(entry: &'a JsonObject, tier: &str, os: &'static str) -> Vec<&'a Value> {
+            co_requisite_rows_for_os(entry, TEXT_ENCODER_COMPONENT, os)
+                .filter(|row| row["variant"] == tier)
+                .collect()
+        }
+        let entry = builtin_model_entry(MODEL_ID).unwrap().clone();
+        let te_row = |tier: &str, os: &'static str| te_rows(&entry, tier, os);
+        for tier in ["q8", "q4"] {
+            let [mac] = te_row(tier, "macos")[..] else {
+                panic!("one macOS {tier} text-encoder row")
+            };
+            let [windows] = te_row(tier, "windows")[..] else {
+                panic!("one Windows {tier} text-encoder row")
+            };
+            assert_eq!(te_row(tier, "linux"), vec![windows]);
+            assert_eq!(mac["repo"], "SceneWorks/minimax-h3-mlx");
+            assert_eq!(windows["repo"], "SceneWorks/minimax-h3-candle");
+        }
+
+        let temp = tempfile::tempdir().unwrap();
+        let hub = temp.path().join("hub");
+        std::fs::create_dir_all(&hub).unwrap();
+        // Snapshot discovery answers canonical (verbatim on Windows) paths; build the same form.
+        let hub = std::fs::canonicalize(hub).unwrap();
+        let _cache = crate::hf_home::test_support::CacheRootGuard::new(
+            temp.path().to_path_buf(),
+            hub.clone(),
+        );
+        let install = |row: &Value| {
+            let (repo, revision) = row_identity(row).unwrap();
+            let dir = hub
+                .join(format!("models--{}", repo.replace('/', "--")))
+                .join("snapshots")
+                .join(revision)
+                .join(row["subdir"].as_str().unwrap());
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("config.json"), b"{}").unwrap();
+            dir
+        };
+        let resolve = |os: &str| text_encoder_dir_for_os(temp.path(), &entry, "q8", os);
+
+        // Only the macOS (MLX) encoder on disk: macOS loads it; Windows refuses rather than
+        // loading the other platform's format, and names the repo it needs.
+        let mlx = install(te_row("q8", "macos")[0]);
+        assert_eq!(resolve("macos").unwrap(), mlx);
+        let refused = resolve("windows").unwrap_err();
+        assert!(
+            refused.contains("SceneWorks/minimax-h3-candle") && refused.contains("not installed"),
+            "{refused}"
+        );
+
+        // Both on disk (a box that has installed on both OSes): each OS takes its own.
+        let candle = install(te_row("q8", "windows")[0]);
+        assert_eq!(resolve("windows").unwrap(), candle);
+        assert_eq!(resolve("linux").unwrap(), candle);
+        assert_eq!(resolve("macos").unwrap(), mlx);
+    }
 }

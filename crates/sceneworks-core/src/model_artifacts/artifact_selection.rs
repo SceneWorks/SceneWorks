@@ -2098,6 +2098,86 @@ mod tests {
         }
     }
 
+    /// SW-F397 (E13): installing one tier of Gemma 4 31B plans only that tier and the optional
+    /// assistant draft on every OS (never sibling tiers or 26B-A4B); installing one tier of Gemma 4
+    /// 26B-A4B plans only that tier with no co-requisite draft.
+    #[test]
+    fn installing_a_gemma4_tier_plans_only_that_tier_and_expected_draft_on_every_os() {
+        let cases = [
+            (
+                crate::dataset_batch_describe::GEMMA4_31B_DESCRIBER,
+                "SceneWorks/gemma-4-31b-it-abliterated-v2-mlx",
+                "SceneWorks/gemma-4-31b-it-abliterated-v2-candle",
+                1usize,
+            ),
+            (
+                crate::dataset_batch_describe::GEMMA4_26B_A4B_DESCRIBER,
+                "SceneWorks/gemma-4-26b-a4b-it-abliterated-mlx",
+                "SceneWorks/gemma-4-26b-a4b-it-abliterated-candle",
+                0usize,
+            ),
+        ];
+        for (describer, mlx_repo, candle_repo, expected_co_reqs) in cases {
+            for (os, repo) in [
+                ("macos", mlx_repo),
+                ("windows", candle_repo),
+                ("linux", candle_repo),
+            ] {
+                let mut model = Value::Object(
+                    crate::builtin_manifests::builtin_model_entry(describer.model_id)
+                        .unwrap_or_else(|| panic!("{} ships", describer.model_id))
+                        .clone(),
+                );
+                retain_downloads_for_os(&mut model, os);
+                let default = model_download(&model).expect("a default row");
+                assert_eq!(
+                    default["variant"], describer.default_tier,
+                    "{} {os}",
+                    describer.model_id
+                );
+                assert_eq!(default["default"], true, "{} {os}", describer.model_id);
+                for tier in describer.tiers {
+                    let primary = model_download_for_variant(&model, tier)
+                        .unwrap_or_else(|| panic!("{} {os}: a {tier} row", describer.model_id));
+                    assert_eq!(primary["repo"], repo, "{} {os} {tier}", describer.model_id);
+                    assert_eq!(primary["variant"], *tier, "{} {os}", describer.model_id);
+                    assert!(
+                        !is_pending_artifact_download(&primary),
+                        "{} {os} {tier}",
+                        describer.model_id
+                    );
+                    let files = primary["files"].as_array().expect("the row names files");
+                    let folder = format!("{tier}/");
+                    assert!(
+                        files.iter().all(|file| file
+                            .as_str()
+                            .is_some_and(|file| file.starts_with(&folder))),
+                        "{} {os} {tier}: {files:?}",
+                        describer.model_id
+                    );
+                    let choices =
+                        resolve_co_requisite_choices(&model, Some(tier), &BTreeMap::new())
+                            .expect("no choice groups to resolve");
+                    let co_requisites =
+                        model_co_requisite_downloads_for_selection(&model, Some(tier), &choices);
+                    assert_eq!(
+                        co_requisites.len(),
+                        expected_co_reqs,
+                        "{} {os} {tier}",
+                        describer.model_id
+                    );
+                    if expected_co_reqs == 1 {
+                        assert_eq!(co_requisites[0]["repo"], describer.block_draft_repos[0]);
+                        assert_eq!(
+                            co_requisites[0]["required"], "soft",
+                            "the assistant draft is optional"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     /// SW-F363 audit: for MiniMax-H3-Image (render and training) and its prompt expander, the tier
     /// a job is admitted with ([`admitted_runtime_variant`], read by BOTH the API's portable
     /// admission and the worker's portable guard) rebuilds an artifact closure whose primary row

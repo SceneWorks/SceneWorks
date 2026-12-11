@@ -103,18 +103,6 @@ pub const PACKAGED_MEMORY_ANCHORS: &str = include_str!("../../../config/memory-a
 /// Keep sorted by path; `include_str!` paths are relative to this crate's `src/`.
 const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
     (
-        "config/anchor-loader-closures.json",
-        include_str!("../../../config/anchor-loader-closures.json"),
-    ),
-    (
-        "config/ltx25-weights-file-inventory.json",
-        include_str!("../../../config/ltx25-weights-file-inventory.json"),
-    ),
-    (
-        "config/memory-anchors.json",
-        include_str!("../../../config/memory-anchors.json"),
-    ),
-    (
         "docs/calibration/sc-15859/z-image-turbo-bf16-candle-anchor.json",
         include_str!("../../../docs/calibration/sc-15859/z-image-turbo-bf16-candle-anchor.json"),
     ),
@@ -6570,7 +6558,7 @@ impl<'a> ModelQuantAnchors<'a> {
                 };
                 if let Some(phases) = derived {
                     return CellMinimumSummary {
-                        minimum_bytes: Some(phases.peak_bytes()),
+                        minimum_bytes: Some(phases.peak_bytes().min(base.measured_peak_bytes())),
                         basis: CellMinimumBasis::AnchorDerived,
                         source_anchor_id: Some(base.id.clone()),
                         resident_anchor_id,

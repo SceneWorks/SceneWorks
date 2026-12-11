@@ -24,6 +24,7 @@ mod film_harness_fixes;
 mod film_harness_references;
 mod film_harness_review;
 mod films;
+mod gemma4_describer_acceptance;
 mod image_restoration;
 mod jobs;
 #[cfg(all(
@@ -66,6 +67,7 @@ mod moss_training_acceptance_contracts;
 mod moss_training_native;
 mod projects;
 mod prompt_batches;
+mod prompt_builds;
 mod provenance;
 mod queue_publisher;
 mod recipe_presets;

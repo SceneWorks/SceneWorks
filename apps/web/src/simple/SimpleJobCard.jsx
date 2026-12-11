@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { Icon } from "../components/Icons.jsx";
 import { errorStatuses, pendingStatuses, terminalStatuses } from "../jobTypes.js";
 import { percent } from "../formatting.js";
+import { MemoryRefusalHelp } from "../components/MemoryRefusalHelp.jsx";
 
 // The Simple UI's one job card. Rendered in TWO places from this single definition:
 //   - the Queue screen, as the list rows
@@ -166,6 +167,7 @@ export function SimpleJobCard({ job, onCancel, onDismiss }) {
         </p>
       ) : null}
       {error ? <p className="su-job-error">{error}</p> : null}
+      {error ? <MemoryRefusalHelp className="su-job-help" job={job} /> : null}
       {showBar ? (
         <div
           className={[

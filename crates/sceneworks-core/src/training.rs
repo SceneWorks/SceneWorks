@@ -666,7 +666,7 @@ pub fn builtin_training_presets() -> TrainingPresetRegistry {
                     config
                 },
                 object(json!({
-                    "description": "Experimental Prodigy optimizer variant; prefer AdamW8bit for first runs.",
+                    "description": "Experimental Prodigy optimizer variant: it sets its own step size from the run. Prefer an AdamW preset for first runs.",
                     "experimental": true,
                     "order": 40
                 })),
@@ -1900,7 +1900,9 @@ fn krea_control_target() -> TrainingTarget {
             resolution: 1024,
             save_every: 250,
             seed: 42,
-            optimizer: "adamw8bit".to_owned(),
+            // The control trainer always runs its own two-group AdamW (branch bodies without decay,
+            // injection projections at a reduced rate with decay) and reads no optimizer choice.
+            optimizer: "adamw".to_owned(),
             trigger_word: None,
             advanced: object(json!({
                 // The control type selects the A1 preprocessor + the overlay `kind` metadata. Pose
@@ -1932,7 +1934,7 @@ fn krea_control_target() -> TrainingTarget {
             "steps": [200, 6000],
             "resolutions": [512, 768, 1024],
             "batchSize": [1, 4],
-            "optimizers": ["adamw8bit", "adamw", "adam", "prodigyopt", "rose"],
+            "optimizers": ["adamw"],
             // Control types the studio can train today. Pose is live; canny/depth are Phase C (each is
             // just a different A1 preprocessor — no trainer change).
             "controlTypes": ["pose"],
@@ -1952,6 +1954,35 @@ fn krea_control_target() -> TrainingTarget {
             "trainingMode": "control"
         })),
         extra: ExtraFields::new(),
+    }
+}
+
+/// Upgrades a stored Krea 2 ControlNet plan's retired optimizer choice to `adamw` on retry or
+/// duplicate. SW-7507 narrowed [`krea_control_target`]'s advertised optimizers to `["adamw"]`; before
+/// that it offered `adamw8bit` (the default), `adam`, `prodigyopt` and `rose`. The control trainer
+/// never read the choice and always ran AdamW, so rewriting a stored choice keeps the run identical
+/// while letting it pass validation against the current catalog. Only a choice the caller left as
+/// persisted is rewritten: a retired optimizer newly requested in the payload changes is still
+/// refused. Every other kernel is untouched.
+pub fn upgrade_retired_krea_control_optimizer(merged: &mut JsonObject, persisted: &JsonObject) {
+    let stored = persisted
+        .get("plan")
+        .and_then(|plan| plan.pointer("/config/optimizer"))
+        .and_then(Value::as_str);
+    let Some(plan) = merged.get_mut("plan") else {
+        return;
+    };
+    if plan.pointer("/target/kernel").and_then(Value::as_str) != Some("krea_control") {
+        return;
+    }
+    let Some(optimizer) = plan.pointer_mut("/config/optimizer") else {
+        return;
+    };
+    let retired = optimizer.as_str().is_some_and(|current| {
+        matches!(current, "adamw8bit" | "adam" | "prodigyopt" | "rose") && Some(current) == stored
+    });
+    if retired {
+        *optimizer = Value::String("adamw".to_owned());
     }
 }
 
@@ -2263,6 +2294,10 @@ fn ltx_lora_target(
             "noVideoLossWorkflows".to_owned(),
             json!(depth_anchoring::DEPTH_ANCHORING_NO_VIDEO_LTX_WORKFLOWS),
         );
+        // Each workflow's conditions carry the values both LTX-2.5 trainers require: they refuse
+        // any other probability, temporal boundary or spatial region, and a reference's scale
+        // factors must equal the latent downscale (video 32 spatial / 8 temporal, audio 1 / 4).
+        // The Studio shows these values read-only.
         ui.insert("ltxWorkflowPlans".to_owned(), json!({
             "i2v_lora": {"video":{"isGenerated":true,"conditions":[{"type":"firstFrame","probability":0.5}]},"audio":{"isGenerated":true,"conditions":[]}},
             "t2v_lora": {"video":{"isGenerated":true,"conditions":[]},"audio":{"isGenerated":true,"conditions":[]}},
@@ -2276,9 +2311,9 @@ fn ltx_lora_target(
             "audio_extend_lora": {"video":null,"audio":{"isGenerated":true,"conditions":[{"type":"prefix","probability":1,"temporalBoundary":8}]}},
             "audio_inpainting_lora": {"video":null,"audio":{"isGenerated":true,"conditions":[{"type":"mask","probability":1,"tensorKey":"audio_mask"}]}},
             "audio_suffix_lora": {"video":null,"audio":{"isGenerated":true,"conditions":[{"type":"suffix","probability":1,"temporalBoundary":8}]}},
-            "av2av_ic_lora": {"video":{"isGenerated":true,"conditions":[{"type":"reference","probability":1,"tensorKey":"video_reference"}]},"audio":{"isGenerated":true,"conditions":[{"type":"reference","probability":1,"tensorKey":"audio_reference"}]}},
-            "v2v_ic_lora": {"video":{"isGenerated":true,"conditions":[{"type":"reference","probability":1,"tensorKey":"video_reference"},{"type":"firstFrame","probability":0.2}]},"audio":null},
-            "a2a_ic_lora": {"video":null,"audio":{"isGenerated":true,"conditions":[{"type":"reference","probability":1,"tensorKey":"audio_reference"}]}}
+            "av2av_ic_lora": {"video":{"isGenerated":true,"conditions":[{"type":"reference","probability":1,"tensorKey":"video_reference","spatialScaleFactor":32,"temporalScaleFactor":8}]},"audio":{"isGenerated":true,"conditions":[{"type":"reference","probability":1,"tensorKey":"audio_reference","spatialScaleFactor":1,"temporalScaleFactor":4}]}},
+            "v2v_ic_lora": {"video":{"isGenerated":true,"conditions":[{"type":"reference","probability":1,"tensorKey":"video_reference","spatialScaleFactor":32,"temporalScaleFactor":8},{"type":"firstFrame","probability":0.2}]},"audio":null},
+            "a2a_ic_lora": {"video":null,"audio":{"isGenerated":true,"conditions":[{"type":"reference","probability":1,"tensorKey":"audio_reference","spatialScaleFactor":1,"temporalScaleFactor":4}]}}
         }));
     }
     TrainingTarget {
@@ -2894,6 +2929,45 @@ pub struct TrainingPresetProvenance {
     pub preset_config_snapshot: JsonObject,
 }
 
+/// The LTX-2.5 prepared-bundle fields of a dataset item: the trainer reads the path, and the worker
+/// verifies the size and SHA-256 before it snapshots the bundle.
+pub const LTX_PREPARED_BUNDLE_ITEM_KEYS: [&str; 3] = [
+    "ltxPreparedBundlePath",
+    "ltxPreparedBundleSize",
+    "ltxPreparedBundleSha256",
+];
+
+/// The dataset-item extra fields (`TrainingDatasetItem::extra`) a target's trainer reads, and so
+/// the only ones its plan items carry (SW-7508). A data set gathers extras for several trainers —
+/// the Iris holdout split and named captions, Iris depth and restoration sidecars, LTX-2.5 prepared
+/// bundles — and the worker hands every plan-item extra to the trainer as
+/// `TrainingItem::model_options`. FLUX.3 Klein refuses any per-item option and the Iris depth
+/// trainer refuses any but its own, so forwarding every extra would make a data set untrainable
+/// by targets that could otherwise train it.
+pub fn trainer_item_extra_keys(target: &TrainingTarget) -> &'static [&'static str] {
+    trainer_item_extra_keys_for(&target.kernel, &target.base_model)
+}
+
+/// [`trainer_item_extra_keys`] for the kernel and base model a stored plan names. The worker
+/// filters with it again: a retried or duplicated job copies its payload verbatim, so a plan built
+/// before the plan builder filtered still carries every extra.
+pub fn trainer_item_extra_keys_for(kernel: &str, base_model: &str) -> &'static [&'static str] {
+    let objective = if iris::is_iris_training_kernel(kernel) {
+        iris::IrisObjective::from_base_model(base_model)
+    } else {
+        None
+    };
+    match objective {
+        Some(iris::IrisObjective::Generation) => {
+            &[iris::curricula::ITEM_SPLIT_KEY, iris::ITEM_CAPTIONS_KEY]
+        }
+        Some(iris::IrisObjective::Depth) => &[iris::depth::ITEM_DEPTH_KEY],
+        Some(iris::IrisObjective::Restoration) => &[iris::restore::ITEM_DEGRADED_KEY],
+        None if base_model == "ltx_2_5" => &LTX_PREPARED_BUNDLE_ITEM_KEYS,
+        None => &[],
+    }
+}
+
 /// Normalizes resolved request inputs into the [`TrainingPlan`] the Python
 /// kernel consumes. Validates the dataset is non-empty and the config is
 /// runnable; absolute paths and ids are resolved by the caller.
@@ -2919,11 +2993,18 @@ pub fn build_training_plan(
         _ => Vec::new(),
     };
 
+    let consumed = trainer_item_extra_keys(input.target);
     let items = input
         .dataset
         .items
         .iter()
         .map(|item| {
+            let extra = item
+                .extra
+                .iter()
+                .filter(|(key, _)| consumed.contains(&key.as_str()))
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect();
             Ok(TrainingPlanItem {
                 image_path: resolve_item_path(input.dataset_root, &item.path)?,
                 caption: caption_with_trigger_words(
@@ -2932,11 +3013,11 @@ pub fn build_training_plan(
                 ),
                 width: item.width,
                 height: item.height,
-                // Preserve model-specific per-example inputs. The worker forwards non-path
-                // metadata losslessly and resolves any path-bearing fields under the dataset root
-                // before handing the request to the native trainer. LTX-2.5 uses
-                // `ltxPreparedBundlePath` for preprocessed video/audio latents and conditioning.
-                extra: item.extra.clone(),
+                // Only the per-example inputs this target's trainer reads
+                // ([`trainer_item_extra_keys`]). The worker forwards them losslessly and resolves
+                // any path-bearing fields under the dataset root before handing the request to
+                // the native trainer.
+                extra,
                 // ControlNet training: resolve the per-item control-conditioning sidecar the same
                 // way as the target image (relative → absolute under the dataset root). `None` for
                 // a LoRA item; a control-branch kernel's validate rejects a plan item missing it.
@@ -3699,6 +3780,44 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn control_payload(kernel: &str, optimizer: &str) -> JsonObject {
+        object(json!({
+            "plan": { "target": { "kernel": kernel }, "config": { "optimizer": optimizer } }
+        }))
+    }
+
+    fn upgraded_optimizer(merged: &JsonObject, persisted: &JsonObject) -> Value {
+        let mut merged = merged.clone();
+        upgrade_retired_krea_control_optimizer(&mut merged, persisted);
+        merged["plan"]["config"]["optimizer"].clone()
+    }
+
+    #[test]
+    fn retired_krea_control_optimizer_left_as_stored_upgrades_to_adamw() {
+        for retired in ["adamw8bit", "adam", "prodigyopt", "rose"] {
+            let stored = control_payload("krea_control", retired);
+            assert_eq!(upgraded_optimizer(&stored, &stored), "adamw", "{retired}");
+        }
+    }
+
+    #[test]
+    fn retired_krea_control_optimizer_newly_requested_is_left_for_validation() {
+        let persisted = control_payload("krea_control", "adamw8bit");
+        let changed = control_payload("krea_control", "adam");
+        assert_eq!(upgraded_optimizer(&changed, &persisted), "adam");
+        let persisted = control_payload("krea_control", "adamw");
+        let changed = control_payload("krea_control", "adamw8bit");
+        assert_eq!(upgraded_optimizer(&changed, &persisted), "adamw8bit");
+    }
+
+    #[test]
+    fn retired_optimizer_upgrade_leaves_other_kernels_and_adamw_untouched() {
+        let lora = control_payload("krea_lora", "adamw8bit");
+        assert_eq!(upgraded_optimizer(&lora, &lora), "adamw8bit");
+        let current = control_payload("krea_control", "adamw");
+        assert_eq!(upgraded_optimizer(&current, &current), "adamw");
+    }
 
     #[test]
     fn resolve_item_path_rejects_paths_outside_dataset_root() {

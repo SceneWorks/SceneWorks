@@ -1,7 +1,8 @@
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { AssetMedia, AssetThumbnail, MissingMedia, assetCanRenderAsImage, assetUrl, posterUrl, thumbnailUrl } from "./assetMedia.jsx";
+import { setMediaTicket } from "../api.js";
+import { AssetMedia, AssetThumbnail, FIRST_FRAME_FRAGMENT, MissingMedia, assetCanRenderAsImage, assetUrl, firstFrameUrl, posterUrl, thumbnailUrl } from "./assetMedia.jsx";
 
 const imageAsset = {
   id: "img",
@@ -210,6 +211,143 @@ describe("posterUrl poster-existence gating (sc-10468)", () => {
       projectId: "p1",
     };
     expect(posterUrl(asset)).toContain(".poster.jpg");
+  });
+});
+
+// SW-7471: a training dataset's own clips have no generated poster. A derived `.poster.jpg` 404s,
+// and Chromium then holds the player at 150px tall and paints it black; the thumbnails showed the
+// deleted-asset marker. They render the clip's own first frame instead.
+describe("training dataset clips (SW-7471)", () => {
+  const ownedClip = {
+    id: "dataset-item:ds:i1",
+    type: "video",
+    datasetOwned: true,
+    displayName: "walk.mp4",
+    file: { path: "training/datasets/ds/videos/walk.mp4", mimeType: "video/mp4" },
+    projectId: "p1",
+  };
+  const uploadedClip = { ...ownedClip, id: "upload-1", datasetOwned: undefined, datasetOnly: true };
+  let container;
+  let root;
+
+  beforeEach(() => {
+    global.IS_REACT_ACT_ENVIRONMENT = true;
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  });
+
+  it.each([["a dataset-owned", ownedClip], ["an uploaded", uploadedClip]])("never derives a poster for %s clip", (_kind, clip) => {
+    expect(posterUrl(clip)).toBe("");
+  });
+
+  it.each([["a dataset-owned", ownedClip], ["an uploaded", uploadedClip]])("thumbnails %s clip with its own first frame", async (_kind, clip) => {
+    await act(() => root.render(<AssetThumbnail asset={clip} />));
+    const video = container.querySelector("video");
+    expect(video).not.toBeNull();
+    expect(video.getAttribute("src")).toContain("/files/training/datasets/ds/videos/walk.mp4");
+    expect(video.preload).toBe("metadata");
+    expect(video.muted).toBe(true);
+    expect(video.hasAttribute("controls")).toBe(false);
+    expect(container.querySelector(".asset-thumb-missing")).toBeNull();
+  });
+
+  // WKWebView (the macOS desktop app) paints a preload-only clip's first frame only after a seek.
+  it("seeks the thumbnail to its first frame but plays the viewer clip from its plain URL", async () => {
+    await act(() => root.render(<AssetThumbnail asset={ownedClip} />));
+    const thumb = container.querySelector("video").getAttribute("src");
+    expect(thumb.endsWith(FIRST_FRAME_FRAGMENT)).toBe(true);
+    expect(thumb.split("#")).toHaveLength(2);
+
+    await act(() => root.render(<AssetMedia asset={ownedClip} />));
+    const player = container.querySelector("video");
+    expect(player.getAttribute("src")).toContain("/files/training/datasets/ds/videos/walk.mp4");
+    expect(player.getAttribute("src")).not.toContain("#");
+    expect(player.getAttribute("poster") ?? "").toBe("");
+  });
+
+  it("keeps the media ticket in the query, before the first-frame fragment", async () => {
+    expect(firstFrameUrl("http://h/clip.mp4?ticket=a%23b")).toBe("http://h/clip.mp4?ticket=a%23b#t=0.001");
+    expect(firstFrameUrl("http://h/clip.mp4#t=5")).toBe("http://h/clip.mp4#t=0.001");
+    expect(firstFrameUrl("")).toBe("");
+    setMediaTicket("tkt-1");
+    try {
+      await act(() => root.render(<AssetThumbnail asset={ownedClip} />));
+      expect(container.querySelector("video").getAttribute("src")).toMatch(/walk\.mp4\?ticket=tkt-1#t=0\.001$/);
+    } finally {
+      await act(async () => setMediaTicket(""));
+    }
+  });
+
+  it("gives a caption card's clip its first frame even when the clip has a poster", async () => {
+    const library = { ...videoAsset, url: "/api/v1/projects/p1/files/assets/clip.mp4", posterUrl: "/api/v1/projects/p1/files/assets/clip.poster.jpg" };
+    await act(() => root.render(<AssetThumbnail asset={library} firstFrame />));
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.querySelector("video").getAttribute("src")).toMatch(/assets\/clip\.mp4#t=0\.001$/);
+  });
+
+  it("keeps the poster image thumbnail for a Library video", async () => {
+    const library = { ...videoAsset, url: "/api/v1/projects/p1/files/assets/clip.mp4", posterUrl: "/api/v1/projects/p1/files/assets/clip.poster.jpg" };
+    await act(() => root.render(<AssetThumbnail asset={library} />));
+    expect(container.querySelector("video")).toBeNull();
+    expect(container.querySelector("img").getAttribute("src")).toContain("clip.poster.jpg");
+  });
+
+  // A decode or load error does not prove the file is gone, so it is not the red Deleted marker.
+  it("shows the neutral unavailable marker when the clip will not play", async () => {
+    await act(() => root.render(<AssetThumbnail asset={ownedClip} />));
+    await act(async () => container.querySelector("video").dispatchEvent(new Event("error")));
+    expect(container.querySelector(".asset-thumb-missing")).toBeNull();
+    const marker = container.querySelector(".asset-thumb-unavailable");
+    expect(marker.getAttribute("aria-label")).toBe("Media unavailable");
+  });
+
+  describe("loading only near the viewport", () => {
+    let observers;
+    beforeEach(() => {
+      observers = [];
+      global.IntersectionObserver = class {
+        constructor(callback, options) {
+          this.callback = callback;
+          this.options = options;
+          this.targets = [];
+          this.disconnected = false;
+          observers.push(this);
+        }
+        observe(node) { this.targets.push(node); }
+        disconnect() { this.disconnected = true; }
+      };
+    });
+    afterEach(() => {
+      delete global.IntersectionObserver;
+    });
+
+    it("mounts the clip without a source until it nears the viewport", async () => {
+      await act(() => root.render(<AssetThumbnail asset={ownedClip} />));
+      const video = container.querySelector("video");
+      expect(video.hasAttribute("src")).toBe(false);
+      expect(observers).toHaveLength(1);
+      expect(observers[0].targets).toEqual([video]);
+      expect(observers[0].options.rootMargin).toMatch(/px$/);
+
+      await act(async () => observers[0].callback([{ isIntersecting: false, target: video }]));
+      expect(container.querySelector("video").hasAttribute("src")).toBe(false);
+
+      await act(async () => observers[0].callback([{ isIntersecting: true, target: video }]));
+      expect(container.querySelector("video").getAttribute("src")).toMatch(/walk\.mp4#t=0\.001$/);
+      expect(observers[0].disconnected).toBe(true);
+    });
+
+    it("stops observing a thumbnail that unmounts before it is reached", async () => {
+      await act(() => root.render(<AssetThumbnail asset={ownedClip} />));
+      await act(() => root.render(null));
+      expect(observers[0].disconnected).toBe(true);
+    });
   });
 });
 

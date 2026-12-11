@@ -42,9 +42,10 @@ import { sha256 } from "./lib/file-sha256.mjs";
  * is used to produce the checked-in store, and a run without them withdraws any row that only an
  * opt-in run could have written, rather than carrying a host-local value forward invisibly.
  *
- * The catalog population is NOT re-invented here: it comes from `buildMatrix()` in
- * `scripts/generate-memory-matrix.mjs`, the same resolution the memory matrix publishes, so a
- * catalog change moves both artifacts or neither.
+ * The catalog population is NOT re-invented here: it comes from `loadMemoryCatalog()` in
+ * `scripts/lib/memory-catalog.mjs`, enumerating the typed catalog directly from
+ * `config/manifests/builtin.models.jsonc`, `config/manifests/registry/{evidence,specs,route-policy,memory-route-policy}.json`,
+ * and `config/engine-capabilities/sga/{macos-mlx,candle-cuda}.json`.
  *
  * DETERMINISM is a contract, not an accident: every collection is sorted by an explicit code-unit
  * comparison, every selection rule is total, and re-running over the same corpora reproduces the
@@ -87,7 +88,7 @@ import { fileURLToPath } from "node:url";
 
 import { stripJsoncComments } from "./lib/jsonc.mjs";
 import { MEMORY_EVIDENCE_PATH, projectBuiltinMemoryEvidence } from "./lib/builtin-memory-evidence.mjs";
-import { buildMatrix } from "./generate-memory-matrix.mjs";
+import { loadMemoryCatalog } from "./lib/memory-catalog.mjs";
 import { validateOwnedProcessAccountingRecord } from "./lib/flux3-owned-accounting-contract.mjs";
 import { ENGINES_THAT_ALWAYS_STAGE } from "./memory-calibration-harness.mjs";
 import {
@@ -2034,7 +2035,7 @@ export async function buildAnchorStore({
   inferenceRoot = null,
   allowUnstamped = false,
 } = {}) {
-  const resolvedMatrix = matrix ?? (await buildMatrix());
+  const resolvedMatrix = matrix ?? (await loadMemoryCatalog({ root }));
   const cells = await catalogCells(resolvedMatrix);
   const corpora = await loadCorpora(root);
   const manifestBody = await readFile(path.join(root, MANIFEST_PATH), "utf8");

@@ -7,6 +7,9 @@ import { useAudioTakePlayer } from "../components/audioTakeParts.jsx";
 import { isLibraryAsset, terminalStatuses } from "../constants.js";
 import { useAppStatic, useAppLive } from "../context/AppContext.js";
 import { WorkPanel } from "../components/WorkPanel.jsx";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView, useRestoredSubView } from "../help/useHelpSubView.js";
+import { libraryHelp } from "./library.help.js";
 import { recordStartupMark } from "../startupTiming.js";
 
 export function LibraryScreen() {
@@ -21,6 +24,7 @@ export function LibraryScreen() {
     createVqaJob,
     deleteAsset,
     purgeAsset,
+    purgeAssets,
     characters = [],
     moveAssetToCharacter,
     importAsset,
@@ -59,8 +63,15 @@ export function LibraryScreen() {
   const [tagFilter, setTagFilter] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [showRejected, setShowRejected] = useState(false);
-  const [assetMode, setAssetMode] = useState("assets");
+  // Back from Help returns to this collection (assets or the trashcan) (E4).
+  const restoredCollection = useRestoredSubView(libraryHelp, "collection");
+  const [assetMode, setAssetMode] = useState(restoredCollection ?? "assets");
   const [isImporting, setIsImporting] = useState(false);
+  useHelpSubView(libraryHelp, {
+    dialog: batch.batchOpen ? "batch" : null,
+    selection: batch.selectedAssetIds.size ? "batch" : null,
+    collection: assetMode,
+  });
   // Free-text search over prompt + tags. Normalized once here; the matcher expects it
   // pre-lowercased/trimmed and treats an empty needle as "match everything".
   const searchNeedle = searchQuery.trim().toLowerCase();
@@ -214,7 +225,7 @@ export function LibraryScreen() {
             </button>
           </div>
           {assetMode === "trashcan" ? (
-            <EmptyTrashButton assets={trashedInView} purgeAsset={purgeAsset} />
+            <EmptyTrashButton assets={trashedInView} purgeAsset={purgeAsset} purgeAssets={purgeAssets} />
           ) : null}
         </div>
         <div className="stat-strip">
@@ -250,6 +261,12 @@ export function LibraryScreen() {
           <AssetGrid
             audioPlayer={audioPlayer}
             assets={visibleAssets}
+            empty={
+              <>
+                No assets in this view.{" "}
+                <HelpLink anchor="import-search-and-filters" topic="assets">Finding and importing assets</HelpLink>
+              </>
+            }
             onPreview={onPreview}
             selectedAsset={librarySelectedAsset}
             setSelectedAssetId={setSelectedAssetId}

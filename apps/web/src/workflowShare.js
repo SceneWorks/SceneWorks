@@ -1014,23 +1014,8 @@ export const ADVANCED_PREFILL = {
   // exactly what the four rows above say about the Detail, Character and Document lanes.
   //
   // They are listed individually rather than collapsed because the panel renders a LABEL per key:
-  // "videoStgGuidanceScale arrived" is not a sentence, and a shared clip whose settings show as
+  // "transformerVariant arrived" is not a sentence, and a shared clip whose settings show as
   // raw camelCase reads as a bug rather than as a boundary.
-  motion: {
-    label: "Camera motion",
-    prefill: PREFILL_NONE,
-    detail: "A Video Studio setting. Image Studio has no camera-motion control.",
-  },
-  ltxPipeline: {
-    label: "LTX pipeline",
-    prefill: PREFILL_NONE,
-    detail: "A Video Studio setting for the LTX video model.",
-  },
-  distilledVariant: {
-    label: "Distilled variant",
-    prefill: PREFILL_NONE,
-    detail: "A Video Studio setting: which distilled LTX checkpoint the clip was made with.",
-  },
   transformerVariant: {
     label: "Transformer variant",
     prefill: PREFILL_NONE,
@@ -1065,21 +1050,6 @@ export const ADVANCED_PREFILL = {
     label: "Lightning steps",
     prefill: PREFILL_NONE,
     detail: "A Video Studio setting: the Wan2.2 fast four-step recipe.",
-  },
-  videoCfgGuidanceScale: {
-    label: "Video guidance",
-    prefill: PREFILL_NONE,
-    detail: "A Video Studio setting for the LTX video model.",
-  },
-  videoStgGuidanceScale: {
-    label: "Spatiotemporal guidance",
-    prefill: PREFILL_NONE,
-    detail: "A Video Studio setting for the LTX video model.",
-  },
-  videoRescaleScale: {
-    label: "Guidance rescale",
-    prefill: PREFILL_NONE,
-    detail: "A Video Studio setting for the LTX video model.",
   },
   videoConditioningStrength: {
     label: "Clip strength",

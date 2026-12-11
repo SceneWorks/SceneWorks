@@ -1,4 +1,6 @@
 import React, { useId, useState } from "react";
+import { useHelpSubView } from "../../help/useHelpSubView.js";
+import { videoStudioHelp } from "./videoStudio.help.js";
 
 const VIEWS = [
   ["batch", "Latest batch"],
@@ -12,6 +14,9 @@ const VIEWS = [
 // Only the open view is mounted, the same contract the Advanced disclosure had for the upscaler.
 export function VideoResultsArea({ batch, upscale, summary = null }) {
   const [view, setView] = useState("batch");
+  // On the Upscale video view the help icon opens its section (SW-7500); Latest batch is the
+  // default view and reports nothing, so the settings tab or mode decides.
+  useHelpSubView(videoStudioHelp, { results: view === "upscale" ? "upscale" : null });
   const baseId = useId();
   return (
     <section aria-label="Results" className="studio-results video-results">

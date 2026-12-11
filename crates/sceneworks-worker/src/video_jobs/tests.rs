@@ -329,9 +329,10 @@ async fn scail_plural_reservation_refuses_unverified_fit_before_cache_or_factory
     input.scail2_fit_fixture = Some(scail_fit_budgets(vec![], u64::MAX, Some(u64::MAX)));
     let probe = ArmProbe::default();
     let result = drive_scail_fit(input, &probe).await;
-    let Err(WorkerError::InvalidPayload(reason)) = result else {
+    let Err(WorkerError::AdmissionRefused(reason)) = result else {
         panic!("unproven plural fit must return a typed refusal before load");
     };
+    let reason = reason.message;
     assert!(
         reason.contains(
             "no verified accelerator and host memory fit for 6 ordered character references"
@@ -388,9 +389,11 @@ async fn scail_plural_fit_refuses_short_unknown_or_stale_evidence_before_factory
         let mut input = scail_fit_input(root.path(), 2);
         input.scail2_fit_fixture = Some(scail_fit_budgets(vec![witness.clone()], free, physical));
         let probe = ArmProbe::default();
-        let Err(WorkerError::InvalidPayload(reason)) = drive_scail_fit(input, &probe).await else {
+        let Err(WorkerError::AdmissionRefused(reason)) = drive_scail_fit(input, &probe).await
+        else {
             panic!("short or missing budget must refuse")
         };
+        let reason = reason.message;
         assert!(reason.contains(expected), "{reason}");
         assert!(!probe.loaded());
     }
@@ -398,9 +401,10 @@ async fn scail_plural_fit_refuses_short_unknown_or_stale_evidence_before_factory
     let mut input = scail_fit_input(root.path(), 2);
     input.scail2_fit_fixture = Some(scail_fit_budgets(vec![witness], gross, Some(host)));
     let probe = ArmProbe::default();
-    let Err(WorkerError::InvalidPayload(reason)) = drive_scail_fit(input, &probe).await else {
+    let Err(WorkerError::AdmissionRefused(reason)) = drive_scail_fit(input, &probe).await else {
         panic!("crossed source must refuse")
     };
+    let reason = reason.message;
     assert!(reason.contains("no completed measurement"), "{reason}");
     assert!(!probe.loaded());
 }
@@ -431,9 +435,11 @@ async fn scail_plural_fit_prices_at_the_nearest_covering_count_not_a_cheaper_hig
         let mut input = scail_fit_input(root.path(), 2);
         input.scail2_fit_fixture = Some(scail_fit_budgets(rows.clone(), gross - 1, Some(host)));
         let probe = ArmProbe::default();
-        let Err(WorkerError::InvalidPayload(reason)) = drive_scail_fit(input, &probe).await else {
+        let Err(WorkerError::AdmissionRefused(reason)) = drive_scail_fit(input, &probe).await
+        else {
             panic!("the cheaper four-reference row must not price a two-reference job")
         };
+        let reason = reason.message;
         assert!(reason.contains("accelerator bytes"), "{reason}");
         assert!(!probe.loaded());
         let mut input = scail_fit_input(root.path(), 2);
@@ -473,11 +479,12 @@ fn scail_plural_cold_fit_keeps_measured_residency_under_generic_sequential_press
             Some(host),
         ));
         let refused = ArmProbe::default();
-        let Err(WorkerError::InvalidPayload(reason)) =
+        let Err(WorkerError::AdmissionRefused(reason)) =
             runtime.block_on(drive_scail_fit(input, &refused))
         else {
             panic!("insufficient measured capacity must refuse before factory");
         };
+        let reason = reason.message;
         assert_eq!(
             reason,
             format!(
@@ -540,7 +547,7 @@ async fn scail_plural_warm_fit_credits_only_committed_provider_weights_and_rejec
     for credit in [0, resident - 1] {
         assert!(matches!(
             fit.check_live(&spec, MemoryCacheState::Warm, "execution", credit),
-            Err(WorkerError::InvalidPayload(_))
+            Err(WorkerError::AdmissionRefused(_))
         ));
     }
     fit.check_live(&spec, MemoryCacheState::Warm, "execution", resident)
@@ -679,7 +686,7 @@ async fn scail_plural_product_arm_refuses_missing_capture_before_media_or_tier_a
         )
         .await;
     assert!(
-        matches!(result, Err(WorkerError::InvalidPayload(ref reason)) if reason.contains("no verified accelerator and host memory fit for 2 ordered character references")),
+        matches!(result, Err(WorkerError::AdmissionRefused(ref refusal)) if refusal.message.contains("no verified accelerator and host memory fit for 2 ordered character references")),
         "{result:?}"
     );
 }
@@ -1884,6 +1891,43 @@ fn bernini_r2v_rejects_missing_excess_and_duplicate_asset_ids_before_loading() {
     validate_r2v_reference_ids(&exact).expect("one ordered wrapper may contain eight distinct ids");
 }
 
+/// SW-7506: Bernini's **Steps** and **Guidance** reach the engine request both Bernini lanes build,
+/// where the engine's `bernini_plan` reads them as its step count and text guidance. Left blank,
+/// the request carries neither, so the engine's own defaults apply. No provider runs.
+#[cfg(native_lane)]
+#[test]
+fn bernini_engine_request_carries_steps_and_guidance() {
+    let engine_request = |advanced: Value| {
+        let request = request(json!({
+            "projectId": "p",
+            "model": "bernini",
+            "mode": "text_to_video",
+            "prompt": "a lighthouse at dusk",
+            "width": 848,
+            "height": 480,
+            "duration": 5,
+            "fps": 16,
+            "advanced": advanced,
+        }));
+        let mut input = bernini_video_input(
+            &request,
+            "bernini",
+            PathBuf::from("bernini-fixture"),
+            None,
+            Vec::new(),
+        );
+        take_video_request(&mut input, &CancelFlag::new())
+    };
+
+    let set = engine_request(json!({ "steps": 18, "guidanceScale": 6.5 }));
+    assert_eq!(set.steps, Some(18));
+    assert_eq!(set.guidance, Some(6.5));
+
+    let blank = engine_request(json!({}));
+    assert_eq!(blank.steps, None);
+    assert_eq!(blank.guidance, None);
+}
+
 /// The shared video funnel resolves NO closure currency (sc-22738): a packaged curve, anchor or
 /// bound matches a request on its identity alone, so the funnel must not read the provider
 /// closure ledger at all — the lookup this test used to pin (keyed on the active lane and the
@@ -2463,6 +2507,7 @@ fn production_admission_handoff_drives_provider_safety_and_lifecycle() {
             )),
             refusal: None,
             memory_warning: None,
+            ..Default::default()
         },
     )
     .expect("selected admission reaches the loaded input");
@@ -18869,7 +18914,7 @@ fn video_workflow_payload() -> serde_json::Map<String, Value> {
         "personTrackId": "track_9f3c1b2a",
         "replacementMode": "full_person_replace_outfit",
         "advanced": {
-            "motion": "slow push-in",
+            "transformerVariant": "distilled",
             "precision": "fp8",
             "replacementModeLabel": "Full Person, Replace Outfit",
             "selectedPersonTrack": { "name": "Sarah Whitfield" }
@@ -18925,7 +18970,10 @@ async fn the_envelope_survives_the_whole_encode_chain() {
     assert_eq!(read.prompt, "a fox crossing a frozen river");
     assert_eq!(read.duration_seconds, Some(1.0));
     assert_eq!(read.fps, Some(9));
-    assert_eq!(read.advanced.get("motion"), Some(&json!("slow push-in")));
+    assert_eq!(
+        read.advanced.get("transformerVariant"),
+        Some(&json!("distilled"))
+    );
 
     // The clip still plays: the tag did not displace the moov or break the framing.
     assert!(media_path.metadata().unwrap().len() > 0);
@@ -21065,6 +21113,72 @@ async fn minimax_h3_reference_clip_frames_keep_source_order() {
         "the decoded frames must be in clip order — a shuffled motion reference still renders a \
          plausible clip, so nothing downstream would notice"
     );
+}
+
+/// Real owned keyframes must obey the same selector on Windows and macOS, before H3 encoding.
+#[cfg(native_lane)]
+#[tokio::test]
+async fn minimax_h3_keyframe_resolver_honors_crop_and_pad() {
+    let data = tempfile::tempdir().unwrap();
+    let mut settings = crate::test_env::offline_settings();
+    settings.data_dir = data.path().to_path_buf();
+    let store = ProjectStore::new(settings.data_dir.clone(), "worker");
+    let project = store.create_project("h3-fit").unwrap();
+    let file = data.path().join("source.png");
+    image::RgbImage::from_pixel(12, 8, image::Rgb([31, 97, 201]))
+        .save(&file)
+        .unwrap();
+    let asset = store
+        .import_asset(
+            &project.id,
+            sceneworks_core::project_store::UploadAsset {
+                filename: "source.png".into(),
+                content_type: Some("image/png".into()),
+                source_path: file,
+                source_asset_id: None,
+                provenance: None,
+            },
+        )
+        .unwrap();
+    for fit in ["crop", "pad"] {
+        let request = minimax_h3_request(
+            "minimax_h3",
+            json!({"projectId":project.id,
+            "mode":"first_last_frame", "width":256,"height":256,"fitMode":fit,
+            "sourceAssetId":asset["id"],"lastFrameAssetId":asset["id"]}),
+        );
+        let conditioning = super::minimax_h3::resolve_minimax_h3_conditioning(
+            &ApiClient::new(&settings),
+            &settings,
+            &reference_audio_job_snapshot("h3-fit"),
+            &request,
+            Path::new(&project.path),
+            22,
+        )
+        .await
+        .unwrap();
+        assert_eq!(conditioning.len(), 2);
+        for (slot, condition) in conditioning.iter().enumerate() {
+            match condition {
+                Conditioning::Keyframe {
+                    image, frame_idx, ..
+                } => {
+                    assert_eq!(*frame_idx, if slot == 0 { 0 } else { 21 });
+                    assert_eq!((image.width, image.height), (256, 256));
+                    assert_eq!(
+                        &image.pixels[..3],
+                        if fit == "crop" {
+                            &[31, 97, 201]
+                        } else {
+                            &[0, 0, 0]
+                        }
+                    );
+                    assert_eq!(&image.pixels[(128 * 256 + 128) * 3..][..3], &[31, 97, 201]);
+                }
+                other => panic!("expected fitted keyframe, got {other:?}"),
+            }
+        }
+    }
 }
 
 /// Keyframes anchor the FIRST and LAST frame, and references keep the caller's order (sc-19508).
@@ -25711,6 +25825,7 @@ fn sw_7444_video_request_forwards_step_cache_only_on_opt_in_and_surfaces_telemet
         context: None,
         refusal: None,
         memory_warning: None,
+        memory_refusal: None,
     };
     apply_video_admission_outcome(&mut default_req, optimized_outcome).unwrap();
     assert_eq!(

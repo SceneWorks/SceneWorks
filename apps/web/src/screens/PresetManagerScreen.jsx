@@ -12,6 +12,7 @@ import { GeneralDefaultsSection } from "./presets/GeneralDefaultsSection.jsx";
 import { LorasSection } from "./presets/LorasSection.jsx";
 import { PresetAdvancedSection } from "./presets/PresetAdvancedSection.jsx";
 import { FooterSection } from "./presets/FooterSection.jsx";
+import { SAVED_BUILDS_TYPE, SavedBuildsSection } from "./presets/SavedBuildsSection.jsx";
 import { downloadSizeText } from "../formatting.js";
 import { slugifyPresetId } from "../presetUtils.js";
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -27,6 +28,9 @@ import { useAppStatic } from "../context/AppContext.js";
 import { qualityChoices } from "../jobTypes.js";
 import { appConfirm } from "../appConfirm.jsx";
 import { errorMessage } from "../errorMessage.js";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView } from "../help/useHelpSubView.js";
+import { presetsHelp } from "./presets/presets.help.js";
 
 // The Workflow segment a preset editor offers, and how each choice persists.
 //
@@ -337,6 +341,7 @@ export function PresetManagerScreen() {
   const [showLoraPicker, setShowLoraPicker] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const nameInputRef = useRef(null);
+  useHelpSubView(presetsHelp, { view: editing ? "editor" : "list" });
 
   const editable = !selectedPreset || selectedPreset.scope !== "builtin";
   const busy = saving;
@@ -780,6 +785,20 @@ export function PresetManagerScreen() {
   }, [presets, search, scopeFilter, typeFilter, sort]);
 
   const globalCount = visiblePresets.filter((preset) => preset.scope === "global").length;
+  const savedBuildsOnly = typeFilter === SAVED_BUILDS_TYPE;
+  const sortSelect = (
+    <select
+      aria-label={savedBuildsOnly ? "Sort saved builds" : "Sort presets"}
+      onChange={(event) => setSort(event.target.value)}
+      value={sort}
+    >
+      {SORT_CHOICES.map(([value, label]) => (
+        <option key={value} value={value}>
+          {label}
+        </option>
+      ))}
+    </select>
+  );
 
   if (editing) {
     return (
@@ -874,6 +893,7 @@ export function PresetManagerScreen() {
                 {segment.label}
               </option>
             ))}
+            <option value={SAVED_BUILDS_TYPE}>Saved builds</option>
           </select>
         </div>
       </WorkPanel>
@@ -882,35 +902,42 @@ export function PresetManagerScreen() {
         <p className={message.tone === "success" ? "inline-success" : "inline-warning"}>{message.text}</p>
       ) : null}
 
-      <section className="preset-results">
-        <div className="preset-results-head">
-          <div>
-            <p className="eyebrow">Results</p>
-            <h2>Saved presets</h2>
+      {/* The "Saved builds" type shows no presets: their section (header and count included) gives
+          way to the saved builds, which then carry the sort control. */}
+      {savedBuildsOnly ? null : (
+        <section className="preset-results">
+          <div className="preset-results-head">
+            <div>
+              <p className="eyebrow">Results</p>
+              <h2>Saved presets</h2>
+            </div>
+            <span className="preset-results-count">
+              {visiblePresets.length} preset{visiblePresets.length === 1 ? "" : "s"} · {globalCount} global
+            </span>
+            {sortSelect}
           </div>
-          <span className="preset-results-count">
-            {visiblePresets.length} preset{visiblePresets.length === 1 ? "" : "s"} · {globalCount} global
-          </span>
-          <select aria-label="Sort presets" onChange={(event) => setSort(event.target.value)} value={sort}>
-            {SORT_CHOICES.map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </div>
 
-        {visiblePresets.length ? (
-          <div className="preset-grid">{visiblePresets.map(renderPresetCard)}</div>
-        ) : (
-          <div className="empty-panel compact-panel">
-            <span>{presets.length ? "No presets match these filters." : "No presets yet."}</span>
-            <button onClick={startNewPreset} type="button">
-              New preset
-            </button>
-          </div>
-        )}
-      </section>
+          {visiblePresets.length ? (
+            <div className="preset-grid">{visiblePresets.map(renderPresetCard)}</div>
+          ) : (
+            <div className="empty-panel compact-panel">
+              <span>{presets.length ? "No presets match these filters." : "No presets yet."}</span>
+              {presets.length ? null : <HelpLink topic="presets">What presets are for</HelpLink>}
+              <button onClick={startNewPreset} type="button">
+                New preset
+              </button>
+            </div>
+          )}
+        </section>
+      )}
+
+      <SavedBuildsSection
+        scopeFilter={scopeFilter}
+        search={search}
+        sort={sort}
+        sortControl={savedBuildsOnly ? sortSelect : null}
+        typeFilter={typeFilter}
+      />
     </section>
   );
 

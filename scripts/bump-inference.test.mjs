@@ -5,6 +5,7 @@
 // 2026-09-16. These drive the real helper with a fake fetch, so they need no network and no
 // inference clone.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,6 +19,9 @@ import {
   prepareCandleNnPatch,
   prepareInferencePatches,
   reconcileCargoLock,
+  SGA_CAPABILITY_EXPORTS,
+  stageVerifiedSgaCapabilityArtifacts,
+  discardStagedSgaExports,
   verifyCandleNnResolution,
   withInferenceCheckout,
   withRevisionWorktree,
@@ -26,6 +30,72 @@ import { SECURITY_BACKPORT } from "./ci/zip9-source-overrides.mjs";
 
 const SCRIPT = resolve(dirname(fileURLToPath(import.meta.url)), "bump-inference.mjs");
 const SHA = "a".repeat(40);
+
+function capabilityArtifacts(t) {
+  const root = mkdtempSync(join(tmpdir(), "pin-capability-artifacts-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const repo = join(root, "inference");
+  mkdirSync(repo);
+  const git = (...args) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" }).trim();
+  git("init", "-q");
+  writeFileSync(join(repo, "source.txt"), "exact source");
+  git("add", "source.txt");
+  git("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "fixture");
+  const sha = git("rev-parse", "HEAD");
+  const tree = git("rev-parse", "HEAD^{tree}");
+  for (const backend of ["candle", "mlx"]) {
+    const dir = join(root, backend);
+    mkdirSync(dir);
+    const hashes = {};
+    for (const entry of SGA_CAPABILITY_EXPORTS.filter((entry) => entry.backend === backend)) {
+      const raw = JSON.stringify({ schema_version: "sga.capabilities/2", feature_set: entry.featureSet,
+        backend: entry.backend, platform: entry.platform, routes: { x: { id: "x" } }, trainers: {}, audio_routes: {} });
+      writeFileSync(join(dir, entry.file), raw);
+      hashes[entry.file] = createHash("sha256").update(raw).digest("hex");
+    }
+    writeFileSync(join(dir, "provenance.json"), JSON.stringify({ commit: sha, tree, rustc: "rustc fixture", cargo: "cargo fixture", sha256: hashes }));
+  }
+  return { root, repo, sha };
+}
+
+test("native CI exports stage all profiles only for the exact source commit, tree and bytes", (t) => {
+  const fixture = capabilityArtifacts(t);
+  const staged = stageVerifiedSgaCapabilityArtifacts(fixture.repo, fixture.sha, fixture.root);
+  try {
+    assert.deepEqual(staged.files.map((file) => file.file), SGA_CAPABILITY_EXPORTS.map((entry) => entry.file));
+    for (const entry of SGA_CAPABILITY_EXPORTS) {
+      assert.equal(staged.files.find((file) => file.file === entry.file).doc.feature_set, entry.featureSet);
+    }
+  } finally {
+    discardStagedSgaExports(staged);
+  }
+});
+
+for (const mutation of ["commit", "tree", "hash", "missing", "profile", "incomplete", "compiler"]) {
+  test(`native CI capability staging refuses ${mutation} mismatch before applying facts`, (t) => {
+    const fixture = capabilityArtifacts(t);
+    const dir = join(fixture.root, "mlx");
+    const file = join(dir, "macos-mlx.json");
+    const provenanceFile = join(dir, "provenance.json");
+    const provenance = JSON.parse(readFileSync(provenanceFile, "utf8"));
+    if (mutation === "commit") provenance.commit = "b".repeat(40);
+    if (mutation === "tree") provenance.tree = "b".repeat(40);
+    if (mutation === "hash") writeFileSync(file, `${readFileSync(file, "utf8")} `);
+    if (mutation === "missing") rmSync(file);
+    if (mutation === "incomplete") delete provenance.sha256["ios-media.json"];
+    if (mutation === "compiler") delete provenance.rustc;
+    if (mutation === "profile") {
+      const doc = JSON.parse(readFileSync(file, "utf8"));
+      doc.feature_set = "ios-media";
+      const raw = JSON.stringify(doc);
+      writeFileSync(file, raw);
+      provenance.sha256["macos-mlx.json"] = createHash("sha256").update(raw).digest("hex");
+    }
+    writeFileSync(provenanceFile, JSON.stringify(provenance));
+    assert.throws(() => stageVerifiedSgaCapabilityArtifacts(fixture.repo, fixture.sha, fixture.root));
+    assert.equal(existsSync(join(fixture.repo, "config")), false);
+  });
+}
 
 test("a newer inference pin retires only the exact old engine security overrides", () => {
   const manifest = '[patch."https://github.com/huggingface/candle"]\n'
@@ -281,6 +351,7 @@ test("the flags the bump really takes still parse", () => {
   ]) {
     assert.deepEqual(parseCliArgs(argv), { help: false }, argv.join(" "));
   }
+  assert.deepEqual(parseCliArgs(["--sha", SHA, "--capability-artifacts", "native-ci"]), { help: false });
   // A value that looks like a flag is still a value, never an unknown argument.
   assert.deepEqual(parseCliArgs(["--repo", "--dry-run"]), { help: false });
 });

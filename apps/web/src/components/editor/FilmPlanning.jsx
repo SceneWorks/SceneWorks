@@ -1,7 +1,9 @@
 import React, { lazy, Suspense, useState } from "react";
 import { errorStatuses, terminalStatuses } from "../../jobTypes.js";
+import { HelpLink } from "../../help/HelpLink.jsx";
+import { trackedLazyImport } from "../LazyScreen.jsx";
 
-const FilmPlannerConnection = lazy(() => import("./FilmPlannerConnection.jsx"));
+const FilmPlannerConnection = lazy(() => trackedLazyImport(() => import("./FilmPlannerConnection.jsx")));
 
 export function FilmPlanning({ draft, availability, operation, disabled, installError, installJob, models = [], onChange, onStart, onCancel, onApply, onInstall, onNotice, onRefreshAvailability, token }) {
   const [maxRepairRounds, setMaxRepairRounds] = useState("2");
@@ -79,7 +81,10 @@ export function FilmPlanning({ draft, availability, operation, disabled, install
           : "New drafts use the built-in prompt refiner. Qwen3.8-27B is not required."}
       </p>
       {planning.provider === "native" && availability != null && !qwen?.available ? (
-        <button disabled={disabled || installActive || !qwen?.modelId} onClick={() => onInstall(qwen.modelId)} type="button">Install Qwen3.8-27B (large download)</button>
+        <>
+          <HelpLink anchor="native-qwen38-27b" topic="film-editor-guide">About the Qwen3.8-27B planner</HelpLink>
+          <button disabled={disabled || installActive || !qwen?.modelId} onClick={() => onInstall(qwen.modelId)} type="button">Install Qwen3.8-27B (large download)</button>
+        </>
       ) : null}
       {installJob ? <div aria-live="polite" className={`ve-film-operation is-${installJob.status}`}>
         <strong>Qwen3.8-27B download: {installJob.status}</strong>

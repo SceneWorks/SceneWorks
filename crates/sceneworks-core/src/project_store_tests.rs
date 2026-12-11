@@ -1,23 +1,30 @@
 use super::{
-    apply_project_migrations, backfill_upscale_variant_lineage, build_generated_asset_sidecar,
-    build_image_sidecar_parts, build_video_sidecar_parts, connect_project_db,
-    ensure_project_db_ready, fail_next_asset_index_db_mutation, fail_next_asset_poster_db_read,
-    fail_next_asset_sidecar_remove, fail_next_upscale_lineage_db_read, find_timeline_file,
-    guess_mime_from_filename, index_timeline, install_ensure_ready_before_lock_hook,
-    is_safe_relative_path, is_safe_upload_extension, normalize_asset_tags, normalize_image_upload,
-    read_json, read_registry_payload, upload_extension, upscale_lineage_group, write_json,
-    AssetIndexMutation, AssetScope, AssetStatusPatch, CharacterCreateInput, CharacterLookInput,
-    CharacterReferenceInput, FilmReferenceInput, ProjectStore, ProjectStoreError, UploadAsset,
-    WorkflowScan, ASSET_INDEX_DIRTY_MARKER, ASSET_INDEX_VERSION, ASSET_INDEX_VERSION_KEY,
+    apply_project_migrations, asset_index_is_dirty, backfill_upscale_variant_lineage,
+    build_generated_asset_sidecar, build_image_sidecar_parts, build_video_sidecar_parts,
+    connect_project_db, ensure_project_db_ready, fail_next_asset_index_db_mutation,
+    fail_next_asset_poster_db_read, fail_next_asset_sidecar_remove,
+    fail_next_upscale_lineage_db_read, find_timeline_file, guess_mime_from_filename,
+    index_timeline, install_ensure_ready_before_lock_hook, is_safe_relative_path,
+    is_safe_upload_extension, normalize_asset_tags, normalize_image_upload, read_json,
+    read_registry_payload, set_asset_trash_hook, upload_extension, upscale_lineage_group,
+    write_json, AssetIndexMutation, AssetPurgeIntent, AssetPurgeOutcome, AssetScope,
+    AssetStatusPatch, CharacterCreateInput, CharacterLookInput, CharacterReferenceInput,
+    FilmReferenceInput, ProjectStore, ProjectStoreError, UploadAsset, WorkflowScan,
+    ASSET_INDEX_DIRTY_MARKER, ASSET_INDEX_MUTATIONS_DIR, ASSET_INDEX_VERSION,
+    ASSET_INDEX_VERSION_KEY, ASSET_PURGE_INTENTS_DIR, ASSET_PURGE_STAGING_DIR,
     GLOBAL_KEYPOINTS_PROJECT_ID, GLOBAL_POSES_PROJECT_ID, IMPORTED_WORKFLOW_KEY,
-    MAX_REGISTRY_BYTES, ORPHANED_SIDECAR_DIR, PROJECT_FOLDERS, PROJECT_SCHEMA_VERSION,
-    REFERENCE_PACK_SCHEMA_VERSION, SAFE_UPLOAD_EXTENSIONS, UPSCALE_LINEAGE_QUERY,
+    MAX_ASSET_PURGE_BATCH, MAX_REGISTRY_BYTES, ORPHANED_SIDECAR_DIR, PROJECT_FOLDERS,
+    PROJECT_SCHEMA_VERSION, REFERENCE_PACK_SCHEMA_VERSION, SAFE_UPLOAD_EXTENSIONS,
+    UPSCALE_LINEAGE_QUERY,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use std::sync::Arc;
 use std::time::Duration;
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 fn jpeg_fixture(rgb: [u8; 3]) -> Vec<u8> {
     let mut bytes = Vec::new();
@@ -25,6 +32,412 @@ fn jpeg_fixture(rgb: [u8; 3]) -> Vec<u8> {
         .encode(&rgb, 1, 1, image::ExtendedColorType::Rgb8)
         .expect("test JPEG encodes");
     bytes
+}
+
+#[test]
+fn dataset_source_assets_reuse_saved_files_without_catalog_entries() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = ProjectStore::new(temp.path().join("data"), "test-version");
+    let project = store.create_project("Dataset sources").unwrap();
+    let source = temp.path().join("original.jpg");
+    fs::write(&source, jpeg_fixture([255, 0, 0])).unwrap();
+    let original = store
+        .import_asset(
+            &project.id,
+            UploadAsset {
+                filename: "original.jpg".into(),
+                content_type: Some("image/jpeg".into()),
+                source_path: source,
+                source_asset_id: None,
+                provenance: None,
+            },
+        )
+        .unwrap();
+    let dataset = store.create_training_dataset(&project.id, serde_json::from_value(json!({
+        "name": "Portraits", "items": [{ "assetId": original["id"], "displayName": "Edited portrait" }]
+    })).unwrap()).unwrap();
+    let item = &dataset.items[0];
+    let id = format!("dataset-item:{}:{}", dataset.id, item.id);
+    let root = store.find_project_path(&project.id).unwrap();
+    let saved = crate::training_store::dataset_item_path(&root, &dataset, item).unwrap();
+    // The dataset's saved pixels can differ from the original Library source.
+    let edited = jpeg_fixture([0, 0, 255]);
+    fs::write(&saved, &edited).unwrap();
+    let asset = store.get_asset(&project.id, &id).unwrap();
+    assert_eq!(asset["origin"], "dataset_source");
+    assert_eq!(asset["displayName"], "Edited portrait");
+    assert_eq!(asset["file"]["mimeType"], "image/jpeg");
+    let resolved = store.resolve_asset_media_path(&project.id, &id).unwrap();
+    assert_eq!(fs::canonicalize(&saved).unwrap(), resolved);
+    assert_eq!(fs::read(resolved).unwrap(), edited);
+    let listed = store
+        .list_assets(&project.id, true, true, AssetScope::All)
+        .unwrap();
+    assert_eq!(
+        listed.len(),
+        1,
+        "source lookup must not create a catalog entry"
+    );
+    assert_eq!(listed[0]["id"], original["id"]);
+    // A source is read-only: asset mutation APIs must never delete dataset files.
+    assert!(store.find_asset_sidecar(&root, &id).is_err());
+    assert!(saved.is_file());
+    // The native worker records its first reference as the generated image's
+    // source parent. Publication must resolve that read-only source too.
+    let mut fact = orphan_test_fact("dataset-edit");
+    fact["mode"] = json!("edit_image");
+    fact["model"] = json!("minimax_h3_image");
+    fact["sourceAssetId"] = json!(id);
+    let output = root.join(fact["mediaPath"].as_str().unwrap());
+    fs::create_dir_all(output.parent().unwrap()).unwrap();
+    fs::write(&output, &edited).unwrap();
+    let published = store
+        .persist_generated_asset(&project.id, "edit-job", "genset", &fact)
+        .unwrap();
+    assert_eq!(published["lineage"]["parents"], json!([id]));
+    assert_eq!(
+        store.get_asset(&project.id, "dataset-edit").unwrap()["id"],
+        "dataset-edit"
+    );
+    let listed = store
+        .list_assets(&project.id, true, true, AssetScope::All)
+        .unwrap();
+    assert_eq!(
+        listed.len(),
+        2,
+        "publish only the output, never a copied source"
+    );
+    assert!(listed.iter().all(|asset| asset["id"] != id));
+    let other = store.create_project("Other project").unwrap();
+    assert!(store.get_asset(&other.id, &id).is_err());
+    for invalid in [
+        "dataset-item:../escape:item",
+        "dataset-item:valid:../../escape",
+        "dataset-item:valid:item:extra",
+    ] {
+        assert!(store.get_asset(&project.id, invalid).is_err());
+    }
+    fs::remove_file(saved).unwrap();
+    assert!(
+        store.get_asset(&project.id, &id).is_err(),
+        "missing sources cannot silently fall back to the original"
+    );
+}
+
+#[test]
+fn dataset_source_assets_measure_the_saved_file_not_manifest_dimensions() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = ProjectStore::new(temp.path().join("data"), "test-version");
+    let project = store.create_project("Dataset source sizes").unwrap();
+    let source = temp.path().join("original.jpg");
+    fs::write(&source, jpeg_fixture([255, 0, 0])).unwrap();
+    let original = store
+        .import_asset(
+            &project.id,
+            UploadAsset {
+                filename: "original.jpg".into(),
+                content_type: Some("image/jpeg".into()),
+                source_path: source,
+                source_asset_id: None,
+                provenance: None,
+            },
+        )
+        .unwrap();
+    // The manifest claims a square image, but the saved file is 3x2 landscape.
+    let dataset = store
+        .create_training_dataset(
+            &project.id,
+            serde_json::from_value(json!({
+                "name": "Stale sizes",
+                "items": [{ "assetId": original["id"], "width": 1000, "height": 1000 }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    let item = &dataset.items[0];
+    assert_eq!((item.width, item.height), (Some(1000), Some(1000)));
+    let root = store.find_project_path(&project.id).unwrap();
+    let saved = crate::training_store::dataset_item_path(&root, &dataset, item).unwrap();
+    let mut landscape = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut landscape, 90)
+        .encode(&[0u8; 3 * 2 * 3], 3, 2, image::ExtendedColorType::Rgb8)
+        .unwrap();
+    fs::write(&saved, landscape).unwrap();
+    let id = format!("dataset-item:{}:{}", dataset.id, item.id);
+    let asset = store.get_asset(&project.id, &id).unwrap();
+    assert_eq!(asset["file"]["width"], 3);
+    assert_eq!(asset["file"]["height"], 2);
+}
+
+/// The Asset Library's "add to dataset" action appends: the dataset's own items keep their stored
+/// files and captions, an asset it already holds is skipped, a new image never lands on a file
+/// already in the images folder, and a failed append leaves the dataset exactly as it was.
+#[test]
+fn append_training_dataset_items_adds_new_images_after_the_kept_ones() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = ProjectStore::new(temp.path().join("data"), "test-version");
+    let project = store.create_project("Dataset append").unwrap();
+    let import = |name: &str, rgb: [u8; 3]| {
+        let source = temp.path().join(name);
+        fs::write(&source, jpeg_fixture(rgb)).unwrap();
+        store
+            .import_asset(
+                &project.id,
+                UploadAsset {
+                    filename: name.into(),
+                    content_type: Some("image/jpeg".into()),
+                    source_path: source,
+                    source_asset_id: None,
+                    provenance: None,
+                },
+            )
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let (red, green, blue) = (
+        import("red.jpg", [255, 0, 0]),
+        import("green.jpg", [0, 255, 0]),
+        import("blue.jpg", [0, 0, 255]),
+    );
+    let dataset = store
+        .create_training_dataset(
+            &project.id,
+            serde_json::from_value(json!({
+                "name": "Append",
+                "items": [{ "assetId": red, "caption": { "text": "kept caption" } }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    let kept = dataset.items[0].clone();
+    let root = store.find_project_path(&project.id).unwrap();
+    let images = root
+        .join("training")
+        .join("datasets")
+        .join(&dataset.id)
+        .join("images");
+    // A file already named after the next positional id (e.g. a renamed item's image).
+    fs::write(images.join("item_0002.png"), b"not ours").unwrap();
+
+    let appended = store
+        .append_training_dataset_items(
+            &project.id,
+            &dataset.id,
+            serde_json::from_value(json!({
+                "items": [
+                    { "assetId": green },
+                    { "assetId": red },
+                    { "assetId": blue, "id": "item_0001" },
+                    { "assetId": green },
+                ]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    assert_eq!(appended.added_item_ids, ["item_0003", "item_0004"]);
+    assert_eq!(appended.skipped_asset_ids, [red.clone(), green.clone()]);
+    let saved = &appended.dataset;
+    assert_eq!(saved.version, dataset.version + 1);
+    assert_eq!(saved.items.len(), 3);
+    assert_eq!(saved.items[0], kept, "the kept item is not re-materialized");
+    assert_eq!(saved.items[0].caption.text, "kept caption");
+    assert_eq!(
+        saved.items[1..]
+            .iter()
+            .map(|item| (item.id.as_str(), item.asset_id.as_deref()))
+            .collect::<Vec<_>>(),
+        [
+            ("item_0003", Some(green.as_str())),
+            ("item_0004", Some(blue.as_str()))
+        ]
+    );
+    for item in &saved.items[1..] {
+        let file = crate::training_store::dataset_item_path(&root, saved, item).unwrap();
+        assert!(file.is_file(), "{} was stored", item.path);
+        assert!(item.content_hash.is_some());
+    }
+    assert_eq!(fs::read(images.join("item_0002.png")).unwrap(), b"not ours");
+    assert_eq!(
+        store
+            .get_training_dataset(&project.id, &dataset.id)
+            .unwrap(),
+        *saved
+    );
+    let summary = store
+        .list_training_datasets(&project.id)
+        .unwrap()
+        .into_iter()
+        .find(|summary| summary.id == dataset.id)
+        .unwrap();
+    assert_eq!((summary.item_count, summary.version), (3, saved.version));
+
+    // One unresolvable asset fails the whole append — even after an earlier image was already
+    // staged — and leaves no file behind.
+    let yellow = import("yellow.jpg", [255, 255, 0]);
+    let before: Vec<_> = fs::read_dir(&images)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    let failed = store.append_training_dataset_items(
+        &project.id,
+        &dataset.id,
+        serde_json::from_value(json!({
+            "items": [{ "assetId": yellow }, { "assetId": "asset_missing" }]
+        }))
+        .unwrap(),
+    );
+    assert!(failed.is_err());
+    let after: Vec<_> = fs::read_dir(&images)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(before.len(), after.len());
+    assert_eq!(
+        store
+            .get_training_dataset(&project.id, &dataset.id)
+            .unwrap(),
+        *saved
+    );
+    let dataset_root = images.parent().unwrap();
+    assert!(fs::read_dir(dataset_root).unwrap().all(|entry| !entry
+        .unwrap()
+        .file_name()
+        .to_string_lossy()
+        .starts_with("images.tmp-")));
+
+    assert!(matches!(
+        store.append_training_dataset_items(
+            &project.id,
+            &dataset.id,
+            serde_json::from_value(json!({ "items": [] })).unwrap(),
+        ),
+        Err(ProjectStoreError::BadRequest(_))
+    ));
+}
+
+#[test]
+fn append_training_dataset_items_index_failure_is_reported_truthfully_and_retry_heals() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = ProjectStore::new(temp.path().join("data"), "test-version");
+    let project = store.create_project("Dataset append index").unwrap();
+    let import = |name: &str, rgb: [u8; 3]| {
+        let source = temp.path().join(name);
+        fs::write(&source, jpeg_fixture(rgb)).unwrap();
+        store
+            .import_asset(
+                &project.id,
+                UploadAsset {
+                    filename: name.into(),
+                    content_type: Some("image/jpeg".into()),
+                    source_path: source,
+                    source_asset_id: None,
+                    provenance: None,
+                },
+            )
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let (red, green) = (
+        import("red.jpg", [255, 0, 0]),
+        import("green.jpg", [0, 255, 0]),
+    );
+    let dataset = store
+        .create_training_dataset(
+            &project.id,
+            serde_json::from_value(json!({ "name": "Index", "items": [{ "assetId": red }] }))
+                .unwrap(),
+        )
+        .unwrap();
+    let root = store.find_project_path(&project.id).unwrap();
+    let dataset_root = root.join("training").join("datasets").join(&dataset.id);
+    fn walk(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, out);
+            }
+            out.push(path);
+        }
+    }
+    // Every file and folder in the dataset except the manifest, which is checked through the
+    // store's detail view.
+    let tree = || {
+        let mut paths = Vec::new();
+        walk(&dataset_root, &mut paths);
+        paths
+            .retain(|path| path.file_name().unwrap() != "dataset.sceneworks.training-dataset.json");
+        paths.sort();
+        paths
+    };
+    let summary = || {
+        let summary = store
+            .list_training_datasets(&project.id)
+            .unwrap()
+            .into_iter()
+            .find(|summary| summary.id == dataset.id)
+            .unwrap();
+        (summary.item_count, summary.version)
+    };
+    let request = || serde_json::from_value(json!({ "items": [{ "assetId": green }] })).unwrap();
+
+    // The index write fails once: the request reports failure, and nothing was added —
+    // the detail, the list and the files all still describe the dataset before the request.
+    let files_before = tree();
+    crate::training_store::fail_next_training_dataset_index();
+    assert!(store
+        .append_training_dataset_items(&project.id, &dataset.id, request())
+        .is_err());
+    assert_eq!(
+        store
+            .get_training_dataset(&project.id, &dataset.id)
+            .unwrap(),
+        dataset
+    );
+    assert_eq!(summary(), (1, dataset.version));
+    assert_eq!(tree(), files_before);
+
+    // An identical retry adds the image, and every view agrees.
+    let appended = store
+        .append_training_dataset_items(&project.id, &dataset.id, request())
+        .unwrap();
+    assert_eq!(appended.added_item_ids, ["item_0002"]);
+    assert!(appended.skipped_asset_ids.is_empty());
+    let detail = store
+        .get_training_dataset(&project.id, &dataset.id)
+        .unwrap();
+    assert_eq!(detail, appended.dataset);
+    assert_eq!(summary(), (2, detail.version));
+    for item in &detail.items {
+        assert!(
+            crate::training_store::dataset_item_path(&root, &detail, item)
+                .unwrap()
+                .is_file()
+        );
+    }
+
+    // A stale index row (an index write that failed after the manifest was kept) is repaired by
+    // an identical retry, even though there is nothing new to copy.
+    connect_project_db(&root)
+        .unwrap()
+        .execute(
+            "update training_datasets set item_count = 1, version = ?1 where id = ?2",
+            params![dataset.version, dataset.id],
+        )
+        .unwrap();
+    assert_eq!(summary(), (1, dataset.version));
+    let files_before_retry = tree();
+    let retried = store
+        .append_training_dataset_items(&project.id, &dataset.id, request())
+        .unwrap();
+    assert!(retried.added_item_ids.is_empty());
+    assert_eq!(retried.skipped_asset_ids, [green]);
+    assert_eq!(retried.dataset, detail);
+    assert_eq!(summary(), (2, detail.version));
+    assert_eq!(tree(), files_before_retry);
 }
 
 #[cfg(unix)]
@@ -715,22 +1128,26 @@ fn project_db_schema_fingerprint(connection: &Connection) -> String {
 /// alongside a deliberate schema change — and when you do, you MUST bump
 /// `PROJECT_SCHEMA_VERSION` so the `user_version=` line below changes too.
 const EXPECTED_PROJECT_DB_SCHEMA: &str = concat!(
-        "user_version=10\n",
+        "user_version=11\n",
         "table asset_changes: asset_id TEXT notnull=0 default=NULL pk=1, seq INTEGER notnull=1 default=NULL pk=0, deleted INTEGER notnull=1 default=0 pk=0\n",
         "table assets: id TEXT notnull=0 default=NULL pk=1, type TEXT notnull=1 default=NULL pk=0, display_name TEXT notnull=1 default=NULL pk=0, file_path TEXT notnull=1 default=NULL pk=0, generation_set_id TEXT notnull=0 default=NULL pk=0, created_at TEXT notnull=1 default=NULL pk=0, favorite INTEGER notnull=1 default=0 pk=0, rating INTEGER notnull=1 default=0 pk=0, rejected INTEGER notnull=1 default=0 pk=0, trashed INTEGER notnull=1 default=0 pk=0, sidecar_path TEXT notnull=0 default=NULL pk=0, origin TEXT notnull=0 default=NULL pk=0, asset_json TEXT notnull=0 default=NULL pk=0, source_asset_id TEXT notnull=0 default=NULL pk=0, upscaled_from_asset_id TEXT notnull=0 default=NULL pk=0, sidecar_size INTEGER notnull=0 default=NULL pk=0, sidecar_modified_ns TEXT notnull=0 default=NULL pk=0, sidecar_sha256 TEXT notnull=0 default=NULL pk=0, poster_bytes BLOB notnull=0 default=NULL pk=0, poster_sha256 TEXT notnull=0 default=NULL pk=0\n",
         "table character_looks: id TEXT notnull=0 default=NULL pk=1, character_id TEXT notnull=1 default=NULL pk=0, name TEXT notnull=1 default=NULL pk=0, description TEXT notnull=1 default='' pk=0, approved_reference_ids TEXT notnull=1 default='[]' pk=0, recipe_settings TEXT notnull=1 default='{}' pk=0, created_at TEXT notnull=1 default=NULL pk=0, updated_at TEXT notnull=1 default=NULL pk=0\n",
         "table character_loras: id TEXT notnull=0 default=NULL pk=1, character_id TEXT notnull=1 default=NULL pk=0, lora_id TEXT notnull=0 default=NULL pk=0, name TEXT notnull=1 default=NULL pk=0, source_path TEXT notnull=0 default=NULL pk=0, project_path TEXT notnull=0 default=NULL pk=0, copied_into_project INTEGER notnull=1 default=0 pk=0, category TEXT notnull=1 default='character' pk=0, scope TEXT notnull=1 default='project' pk=0, trigger_words TEXT notnull=1 default='[]' pk=0, default_weight REAL notnull=1 default=1.0 pk=0, compatibility TEXT notnull=1 default='{}' pk=0, created_at TEXT notnull=1 default=NULL pk=0, updated_at TEXT notnull=1 default=NULL pk=0\n",
         "table character_references: character_id TEXT notnull=1 default=NULL pk=1, asset_id TEXT notnull=1 default=NULL pk=2, approved INTEGER notnull=1 default=0 pk=0, role TEXT notnull=1 default='reference' pk=0, notes TEXT notnull=1 default='' pk=0, added_at TEXT notnull=1 default=NULL pk=0, approved_at TEXT notnull=0 default=NULL pk=0\n",
-        "table characters: id TEXT notnull=0 default=NULL pk=1, project_id TEXT notnull=1 default=NULL pk=0, name TEXT notnull=1 default=NULL pk=0, type TEXT notnull=1 default=NULL pk=0, description TEXT notnull=1 default='' pk=0, sidecar_path TEXT notnull=1 default=NULL pk=0, created_at TEXT notnull=1 default=NULL pk=0, updated_at TEXT notnull=1 default=NULL pk=0, archived INTEGER notnull=1 default=0 pk=0\n",
+        "table characters: id TEXT notnull=0 default=NULL pk=1, project_id TEXT notnull=1 default=NULL pk=0, name TEXT notnull=1 default=NULL pk=0, type TEXT notnull=1 default=NULL pk=0, description TEXT notnull=1 default='' pk=0, sidecar_path TEXT notnull=1 default=NULL pk=0, created_at TEXT notnull=1 default=NULL pk=0, updated_at TEXT notnull=1 default=NULL pk=0, archived INTEGER notnull=1 default=0 pk=0, sidecar_stamp TEXT notnull=0 default=NULL pk=0\n",
         "table generation_sets: id TEXT notnull=0 default=NULL pk=1, mode TEXT notnull=1 default=NULL pk=0, model TEXT notnull=1 default=NULL pk=0, prompt TEXT notnull=1 default=NULL pk=0, created_at TEXT notnull=1 default=NULL pk=0, job_id TEXT notnull=0 default=NULL pk=0\n",
         "table project_metadata: key TEXT notnull=0 default=NULL pk=1, value TEXT notnull=1 default=NULL pk=0\n",
         "table saved_voices: id TEXT notnull=0 default=NULL pk=1, project_id TEXT notnull=1 default=NULL pk=0, name TEXT notnull=1 default=NULL pk=0, reference_audio_asset_id TEXT notnull=1 default=NULL pk=0, embedding TEXT notnull=1 default=NULL pk=0, created_at TEXT notnull=1 default=NULL pk=0\n",
         "table timelines: id TEXT notnull=0 default=NULL pk=1, name TEXT notnull=1 default=NULL pk=0, file_path TEXT notnull=1 default=NULL pk=0, aspect_ratio TEXT notnull=1 default=NULL pk=0, width INTEGER notnull=1 default=NULL pk=0, height INTEGER notnull=1 default=NULL pk=0, fps INTEGER notnull=1 default=NULL pk=0, duration REAL notnull=1 default=0 pk=0, created_at TEXT notnull=1 default=NULL pk=0, updated_at TEXT notnull=1 default=NULL pk=0\n",
         "table training_datasets: id TEXT notnull=0 default=NULL pk=1, project_id TEXT notnull=1 default=NULL pk=0, name TEXT notnull=1 default=NULL pk=0, modality TEXT notnull=1 default=NULL pk=0, status TEXT notnull=1 default=NULL pk=0, version INTEGER notnull=1 default=NULL pk=0, item_count INTEGER notnull=1 default=0 pk=0, character_id TEXT notnull=0 default=NULL pk=0, file_path TEXT notnull=1 default=NULL pk=0, created_at TEXT notnull=1 default=NULL pk=0, updated_at TEXT notnull=1 default=NULL pk=0\n",
         "index idx_asset_changes_seq on asset_changes\n",
+        "index idx_assets_generation_set on assets\n",
         "index idx_assets_listing on assets\n",
         "index idx_assets_source_asset on assets\n",
         "index idx_assets_upscaled_from on assets\n",
+        "index idx_character_looks_character on character_looks\n",
+        "index idx_character_loras_character on character_loras\n",
+        "index idx_character_references_asset on character_references\n",
         "index idx_training_datasets_project_updated on training_datasets\n",
         "trigger asset_changes_after_delete on assets\n",
         "trigger asset_changes_after_insert on assets\n",
@@ -2087,7 +2504,7 @@ fn injected_sqlite_reads_abort_or_record_asset_moves() {
         store.move_asset_to_library(&project.id, "move_me"),
         Err(ProjectStoreError::Sqlite(_))
     ));
-    assert!(project_path.join(ASSET_INDEX_DIRTY_MARKER).exists());
+    assert!(index_marked_dirty(&project_path));
     assert_eq!(
         read_json(&sidecar).expect("unmoved sidecar")["origin"],
         json!("character_studio"),
@@ -2102,13 +2519,13 @@ fn injected_sqlite_reads_abort_or_record_asset_moves() {
         .move_asset_to_library(&project.id, "move_me")
         .expect_err("poster database failure propagates");
     assert!(matches!(error, ProjectStoreError::Sqlite(_)), "{error:?}");
-    assert!(project_path.join(ASSET_INDEX_DIRTY_MARKER).exists());
+    assert!(index_marked_dirty(&project_path));
     let repaired = store
         .list_assets(&project.id, true, true, AssetScope::All)
         .expect("dirty marker records and repairs the post-index failure");
     assert_eq!(repaired.len(), 1);
     assert_eq!(repaired[0]["origin"], json!("image_studio"));
-    assert!(!project_path.join(ASSET_INDEX_DIRTY_MARKER).exists());
+    assert!(!index_marked_dirty(&project_path));
 }
 
 /// V-4: a pre-migration project surfaces an EMPTY `assets` table even though
@@ -2815,7 +3232,7 @@ fn dirty_marker_repairs_create_update_trash_and_purge_after_db_failure() {
             "prompt": "repair",
         })
     };
-    let marker_exists = |project_path: &Path| project_path.join(ASSET_INDEX_DIRTY_MARKER).exists();
+    let marker_exists = |project_path: &Path| index_marked_dirty(project_path);
 
     // Create: the sidecar commits, the injected DB failure leaves the marker,
     // and the next list rebuilds the previously absent row.
@@ -2945,7 +3362,7 @@ fn concurrent_list_waits_for_mutation_owner_before_repairing_marker() {
     });
     barrier.wait();
     assert!(
-        project_path.join(ASSET_INDEX_DIRTY_MARKER).exists(),
+        index_marked_dirty(&project_path),
         "the waiting list cannot clear the active owner's marker"
     );
     assert!(matches!(
@@ -2960,7 +3377,7 @@ fn concurrent_list_waits_for_mutation_owner_before_repairing_marker() {
         .expect("repair succeeds");
     list_thread.join().unwrap();
     assert_eq!(listed[0]["displayName"], json!("After"));
-    assert!(!project_path.join(ASSET_INDEX_DIRTY_MARKER).exists());
+    assert!(!index_marked_dirty(&project_path));
 }
 
 #[test]
@@ -2994,13 +3411,13 @@ fn native_asset_persistence_repairs_after_index_failure() {
     assert!(project_path
         .join("recipes/native_asset.recipe.json")
         .exists());
-    assert!(project_path.join(ASSET_INDEX_DIRTY_MARKER).exists());
+    assert!(index_marked_dirty(&project_path));
 
     let listed = store
         .list_assets(&project.id, true, true, AssetScope::All)
         .unwrap();
     assert_eq!(listed[0]["id"], json!("native_asset"));
-    assert!(!project_path.join(ASSET_INDEX_DIRTY_MARKER).exists());
+    assert!(!index_marked_dirty(&project_path));
 }
 
 #[test]
@@ -3033,7 +3450,7 @@ fn purge_sidecar_remove_failure_is_pruned_before_marker_clear() {
         .is_err());
     assert!(!media_path.exists());
     assert!(sidecar_path.exists());
-    assert!(project_path.join(ASSET_INDEX_DIRTY_MARKER).exists());
+    assert!(index_marked_dirty(&project_path));
 
     assert!(store
         .list_assets(&project.id, true, true, AssetScope::All)
@@ -3044,7 +3461,7 @@ fn purge_sidecar_remove_failure_is_pruned_before_marker_clear() {
         .join(ORPHANED_SIDECAR_DIR)
         .join("partial_purge.sceneworks.json")
         .exists());
-    assert!(!project_path.join(ASSET_INDEX_DIRTY_MARKER).exists());
+    assert!(!index_marked_dirty(&project_path));
 }
 
 #[test]
@@ -3868,7 +4285,7 @@ fn dirty_marker_repair_reconciles_poster_blob_after_db_failure() {
             },
         )
         .is_err());
-    assert!(project_path.join(ASSET_INDEX_DIRTY_MARKER).exists());
+    assert!(index_marked_dirty(&project_path));
     let listed = store
         .list_assets(&project.id, true, true, AssetScope::All)
         .unwrap();
@@ -3891,7 +4308,7 @@ fn dirty_marker_repair_reconciles_poster_blob_after_db_failure() {
         store.get_asset_poster(&project.id, "repaired", &old_sha),
         Err(ProjectStoreError::NotFound(_))
     ));
-    assert!(!project_path.join(ASSET_INDEX_DIRTY_MARKER).exists());
+    assert!(!index_marked_dirty(&project_path));
 }
 
 #[test]
@@ -4596,6 +5013,44 @@ fn create_pose_asset_copies_skeleton_and_writes_pose_sidecar() {
 }
 
 #[test]
+fn import_asset_records_stored_image_dimensions() {
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let store = ProjectStore::new(temp_dir.path().join("data"), "test-version");
+    let project = store
+        .create_project("Dataset edits")
+        .expect("project creates");
+    for (extension, width, height) in [("png", 300, 200), ("jpg", 200, 300), ("webp", 180, 120)] {
+        let source = temp_dir.path().join(format!("saved-crop.{extension}"));
+        image::RgbImage::new(width, height)
+            .save(&source)
+            .expect("image writes");
+        let original_bytes = fs::read(&source).expect("source reads");
+        let asset = store
+            .import_asset(
+                &project.id,
+                UploadAsset {
+                    filename: format!("saved-crop.{extension}"),
+                    content_type: None,
+                    source_path: source,
+                    source_asset_id: None,
+                    provenance: Some(json!({"datasetId": "photos", "datasetItemId": extension})),
+                },
+            )
+            .expect("image imports");
+        assert_eq!(asset["file"]["width"], width, "{extension}");
+        assert_eq!(asset["file"]["height"], height, "{extension}");
+        let stored = store
+            .get_asset(&project.id, asset["id"].as_str().expect("asset id"))
+            .expect("persisted asset reads");
+        assert_eq!(stored["file"], asset["file"]);
+        let media = store
+            .project_file(&project.id, asset["file"]["path"].as_str().expect("path"))
+            .expect("stored file");
+        assert_eq!(fs::read(media.path).expect("stored bytes"), original_bytes);
+    }
+}
+
+#[test]
 fn import_asset_records_source_lineage_and_provenance() {
     // Image Editor Save (sc-2434): a rasterized edit is uploaded with the id
     // of the asset it was opened from + an edit-chain provenance blob. The new
@@ -4622,6 +5077,9 @@ fn import_asset_records_source_lineage_and_provenance() {
         .expect("source imports");
     let source_id = source["id"].as_str().expect("source id").to_owned();
     assert_eq!(source["lineage"]["sourceAssetId"], Value::Null);
+    // Unreadable headers remain an honest unknown rather than invented dimensions.
+    assert_eq!(source["file"]["width"], Value::Null);
+    assert_eq!(source["file"]["height"], Value::Null);
 
     // The edited bitmap saved from the editor, derived from the source.
     let edited_file = temp_dir.path().join("source-edited.png");
@@ -5889,9 +6347,9 @@ fn the_workflow_scan_reads_chunks_and_never_the_pixels() {
     let project_path = store.find_project_path(&project.id).expect("project path");
     let stored = project_path.join(asset["file"]["path"].as_str().expect("path"));
     assert_eq!(std::fs::read(&stored).expect("read stored"), undecodable);
-    // Dimensions stay unread, as they are today: nothing opened the image to fill them in.
-    assert_eq!(asset["file"]["width"], Value::Null);
-    assert_eq!(asset["file"]["height"], Value::Null);
+    // The intact header still supplies dimensions without decoding the broken pixel stream.
+    assert_eq!(asset["file"]["width"], 9);
+    assert_eq!(asset["file"]["height"], 7);
 }
 
 #[test]
@@ -6971,6 +7429,765 @@ fn purge_asset_removes_safe_media_and_sidecar_in_trash_and_permanent_modes() {
             Err(ProjectStoreError::NotFound(_))
         ));
     }
+}
+
+fn persist_image(store: &ProjectStore, project_id: &str, asset_id: &str) {
+    let media_rel = format!("assets/images/{asset_id}.png");
+    let project_path = store.find_project_path(project_id).expect("project path");
+    store
+        .persist_generated_asset(
+            project_id,
+            "job-1",
+            "set",
+            &json!({
+                "assetId": asset_id,
+                "mediaPath": media_rel,
+                "mimeType": "image/png",
+                "displayName": asset_id,
+                "createdAt": "2026-12-08T00:00:00Z",
+                "mode": "text_to_image",
+                "model": "test",
+                "adapter": "test",
+                "prompt": "test"
+            }),
+        )
+        .expect("asset persists");
+    std::fs::write(project_path.join(&media_rel), b"media").expect("media writes");
+}
+
+fn persist_discarded_image(store: &ProjectStore, project_id: &str, asset_id: &str) {
+    persist_image(store, project_id, asset_id);
+    store
+        .delete_asset(project_id, asset_id)
+        .expect("asset discards");
+}
+
+/// The purge intent files recorded for `asset_id` (one per purge operation).
+fn purge_intents(project_path: &Path, asset_id: &str) -> Vec<std::path::PathBuf> {
+    let Ok(entries) = std::fs::read_dir(project_path.join(ASSET_PURGE_INTENTS_DIR)) else {
+        return Vec::new();
+    };
+    let prefix = format!("{asset_id}-");
+    entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(&prefix))
+        })
+        .collect()
+}
+
+/// Remove targets the way the OS trash would, for hooks that let the purge succeed.
+fn remove_trash_targets(targets: &[std::path::PathBuf]) -> Result<(), String> {
+    for target in targets {
+        let removed = if target.is_dir() {
+            std::fs::remove_dir_all(target)
+        } else {
+            std::fs::remove_file(target)
+        };
+        removed.map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+#[test]
+fn purge_asset_releases_the_project_lock_while_the_os_trash_runs() {
+    // The OS trash call is unbounded (a Windows shell prompt held one for 270 s in the
+    // field). Discards, listings and poster reads of the same project must not queue
+    // behind it.
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let store = ProjectStore::new(temp_dir.path().join("data"), "test-version");
+    let project = store.create_project("Slow trash").expect("project creates");
+    persist_discarded_image(&store, &project.id, "purging");
+    let other_media = "assets/images/other.png";
+    persist_image(&store, &project.id, "other");
+
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel::<()>();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let release_rx = std::sync::Mutex::new(release_rx);
+    let entered_tx = std::sync::Mutex::new(entered_tx);
+    let _hook = set_asset_trash_hook(Path::new(&project.path), move |targets| {
+        entered_tx.lock().unwrap().send(()).unwrap();
+        release_rx
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(30))
+            .map_err(|error| error.to_string())?;
+        remove_trash_targets(targets)
+    });
+
+    std::thread::scope(|scope| {
+        let purge = scope.spawn(|| store.purge_asset(&project.id, "purging", false));
+        entered_rx
+            .recv_timeout(Duration::from_secs(30))
+            .expect("purge reaches the OS trash");
+
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let (store, project_id) = (&store, &project.id);
+        scope.spawn(move || {
+            let discarded = store.delete_asset(project_id, "other");
+            let listed = store.list_assets(project_id, true, true, AssetScope::All);
+            done_tx.send((discarded, listed)).ok();
+        });
+        let concurrent = done_rx.recv_timeout(Duration::from_secs(10));
+        let intent_survived = !purge_intents(Path::new(&project.path), "purging").is_empty();
+        release_tx.send(()).expect("hook releases");
+        let (discarded, listed) =
+            concurrent.expect("discard and listing finish while the OS trash is pending");
+        discarded.expect("concurrent discard succeeds");
+        let listed = listed.expect("concurrent listing succeeds");
+        assert_eq!(
+            listed.len(),
+            2,
+            "the purging asset stays listed until its trash returns"
+        );
+
+        assert!(
+            intent_survived,
+            "a concurrent mutation's index repair must not clear an in-flight purge intent"
+        );
+        let result = purge.join().expect("purge thread").expect("purge succeeds");
+        assert_eq!(result.status, "purged");
+    });
+    assert!(!std::path::PathBuf::from(&project.path)
+        .join(ASSET_PURGE_INTENTS_DIR)
+        .exists());
+
+    assert!(matches!(
+        store.get_asset(&project.id, "purging"),
+        Err(ProjectStoreError::NotFound(_))
+    ));
+    let project_path = std::path::PathBuf::from(&project.path);
+    assert!(!project_path.join("trash/purging").exists());
+    assert!(!project_path.join(other_media).exists());
+    assert_eq!(
+        store.get_asset(&project.id, "other").unwrap()["status"]["trashed"],
+        true
+    );
+    let listed = store
+        .list_assets(&project.id, true, true, AssetScope::All)
+        .unwrap();
+    assert_eq!(listed.len(), 1);
+}
+
+#[test]
+fn purge_asset_reports_trash_unavailable_and_keeps_the_asset_when_the_os_trash_fails() {
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let store = ProjectStore::new(temp_dir.path().join("data"), "test-version");
+    let project = store
+        .create_project("Trash fails")
+        .expect("project creates");
+    persist_discarded_image(&store, &project.id, "kept");
+    let _hook = set_asset_trash_hook(Path::new(&project.path), |_| {
+        Err("injected OS-trash failure".to_owned())
+    });
+
+    let result = store
+        .purge_asset(&project.id, "kept", false)
+        .expect("purge reports instead of failing");
+    assert_eq!(result.status, "trash_unavailable");
+    let asset = store.get_asset(&project.id, "kept").expect("asset is kept");
+    assert_eq!(asset["status"]["trashed"], true);
+    let media = asset["file"]["path"].as_str().unwrap();
+    assert!(std::path::PathBuf::from(&project.path).join(media).exists());
+
+    let result = store
+        .purge_asset(&project.id, "kept", true)
+        .expect("permanent purge follows the confirmation");
+    assert_eq!(result.status, "purged");
+    assert!(matches!(
+        store.get_asset(&project.id, "kept"),
+        Err(ProjectStoreError::NotFound(_))
+    ));
+}
+
+#[test]
+fn purge_interrupted_after_the_os_trash_is_repaired_on_the_next_read() {
+    // The lock is released for the trash call, so the dirty marker cannot cover that
+    // window: a concurrent mutation would repair and clear it. The per-asset intent
+    // must survive a process death between the trash call and the record removal.
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let store = ProjectStore::new(temp_dir.path().join("data"), "test-version");
+    let project = store
+        .create_project("Interrupted purge")
+        .expect("project creates");
+    let project_path = std::path::PathBuf::from(&project.path);
+    persist_discarded_image(&store, &project.id, "ghost");
+    persist_image(&store, &project.id, "kept");
+    let _hook = set_asset_trash_hook(&project_path, |targets| {
+        remove_trash_targets(targets)?;
+        panic!("process dies after the OS trash moved the files");
+    });
+
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        store.purge_asset(&project.id, "ghost", false)
+    }));
+    assert!(interrupted.is_err(), "the purge was interrupted");
+    assert_eq!(
+        purge_intents(&project_path, "ghost").len(),
+        1,
+        "the interrupted purge leaves its intent"
+    );
+    assert!(
+        !project_path.join("trash/ghost").exists(),
+        "the files are gone"
+    );
+
+    let listed = store
+        .list_assets(&project.id, true, true, AssetScope::All)
+        .expect("listing repairs the index");
+    let ids: Vec<&str> = listed
+        .iter()
+        .filter_map(|asset| asset["id"].as_str())
+        .collect();
+    assert_eq!(ids, ["kept"], "no ghost row survives the repair");
+    assert!(!project_path.join(ASSET_PURGE_INTENTS_DIR).exists());
+    assert!(!index_marked_dirty(&project_path));
+    assert!(matches!(
+        store.get_asset(&project.id, "ghost"),
+        Err(ProjectStoreError::NotFound(_))
+    ));
+}
+
+#[test]
+fn overlapping_purges_keep_independent_recovery_intents() {
+    // Purge A reaches the OS trash and stalls. Purge B of the same asset fails its
+    // trash call without moving anything and returns trash_unavailable. A then moves
+    // the files and the process dies before index cleanup. B finishing must not
+    // have removed A's recovery record.
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let store = ProjectStore::new(temp_dir.path().join("data"), "test-version");
+    let project = store
+        .create_project("Overlapping purges")
+        .expect("project creates");
+    let project_path = std::path::PathBuf::from(&project.path);
+    persist_discarded_image(&store, &project.id, "ghost");
+
+    let calls = std::sync::atomic::AtomicUsize::new(0);
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel::<()>();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let entered_tx = std::sync::Mutex::new(entered_tx);
+    let release_rx = std::sync::Mutex::new(release_rx);
+    let _hook = set_asset_trash_hook(&project_path, move |targets| {
+        if calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0 {
+            return Err("injected OS-trash failure".to_owned());
+        }
+        entered_tx.lock().unwrap().send(()).unwrap();
+        release_rx
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(30))
+            .map_err(|error| error.to_string())?;
+        remove_trash_targets(targets)?;
+        panic!("process dies after the OS trash moved the files");
+    });
+
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| store.purge_asset(&project.id, "ghost", false));
+        entered_rx
+            .recv_timeout(Duration::from_secs(30))
+            .expect("first purge reaches the OS trash");
+        let second = store
+            .purge_asset(&project.id, "ghost", false)
+            .expect("second purge reports");
+        assert_eq!(second.status, "trash_unavailable");
+        assert_eq!(
+            purge_intents(&project_path, "ghost").len(),
+            1,
+            "the failed purge removed only its own intent"
+        );
+        release_tx.send(()).expect("hook releases");
+        assert!(first.join().is_err(), "the first purge was interrupted");
+    });
+
+    assert_eq!(purge_intents(&project_path, "ghost").len(), 1);
+    let listed = store
+        .list_assets(&project.id, true, true, AssetScope::All)
+        .expect("listing repairs the index");
+    assert!(listed.is_empty(), "no ghost row survives the repair");
+    assert!(!project_path.join(ASSET_PURGE_INTENTS_DIR).exists());
+}
+
+#[test]
+fn trash_failure_inside_a_trashed_directory_keeps_recovery_state() {
+    // A discarded asset's footprint is the single `trash/<id>` directory. The shell
+    // can delete part of its contents and then fail, so the directory still exists.
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let store = ProjectStore::new(temp_dir.path().join("data"), "test-version");
+    let project = store
+        .create_project("Partial dir trash")
+        .expect("project creates");
+    let project_path = std::path::PathBuf::from(&project.path);
+    persist_discarded_image(&store, &project.id, "partial");
+    let media = project_path.join(
+        store.get_asset(&project.id, "partial").unwrap()["file"]["path"]
+            .as_str()
+            .unwrap(),
+    );
+    assert!(media.starts_with(project_path.join("trash").join("partial")));
+    let removed = media.clone();
+    let _hook = set_asset_trash_hook(&project_path, move |targets| {
+        assert_eq!(targets.len(), 1, "the trash directory is the single target");
+        std::fs::remove_file(&removed).map_err(|error| error.to_string())?;
+        Err("the operation was cancelled".to_owned())
+    });
+
+    let result = store
+        .purge_asset(&project.id, "partial", false)
+        .expect("purge reports");
+    assert_eq!(result.status, "trash_unavailable");
+    assert!(
+        project_path.join("trash/partial").is_dir(),
+        "directory remains"
+    );
+    assert!(!media.exists(), "media went");
+    assert!(
+        index_marked_dirty(&project_path),
+        "the partial deletion leaves the dirty marker for the next read"
+    );
+}
+
+#[test]
+fn purge_asset_finishes_when_a_racing_purge_already_trashed_the_files() {
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let store = ProjectStore::new(temp_dir.path().join("data"), "test-version");
+    let project = store
+        .create_project("Racing purge")
+        .expect("project creates");
+    persist_discarded_image(&store, &project.id, "raced");
+    // The files vanish under the call and the trash then reports them missing.
+    let _hook = set_asset_trash_hook(Path::new(&project.path), |targets| {
+        remove_trash_targets(targets)?;
+        Err("the source does not exist or is unavailable".to_owned())
+    });
+
+    let result = store
+        .purge_asset(&project.id, "raced", false)
+        .expect("purge completes");
+    assert_eq!(result.status, "purged");
+    assert!(matches!(
+        store.get_asset(&project.id, "raced"),
+        Err(ProjectStoreError::NotFound(_))
+    ));
+}
+
+fn purge_outcome_statuses(outcomes: &[(String, AssetPurgeOutcome)]) -> Vec<(&str, &str)> {
+    outcomes
+        .iter()
+        .map(|(id, outcome)| (id.as_str(), outcome.status()))
+        .collect()
+}
+
+fn asset_ids(ids: &[&str]) -> Vec<String> {
+    ids.iter().map(|id| (*id).to_owned()).collect()
+}
+
+fn is_staging_folder(path: &Path) -> bool {
+    path.components()
+        .any(|component| component.as_os_str() == ASSET_PURGE_STAGING_DIR)
+}
+
+#[test]
+fn purge_assets_recycles_a_whole_batch_as_one_staged_folder() {
+    // Empty Trash on a large Trashcan: the Windows shell costs ~120 ms per recycled
+    // item even within one call, so the batch must reach the OS trash as a single
+    // staged folder rather than one item per asset.
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let store = ProjectStore::new(temp_dir.path().join("data"), "test-version");
+    let project = store
+        .create_project("Batch purge")
+        .expect("project creates");
+    let project_path = std::path::PathBuf::from(&project.path);
+    for id in ["one", "two", "three"] {
+        persist_discarded_image(&store, &project.id, id);
+    }
+    persist_image(&store, &project.id, "kept");
+    let calls = Arc::new(std::sync::Mutex::new(Vec::<Vec<std::path::PathBuf>>::new()));
+    let recorded = calls.clone();
+    let _hook = set_asset_trash_hook(&project_path, move |targets| {
+        let staged = targets
+            .iter()
+            .map(|target| {
+                let mut names: Vec<String> = std::fs::read_dir(target)
+                    .map(|entries| {
+                        entries
+                            .filter_map(Result::ok)
+                            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                names.sort();
+                (target.clone(), names)
+            })
+            .collect::<Vec<_>>();
+        recorded
+            .lock()
+            .unwrap()
+            .push(staged.iter().map(|(target, _)| target.clone()).collect());
+        assert_eq!(staged.len(), 1);
+        assert_eq!(
+            staged[0].1,
+            ["one", "three", "two"],
+            "every asset is staged"
+        );
+        remove_trash_targets(targets)
+    });
+
+    let outcomes = store
+        .purge_assets(
+            &project.id,
+            &asset_ids(&["one", "missing", "two", "one", "three"]),
+            false,
+        )
+        .expect("batch purges");
+    assert_eq!(
+        purge_outcome_statuses(&outcomes),
+        [
+            ("one", "purged"),
+            ("missing", "not_found"),
+            ("two", "purged"),
+            ("three", "purged"),
+        ],
+        "one outcome per distinct id, in request order"
+    );
+    let calls = calls.lock().unwrap();
+    assert_eq!(calls.len(), 1, "a single OS-trash call for the whole batch");
+    assert!(is_staging_folder(&calls[0][0]));
+    for id in ["one", "two", "three"] {
+        assert!(!project_path.join("trash").join(id).exists());
+    }
+    let listed = store
+        .list_assets(&project.id, true, true, AssetScope::All)
+        .expect("listing reads");
+    let ids: Vec<&str> = listed
+        .iter()
+        .filter_map(|asset| asset["id"].as_str())
+        .collect();
+    assert_eq!(ids, ["kept"]);
+    assert!(!project_path.join(ASSET_PURGE_INTENTS_DIR).exists());
+    assert!(!project_path.join(ASSET_PURGE_STAGING_DIR).exists());
+    assert!(!index_marked_dirty(&project_path));
+}
+
+#[test]
+fn purge_assets_reports_only_the_refused_assets_as_trash_unavailable() {
+    // The OS trash refuses the staged folder (say, it is larger than the Recycle
+    // Bin allows). The assets go back where they were and are retried one by one,
+    // so only the asset the shell itself refuses awaits a permanent delete.
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let store = ProjectStore::new(temp_dir.path().join("data"), "test-version");
+    let project = store
+        .create_project("Partly refused")
+        .expect("project creates");
+    let project_path = std::path::PathBuf::from(&project.path);
+    for id in ["moved", "refused", "also_moved"] {
+        persist_discarded_image(&store, &project.id, id);
+    }
+    let refused_media = store.get_asset(&project.id, "refused").unwrap()["file"]["path"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = calls.clone();
+    let _hook = set_asset_trash_hook(&project_path, move |targets| {
+        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if targets.iter().any(|target| is_staging_folder(target)) {
+            return Err("the folder is too large for the Recycle Bin".to_owned());
+        }
+        let movable: Vec<_> = targets
+            .iter()
+            .filter(|target| target.file_name().is_none_or(|name| name != "refused"))
+            .cloned()
+            .collect();
+        remove_trash_targets(&movable)?;
+        Err("the file is too large for the Recycle Bin".to_owned())
+    });
+
+    let outcomes = store
+        .purge_assets(
+            &project.id,
+            &asset_ids(&["moved", "refused", "also_moved"]),
+            false,
+        )
+        .expect("batch reports");
+    assert_eq!(
+        purge_outcome_statuses(&outcomes),
+        [
+            ("moved", "purged"),
+            ("refused", "trash_unavailable"),
+            ("also_moved", "purged"),
+        ]
+    );
+    assert_eq!(
+        calls.load(std::sync::atomic::Ordering::SeqCst),
+        3,
+        "the staged folder, then the assets directly, then the refused remainder once"
+    );
+    let asset = store
+        .get_asset(&project.id, "refused")
+        .expect("refused asset is kept");
+    assert_eq!(asset["status"]["trashed"], true);
+    assert_eq!(asset["file"]["path"], refused_media);
+    assert!(
+        project_path.join(&refused_media).exists(),
+        "the refused asset is back where it was"
+    );
+    assert!(!project_path.join(ASSET_PURGE_STAGING_DIR).exists());
+    assert!(
+        !index_marked_dirty(&project_path),
+        "an untouched refused asset needs no repair"
+    );
+
+    let outcomes = store
+        .purge_assets(&project.id, &asset_ids(&["refused"]), true)
+        .expect("permanent purge follows the confirmation");
+    assert_eq!(purge_outcome_statuses(&outcomes), [("refused", "purged")]);
+    let listed = store
+        .list_assets(&project.id, true, true, AssetScope::All)
+        .expect("listing reads");
+    assert!(listed.is_empty());
+}
+
+#[test]
+fn purge_assets_retries_the_rest_when_a_target_vanished_before_the_trash_call() {
+    // The trash crate resolves every path first, so one target removed by a racing
+    // purge fails the whole direct call with nothing moved. The rest must still be
+    // recycled rather than offered for permanent deletion.
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let store = ProjectStore::new(temp_dir.path().join("data"), "test-version");
+    let project = store
+        .create_project("Racing batch")
+        .expect("project creates");
+    let project_path = std::path::PathBuf::from(&project.path);
+    for id in ["raced", "second", "third"] {
+        persist_discarded_image(&store, &project.id, id);
+    }
+    let raced_dir = project_path.join("trash").join("raced");
+    let calls = Arc::new(std::sync::Mutex::new(Vec::<Vec<std::path::PathBuf>>::new()));
+    let recorded = calls.clone();
+    let _hook = set_asset_trash_hook(&project_path, move |targets| {
+        let mut calls = recorded.lock().unwrap();
+        calls.push(targets.to_vec());
+        match calls.len() {
+            1 => Err("the staged folder is refused".to_owned()),
+            2 => {
+                std::fs::remove_dir_all(&raced_dir).map_err(|error| error.to_string())?;
+                Err("could not canonicalize a path".to_owned())
+            }
+            _ => remove_trash_targets(targets),
+        }
+    });
+
+    let outcomes = store
+        .purge_assets(
+            &project.id,
+            &asset_ids(&["raced", "second", "third"]),
+            false,
+        )
+        .expect("batch purges");
+    assert_eq!(
+        purge_outcome_statuses(&outcomes),
+        [
+            ("raced", "purged"),
+            ("second", "purged"),
+            ("third", "purged")
+        ]
+    );
+    let calls = calls.lock().unwrap();
+    assert_eq!(calls.len(), 3, "staged, direct, then one retry");
+    assert_eq!(
+        calls[1].len(),
+        3,
+        "the restored assets are retried directly"
+    );
+    assert_eq!(calls[2].len(), 2, "the retry skips the vanished target");
+    assert!(store
+        .list_assets(&project.id, true, true, AssetScope::All)
+        .expect("listing reads")
+        .is_empty());
+}
+
+#[test]
+fn purge_assets_recycles_a_staging_folder_an_interrupted_batch_left_behind() {
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let store = ProjectStore::new(temp_dir.path().join("data"), "test-version");
+    let project = store
+        .create_project("Leftover staging")
+        .expect("project creates");
+    let project_path = std::path::PathBuf::from(&project.path);
+    let leftover = project_path
+        .join(ASSET_PURGE_STAGING_DIR)
+        .join("sceneworks-emptied-trash-leftover");
+    std::fs::create_dir_all(leftover.join("asset_old")).unwrap();
+    std::fs::write(leftover.join("asset_old").join("media.png"), b"media").unwrap();
+    for id in ["one", "two"] {
+        persist_discarded_image(&store, &project.id, id);
+    }
+    let calls = Arc::new(std::sync::Mutex::new(Vec::<Vec<std::path::PathBuf>>::new()));
+    let recorded = calls.clone();
+    let _hook = set_asset_trash_hook(&project_path, move |targets| {
+        recorded.lock().unwrap().push(targets.to_vec());
+        remove_trash_targets(targets)
+    });
+
+    let outcomes = store
+        .purge_assets(&project.id, &asset_ids(&["one", "two"]), false)
+        .expect("batch purges");
+    assert!(outcomes
+        .iter()
+        .all(|(_, outcome)| outcome.status() == "purged"));
+    let calls = calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(
+        calls[0].len(),
+        2,
+        "this batch's folder and the leftover one"
+    );
+    assert!(calls[0]
+        .iter()
+        .any(|target| target.file_name() == leftover.file_name()));
+    assert!(!leftover.exists());
+    assert!(!project_path.join(ASSET_PURGE_STAGING_DIR).exists());
+}
+
+/// A directory link that needs no privilege: a junction on Windows, a symlink elsewhere.
+fn link_dir_for_test(target: &Path, link: &Path) {
+    #[cfg(windows)]
+    assert!(std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(link)
+        .arg(target)
+        .status()
+        .expect("mklink runs")
+        .success());
+    #[cfg(not(windows))]
+    std::os::unix::fs::symlink(target, link).expect("symlink creates");
+}
+
+fn unlink_dir_for_test(link: &Path) {
+    #[cfg(windows)]
+    std::fs::remove_dir(link).expect("junction removes");
+    #[cfg(not(windows))]
+    std::fs::remove_file(link).expect("symlink removes");
+}
+
+#[test]
+fn purge_assets_never_stages_into_or_sweeps_a_linked_staging_root() {
+    // A staging root linked outside the project must neither receive the batch nor
+    // have its (external) children recycled as interrupted batches.
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let store = ProjectStore::new(temp_dir.path().join("data"), "test-version");
+    let project = store
+        .create_project("Linked staging root")
+        .expect("project creates");
+    let project_path = std::path::PathBuf::from(&project.path);
+    let external = temp_dir.path().join("external");
+    std::fs::create_dir_all(external.join("unrelated")).unwrap();
+    std::fs::write(external.join("unrelated").join("keep.txt"), b"keep").unwrap();
+    let staging_root = project_path.join(ASSET_PURGE_STAGING_DIR);
+    link_dir_for_test(&external, &staging_root);
+    for id in ["one", "two"] {
+        persist_discarded_image(&store, &project.id, id);
+    }
+    let calls = Arc::new(std::sync::Mutex::new(Vec::<Vec<std::path::PathBuf>>::new()));
+    let recorded = calls.clone();
+    let _hook = set_asset_trash_hook(&project_path, move |targets| {
+        recorded.lock().unwrap().push(targets.to_vec());
+        remove_trash_targets(targets)
+    });
+
+    let outcomes = store
+        .purge_assets(&project.id, &asset_ids(&["one", "two"]), false)
+        .expect("batch purges");
+    assert_eq!(
+        purge_outcome_statuses(&outcomes),
+        [("one", "purged"), ("two", "purged")]
+    );
+    let calls = calls.lock().unwrap();
+    assert_eq!(calls.len(), 1, "the assets are recycled directly instead");
+    assert_eq!(calls[0].len(), 2);
+    assert!(calls[0].iter().all(|target| !is_staging_folder(target)));
+    assert!(external.join("unrelated").join("keep.txt").exists());
+    assert_eq!(std::fs::read_dir(&external).unwrap().count(), 1);
+    unlink_dir_for_test(&staging_root);
+}
+
+#[test]
+fn purge_assets_never_sweeps_a_link_inside_the_staging_root() {
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let store = ProjectStore::new(temp_dir.path().join("data"), "test-version");
+    let project = store
+        .create_project("Linked leftover")
+        .expect("project creates");
+    let project_path = std::path::PathBuf::from(&project.path);
+    let external = temp_dir.path().join("external");
+    std::fs::create_dir_all(&external).unwrap();
+    std::fs::write(external.join("keep.txt"), b"keep").unwrap();
+    let staging_root = project_path.join(ASSET_PURGE_STAGING_DIR);
+    std::fs::create_dir_all(&staging_root).unwrap();
+    let link = staging_root.join("sceneworks-emptied-trash-linked");
+    link_dir_for_test(&external, &link);
+    for id in ["one", "two"] {
+        persist_discarded_image(&store, &project.id, id);
+    }
+    let calls = Arc::new(std::sync::Mutex::new(Vec::<Vec<std::path::PathBuf>>::new()));
+    let recorded = calls.clone();
+    let _hook = set_asset_trash_hook(&project_path, move |targets| {
+        recorded.lock().unwrap().push(targets.to_vec());
+        remove_trash_targets(targets)
+    });
+
+    store
+        .purge_assets(&project.id, &asset_ids(&["one", "two"]), false)
+        .expect("batch purges");
+    let calls = calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].len(), 1, "only this batch's own staging folder");
+    assert!(calls[0][0].file_name() != link.file_name());
+    assert!(external.join("keep.txt").exists());
+    unlink_dir_for_test(&link);
+}
+
+#[test]
+fn purge_assets_isolates_a_bad_asset_from_the_rest_of_the_batch() {
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let store = ProjectStore::new(temp_dir.path().join("data"), "test-version");
+    let project = store
+        .create_project("Bad batch member")
+        .expect("project creates");
+    let project_path = std::path::PathBuf::from(&project.path);
+    persist_discarded_image(&store, &project.id, "good");
+    let _hook = set_asset_trash_hook(&project_path, remove_trash_targets);
+
+    let outcomes = store
+        .purge_assets(&project.id, &asset_ids(&["../escape", "good"]), false)
+        .expect("batch purges");
+    assert!(matches!(
+        outcomes[0].1,
+        AssetPurgeOutcome::Failed(ProjectStoreError::BadRequest(_))
+    ));
+    assert_eq!(outcomes[1].1.status(), "purged");
+}
+
+#[test]
+fn purge_assets_bounds_the_batch_size() {
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let store = ProjectStore::new(temp_dir.path().join("data"), "test-version");
+    let project = store.create_project("Huge batch").expect("project creates");
+    let ids: Vec<String> = (0..=MAX_ASSET_PURGE_BATCH)
+        .map(|index| format!("asset_{index}"))
+        .collect();
+    assert!(matches!(
+        store.purge_assets(&project.id, &ids, false),
+        Err(ProjectStoreError::BadRequest(_))
+    ));
+    assert!(store
+        .purge_assets(&project.id, &ids[..MAX_ASSET_PURGE_BATCH], true)
+        .expect("a full batch of unknown ids reports")
+        .iter()
+        .all(|(_, outcome)| outcome.status() == "not_found"));
 }
 
 #[test]
@@ -9395,4 +10612,170 @@ fn a_builtin_generation_records_no_imported_identity() {
         recipe["normalizedSettings"]["referenceAssetIds"],
         json!(["img_3", "img_1", "img_2"])
     );
+}
+
+/// v11: lookups that scanned whole tables on a large project now search an index —
+/// the generation-set fan-out every job completion runs (72-108 ms on an 18k-asset
+/// project, inside a write transaction), the purge/move character-reference
+/// pre-check, and character look/LoRA rewrites.
+#[test]
+fn hot_project_lookups_search_their_indexes() {
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let store = ProjectStore::new(temp_dir.path().join("data"), "test-version");
+    let project = store.create_project("Query plans").unwrap();
+    let project_path = store.find_project_path(&project.id).unwrap();
+    ensure_project_db_ready(&project_path).unwrap();
+    let connection = connect_project_db(&project_path).unwrap();
+    for (sql, index) in [
+        (
+            "select id, asset_json from assets where generation_set_id = ?1",
+            "idx_assets_generation_set",
+        ),
+        (
+            "select 1 from character_references where asset_id = ?1",
+            "idx_character_references_asset",
+        ),
+        (
+            "delete from character_looks where character_id = ?1",
+            "idx_character_looks_character",
+        ),
+        (
+            "delete from character_loras where character_id = ?1",
+            "idx_character_loras_character",
+        ),
+    ] {
+        let plan = connection
+            .prepare(&format!("explain query plan {sql}"))
+            .unwrap()
+            .query_map(params!["x"], |row| row.get::<_, String>(3))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(plan.contains(index), "`{sql}` must search {index}:\n{plan}");
+    }
+}
+
+/// Whether a mutation left (or is holding) a repair marker: the legacy single marker
+/// or a per-operation one.
+fn index_marked_dirty(project_path: &Path) -> bool {
+    project_path.join(ASSET_INDEX_DIRTY_MARKER).exists()
+        || std::fs::read_dir(project_path.join(ASSET_INDEX_MUTATIONS_DIR))
+            .is_ok_and(|mut entries| entries.next().is_some())
+}
+
+/// The project a child test process holds a recovery record in; see
+/// [`recovery_record_holder_child`].
+const RECORD_HOLDER_PROJECT_ENV: &str = "SCENEWORKS_TEST_RECORD_HOLDER_PROJECT";
+/// Which record the child holds: `mutation` or `purge`.
+const RECORD_HOLDER_KIND_ENV: &str = "SCENEWORKS_TEST_RECORD_HOLDER_KIND";
+
+/// Child half of [`another_process_live_records_never_trigger_a_rebuild`]: begins an
+/// asset-index mutation (or records a purge intent) in its own process, signals that
+/// it holds it, waits to be released, then exits WITHOUT finishing it — exactly what
+/// a worker process killed mid-write leaves behind. Does nothing when run directly.
+#[test]
+#[ignore = "child process of another_process_live_records_never_trigger_a_rebuild"]
+fn recovery_record_holder_child() {
+    let Some(project_path) = std::env::var_os(RECORD_HOLDER_PROJECT_ENV).map(PathBuf::from) else {
+        return;
+    };
+    let kind = std::env::var(RECORD_HOLDER_KIND_ENV).unwrap_or_default();
+    let _held: Box<dyn std::any::Any> = if kind == "purge" {
+        Box::new(AssetPurgeIntent::record(&project_path, &["held"]).expect("intent records"))
+    } else {
+        Box::new(AssetIndexMutation::begin(&project_path).expect("mutation begins"))
+    };
+    std::fs::write(project_path.join("holder.ready"), b"ready").expect("ready signal writes");
+    let deadline = std::time::Instant::now() + Duration::from_secs(120);
+    while !project_path.join("holder.release").exists() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Die holding the record: no destructor runs, the OS drops the lock.
+    std::process::exit(0);
+}
+
+/// The API and the per-GPU worker processes open the same project. A record another
+/// process is still holding must never make this one rebuild the index (on a large
+/// project that froze every request for minutes, and deleted the holder's in-flight
+/// purge intents); once that process dies without finishing, the record is abandoned
+/// and the next read repairs from disk.
+#[test]
+fn another_process_live_records_never_trigger_a_rebuild() {
+    for (kind, record_dir) in [
+        ("mutation", ASSET_INDEX_MUTATIONS_DIR),
+        ("purge", ASSET_PURGE_INTENTS_DIR),
+    ] {
+        let temp_dir = tempfile::tempdir().expect("temp dir");
+        let store = ProjectStore::new(temp_dir.path().join("data"), "test-version");
+        let project = store.create_project("Cross-process records").unwrap();
+        let project_path = store.find_project_path(&project.id).unwrap();
+        persist_image(&store, &project.id, "kept");
+        store
+            .list_assets(&project.id, true, true, AssetScope::All)
+            .expect("index is clean");
+
+        let mut child = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args([
+                "--exact",
+                "project_store::tests::recovery_record_holder_child",
+                "--ignored",
+                "--test-threads=1",
+            ])
+            .env(RECORD_HOLDER_PROJECT_ENV, &project_path)
+            .env(RECORD_HOLDER_KIND_ENV, kind)
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .expect("child test process starts");
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        while !project_path.join("holder.ready").exists() {
+            assert!(
+                child.try_wait().expect("child polls").is_none(),
+                "{kind}: the child exited before holding its record"
+            );
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{kind}: child never held its record"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let held: Vec<_> = std::fs::read_dir(project_path.join(record_dir))
+            .expect("record directory")
+            .filter_map(Result::ok)
+            .collect();
+        assert_eq!(held.len(), 1, "{kind}: the child holds one record");
+
+        assert!(
+            !asset_index_is_dirty(&project_path),
+            "{kind}: another process's live record is not a repair signal"
+        );
+        let (assets, operations) = store
+            .list_assets_with_filesystem_operations(&project.id, false, false, AssetScope::All)
+            .expect("listing beside a live record");
+        assert_eq!(assets.len(), 1);
+        assert_eq!(
+            operations.sidecar_reads, 0,
+            "{kind}: listing must not rebuild the index under another process's live record"
+        );
+        assert!(
+            held[0].path().exists(),
+            "{kind}: a reader never removes another process's live record"
+        );
+
+        std::fs::write(project_path.join("holder.release"), b"go").expect("release writes");
+        assert!(child.wait().expect("child exits").success());
+        assert!(
+            asset_index_is_dirty(&project_path),
+            "{kind}: a record whose process died holding it is abandoned"
+        );
+        let listed = store
+            .list_assets(&project.id, true, true, AssetScope::All)
+            .expect("listing repairs the abandoned record");
+        assert_eq!(listed.len(), 1);
+        assert!(
+            !project_path.join(record_dir).exists(),
+            "{kind}: the repair settles the abandoned record"
+        );
+        assert!(!asset_index_is_dirty(&project_path));
+    }
 }

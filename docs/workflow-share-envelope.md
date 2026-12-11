@@ -449,9 +449,6 @@ smuggled under a scalar key.
 | `systemMessage` | `Scalar` | **Prose.** The interleave system prompt. Path-exempt — see the callout. |
 | `imageGuidanceScale` | `Scalar` | Reference-guidance strength for an interleaved document. |
 | `phases` | `Phases` | Multi-phase denoise schedule, reduced to `{ steps, guidance, loras: [{ index, weight }] }`. LoRA references are indices into this request's own list, not ids. |
-| `motion` | `Scalar` | **Video.** Camera-motion preset off a closed menu (`static`, `slow push-in`, `handheld`). It conditions the generation. |
-| `ltxPipeline` | `Scalar` | **Video.** LTX pipeline selector. It picks which denoise path runs, so two values give two different clips from one prompt. |
-| `distilledVariant` | `Scalar` | **Video.** LTX distilled-checkpoint variant. A different checkpoint is a different model for replay purposes. |
 | `transformerVariant` | `Scalar` | **Video.** LTX 2.5 transformer choice (`distilled` / `dev`). It changes the checkpoint, schedule, guidance and refinement recipe. |
 | `vaeDecoder` | `Scalar` | **Video.** LTX 2.5 Conv-versus-DiffVAE decoder choice. It changes the reconstruction path and rendered detail. |
 | `autoDuration` | `Scalar` | **Video.** LTX 2.5 duration-head opt-in. It decides whether the prompt or an explicit duration supplies the frame count. |
@@ -460,9 +457,6 @@ smuggled under a scalar key.
 | `temporalUpsampleRounds` | `Scalar` | **Video.** LTX 2.5 temporal-refinement count. Each round changes the output frame count and motion. |
 | `textEncoderModel` | `Scalar` | **Video.** The text-encoder pick — it changes what the model *sees* of the prompt. A catalog-global slug, not a local id. |
 | `lightning` | `Scalar` | **Video.** Wan2.2 A14B fast-4-step toggle. It swaps in a distilled recipe and overrides the step count. |
-| `videoCfgGuidanceScale` | `Scalar` | **Video.** LTX native CFG scale — the video lane's `guidanceScale`. |
-| `videoStgGuidanceScale` | `Scalar` | **Video.** LTX spatiotemporal-guidance scale. |
-| `videoRescaleScale` | `Scalar` | **Video.** LTX guidance-rescale factor. |
 | `videoConditioningStrength` | `Scalar` | **Video.** Source-clip conditioning strength for extend / bridge / v2v — the video lane's `strength`. |
 | `bridgeRightVideoConditioningStrength` | `Scalar` | **Video.** The right-clip strength for a bridge. Without it a shared bridge replays lopsided. |
 | `motionAnchorFrames` | `Scalar` | **Video.** MiniMax-H3 continuation guide length (SW-6060): how many of the source clip's last frames and their soundtrack guide the new clip. |
@@ -494,13 +488,33 @@ Classified and deliberately dropped. A key here is a decision someone wrote down
 | `recipePresetId` | A local preset id stamped by the API. |
 | `presetMissingLoras` | Local LoRA ids the API could not resolve on this install. |
 | `durationHint` | **Video.** Model-catalog prose the studio echoes back ("Recommended: 5s or less."), not a knob anybody set. The receiving install renders its own. |
-| `precision` | **Video.** LTX weight precision (`fp8` / `bf16`): what this machine can afford to hold the weights in. |
-| `quantization` | **Video.** The torch lane's quant tier — `mlxQuantize` for a different backend. |
 | `selectedPersonTrack` | **Video, and the sharpest object in any payload.** The whole person-track record: a user-typed `name` that is routinely a real person's name, a `sourceDisplayName` that is the original imported filename, local asset ids, and a `frames[].mask` array of filesystem paths. Withheld on privacy first and shape second. |
 | `replacementModeLabel` | **Video.** The display label for a person-replacement mode ("Face Only"). Neither an id nor a path, and withheld anyway — see [Person replacement](#person-replacement-is-withheld-by-default). |
 | `timelineContext` | **Video.** Where in the *local* timeline to write the result: timeline / item / track / asset ids, plus the user's own typed timeline name. `timelineAction` carries the part that travels. |
 
 <!-- END PINNED: advanced-withheld -->
+
+### Retired
+
+Keys older builds wrote for Video Studio controls that SceneWorks removed in SW-7506 because no
+engine read them. They stay classified only because a schemaVersion 2 envelope refuses an
+`advanced` key it does not know, which would make a share from one of those builds unreadable.
+Each is withheld: dropped on read, never written, never applied.
+
+<!-- PINNED: advanced-retired -->
+
+| Key | Was |
+| --- | --- |
+| `motion` | The camera-motion preset. |
+| `ltxPipeline` | The legacy LTX-2.3 pipeline selector. |
+| `distilledVariant` | The legacy LTX-2.3 distilled-checkpoint choice. |
+| `videoCfgGuidanceScale` | The legacy LTX-2.3 CFG scale. |
+| `videoStgGuidanceScale` | The legacy LTX-2.3 spatiotemporal-guidance scale. |
+| `videoRescaleScale` | The legacy LTX-2.3 guidance-rescale factor. |
+| `precision` | The legacy LTX-2.3 weight precision. |
+| `quantization` | The torch quantization choice. |
+
+<!-- END PINNED: advanced-retired -->
 
 ## Person replacement is withheld by default
 
@@ -742,6 +756,7 @@ key still emitted?" half runs per tag.
 | `allow_from(key, shape, source, reason)` | Whichever variant you pass | A key that travels, emitted by any other registered builder. |
 | `deny_from(key, source, reason)` | Whichever variant you pass | A key that is withheld, emitted by any other registered builder. |
 | `deny_server(key, reason)` | `Server` | A key the API stamps onto `advanced` after the request arrives. No web builder emits it, and the lint does not look for it in the JS. |
+| `retired(key)` | `Retired` | A key older builds sent for a control SceneWorks removed. Withheld, so an older schemaVersion 2 share still loads and the key is dropped on read. No web builder emits it, and the lint does not look for it in the JS. |
 
 <!-- END PINNED: rule-helpers -->
 
@@ -1127,6 +1142,7 @@ code does not have fails, and a thing the code has that is not a row here fails 
 | `identity` | The constants themselves. |
 | `envelope-fields` | The serialized field paths of a fully-populated envelope. |
 | `advanced-shared` / `advanced-withheld` | `ADVANCED_KEY_RULES`, key and disposition, plus the `Shape` column. |
+| `advanced-retired` | The `ADVANCED_KEY_RULES` entries tagged `Retired`, each of which must be withheld. |
 | `input-kinds` | `INPUT_KINDS`. |
 | `omitted-fields` | `OMITTED_FIELDS`. |
 | `ceilings` | Observed behaviour for the collection and string bounds — the largest input that survives, the smallest that does not, and whether the overflow **truncates** or **drops**, which is read out of the last column rather than assumed — and the constants for the envelope and PNG ceilings. |

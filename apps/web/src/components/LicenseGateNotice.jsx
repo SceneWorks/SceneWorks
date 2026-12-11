@@ -1,5 +1,6 @@
 import React from "react";
 import { safeExternalUrl } from "../urls.js";
+import { HelpLink } from "../help/HelpLink.jsx";
 
 // The pre-download licence gate's MARKUP, shared by every surface that can take the
 // acknowledgment (sc-17137 review). The PREDICATE and the localStorage accessors live in
@@ -123,6 +124,7 @@ export function LicenseGateNotice({
         />
         <span>I have read and accept this model&rsquo;s license.</span>
       </label>
+      <HelpLink anchor="license-acknowledgment" topic="models">Why models ask for this</HelpLink>
     </div>
   );
 }

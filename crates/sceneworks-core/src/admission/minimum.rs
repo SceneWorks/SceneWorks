@@ -6194,6 +6194,9 @@ mod tests {
         fixture_store.anchors.retain(|a| {
             !(a.model_id == "scail2_14b" && a.backend == AnchorBackend::Candle && a.tier == "q4")
         });
+        fixture_store.regime_anchors.retain(|a| {
+            !(a.model_id == "scail2_14b" && a.backend == AnchorBackend::Candle && a.tier == "q4")
+        });
         fixture_store.anchors.push(synthetic_video_optimized_anchor(
             &template,
             "scail2_14b",

@@ -12,8 +12,12 @@ import { onPromptKeyDown, ModeTabs } from "../../components/generationStudio.jsx
 import { tierLabel } from "../../quantTier.js";
 import { H3_IMAGE_EXPAND_COPY, h3ImageProposedResolution } from "../../minimaxH3ImageExpand.js";
 import { H3ExpanderModelPicker } from "../../components/H3ExpanderModelPicker.jsx";
+import { useHelpSubView } from "../../help/useHelpSubView.js";
+import { imageStudioHelp } from "./imageStudio.help.js";
 
 import { SUBMIT_SHORTCUT_ARIA, SUBMIT_SHORTCUT_LABEL } from "../../components/submitShortcut.js";
+import { PromptBuilderButton } from "../promptBuilder/PromptBuilderButton.jsx";
+import { BatchConfirm } from "../../components/BatchConfirm.jsx";
 
 // Image Studio compose panel (studio layout simplification): a top row (mode switch left; Batch,
 // Prompt guide, Saved presets right), then ONE prompt box — the textarea (or the structured
@@ -25,6 +29,11 @@ export function ImagePromptComposer({
   handleModeChange,
   macModeTabBlock,
   batchMode,
+  datasetBatchMode = false,
+  datasetBatchState,
+  datasets = [],
+  loadingDatasets = false,
+  refreshDatasets,
   setBatchMode,
   openGuide,
   onOpenPresets,
@@ -73,6 +82,8 @@ export function ImagePromptComposer({
   setPromptMode,
   prompt,
   setPromptFromUser,
+  // SW-7472: opens the full-window Prompt Builder, which returns its prompt into this box.
+  onOpenPromptBuilder = null,
   // SW-7101: ref + onSelect from usePromptTokenInsertion, so reference tokens insert at the caret.
   promptTextareaProps,
   magicPrompt,
@@ -217,38 +228,43 @@ export function ImagePromptComposer({
     },
   ].filter(Boolean);
   const activeTool = tools.find((tool) => tool.id === promptTool) ?? null;
+  // Help sub-view (SW-7499): the open prompt tool card. ImageStudio reports the other facets.
+  useHelpSubView(imageStudioHelp, { tool: activeTool?.id ?? null });
 
   // Scene suggestions sit in the prompt box footer (UI-refinement 4a). Free-text prompts only;
   // structured models get the builder + magic-prompt. Edit mode swaps them for the built-in edit
   // instructions, which live with the Edit inputs (a scene description is not an instruction).
   const showSuggestions = !structuredPromptModel && mode !== "edit_image" && suggestions.length > 0;
+  // The studio passes the opener only for models the builder supports (promptBuilderSupportsModel).
+  // SW-7478: Batch mode shows it too; there it opens with Batch Roulette, whose list becomes the batch.
+  const showPromptBuilder = typeof onOpenPromptBuilder === "function";
 
   const generateButton = batchMode ? (
     batchConfirmPending ? (
-      <div className="batch-confirm" role="alertdialog">
-        <span>
-          Queue {batchTotal} images? That’s a large batch.
-          {h3BatchExpandOn ? H3_IMAGE_EXPAND_COPY.batch.confirm(batchJobCount) : ""}
-        </span>
-        <button className="prompt-cta studio-generate" onClick={() => runBatch(true)} type="button">
-          <Icon.Play size={14} /> Queue {batchTotal}
-        </button>
-        <button className="batch-btn ghost" onClick={() => setBatchConfirmPending(false)} type="button">
-          Cancel
-        </button>
-      </div>
+      <BatchConfirm
+        confirmClassName="prompt-cta studio-generate"
+        confirmLabel={<><Icon.Play size={14} /> Queue {batchTotal}</>}
+        onCancel={() => setBatchConfirmPending(false)}
+        onConfirm={() => runBatch(true)}
+      >
+        Queue {batchTotal} images? That’s a large batch.
+        {h3BatchExpandOn ? H3_IMAGE_EXPAND_COPY.batch.confirm(batchJobCount) : ""}
+      </BatchConfirm>
     ) : (
       <button
         className="studio-generate"
         disabled={batchRunDisabled}
-        onClick={() => runBatch(false)}
-        type="button"
+        onClick={datasetBatchMode ? undefined : () => runBatch(false)}
+        type={datasetBatchMode ? "submit" : "button"}
+        aria-keyshortcuts={datasetBatchMode ? SUBMIT_SHORTCUT_ARIA : undefined}
       >
         <Icon.Play size={14} />
         {batchRun?.expanding
           ? H3_IMAGE_EXPAND_COPY.batch.running
           : batchRun?.submitting
             ? "Queueing…"
+            : datasetBatchMode
+              ? `Generate · ${batchTotal}`
             : h3BatchExpandOn
               ? H3_IMAGE_EXPAND_COPY.batch.run(batchTotal)
               : `Run batch · ${batchTotal}`}
@@ -265,6 +281,18 @@ export function ImagePromptComposer({
       {submitting ? (expanding ? "Expanding…" : "Preparing model…") : "Generate"}
       <span className="kbd" aria-hidden="true">{SUBMIT_SHORTCUT_LABEL}</span>
     </button>
+  );
+
+  const promptInput = (
+    <textarea
+      {...promptTextareaProps}
+      aria-label="Prompt"
+      className="prompt-input"
+      onChange={(event) => setPromptFromUser(event.target.value)}
+      onKeyDown={onPromptKeyDown}
+      placeholder={mode === "edit_image" ? "Describe the edit to apply to each image…" : "Describe your shot — subject, lighting, mood, lens…"}
+      value={prompt}
+    />
   );
 
   return (
@@ -288,7 +316,7 @@ export function ImagePromptComposer({
               aria-pressed={batchMode}
               className={batchMode ? "batch-toggle studio-ghost-button active" : "batch-toggle studio-ghost-button"}
               onClick={() => setBatchMode((on) => !on)}
-              title="Run a list of prompts as one batch with the current settings"
+              title={mode === "edit_image" ? "Edit every image in a dataset with one prompt" : "Run a list of prompts as one batch with the current settings"}
               type="button"
             >
               <Icon.Stars size={13} /> Batch
@@ -302,7 +330,43 @@ export function ImagePromptComposer({
           </div>
 
           <div className={`studio-prompt-box${batchMode ? " batch" : structuredPromptModel ? " structured" : ""}`}>
-            {batchMode ? (
+            {datasetBatchMode ? (
+              <div className="dataset-edit-batch">
+                {promptInput}
+                <aside className="dataset-edit-batch-picker" aria-label="Batch dataset">
+                  <label className="batch-field">
+                    <span className="batch-field-label">Dataset</span>
+                    <select
+                      aria-label="Batch dataset"
+                      value={datasetBatchState.datasetId}
+                      onChange={(event) => datasetBatchState.setDatasetId(event.target.value)}
+                      disabled={loadingDatasets || Boolean(batchRun?.submitting)}
+                    >
+                      <option value="">Select a dataset</option>
+                      {datasets.filter((dataset) => !dataset.modality || dataset.modality === "image").map((dataset) => (
+                        <option key={dataset.id} value={dataset.id}>{dataset.name || dataset.id}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <p className="batch-hint">
+                    {loadingDatasets || datasetBatchState.loading ? "Loading dataset images…"
+                      : `${batchTotal} images · one edit at a time, using the same prompt.`}
+                  </p>
+                  <p className="batch-hint">Largest supported size within 10% of each input’s aspect ratio; closest ratio if none match.</p>
+                  {!loadingDatasets && !datasets.some((dataset) => !dataset.modality || dataset.modality === "image") ? (
+                    <p className="batch-hint">Create an image dataset in Datasets to get started.</p>
+                  ) : null}
+                  <button className="batch-btn ghost" type="button" disabled={Boolean(batchRun?.submitting) || loadingDatasets}
+                    onClick={() => { datasetBatchState.retry(); refreshDatasets?.(); }}>
+                    Refresh datasets
+                  </button>
+                  <label className="batch-field">
+                    <span className="batch-field-label">Tags for generated images</span>
+                    <input aria-label="Batch image tags" value={batchTagsText} onChange={(event) => setBatchTagsText(event.target.value)} />
+                  </label>
+                </aside>
+              </div>
+            ) : batchMode ? (
               <GeneratedOptionControl
                 binding={{
                   batchProps: {
@@ -378,18 +442,10 @@ export function ImagePromptComposer({
                 customRenderers={IMAGE_CUSTOM_RENDERERS}
                 spec={IMAGE_OPTION_REGISTRY.require("advanced.structuredPrompt")}
               />
-            ) : (
-              <textarea
-                {...promptTextareaProps}
-                aria-label="Prompt"
-                className="prompt-input"
-                onChange={(event) => setPromptFromUser(event.target.value)}
-                onKeyDown={onPromptKeyDown}
-                placeholder="Describe your shot — subject, lighting, mood, lens…"
-                value={prompt}
-              />
-            )}
+            ) : promptInput}
             <div className="studio-prompt-box-foot">
+              {showPromptBuilder ? <PromptBuilderButton onClick={onOpenPromptBuilder} /> : null}
+              {showPromptBuilder && tools.length ? <span className="studio-prompt-box-divider" aria-hidden="true" /> : null}
               {tools.map((tool) => (
                 <button
                   aria-pressed={activeTool?.id === tool.id}
@@ -446,6 +502,7 @@ export function ImagePromptComposer({
 
             {batchMode ? (
               <div className="batch-run">
+                {datasetBatchMode && batchError ? <p className="batch-warning" role="alert">{batchError}</p> : null}
                 {/* The batch's blocking problems, still one at a time in priority order —
                     but now the winning message and the disabled button read from the same
                     summary, so they cannot disagree (sc-10649). The empty-batch hint is a
@@ -455,7 +512,7 @@ export function ImagePromptComposer({
                 ) : portableBatchRefusal ? (
                   <p className="batch-warning" role="alert">Batch item {portableBatchRefusalIndex}: {portableBatchRefusal.detail}</p>
                 ) : batchTotal === 0 ? (
-                  <p className="batch-hint">Add at least one prompt to run a batch.</p>
+                  <p className="batch-hint">{datasetBatchMode ? "Select a dataset containing images to run a batch." : "Add at least one prompt to run a batch."}</p>
                 ) : portableBatchCheckedCount ? (
                   <p className="batch-hint" role="status">Options checked for {portableBatchCheckedCount} requests. Live availability is checked when you run.</p>
                 ) : null}
@@ -635,7 +692,7 @@ export function ImagePromptComposer({
                   rewritePrompt={qwenRewritePrompt}
                 />
               ) : null}
-              {activeTool.id === "h3Expand" && batchMode ? (
+              {activeTool.id === "h3Expand" && batchMode && !datasetBatchMode ? (
                 <>
                   {/* Batch mode: expansion is part of Run batch (useImageBatchRun), so there
                       is nothing to start or apply here — only what it will do, and the size

@@ -420,7 +420,7 @@
         "story": { "type": "string", "minLength": 1 },
         "reason": { "type": "string", "minLength": 1 }
       },
-      "description": "A DELIBERATE withhold: the manifest declaring less than config/engine-capabilities/capabilities.<backend>.json dumps, on purpose, because a measurement says the wider claim is wrong (the SC-15525 sdxl quality withholding is the shape this exists for). scripts/generate-manifest-memory-declarations.mjs honors it and reports it; it never overrides one. `story` and `reason` are required because a withhold with no cited verdict is indistinguishable from an untriaged gap, which is exactly what the projection exists to eliminate."
+      "description": "A DELIBERATE withhold: the registry evidence declaring less than the typed engine capability dump, on purpose, because a measurement says the wider claim is wrong (the SC-15525 sdxl quality withholding is the shape this exists for). `scripts/lib/memory-contract-reconciliation.mjs` honors it when reporting contract mismatches. `story` and `reason` are required because a withhold with no cited verdict is indistinguishable from an untriaged gap."
     },
     "samplerKey": {
       "type": "string",
@@ -1722,11 +1722,11 @@
                 "x-sceneworks-contract": "descriptive",
                 "x-sceneworks-readers": [
                   {
-                    "path": "scripts/lib/manifest-memory-declarations.mjs",
-                    "anchor": "withheldRungs"
+                    "path": "scripts/lib/memory-contract-reconciliation.mjs",
+                    "anchor": "laneEvidence?.memoryDeclarationWithhold"
                   }
                 ],
-                "description": "Optional deliberate withhold for the MLX memory declaration: rungs this entry declares LESS of than the engine dump, with the measured verdict that decided it. Read only by the declaration projector, which skips those rungs and reports them; it constrains no request."
+                "description": "Optional deliberate withhold for the MLX memory declaration: rungs this entry declares LESS of than the typed engine capability dump, with the measured verdict that decided it. Read by memory-contract reconciliation reporting; it constrains no request."
               },
               "memoryStrategyContract": {
                 "type": "object",
@@ -1749,7 +1749,7 @@
                       "additionalProperties": false,
                       "allOf": [
                         {
-                          "description": "Two row shapes, told apart by `source` (sc-20246). A MEASURED row is hand-authored from provider code and must name its fingerprint, engaged ladder composition and parameter shape. An ENGINE-PROJECTED row is written by scripts/generate-manifest-memory-declarations.mjs from the committed capability dumps, which publish rung x tier coverage and the route witnesses and nothing else — it must therefore NOT carry those four fields, because there is no engine fact behind them and a generator filling them in would be inventing measurement. It must name loadProfiles, which the witnesses do publish.",
+                          "description": "Two row shapes, told apart by `source` (sc-20246). A MEASURED row is authored from provider code and must name its fingerprint, engaged ladder composition and parameter shape. An ENGINE-PROJECTED row sourced from `config/engine-capabilities/` carries rung x tier coverage and route witnesses only — it must therefore NOT carry those measured fields, because there is no engine measurement behind them. It must name loadProfiles, which the witnesses publish.",
                           "if": {
                             "required": ["source"],
                             "properties": { "source": { "pattern": "^config/engine-capabilities/" } }
@@ -1770,7 +1770,7 @@
                             }
                           },
                           "else": {
-                            "description": "A MEASURED row names its engaged ladder composition and parameter shape unconditionally. `fingerprint` is the production calibration identity the engine publishes for this coordinate, and an engine may WITHHOLD it for an overlay-bearing load shape it still serves: candle-gen-sd3's production_calibration_identity returns None the moment `!receipt.adapters.is_empty()`, because a loaded adapter stack adds resident bytes no anchor measured (sc-22730). Such a row must therefore be authorable WITHOUT a fingerprint — naming one would promise a string the engine never publishes. A CLEAN BASE row (every declared overlay is `none` and no providerOverlay widens it) has no such escape: it must name its identity. Which providers actually withhold is a per-engine fact this schema cannot see; tests/test_builtin_manifest_audit.py pins the exact committed set and scripts/manifest-memory-declarations.test.mjs derives the withholding rule from the engine source.",
+                            "description": "A MEASURED row names its engaged ladder composition and parameter shape unconditionally. `fingerprint` is the production calibration identity the engine publishes for this coordinate, and an engine may WITHHOLD it for an overlay-bearing load shape it still serves: candle-gen-sd3's production_calibration_identity returns None the moment `!receipt.adapters.is_empty()`, because a loaded adapter stack adds resident bytes no anchor measured (sc-22730). Such a row must therefore be authorable WITHOUT a fingerprint — naming one would promise a string the engine never publishes. A CLEAN BASE row (every declared overlay is `none` and no providerOverlay widens it) has no such escape: it must name its identity. tests/test_builtin_manifest_audit.py enforces that every fingerprint omission is overlay-bearing.",
                             "required": ["engagedRungs", "parameters", "parameterRanges"],
                             "if": {
                               "properties": {
@@ -1847,8 +1847,8 @@
                   }
                 },
                 "x-sceneworks-contract": "derived-static-contract",
-                "x-sceneworks-readers": [{ "path": "scripts/generate-memory-matrix.mjs", "anchor": "memoryStrategyContract" }],
-                "description": "Pinned provider capability declaration for static matrix inventory. It cannot mark a cell Verified; exact promoted runtime evidence remains owned by mlx.calibrations. Per-row runtimeProvider binds composed implementations without aliases or inferred provider names. An exhaustive declaration also prevents generic route fallbacks from widening the provider's declared capability surface."
+                "x-sceneworks-readers": [{ "path": "scripts/lib/memory-contract-reconciliation.mjs", "anchor": "laneEvidence?.memoryStrategyContract" }],
+                "description": "Pinned provider capability declaration for static contract reconciliation. It cannot mark a cell Verified; exact promoted runtime evidence remains owned by mlx.calibrations. Per-row runtimeProvider binds composed implementations without aliases or inferred provider names. An exhaustive declaration also prevents generic route fallbacks from widening the provider's declared capability surface."
               },
               "repo": {
                 "type": "string",
@@ -1969,11 +1969,11 @@
                 "x-sceneworks-contract": "descriptive",
                 "x-sceneworks-readers": [
                   {
-                    "path": "scripts/lib/manifest-memory-declarations.mjs",
-                    "anchor": "withheldRungs"
+                    "path": "scripts/lib/memory-contract-reconciliation.mjs",
+                    "anchor": "laneEvidence?.memoryDeclarationWithhold"
                   }
                 ],
-                "description": "Optional deliberate withhold for the Candle/CUDA memory declaration: rungs this entry declares LESS of than the engine dump, with the measured verdict that decided it. Read only by the declaration projector, which skips those rungs and reports them; it constrains no request."
+                "description": "Optional deliberate withhold for the Candle/CUDA memory declaration: rungs this entry declares LESS of than the typed engine capability dump, with the measured verdict that decided it. Read by memory-contract reconciliation reporting; it constrains no request."
               },
               "memoryStrategyContract": {
                 "$ref": "#/properties/models/items/properties/mlx/properties/memoryStrategyContract",
@@ -2624,6 +2624,8 @@
                     "taew2_1",
                     "taew2_2",
                     "vision_caption_qwen3vl_8b",
+                    "vision_describe_gemma4_26b_a4b",
+                    "vision_describe_gemma4_31b",
                     "vision_describe_qwen3_8_27b",
                     "vision_describe_qwen4_35b_a3b",
                     "vision_sensenova_loop_9b",

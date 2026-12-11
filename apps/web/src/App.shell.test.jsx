@@ -2,6 +2,7 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App, ErrorBoundary } from "./main.jsx";
+import { API_BASE_URL } from "./api.js";
 import { assetUrl } from "./components/assetMedia.jsx";
 import { SetupWizard } from "./screens/SetupWizard.jsx";
 import { AppStaticContext, AppLiveContext, useAppStatic } from "./context/AppContext.js";
@@ -61,7 +62,7 @@ describe("SceneWorks app shell", () => {
     });
 
     expect(url).toBe(
-      "http://localhost:8000/api/v1/projects/project-1/files/assets/images/final%20image%20%231%3F.png",
+      `${API_BASE_URL}/api/v1/projects/project-1/files/assets/images/final%20image%20%231%3F.png`,
     );
   });
 

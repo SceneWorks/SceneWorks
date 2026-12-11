@@ -29,6 +29,8 @@ vi.mock("../api.js", async (importOriginal) => {
 
 import { AppContext } from "../context/AppContext.js";
 import { ImageStudio } from "./ImageStudio.jsx";
+import { assetsApi } from "../api/assetsResources.js";
+import { trainingApi } from "../api/trainingResources.js";
 import { openSettingsTab } from "./imageStudio/studioTestUtils.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -393,6 +395,43 @@ describe("ImageStudio — MiniMax-H3-Image edit and LoRAs (SW-7101)", () => {
     for (const card of cards.slice(0, count)) await click(card);
     await click([...dialog.querySelectorAll("button")].find((button) => button.textContent === "Use Selection"));
   };
+
+  it.each(["Character", "Dataset"])("submits a %s reference without creating a Workspace Asset", async (source) => {
+    const id = source === "Dataset" ? "dataset-item:portraits:edited" : "character-portrait";
+    const portrait = { id, projectId: "project_1", type: "image", displayName: "Saved portrait", origin: source === "Dataset" ? "dataset_source" : "character_studio", datasetOwned: source === "Dataset" };
+    const context = baseContext({
+      assets: source === "Character" ? [portrait] : [],
+      characters: [{ id: "person", name: "Person", references: [{ assetId: id }] }],
+    });
+    vi.spyOn(trainingApi, "datasets").mockResolvedValue([{ id: "portraits", name: "Portraits" }]);
+    vi.spyOn(trainingApi, "dataset").mockResolvedValue({ id: "portraits", items: [{ id: "edited", path: "images/edited.png", displayName: "Saved portrait" }] });
+    const lookup = vi.spyOn(assetsApi, "item").mockResolvedValue(portrait);
+    try {
+      await render(context);
+      await act(async () => setTextarea(container.querySelector('textarea[aria-label="Prompt"]'), "Change the background"));
+      await click([...document.body.querySelectorAll(".mode-tabs button")].find((button) => button.textContent === "Edit"));
+      await click([...document.body.querySelectorAll(".asset-picker-head button")].find((button) => button.textContent === "Select images"));
+      await click([...document.body.querySelectorAll('[role="tab"]')].find((button) => button.textContent.startsWith(source)));
+      await vi.waitFor(async () => {
+        await act(async () => {});
+        expect(document.body.querySelectorAll(".asset-picker-card")).toHaveLength(1);
+      });
+      await click(document.body.querySelector(".asset-picker-card"));
+      await click([...document.body.querySelectorAll("button")].find((button) => button.textContent === "Use Selection"));
+      await vi.waitFor(async () => {
+        await act(async () => {});
+        expect(container.querySelector(".ordered-reference").textContent).toContain(id);
+        expect(container.querySelector(".asset-preview-chips").textContent).toContain("Saved portrait");
+      });
+      expect(context.importAsset).not.toHaveBeenCalled();
+      expect(context.assets).toHaveLength(source === "Character" ? 1 : 0);
+      if (source === "Dataset") expect(lookup).toHaveBeenCalled();
+      await click(generateButton());
+      expect(context.createImageJob.mock.calls[0][0]).toMatchObject({ mode: "edit_image", referenceAssetIds: [id] });
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
 
   it("takes sixteen ordered references, inserts <Picture N>, and submits an edit with the sampler", async () => {
     const createImageJob = vi.fn(async () => ({ id: "job-h3-edit" }));

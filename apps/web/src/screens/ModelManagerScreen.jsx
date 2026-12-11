@@ -62,6 +62,9 @@ import { hostMemoryGbForBackend } from "../hostMemory.js";
 import { endpointEstimate, memoryLane, suggestTier, tierFits, tierLabel } from "../quantTier.js";
 import { RETIRED_MODEL_CAPABILITIES, capabilityLabel } from "../modelCapabilities.js";
 import { CheckpointImportPanel } from "../components/CheckpointImportPanel.jsx";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView, useRestoredSubView } from "../help/useHelpSubView.js";
+import { modelsHelp } from "./modelManager/models.help.js";
 import {
   describeRefusal,
   fetchLibraryRoots,
@@ -523,6 +526,11 @@ function ModelTierDownloadPanel({
           );
         })}
       </ul>
+      {variants.some((variant) => !tierFits(variant, unifiedMemoryGb, { backend, model })) ? (
+        <p className="helper-copy">
+          <HelpLink anchor="warnings-before-you-start" topic="memory-admission">What “may exceed memory” means</HelpLink>
+        </p>
+      ) : null}
       <div className="model-tier-actions">
         <button
           type="button"
@@ -695,7 +703,10 @@ export function ModelManagerScreen() {
   // clears, and the persistent search query. Every model now renders as an always-open
   // card, so the old per-row expand state is gone. Tabs: image | video | utility | lora | refmod,
   // plus a transient "search" tab that only exists while `search` is non-empty.
-  const [activeTab, setActiveTab] = useState("image");
+  // Back from Help returns to this tab (E4); the search tab exists only with its query, so not
+  // to that one.
+  const restoredTab = useRestoredSubView(modelsHelp, "tab");
+  const [activeTab, setActiveTab] = useState(restoredTab && restoredTab !== "search" ? restoredTab : "image");
   const [checkpointRepairRequest, setCheckpointRepairRequest] = useState(null);
   const [prevTab, setPrevTab] = useState("image");
   const [search, setSearch] = useState("");
@@ -1395,6 +1406,7 @@ export function ModelManagerScreen() {
   // When search is cleared but the transient Search tab is still nominally active, fall back
   // to the tab we came from (handleSearchChange normally does this; this guards other paths).
   const effectiveTab = activeTab === "search" && !hasSearch ? prevTab || "image" : activeTab;
+  useHelpSubView(modelsHelp, { tab: effectiveTab });
 
   // Family filter applies to models via their LoRA-compatibility families (the same union the
   // dropdown is built from) and to LoRAs via matchesFamily — so a selected token never hides
@@ -1768,7 +1780,10 @@ export function ModelManagerScreen() {
             ) : localLoraImportJobs.length ? null : loras.length && familyFilter !== "all" ? (
               <div className="models-empty">No user LoRAs match {familyFilter}.</div>
             ) : (
-              <div className="models-empty">No user LoRAs yet — import one above.</div>
+              <div className="models-empty">
+                No user LoRAs yet — import one above.{" "}
+                <HelpLink anchor="import-lora" topic="models">How to import a LoRA</HelpLink>
+              </div>
             )}
           </div>
         </div>
@@ -1806,7 +1821,12 @@ export function ModelManagerScreen() {
             </div>
             {renderRefMods(
               visibleRefMods,
-              refModCatalog.refMods.length ? `No RefMods match ${familyFilter}.` : "No RefMods yet — import one above, or create one in Training Studio.",
+              refModCatalog.refMods.length ? `No RefMods match ${familyFilter}.` : (
+                <>
+                  No RefMods yet — import one above, or create one in Training Studio.{" "}
+                  <HelpLink anchor="import-refmods" topic="models">How to import RefMods</HelpLink>
+                </>
+              ),
             )}
           </div>
         </div>

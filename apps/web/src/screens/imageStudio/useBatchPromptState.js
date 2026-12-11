@@ -13,6 +13,9 @@ export function useBatchPromptState({
   const [batchPromptsText, setBatchPromptsText] = useState(saved.batchPromptsText ?? "");
   const [batchTagsText, setBatchTagsText] = useState(saved.batchTagsText ?? "");
   const [batchVariableValues, setBatchVariableValues] = useState(saved.batchVariableValues ?? {});
+  // SW-7483: a Batch Roulette batch's own negative phrases per prompt line (`negativePrompts`). A
+  // line edited away loses its entry; the runner adds a line's entry to the studio negative.
+  const [batchNegativePrompts, setBatchNegativePrompts] = useState(saved.batchNegativePrompts ?? {});
   const [batchName, setBatchName] = useState(saved.batchName ?? "");
   const [batchScope, setBatchScope] = useState(saved.batchScope ?? "global");
   const [loadedBatchId, setLoadedBatchId] = useState(saved.loadedBatchId ?? null);
@@ -36,8 +39,9 @@ export function useBatchPromptState({
     [batchPrompts, batchVariables],
   );
 
-  const applyBatchContent = useCallback(({ prompts, variables, lastValues, name, tags }) => {
+  const applyBatchContent = useCallback(({ prompts, variables, lastValues, name, tags, negativePrompts }) => {
     setBatchPromptsText(joinPromptLines(prompts));
+    setBatchNegativePrompts(negativePromptsFor(prompts ?? [], negativePrompts));
     setBatchTagsText(formatAssetTags(tags ?? []));
     const values = {};
     for (const variable of variables ?? []) {
@@ -59,6 +63,7 @@ export function useBatchPromptState({
         name: batchName.trim(),
         scope: batchScope,
         prompts: batchPrompts,
+        negativePrompts: negativePromptsFor(batchPrompts, batchNegativePrompts),
         tags: parseAssetTags(batchTagsText, { quoted: true }),
         variables: batchVariables,
         lastValues: Object.fromEntries(batchVariables.map((variable) => [variable.key, variable.values])),
@@ -72,7 +77,7 @@ export function useBatchPromptState({
     } finally {
       setBatchBusy(false);
     }
-  }, [batchName, batchScope, batchPrompts, batchTagsText, batchVariables, loadedBatchId, updatePromptBatch, createPromptBatch]);
+  }, [batchName, batchScope, batchPrompts, batchNegativePrompts, batchTagsText, batchVariables, loadedBatchId, updatePromptBatch, createPromptBatch]);
 
   const handleLoadBatch = useCallback((batch) => {
     applyBatchContent(batch);
@@ -94,6 +99,7 @@ export function useBatchPromptState({
   }, [applyBatchContent]);
   const handleNewBatch = useCallback(() => {
     setBatchPromptsText("");
+    setBatchNegativePrompts({});
     setBatchTagsText("");
     setBatchVariableValues({});
     setBatchName("");
@@ -103,7 +109,7 @@ export function useBatchPromptState({
 
   return {
     batchMode, setBatchMode, batchPromptsText, setBatchPromptsText,
-    batchTagsText, setBatchTagsText,
+    batchTagsText, setBatchTagsText, batchNegativePrompts,
     batchVariableValues, setBatchVariableValues, batchName, setBatchName,
     batchScope, setBatchScope, loadedBatchId, setLoadedBatchId, batchError,
     setBatchError, batchBusy, batchRun, setBatchRun, batchConfirmPending,
@@ -111,4 +117,12 @@ export function useBatchPromptState({
     batchJobCount, handleSaveBatch, handleLoadBatch, handleDeleteBatch,
     handleImportBatch, handleNewBatch,
   };
+}
+
+// The per-prompt negatives that still belong to a line of `prompts`.
+export function negativePromptsFor(prompts, negativePrompts) {
+  if (!negativePrompts || typeof negativePrompts !== "object") return {};
+  return Object.fromEntries(prompts
+    .filter((prompt) => typeof negativePrompts[prompt] === "string" && negativePrompts[prompt])
+    .map((prompt) => [prompt, negativePrompts[prompt]]));
 }

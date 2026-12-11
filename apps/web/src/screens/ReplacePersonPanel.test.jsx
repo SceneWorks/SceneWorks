@@ -100,6 +100,7 @@ describe("ReplacePersonPanel track corrections drafts (sc-11966)", () => {
       "Assets1",
       "File Upload",
       "Character0",
+      "Dataset",
     ]);
   });
 

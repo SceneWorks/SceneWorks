@@ -2488,8 +2488,8 @@ pub(super) fn apply_video_admission_outcome(
     request: &mut GenerationRequest,
     outcome: crate::video_admission::VideoAdmissionOutcome,
 ) -> WorkerResult<Option<gen_core::MemoryRunContext>> {
-    if let Some(refusal) = outcome.refusal {
-        return Err(WorkerError::InvalidPayload(refusal));
+    if let Some(error) = outcome.refusal_error() {
+        return Err(error);
     }
     request.memory = outcome.memory;
     Ok(outcome.context)
@@ -3548,7 +3548,7 @@ pub(super) async fn generate_video_using(
                                 gen_core::Error::ProcessPoisoned(detail)
                             }
                             WorkerError::Canceled(_) => gen_core::Error::Canceled,
-                            other => gen_core::Error::Unsupported(other.to_string()),
+                            other => crate::loader_error(other),
                         })?;
                 }
                 if is_plural && fit_cancel.is_cancelled() {

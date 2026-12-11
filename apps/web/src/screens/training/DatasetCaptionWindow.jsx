@@ -1,22 +1,15 @@
 import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import { FOCUSABLE_CONTROLS, rowAtOffset, useMeasuredElement, useMeasuredHeights } from "./datasetWindowing.js";
+
 const GAP = 12;
 const ESTIMATED_HEIGHT = 340;
 const OVERSCAN_ROWS = 2;
 const WINDOW_THRESHOLD = 24;
-const FOCUSABLE_CONTROLS = "button:not([disabled]), textarea:not([disabled]), input:not([disabled]):not([hidden]), select:not([disabled])";
 
 function MeasuredItem({ asset, style, onMeasure, children }) {
   const ref = useRef(null);
-  useLayoutEffect(() => {
-    const element = ref.current;
-    const measure = () => onMeasure(asset.id, element.getBoundingClientRect().height);
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [asset.id, onMeasure]);
+  useMeasuredElement(ref, asset.id, onMeasure);
   return <div data-caption-id={asset.id} ref={ref} style={style}>{children}</div>;
 }
 
@@ -26,22 +19,12 @@ function MeasuredItem({ asset, style, onMeasure, children }) {
 export function DatasetCaptionWindow({ assets, renderItem }) {
   const scrollRef = useRef(null);
   const [viewport, setViewport] = useState({ top: 0, width: 340, height: 720 });
-  const [heights, setHeights] = useState(() => new Map());
+  const [heights, measure] = useMeasuredHeights();
   const [focusedId, setFocusedId] = useState(null);
   const [pendingFocus, setPendingFocus] = useState(null);
   const previous = useRef(null);
   const windowed = assets.length > WINDOW_THRESHOLD;
   const columns = Math.max(1, Math.floor((viewport.width + GAP) / (340 + GAP)));
-  const measure = useCallback((id, height) => {
-    if (!Number.isFinite(height) || height <= 0) return;
-    const rounded = Math.ceil(height);
-    setHeights((current) => {
-      if (current.get(id) === rounded) return current;
-      const next = new Map(current);
-      next.set(id, rounded);
-      return next;
-    });
-  }, []);
   const geometry = useMemo(() => {
     const offsets = [0];
     for (let index = 0; index < assets.length; index += columns) {
@@ -52,17 +35,7 @@ export function DatasetCaptionWindow({ assets, renderItem }) {
     return { offsets, height: Math.max(0, offsets.at(-1) - GAP) };
   }, [assets, columns, heights]);
   const { offsets } = geometry;
-  // Binary lookup remains cheap even for a dataset with thousands of items.
-  const rowAt = useCallback((top) => {
-    let low = 0;
-    let high = offsets.length - 2;
-    while (low < high) {
-      const middle = Math.ceil((low + high) / 2);
-      if (offsets[middle] <= top) low = middle;
-      else high = middle - 1;
-    }
-    return low;
-  }, [offsets]);
+  const rowAt = useCallback((top) => rowAtOffset(offsets, top), [offsets]);
   const firstRow = rowAt(viewport.top);
   const startRow = Math.max(0, firstRow - OVERSCAN_ROWS);
   const endRow = Math.min(offsets.length - 1, rowAt(viewport.top + viewport.height) + OVERSCAN_ROWS + 1);

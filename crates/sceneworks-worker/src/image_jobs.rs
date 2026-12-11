@@ -3122,6 +3122,14 @@ pub(crate) fn write_image_asset_staged(
     // key. Add the authored context here, at the one funnel every lane passes through, so a replay
     // restores the style, the pre-style prompt and the inactive MOSS controls.
     sceneworks_core::options::record_authored_context(&request.advanced, &mut raw_settings);
+    // Fit is a top-level request field, not a provider option. Record it at the shared write seam
+    // so reopening an edited/reference-conditioned image cannot silently change Pad back to Crop.
+    if request.source_asset_id.is_some()
+        || request.reference_asset_id.is_some()
+        || !request.reference_asset_ids.is_empty()
+    {
+        raw_settings.insert("fitMode".into(), json!(request.fit_mode));
+    }
     // The three checkpoint facts (sc-21484, epic 11037), stamped here because EVERY generated image
     // asset funnels through this one function — so the source codec a checkpoint stores, the host's
     // native-execution capability, and what the load actually materialized reach the receipt from
@@ -4257,7 +4265,7 @@ mod candle;
 mod conditioning;
 #[cfg(native_lane)]
 mod events;
-#[cfg(native_lane)]
+#[cfg(any(test, native_lane))]
 mod geometry;
 #[cfg(native_lane)]
 mod load_policy;

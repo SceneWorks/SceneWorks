@@ -2337,7 +2337,7 @@ fn owned_reference_pricing_precedes_candidate_fit_and_none_preserves_decisions()
         spec: &LoadSpec,
         facts: &gen_core::MemoryReferenceResourceFacts,
     ) -> gen_core::Result<u64> {
-        if facts.conditioning_tokens != 16 || facts.prepared_canvases != [(64, 64)] {
+        if facts.conditioning_tokens != 4096 || facts.prepared_canvases != [(1024, 1024)] {
             return Err(gen_core::Error::Unsupported(
                 "invalid fixture reference facts".to_owned(),
             ));
@@ -2424,8 +2424,9 @@ fn owned_reference_pricing_precedes_candidate_fit_and_none_preserves_decisions()
     .unwrap()
     .unwrap();
     let facts = references.resources.clone();
-    assert_eq!(facts.prepared_canvases, [(64, 64)]);
-    assert_eq!(facts.conditioning_tokens, 16);
+    // Crop frames the source to the requested canvas before native reference pricing.
+    assert_eq!(facts.prepared_canvases, [(1024, 1024)]);
+    assert_eq!(facts.conditioning_tokens, 4096);
     let mut referenced = plain.clone();
     referenced.has_reference = true;
     referenced.reference_count = 1;
@@ -9631,22 +9632,30 @@ fn resident_only_audit_rejects_impossible_control_routes_and_keeps_real_ones() {
             .any(|cell| cell.provider_id == "flux2_dev_edit"),
         "FLUX.2 Dev edit must remain on its provider-owned request-safety path"
     );
+    assert!(
+        source_inventory.iter().any(|cell| {
+            cell.manifest_id == "flux2_dev"
+                && cell.provider_id == "flux2_dev_control"
+                && cell.surface == ResidentOnlyAuditSurface::StrictControl
+                && cell.control_bytes == FLUX2_CONTROL_BYTES
+        }),
+        "FLUX.2 Dev strict-control route must stay covered in source inventory"
+    );
+    assert!(
+        !cells
+            .iter()
+            .any(|cell| cell.provider_id == "flux2_dev_control"),
+        "FLUX.2 Dev control now declares an implemented optimized strategy (SW-F398)"
+    );
     assert!(cells.iter().any(|cell| {
         cell.manifest_id == "flux_dev"
             && cell.provider_id == "flux1_dev_control"
             && cell.surface == ResidentOnlyAuditSurface::StrictControl
             && cell.control_bytes == FLUX1_CONTROL_BYTES
     }));
-    assert!(cells.iter().any(|cell| {
-        cell.manifest_id == "flux2_dev"
-            && cell.provider_id == "flux2_dev_control"
-            && cell.surface == ResidentOnlyAuditSurface::StrictControl
-            && cell.control_bytes == FLUX2_CONTROL_BYTES
-    }));
-    assert!(cells.iter().all(|cell| {
-        cell.control_bytes == 0
-            || matches!(cell.provider_id, "flux1_dev_control" | "flux2_dev_control")
-    }));
+    assert!(cells
+        .iter()
+        .all(|cell| { cell.control_bytes == 0 || cell.provider_id == "flux1_dev_control" }));
 }
 
 /// Completeness mutation for the loophole found after the production-router rewrite. A
@@ -13156,6 +13165,10 @@ fn engine_engages_staged_residency_is_derived_from_the_registered_capability() {
         "wan2_2_ti2v_5b",
         "wan2_2_vace_fun_14b",
         "wan_vace",
+        // SW-F398: MOSS-Image and Supra2-IMG now declare selectable staged residency on MLX.
+        "moss_image_base",
+        "moss_image_sft",
+        "supra2_img",
     ];
     for id in swept {
         assert!(
@@ -13218,16 +13231,8 @@ fn engine_engages_staged_residency_is_derived_from_the_registered_capability() {
 /// read back from `engine_engages_staged_residency` in that same test, not a claim that the
 /// provider never stages anything.
 #[cfg(target_os = "macos")]
-const ENGINES_WITHOUT_A_STAGED_RESIDENCY_CAPABILITY: &[&str] = &[
-    // sc-26325: native MOSS accepts resident/eager loading and advertises neither staging bit.
-    "moss_image_base",
-    "moss_image_sft",
-    "sensenova_u1_8b",
-    "sensenova_u1_8b_fast",
-    // sc-24213: Supra2-IMG loads resident and eager; its loader refuses sequential offload and
-    // deferred materialization, so the descriptor advertises neither staging bit.
-    "supra2_img",
-];
+const ENGINES_WITHOUT_A_STAGED_RESIDENCY_CAPABILITY: &[&str] =
+    &["sensenova_u1_8b", "sensenova_u1_8b_fast"];
 
 /// An id with no registered generator is never sequential-capable (the safe default: never select a
 /// residency policy the provider won't honor) — a cross-platform invariant.
@@ -13402,10 +13407,11 @@ fn sequential_overflow_rejects_only_a_genuine_staged_overflow() {
 #[test]
 fn too_big_error_names_model_budget_and_optional_staged() {
     // Plain resident reject (non-staging provider): no staged note.
-    let WorkerError::InvalidPayload(resident) = too_big_error("qwen-image", 46.0, 16.0, None)
+    let WorkerError::AdmissionRefused(resident) = too_big_error("qwen-image", 46.0, 16.0, None)
     else {
-        panic!("expected InvalidPayload");
+        panic!("expected AdmissionRefused");
     };
+    let resident = resident.message;
     assert!(
         resident.contains("qwen-image"),
         "names the model: {resident}"
@@ -13418,9 +13424,11 @@ fn too_big_error_names_model_budget_and_optional_staged() {
         "no staged note when not attempted: {resident}"
     );
     // Staged reject: the message also names the one-at-a-time requirement.
-    let WorkerError::InvalidPayload(staged) = too_big_error("sdxl", 46.0, 16.0, Some(24.0)) else {
-        panic!("expected InvalidPayload");
+    let WorkerError::AdmissionRefused(staged) = too_big_error("sdxl", 46.0, 16.0, Some(24.0))
+    else {
+        panic!("expected AdmissionRefused");
     };
+    let staged = staged.message;
     assert!(
         staged.contains("one component at a time"),
         "names the staged path: {staged}"
@@ -14459,11 +14467,12 @@ fn mochi_gate_admits_a_short_clip_and_rejects_a_long_one_on_the_same_mac() {
 #[test]
 fn mochi_too_big_error_names_model_budget_and_the_clip_length_lever() {
     let mac_64 = Some(MlxMemoryBudget { total_gb: 64.0 });
-    let Some(WorkerError::InvalidPayload(message)) =
+    let Some(WorkerError::AdmissionRefused(refusal)) =
         mochi_fit_error("mochi_1", MOCHI_Q4_RESIDENT_BYTES, 151, 848, 480, mac_64)
     else {
-        panic!("expected an InvalidPayload rejection");
+        panic!("expected an AdmissionRefused rejection");
     };
+    let message = refusal.message;
     assert!(message.contains("mochi_1"), "names the model: {message}");
     assert!(
         message.contains("unified memory"),

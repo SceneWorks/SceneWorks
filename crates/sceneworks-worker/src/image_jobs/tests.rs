@@ -255,8 +255,6 @@ use super::flux1_control_candle::FLUX1_CONTROL_CANDLE_REVISION;
 #[cfg(target_os = "macos")]
 use super::flux2::build_edit_conditioning;
 #[cfg(target_os = "macos")]
-use super::flux2::fit_edit_references;
-#[cfg(target_os = "macos")]
 use super::flux2::flux2_control_generate_one_scoped;
 #[cfg(target_os = "macos")]
 use super::flux2::flux2_control_load;
@@ -336,6 +334,8 @@ use super::flux2_edit_candle_available;
 use super::flux_ipadapter::FLUX_IPADAPTER_ADAPTER_REVISION;
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 use super::flux_ipadapter::FLUX_IPADAPTER_ENCODER_REVISION;
+#[cfg(native_lane)]
+use super::geometry::fit_edit_references;
 #[cfg(target_os = "macos")]
 use super::geometry::fit_engine_image;
 #[cfg(native_lane)]
@@ -12146,6 +12146,54 @@ impl QwenImage21EditFixture {
     }
 }
 
+/// Both Bernini still generators call this shared resolver before encoding an owned Edit source.
+#[cfg(native_lane)]
+#[test]
+fn bernini_still_edit_resolver_honors_crop_pad_on_both_backends() {
+    let fixture = QwenImage21EditFixture::new();
+    for fit in ["crop", "pad", "stretch"] {
+        let edit = request(
+            json!({"projectId": fixture.project_id, "model":"bernini_image",
+            "mode":"edit_image", "sourceAssetId":fixture.ids[0],
+            "width":64,"height":32,"fitMode":fit}),
+        );
+        let conditioning = super::bernini::resolve_bernini_image_conditioning(
+            &edit,
+            &fixture.settings,
+            &fixture.project_path,
+        )
+        .unwrap();
+        let [Conditioning::Reference {
+            image,
+            strength: None,
+        }] = conditioning.as_slice()
+        else {
+            panic!("Bernini must receive its source reference");
+        };
+        assert_eq!(
+            (image.width, image.height),
+            if fit == "stretch" { (16, 16) } else { (64, 32) }
+        );
+        assert_eq!(qwen_edit_centre_rgb(image), QWEN_EDIT_FIXTURE_COLOURS[0]);
+        assert_eq!(
+            &image.pixels[..3],
+            if fit == "pad" {
+                &[0, 0, 0]
+            } else {
+                &QWEN_EDIT_FIXTURE_COLOURS[0]
+            }
+        );
+    }
+    let text = request(json!({"projectId":fixture.project_id,"model":"bernini_image"}));
+    assert!(super::bernini::resolve_bernini_image_conditioning(
+        &text,
+        &fixture.settings,
+        &fixture.project_path,
+    )
+    .unwrap()
+    .is_empty());
+}
+
 /// The centre pixel of an RGB8 engine image — the fixture colours are solid, so this names WHICH
 /// asset an emitted image is, whatever the lane's fit did to its edges.
 #[cfg(native_lane)]
@@ -12324,7 +12372,8 @@ fn qwen_image_2_1_live_mlx_lane_sends_an_alpha_reference_as_reference_rgba() {
                 .map(|p| p[3])
                 .collect();
             assert!(alphas.contains(&0) && alphas.contains(&255), "{alphas:?}");
-            // Straight alpha: the transparent half keeps its authored colour, never zeroed.
+            // The resized cut-out uses premultiplied filtering to avoid hidden-colour fringes;
+            // fully transparent fitted pixels have zero RGB and still carry zero alpha.
             let transparent = image
                 .pixels
                 .as_chunks::<4>()
@@ -12332,7 +12381,7 @@ fn qwen_image_2_1_live_mlx_lane_sends_an_alpha_reference_as_reference_rgba() {
                 .iter()
                 .find(|p| p[3] == 0)
                 .unwrap();
-            assert_eq!(&transparent[..3], &[10, 200, 30]);
+            assert_eq!(&transparent[..3], &[0, 0, 0]);
         }
         other => panic!("the cut-out must travel as ReferenceRgba, got {other:?}"),
     }
@@ -12377,15 +12426,7 @@ fn qwen_image_2_1_live_candle_lane_emits_source_then_mask_as_references_and_neve
     assert_qwen_edit_emits_the_ordered_list(&emitted, "candle");
 }
 
-/// sc-24114 — a Qwen-Image 2.1 reference reaches the conditioning list at its NATIVE geometry.
-///
-/// Upstream never crops or letterboxes a condition image; the engine fits each one itself,
-/// aspect-preserved, onto its ~1024²-area grid. So a PORTRAIT reference (and its alpha plane) in a
-/// 16:9 request must arrive un-resampled — not centre-cropped to 16:9 by the default
-/// `fitMode: "crop"`, and not letterboxed by `pad`.
-///
-/// Armed against: restoring `fit_engine_image(source, request.width, request.height, …)` (and the
-/// matching alpha fit) in `resolve_qwen_image_2_1_edit` — the emitted dims become 64×36.
+/// A portrait reference and its alpha must follow Crop/Pad on both native backends.
 #[cfg(native_lane)]
 fn qwen_image_2_1_portrait_reference_request(
     fit_mode: &str,
@@ -12426,38 +12467,44 @@ fn qwen_image_2_1_portrait_reference_request(
 }
 
 #[cfg(native_lane)]
-fn assert_qwen_image_2_1_native_geometry(emitted: &[Conditioning], lane: &str, fit_mode: &str) {
+fn assert_qwen_image_2_1_fit_geometry(emitted: &[Conditioning], lane: &str, fit_mode: &str) {
     match emitted {
         [Conditioning::Reference { image: source, .. }, Conditioning::ReferenceRgba {
             image: portrait, ..
         }] => {
+            let legacy = fit_mode == "stretch";
             assert_eq!(
                 (source.width, source.height),
-                (16, 16),
-                "{lane}/{fit_mode}: the square source must keep its native 16×16"
+                if legacy { (16, 16) } else { (64, 36) },
+                "{lane}/{fit_mode}"
             );
             assert_eq!(
                 (portrait.width, portrait.height),
-                (12, 20),
-                "{lane}/{fit_mode}: the portrait reference was fitted to the 16:9 output — \
-                 upstream never crops or letterboxes a condition image"
+                if legacy { (12, 20) } else { (64, 36) },
+                "{lane}/{fit_mode}"
             );
-            // The plane is the asset's own, unresampled: columns 0..6 transparent, 6..12 opaque.
-            for (index, pixel) in portrait.pixels.as_chunks::<4>().0.iter().enumerate() {
-                let expected = if index % 12 < 6 { 0 } else { 255 };
-                assert_eq!(
-                    pixel[3], expected,
-                    "{lane}/{fit_mode}: alpha misaligned at {index}"
-                );
+            let at =
+                |x: usize, y: usize| &portrait.pixels[(y * portrait.width as usize + x) * 4..][..4];
+            if legacy {
+                assert_eq!(at(0, 0)[3], 0);
+                assert_eq!(at(11, 19)[3], 255);
+            } else if fit_mode == "pad" {
+                assert_eq!(at(0, 0), &[0, 0, 0, 255], "{lane}: neutral bars");
+                assert_eq!(at(23, 18)[3], 0, "{lane}: transparent source stays aligned");
+                assert_eq!(at(40, 18)[3], 255);
+            } else {
+                assert_eq!(at(0, 18)[3], 0);
+                assert_eq!(at(63, 18)[3], 255);
+                assert_eq!(&at(63, 18)[..3], &[90, 60, 200]);
             }
         }
-        other => panic!("{lane}/{fit_mode}: expected [Reference, ReferenceRgba], got {other:?}"),
+        other => panic!("{lane}/{fit_mode}: expected RGB and RGBA references, got {other:?}"),
     }
 }
 
 #[cfg(target_os = "macos")]
 #[test]
-fn qwen_image_2_1_live_mlx_lane_sends_references_at_native_geometry() {
+fn qwen_image_2_1_live_mlx_lane_honors_crop_pad_and_preserves_alpha() {
     for fit_mode in ["crop", "pad", "stretch"] {
         let (fixture, edit) = qwen_image_2_1_portrait_reference_request(fit_mode);
         let (lane, edit_refs, edit_ref_alpha) =
@@ -12469,7 +12516,7 @@ fn qwen_image_2_1_live_mlx_lane_sends_references_at_native_geometry() {
             &edit_ref_alpha,
             lane.ideogram_edit_mask.as_ref(),
         );
-        assert_qwen_image_2_1_native_geometry(&emitted, "mlx", fit_mode);
+        assert_qwen_image_2_1_fit_geometry(&emitted, "mlx", fit_mode);
     }
 }
 
@@ -12477,7 +12524,7 @@ fn qwen_image_2_1_live_mlx_lane_sends_references_at_native_geometry() {
 /// on a candle test lane only.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 #[test]
-fn qwen_image_2_1_live_candle_lane_sends_references_at_native_geometry() {
+fn qwen_image_2_1_live_candle_lane_honors_crop_pad_and_preserves_alpha() {
     for fit_mode in ["crop", "pad", "stretch"] {
         let (fixture, edit) = qwen_image_2_1_portrait_reference_request(fit_mode);
         let (edit_reference, edit_mask, edit_refs, edit_ref_alpha) =
@@ -12489,7 +12536,7 @@ fn qwen_image_2_1_live_candle_lane_sends_references_at_native_geometry() {
             &edit_ref_alpha,
             edit_mask.as_ref(),
         );
-        assert_qwen_image_2_1_native_geometry(&emitted, "candle", fit_mode);
+        assert_qwen_image_2_1_fit_geometry(&emitted, "candle", fit_mode);
     }
 }
 
@@ -12612,8 +12659,8 @@ fn minimax_h3_image_edit_fixture(count: usize) -> (QwenImage21EditFixture, Image
         "model": "minimax_h3_image",
         "mode": "edit_image",
         "prompt": "<Picture 1> wearing the hat from <Picture 2>",
-        "width": 2048,
-        "height": 2048,
+        "width": 64,
+        "height": 64,
         "referenceAssetIds": ids,
         "modelManifestEntry": entry,
     }));
@@ -12630,7 +12677,7 @@ fn minimax_h3_image_edit_fixture(count: usize) -> (QwenImage21EditFixture, Image
 /// The ordered references a lane emitted, by the red channel their fixture index wrote.
 #[cfg(native_lane)]
 fn minimax_h3_image_emitted_order(emitted: &[Conditioning]) -> Vec<u8> {
-    let red = |image: &Image| image.pixels[0];
+    let red = |image: &Image| qwen_edit_centre_rgb(image)[0];
     match emitted {
         [Conditioning::Reference {
             image,
@@ -12642,14 +12689,14 @@ fn minimax_h3_image_emitted_order(emitted: &[Conditioning]) -> Vec<u8> {
 }
 
 /// SW-7101 — the H3-Image edit on the MLX path that RUNS: `resolve_generic_lane_inputs` over 1 and 16
-/// real assets yields them in request order at their native 48x32 geometry (the engine resizes
-/// each reference itself), the request `generate_one` builds carries them as one `Reference` / one
+/// real assets yields them in request order with the selected Crop/Pad framing, the request `generate_one` builds carries them as one `Reference` / one
 /// `MultiReference` with no img2img slot and no mask, and a 17th is refused by the catalog cap.
 #[cfg(target_os = "macos")]
 #[test]
 fn minimax_h3_image_live_mlx_lane_sends_up_to_sixteen_ordered_references() {
-    for count in [1usize, 16] {
-        let (fixture, edit) = minimax_h3_image_edit_fixture(count);
+    for (count, fit) in [(1usize, "crop"), (16, "crop"), (1, "pad"), (16, "pad")] {
+        let (fixture, mut edit) = minimax_h3_image_edit_fixture(count);
+        edit.fit_mode = fit.to_owned();
         assert!(is_minimax_h3_image_edit(&edit));
         let (lane, edit_refs, edit_ref_alpha) =
             resolve_generic_lane_inputs(&edit, &fixture.settings, &fixture.project_path, false)
@@ -12657,7 +12704,15 @@ fn minimax_h3_image_live_mlx_lane_sends_up_to_sixteen_ordered_references() {
         assert!(lane.identity_init.is_none() && lane.ideogram_edit_mask.is_none());
         assert!(edit_refs
             .iter()
-            .all(|image| (image.width, image.height) == (48, 32)));
+            .all(|image| (image.width, image.height) == (64, 64)));
+        for image in &edit_refs {
+            assert_eq!((image.width, image.height), (64, 64));
+            if fit == "pad" {
+                assert_eq!(&image.pixels[..3], &[0, 0, 0]);
+            } else {
+                assert_eq!(&image.pixels[1..3], &[7, 200]);
+            }
+        }
         let emitted = build_lane_conditioning_with_alpha(
             lane.identity_init.as_ref(),
             &edit_refs,
@@ -12687,13 +12742,22 @@ fn minimax_h3_image_live_mlx_lane_sends_up_to_sixteen_ordered_references() {
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 #[test]
 fn minimax_h3_image_live_candle_lane_sends_up_to_sixteen_ordered_references() {
-    for count in [1usize, 16] {
-        let (fixture, edit) = minimax_h3_image_edit_fixture(count);
+    for (count, fit) in [(1usize, "crop"), (16, "crop"), (1, "pad"), (16, "pad")] {
+        let (fixture, mut edit) = minimax_h3_image_edit_fixture(count);
+        edit.fit_mode = fit.to_owned();
         assert!(is_minimax_h3_image_edit(&edit));
         let (edit_reference, edit_mask, edit_refs, edit_ref_alpha) =
             resolve_candle_lane_inputs(&edit, &fixture.settings, &fixture.project_path, false)
                 .expect("the live candle lane resolves the H3-Image edit");
         assert!(edit_reference.is_none() && edit_mask.is_none());
+        for image in &edit_refs {
+            assert_eq!((image.width, image.height), (64, 64));
+            if fit == "pad" {
+                assert_eq!(&image.pixels[..3], &[0, 0, 0]);
+            } else {
+                assert_eq!(&image.pixels[1..3], &[7, 200]);
+            }
+        }
         let emitted = build_lane_conditioning_with_alpha(
             edit_reference.as_ref(),
             &edit_refs,
@@ -16573,7 +16637,7 @@ fn should_fit_edit_source_only_for_off_aspect_edit_image() {
 /// `character_image` angle job is therefore crop-fit to the square 1024² conditioning instead of
 /// being squished by the klein/qwen/sensenova engine (the −0.13 ArcFace bug). Revert-sensitive:
 /// re-excluding the character reference leaves it at native 2400×1744. `stretch` keeps it native.
-#[cfg(target_os = "macos")]
+#[cfg(native_lane)]
 #[test]
 fn fit_edit_references_squares_a_landscape_character_reference() {
     let landscape = || synthetic_rgb(2400, 1744, |_, _| [128, 64, 32]);
@@ -16698,25 +16762,25 @@ fn fit_rgb_crop_pad_stretch_produce_exact_dims_and_geometry() {
     let source = image::RgbImage::from_pixel(100, 50, image::Rgb([255, 255, 255]));
 
     // crop → cover + center-crop, exact target dims, no black bars (all white).
-    let cropped = fit_rgb(&source, 50, 50, "crop");
+    let cropped = fit_rgb(&source, 50, 50, "crop").unwrap();
     assert_eq!((cropped.width(), cropped.height()), (50, 50));
     assert_eq!(cropped.get_pixel(0, 0), &image::Rgb([255, 255, 255]));
     assert_eq!(cropped.get_pixel(25, 25), &image::Rgb([255, 255, 255]));
 
     // pad → contain + letterbox: black top/bottom bars, white band in the middle.
-    let padded = fit_rgb(&source, 50, 50, "pad");
+    let padded = fit_rgb(&source, 50, 50, "pad").unwrap();
     assert_eq!((padded.width(), padded.height()), (50, 50));
     assert_eq!(padded.get_pixel(0, 0), &image::Rgb([0, 0, 0])); // top bar
     assert_eq!(padded.get_pixel(25, 24), &image::Rgb([255, 255, 255])); // content band
 
     // outpaint degrades to pad geometry (same letterbox).
     assert_eq!(
-        fit_rgb(&source, 50, 50, "outpaint").into_raw(),
+        fit_rgb(&source, 50, 50, "outpaint").unwrap().into_raw(),
         padded.into_raw()
     );
 
     // stretch → exact target dims (aspect not preserved).
-    let stretched = fit_rgb(&source, 40, 30, "stretch");
+    let stretched = fit_rgb(&source, 40, 30, "stretch").unwrap();
     assert_eq!((stretched.width(), stretched.height()), (40, 30));
 }
 
@@ -16752,7 +16816,7 @@ fn fit_pad_content_rect_matches_outpaint_mask_keep_rect() {
         // Fit a solid-white source: the letterboxed content lands exactly on the contained rect,
         // everything else is the black canvas.
         let source = image::RgbImage::from_pixel(src_w, src_h, image::Rgb([255, 255, 255]));
-        let padded = fit_rgb(&source, w, h, "outpaint");
+        let padded = fit_rgb(&source, w, h, "outpaint").unwrap();
         assert_eq!((padded.width(), padded.height()), (w, h));
         // Every pixel INSIDE the contained rect is white (kept content); every pixel OUTSIDE is
         // black (the regenerate border). If fit and `contain_box` disagreed by a pixel, an edge
@@ -23658,65 +23722,109 @@ fn sc_8253_8278_identity_angle_ab() {
 /// The second assertion closes the one-level-up blind spot from sc-16095: declaration alone is not
 /// enough if the generated model omits the Candle backend entirely, because then the per-backend loop
 /// still emits no Candle control cells.
+#[cfg(native_lane)]
+fn assert_wired_candle_control_lanes_backed_by_capabilities_and_evidence() {
+    // SW-7069: verify every wired Candle pose/control family resolves through its typed builtin
+    // `ModelSpec` Candle route into `config/engine-capabilities/sga/candle-cuda.json` and has
+    // measured registry evidence (`config/manifests/registry/evidence.json`) rather than relying
+    // on heuristic string prefix matching or the retired matrix file.
+    let candle_caps: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../config/engine-capabilities/sga/candle-cuda.json"
+    ))
+    .expect("candle-cuda.json must be valid JSON");
+    let evidence: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../config/manifests/registry/evidence.json"
+    ))
+    .expect("evidence.json must be valid JSON");
+    let wired: std::collections::BTreeSet<String> =
+        wired_pose_families("candle").into_iter().collect();
+    assert!(
+        !wired.is_empty(),
+        "expected at least one wired Candle pose family"
+    );
+
+    let routes = candle_caps["routes"]
+        .as_object()
+        .expect("candle-cuda.json routes must be an object");
+    let feature_routes = candle_caps["feature_routes"]
+        .as_object()
+        .expect("candle-cuda.json feature_routes must be an object");
+    let evidence_map = evidence
+        .as_object()
+        .expect("evidence.json root must be an object");
+
+    let mut missing_specs = Vec::new();
+    let mut missing_evidence = Vec::new();
+    let mut missing_caps = Vec::new();
+    for model_id in &wired {
+        let has_candle_evidence = evidence_map
+            .get(model_id)
+            .and_then(|entry| entry.get("candle"))
+            .is_some();
+        if !has_candle_evidence {
+            missing_evidence.push(model_id.clone());
+        }
+
+        let Some(spec) = sceneworks_core::registry::builtin_model_spec(model_id) else {
+            missing_specs.push(model_id.clone());
+            continue;
+        };
+        let Some(candle_route) = spec.routes.get("candle") else {
+            missing_caps.push(format!("{model_id} (no candle route in builtin ModelSpec)"));
+            continue;
+        };
+
+        let base_route_id = candle_route.id.as_str();
+        if !routes.contains_key(base_route_id) {
+            missing_caps.push(format!("{model_id} -> {base_route_id}"));
+        }
+
+        let control_route_id = format!("{base_route_id}_control");
+        if !routes.contains_key(&control_route_id)
+            && !feature_routes.contains_key(&control_route_id)
+        {
+            missing_caps.push(format!("{model_id} -> {control_route_id}"));
+        }
+
+        for feature in candle_route.features.values() {
+            if let Some(conditioned) = feature
+                .get("conditioned_routes")
+                .and_then(serde_json::Value::as_object)
+            {
+                for conditioned_route_id in conditioned.keys() {
+                    if !routes.contains_key(conditioned_route_id)
+                        && !feature_routes.contains_key(conditioned_route_id)
+                    {
+                        missing_caps.push(format!("{model_id} -> {conditioned_route_id}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        missing_specs.is_empty(),
+        "wired Candle pose families missing builtin ModelSpec: {missing_specs:?}"
+    );
+    assert!(
+        missing_evidence.is_empty(),
+        "wired Candle pose families missing a `candle` block in config/manifests/registry/evidence.json: {missing_evidence:?}"
+    );
+    assert!(
+        missing_caps.is_empty(),
+        "wired Candle pose families missing typed routes in config/engine-capabilities/sga/candle-cuda.json: {missing_caps:?}"
+    );
+}
+
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 #[test]
 fn wired_candle_control_lanes_are_declared_and_emitted_by_the_evidence_matrix() {
-    // Architecture tripwire retained: this checks the checked-in generator and generated matrix
-    // remain synchronized, an artifact-provenance invariant rather than a runtime route behavior.
-    let generator = include_str!("../../../../scripts/generate-memory-matrix.mjs");
-    let declared_block = generator
-        .split_once("export const CONTROL_LANE_MODELS = [")
-        .expect(
-            "generate-memory-matrix.mjs must declare CONTROL_LANE_MODELS (sc-16069) — if it was \
-             renamed, update this guard rather than deleting it",
-        )
-        .1
-        .split_once("];")
-        .expect("CONTROL_LANE_MODELS must be a closed array literal")
-        .0;
-    let declared: std::collections::BTreeSet<String> = declared_block
-        .split('"')
-        // A `"a", "b"` list alternates between separators and values, so the values are the odd indices.
-        .skip(1)
-        .step_by(2)
-        .map(str::to_owned)
-        .collect();
-    let wired: std::collections::BTreeSet<String> =
-        wired_pose_families("candle").into_iter().collect();
-    assert_eq!(
-        declared, wired,
-        "the candle control lanes the worker wires and the model ids the memory matrix declares a control \
-         lane for must be the same set. Undeclared to the matrix: {:?}; declared but not wired: {:?}. A \
-         shipping control lane missing from CONTROL_LANE_MODELS generates NO cells, so it reads as a \
-         feature that does not exist rather than one that is unmeasured (sc-16069).",
-        wired.difference(&declared).collect::<Vec<_>>(),
-        declared.difference(&wired).collect::<Vec<_>>(),
-    );
+    assert_wired_candle_control_lanes_backed_by_capabilities_and_evidence();
+}
 
-    let matrix: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../docs/generated/memory-matrix.json"
-    ))
-    .expect("generated memory matrix must be valid JSON");
-    let candle_backends: std::collections::BTreeSet<String> = matrix["models"]
-        .as_array()
-        .expect("memory matrix models must be an array")
-        .iter()
-        .filter(|model| {
-            model["backends"]
-                .as_array()
-                .is_some_and(|backends| backends.iter().any(|backend| backend == "candle"))
-        })
-        .filter_map(|model| model["id"].as_str().map(str::to_owned))
-        .collect();
-    let omitted: Vec<_> = wired.difference(&candle_backends).cloned().collect();
-    assert!(
-        omitted.is_empty(),
-        "wired Candle pose families omitted from the generated matrix's Candle backends: {omitted:?}. \
-         A shipping lane whose manifest entry has no `candle` block produces no Candle cells at all, \
-         including no control cells, so absent evidence is again misreported as an absent feature \
-         (sc-16095). Add measured Candle manifest evidence and a backend-scoped owner; never fabricate \
-         an empty backend block."
-    );
+#[cfg(native_lane)]
+#[test]
+fn wired_candle_control_lanes_resolve_typed_routes_in_candle_capabilities() {
+    assert_wired_candle_control_lanes_backed_by_capabilities_and_evidence();
 }
 
 /// Every `CandleImageRoute` arm of `resolve_candle_image_route` that overlays a SECOND network on the

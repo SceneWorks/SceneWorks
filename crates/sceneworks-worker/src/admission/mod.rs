@@ -84,14 +84,101 @@ pub(crate) fn gib_pair_to_exact_bytes(needed_gb: f64, available_gb: f64) -> (u64
     (need, avail)
 }
 
-/// Convert a typed [`AdmissionRefusal`] into `WorkerError::InvalidPayload` (or `ReplayUnavailable`
-/// when an exact-replay pin caused the refusal).
+/// The refusals that are about memory: only these record `admissionRefusal` and link the
+/// memory-admission help (SW-7505). An invalid pricing plan or an out-of-envelope geometry is not.
+const MEMORY_REASON_CODES: [&str; 3] = [
+    "insufficient_memory",
+    "budget_probe_unavailable",
+    "unpriced_recipe",
+];
+
+/// Convert a typed [`AdmissionRefusal`] into `WorkerError::AdmissionRefused` for a memory refusal,
+/// `ReplayUnavailable` when an exact-replay pin caused it, and `InvalidPayload` otherwise.
 pub(crate) fn refusal_to_worker_error(refusal: AdmissionRefusal) -> WorkerError {
-    if let Some(replay) = refusal.replay_unavailable {
-        WorkerError::ReplayUnavailable(replay)
-    } else {
-        WorkerError::InvalidPayload(refusal.message)
+    match refusal.replay_unavailable {
+        Some(replay) => WorkerError::ReplayUnavailable(replay),
+        None if MEMORY_REASON_CODES.contains(&refusal.reason_code.as_str()) => {
+            WorkerError::AdmissionRefused(Box::new(refusal))
+        }
+        None => WorkerError::InvalidPayload(refusal.message),
     }
+}
+
+/// A route's own memory refusal — `needed_bytes` do not fit the `available_bytes` of `domain` —
+/// keeping its message verbatim, as a typed [`AdmissionRefusal`] (`insufficient_memory`).
+pub(crate) fn memory_refusal(
+    domain: BudgetDomain,
+    binding_phase: &str,
+    needed_bytes: u64,
+    available_bytes: u64,
+    message: impl Into<String>,
+) -> WorkerError {
+    refusal_to_worker_error(
+        AdmissionRefusal::insufficient_memory(
+            binding_phase,
+            "",
+            AdmissionPhase::Run,
+            binding_phase,
+            domain,
+            needed_bytes,
+            available_bytes,
+            0,
+            Vec::new(),
+            Vec::new(),
+        )
+        .with_message(message),
+    )
+}
+
+/// [`memory_refusal`] for a need and an availability stated in GiB.
+pub(crate) fn memory_refusal_gb(
+    domain: BudgetDomain,
+    binding_phase: &str,
+    needed_gb: f64,
+    available_gb: f64,
+    message: impl Into<String>,
+) -> WorkerError {
+    let (needed, available) = gib_pair_to_exact_bytes(needed_gb, available_gb);
+    memory_refusal(domain, binding_phase, needed, available, message)
+}
+
+/// A route's own refusal because no measurement prices this request's memory on this host,
+/// keeping its message verbatim, as a typed [`AdmissionRefusal`] (`unpriced_recipe`).
+/// Only SCAIL-2 plural pricing calls it, and that code builds only on the native lanes.
+#[cfg(native_lane)]
+pub(crate) fn memory_unpriced_refusal(
+    domain: BudgetDomain,
+    binding_phase: &str,
+    message: impl Into<String>,
+) -> WorkerError {
+    refusal_to_worker_error(AdmissionRefusal::unpriced_recipe(
+        AdmissionPhase::Plan,
+        binding_phase,
+        domain,
+        Vec::new(),
+        Vec::new(),
+        message,
+    ))
+}
+
+/// A route's own refusal because the memory of `domain` could not be read, keeping its message
+/// verbatim, as a typed [`AdmissionRefusal`] (`budget_probe_unavailable`).
+pub(crate) fn memory_probe_refusal(
+    domain: BudgetDomain,
+    binding_phase: &str,
+    message: impl Into<String>,
+) -> WorkerError {
+    refusal_to_worker_error(
+        AdmissionRefusal::probe_unavailable(
+            binding_phase,
+            AdmissionPhase::Run,
+            domain,
+            Vec::new(),
+            Vec::new(),
+            "",
+        )
+        .with_message(message),
+    )
 }
 
 /// Attach a caller-formatted message (preserving established user-facing strings while retaining

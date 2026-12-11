@@ -1,3 +1,6 @@
+import { afterEach, beforeAll } from "vitest";
+import { lazyWorkInFlight } from "../src/lazyWork.js";
+
 // Legacy UI tests exercise controls and transport without a running API. These are
 // finite, source-backed refusal fixtures for the old catalog's authored mutations,
 // not browser policy. Mounted API tests cover representative LTX and Iris refusals.
@@ -37,3 +40,25 @@ function fixtureResult(kind, payload) {
 }
 
 globalThis.__sceneworksOptionsTestServer = async ({ kind, requests }) => requests.map((payload) => fixtureResult(kind, payload));
+
+// The studios keep Generate disabled until portable request validation answers, and
+// hooks/usePortableFeedback.js reaches these two modules through untracked dynamic imports.
+// Cold, each import is a Vite transform over RPC; on a loaded machine it outlasts the act()
+// flushes a test gives a render, so a file's first submits click a still-disabled button and
+// send no job. Load them before each file's first test, after its vi.mock calls are registered,
+// so validation answers within microtasks.
+beforeAll(async () => {
+  await import("../src/portableValidation.js");
+  await import("../src/portableValidationServer.js");
+});
+
+// A lazily loaded action (src/lazyWork.js) still running when a test ends finishes later: after
+// the test removed its stubs, or after the test environment is gone, where CI reports it as an
+// unhandled error in a passing run. This runs after the test file's own afterEach hooks, so a
+// teardown through unmountRoot (testUtils/dom.js), which waits for this work, has finished.
+afterEach(() => {
+  const running = lazyWorkInFlight();
+  if (running.length) {
+    throw new Error(`The test ended with lazily loaded work still running: ${running.join(", ")}. Await its visible outcome, or tear down through unmountRoot (testUtils/dom.js), before the test ends.`);
+  }
+});

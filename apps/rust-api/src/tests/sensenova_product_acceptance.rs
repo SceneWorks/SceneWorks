@@ -382,17 +382,25 @@ pub(super) fn check_rows(page: &Value, dataset: &Value, expected: usize) -> Resu
             row["failed"] == false && row["error"].is_null() && row["notice"].is_null(),
             "failed or truncated description",
         )?;
+        // The synthetic geometric-shape fixtures (`circle.png` / `square.png`) have no people,
+        // expressions, camera lens cues, directional shadows, or room/props;
+        // `image_batch_describe_v1.txt` explicitly instructs models not to pad empty fields, so a
+        // strict describer may legitimately populate even a single visual field (for example,
+        // `composition: "a red circle centered on a white background"`) while accurately
+        // grounding the shape and color across the populated visual fields.
+        let mut non_empty = 0usize;
         for key in FIELDS {
             let text = row[key]
                 .as_str()
                 .ok_or_else(|| format!("missing string field {key}"))?;
-            if !matches!(key, "pose" | "camera") {
-                require(
-                    !text.trim().is_empty(),
-                    format!("empty description field {key}"),
-                )?;
+            if !text.trim().is_empty() {
+                non_empty += 1;
             }
         }
+        require(
+            non_empty >= 1,
+            format!("too few populated description fields ({non_empty})"),
+        )?;
         require(
             grounded(
                 &FIELDS
@@ -976,8 +984,29 @@ fn batch_evidence_rejects_wrong_image_partial_and_missing_fields_without_a_model
     };
     let good = json!({"total":2, "nextOffset":null, "items":[row("circle","red disk"), row("square","blue square")]});
     check_rows(&good, &dataset, 2).unwrap();
+    let mut composition_grounded = good.clone();
+    composition_grounded["items"][0]["description"] = json!("");
+    composition_grounded["items"][0]["style"] = json!("");
+    composition_grounded["items"][0]["lighting"] = json!("");
+    composition_grounded["items"][0]["environment"] = json!("");
+    composition_grounded["items"][0]["composition"] = json!("centered red circle on white");
+    composition_grounded["items"][1]["description"] = json!("");
+    composition_grounded["items"][1]["style"] = json!("");
+    composition_grounded["items"][1]["lighting"] = json!("");
+    composition_grounded["items"][1]["environment"] = json!("");
+    composition_grounded["items"][1]["composition"] = json!("centered blue square on white");
+    check_rows(&composition_grounded, &dataset, 2).unwrap();
+    let mut all_empty = composition_grounded.clone();
+    all_empty["items"][0]["composition"] = json!("");
+    assert!(check_rows(&all_empty, &dataset, 2).is_err());
     let mut bad = good.clone();
     bad["items"][0].as_object_mut().unwrap().remove("pose");
+    assert!(check_rows(&bad, &dataset, 2).is_err());
+    bad = good.clone();
+    bad["items"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("description");
     assert!(check_rows(&bad, &dataset, 2).is_err());
     bad = good.clone();
     bad["items"][0]["description"] = json!("a blue square");

@@ -23,7 +23,7 @@ class RowsTest(unittest.TestCase):
                     self.assertIn(f"{entry} {tier}", labels)
                     self.assertTrue(any(label.startswith(f"{entry} block draft") for label in labels))
                 repos = {row["repo"] for _, _, row in rows}
-                self.assertIn("RadixArk/Qwen4-35B-A3B-Dflash2", repos)
+                self.assertIn("SceneWorks/qwen4-35b-a3b-dflash2-domain", repos)
                 if tier != "bf16":
                     suffix = "mlx" if platform == "macos" else "candle"
                     self.assertIn(f"SceneWorks/qwen4-35b-a3b-heretic-{suffix}", repos)
@@ -33,6 +33,43 @@ class RowsTest(unittest.TestCase):
         revisions |= {(row["repo"], row["revision"]) for _, _, row in provision.rows_for(SPECS, "q8", "windows")}
         self.assertIn(("SceneWorks/qwen4-35b-a3b-heretic-mlx", "ab4cede2ea28e899e0f369c916dbda8ebebee290"), revisions)
         self.assertIn(("SceneWorks/qwen4-35b-a3b-heretic-candle", "9a1d3dffbce02341d25fde2cd36f4ce930945864"), revisions)
+
+    def test_gemma4_suite_covers_all_models_optional_drafts_and_google_original_at_bf16(self):
+        for tier in provision.TIERS:
+            for platform in ("macos", "windows"):
+                rows = provision.rows_for(SPECS, tier, platform, suite="gemma4")
+                labels = [label for _, label, _ in rows]
+                repos = {row["repo"] for _, _, row in rows}
+                suffix = "mlx" if platform == "macos" else "candle"
+                for entry in provision.GEMMA4_ENTRIES:
+                    self.assertIn(f"{entry} {tier}", labels)
+                # 31B ships Google's assistant co-requisite; 26B-A4B intentionally ships no draft.
+                self.assertIn("google/gemma-4-31B-it-assistant", repos)
+                self.assertIn(f"SceneWorks/gemma-4-31b-it-abliterated-v2-{suffix}", repos)
+                self.assertIn(f"SceneWorks/gemma-4-26b-a4b-it-abliterated-{suffix}", repos)
+                self.assertFalse(any(label.startswith("vision_describe_gemma4_26b_a4b block draft") for label in labels))
+                self.assertIn("SceneWorks/qwen4-35b-a3b-dflash2-domain", repos)
+                google_rows = [row for entry, _, row in rows if entry == provision.GOOGLE_GEMMA4_31B_ENTRY]
+                if tier == "bf16":
+                    self.assertEqual(len(google_rows), 1)
+                    self.assertEqual(google_rows[0]["repo"], "google/gemma-4-31B-it")
+                    self.assertEqual(google_rows[0]["revision"], "842da3794eaa0b77d5f08bae87a17459d91ff475")
+                    self.assertEqual(google_rows[0]["files"], [
+                        "config.json",
+                        "chat_template.jinja",
+                        "generation_config.json",
+                        "processor_config.json",
+                        "tokenizer.json",
+                        "tokenizer_config.json",
+                        "model.safetensors.index.json",
+                        "model-*.safetensors",
+                    ])
+                else:
+                    self.assertEqual(google_rows, [])
+
+    def test_unknown_suite_is_refused(self):
+        with self.assertRaises(RuntimeError):
+            provision.rows_for(SPECS, "q4", "macos", suite="unknown")
 
 
 class FilesTest(unittest.TestCase):

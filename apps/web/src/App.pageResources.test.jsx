@@ -44,7 +44,7 @@ beforeEach(() => {
     return response([]);
   }));
 });
-afterEach(() => { unmountRoot(root, container); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(async () => { await unmountRoot(root, container); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 async function navigate(label) {
   await act(async () => [...container.querySelectorAll(".nav-item")].find((button) => button.textContent === label).click());
   await settle();
@@ -91,6 +91,7 @@ it("keeps static catalog consumers stable while a background batch updates its a
   await settle();
   const before = captures.static;
   await act(async () => captures.current.backgroundImageBatch.runBatch({
+    loadRuntime: () => import("./screens/imageStudio/imageBatchRuntime.js"),
     BATCH_ACTIVE_JOB_LIMIT: 1, batchPrompts: ["one"], batchVariables: {}, resolutionOptions: [],
     structuredPromptModel: false, batchJobCount: 1, selectedModel: null,
     buildBatchJobRequest: (prompt) => ({ prompt, count: 1 }),

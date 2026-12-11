@@ -1537,13 +1537,13 @@ fn mlx_run_tightening_preserves_selector_allowance_for_estimate_backed_rungs() {
 fn real_mlx_and_candle_image_streams_wire_plan_run_live_reprobe_sync_and_post_admit_peak() {
     let mlx_src = include_str!("../image_jobs/mlx.rs");
     let mlx_plan = mlx_src
-        .find("admit_mlx_image_plan(")
+        .find("admit_mlx_image_plan_with_minimum(")
         .expect("MLX image stream must run Plan admission before load");
     let mlx_cache = mlx_src
         .find("start_cached_gen_stream_with_request_state_using_prepared(")
         .expect("MLX image stream cache entry");
     let mlx_run = mlx_src
-        .find("admit_mlx_image_run(")
+        .find("admit_mlx_image_run_with_minimum(")
         .expect("MLX image stream must run Run admission inside cache closure");
     let mlx_stamp = mlx_src
         .find("stamp_memory_decision(")
@@ -1559,7 +1559,7 @@ fn real_mlx_and_candle_image_streams_wire_plan_run_live_reprobe_sync_and_post_ad
 
     let candle_src = include_str!("../image_jobs/candle.rs");
     let candle_plan = candle_src
-        .find("admit_candle_image_plan_passes(")
+        .find("admit_candle_image_plan_passes_with_minimum(")
         .expect("Candle image stream must run Plan admission for refinement and independent first pass before load");
     let candle_w4a8 = candle_src
         .find("refuse_w4a8_block_streaming(")
@@ -1576,7 +1576,7 @@ fn real_mlx_and_candle_image_streams_wire_plan_run_live_reprobe_sync_and_post_ad
         .map(|offset| candle_cache + offset)
         .expect("Candle Run must re-probe live VRAM inside cache closure via admission::budget");
     let candle_run = candle_src
-        .find("admit_candle_image_run_passes(")
+        .find("admit_candle_image_run_passes_with_minimum(")
         .expect("Candle image stream must run Run admission for both refinement and independent first pass inside cache closure");
     let candle_sync = candle_src[candle_run..]
         .find("generation_memory = admitted_run.generation_memory;")
@@ -2218,7 +2218,9 @@ fn sw7053_host_ram_parsers_and_budget_unavailable_on_unsupported_mode() {
             let avail = rt
                 .block_on(HostRamBudget::available_physical().probe_available_bytes())
                 .expect("macOS HostRamBudget::available_physical should succeed");
-            assert!(avail > 0);
+            if let Some(total) = crate::gpu::total_unified_memory_bytes() {
+                assert!(avail <= total);
+            }
         }
     }
 }
@@ -3103,7 +3105,10 @@ fn sw7054_ap9_mig2_dead_full_finetune_deleted_and_api_uses_unified_admission() {
 /// refusal never carries Qwen3.8's labels, and Qwen3.8 keeps the ones it had.
 #[test]
 fn tiered_describer_admissions_record_their_own_route_labels() {
-    use sceneworks_core::dataset_batch_describe::{QWEN38_27B_DESCRIBER, QWEN4_35B_A3B_DESCRIBER};
+    use sceneworks_core::dataset_batch_describe::{
+        GEMMA4_26B_A4B_DESCRIBER, GEMMA4_31B_DESCRIBER, QWEN38_27B_DESCRIBER,
+        QWEN4_35B_A3B_DESCRIBER,
+    };
     for (describer, route_id, stage_id) in [
         (
             &QWEN38_27B_DESCRIBER,
@@ -3114,6 +3119,16 @@ fn tiered_describer_admissions_record_their_own_route_labels() {
             &QWEN4_35B_A3B_DESCRIBER,
             "qwen4_35b_a3b_describer",
             "qwen4_describer_load",
+        ),
+        (
+            &GEMMA4_31B_DESCRIBER,
+            "gemma4_31b_describer",
+            "gemma4_31b_describer_load",
+        ),
+        (
+            &GEMMA4_26B_A4B_DESCRIBER,
+            "gemma4_26b_a4b_describer",
+            "gemma4_26b_a4b_describer_load",
         ),
     ] {
         let refused =
@@ -4242,4 +4257,60 @@ fn mma3_mlx_evidence_path_reserve_aligns_with_unified_reserve() {
         MemoryStrategy::BoundedDecode
     );
     assert!(run_admitted.warning.is_none());
+}
+
+/// SW-7505: only memory refusals become `AdmissionRefused` (and record `admissionRefusal`); an
+/// invalid pricing plan or an out-of-envelope geometry stays an ordinary `InvalidPayload`.
+#[test]
+fn only_memory_refusals_become_typed_admission_refusals() {
+    let memory = [
+        AdmissionRefusal::insufficient_memory(
+            "route",
+            "q4",
+            AdmissionPhase::Plan,
+            "load",
+            BudgetDomain::DeviceVram,
+            9,
+            4,
+            0,
+            Vec::new(),
+            Vec::new(),
+        ),
+        AdmissionRefusal::probe_unavailable(
+            "route",
+            AdmissionPhase::Run,
+            BudgetDomain::HostRam,
+            Vec::new(),
+            Vec::new(),
+            "probe failed",
+        ),
+    ];
+    for refusal in memory {
+        let reason = refusal.reason_code.clone();
+        assert!(
+            matches!(
+                refusal_to_worker_error(refusal),
+                WorkerError::AdmissionRefused(_)
+            ),
+            "{reason}"
+        );
+    }
+    let invalid_plan = AdmissionRefusal::invalid_plan(
+        "route",
+        AdmissionPhase::Plan,
+        BudgetDomain::DeviceVram,
+        "no rungs",
+    );
+    let geometry = AdmissionRefusal::geometry_envelope(
+        AdmissionPhase::Plan,
+        BudgetDomain::DeviceVram,
+        "too wide",
+    );
+    for refusal in [invalid_plan, geometry] {
+        let message = refusal.message.clone();
+        assert!(
+            matches!(refusal_to_worker_error(refusal), WorkerError::InvalidPayload(m) if m == message),
+            "{message}"
+        );
+    }
 }

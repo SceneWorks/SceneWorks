@@ -1,6 +1,7 @@
 import React from "react";
 
 import { IRIS_CURRICULA_SPECS, curriculaInPlay, irisGlobalBatch, validationRows } from "../../training/irisCurricula.js";
+import { shownBool } from "../../training/irisOptions.js";
 import { GeneratedOptionControl, GeneratedOptionDisclosure } from "../../optionPanels/GeneratedOptionControl.jsx";
 import { TRAINING_OPTION_REGISTRY } from "../../optionPanels/trainingSchema.js";
 import { buildOptionContext } from "../../optionPanels/predicates.js";
@@ -62,7 +63,7 @@ export function IrisCurriculaOptions({ configDraft, updateConfigDraft, configVal
             onChange: (checked) => set(key, checked),
             renderer: "checkbox",
             validationField,
-            value: value === true,
+            value: shownBool(iris[key], spec),
           }}
           ctx={optionContext}
           key={key}

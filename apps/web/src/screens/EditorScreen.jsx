@@ -27,6 +27,9 @@ import { useEditorGeneration } from "../components/editor/useEditorGeneration.js
 import { ZOOM_MIN, ZOOM_MAX, ZOOM_STEP, MAIN_TRACK_ID } from "../components/editor/editorUtils.js";
 import { timelineAudioPlan } from "../timelineAudio.js";
 import { TimelineAudio } from "../components/editor/TimelineAudio.jsx";
+import { videoEditorHelp } from "../components/editor/videoEditor.help.js";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView, useRestoredSubView } from "../help/useHelpSubView.js";
 
 export function EditorScreen() {
   const app = useAppStatic();
@@ -61,19 +64,23 @@ export function EditorScreen() {
   const [playheadSeconds, setPlayheadSeconds] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [zoom, setZoom] = useState(1);
-  const [snap, setSnap] = useState(true);
   const [history, setHistory] = useState([]);
   const [future, setFuture] = useState([]);
-  const [trackVisible, setTrackVisible] = useState({});
   const [trackSoloed, setTrackSoloed] = useState({});
   const [markers] = useState([]); // Local UI markers only — no persisted marker model yet (audit).
   const [timelineNotice, setTimelineNotice] = useState("");
   // Film plans and renders shots; Timeline is the manual cut. A project with no timeline
   // opens on Film so the script path is the first thing an operator sees.
-  const [mode, setMode] = useState(activeTimeline ? "timeline" : "film");
+  // Back from Help returns to this mode (film or timeline) (E4).
+  const restoredMode = useRestoredSubView(videoEditorHelp, "mode");
+  const [mode, setMode] = useState(restoredMode ?? (activeTimeline ? "timeline" : "film"));
+  // The help icon opens the Film or Timeline section; FilmWorkspace reports the Film step (SW-7500).
+  // Without a project neither mode shows, so nothing is reported.
+  useHelpSubView(videoEditorHelp, { mode: activeProject ? mode : null });
   const [film, setFilm] = useState({ draft: null, run: null });
   const [filmViewRequest, setFilmViewRequest] = useState(null);
-  const modeChosen = useRef(false);
+  // A mode restored on the way back from Help was the operator's choice.
+  const modeChosen = useRef(restoredMode != null);
   // Timelines hydrate after this screen mounts. Until the operator picks a mode or works in
   // Film, follow the project: an existing timeline opens on Timeline, as it did before Film
   // mode existed. A film run delivering the project's first timeline must not pull the
@@ -830,7 +837,10 @@ export function EditorScreen() {
   if (!activeProject) {
     return (
       <section className="ve-editor ve-editor-empty">
-        <div className="empty-panel">Open a project before assembling a timeline.</div>
+        <div className="empty-panel">
+          Open a project before assembling a timeline.{" "}
+          <HelpLink topic="workspaces">About workspaces</HelpLink>
+        </div>
         <EditorGuides />
       </section>
     );
@@ -859,7 +869,10 @@ export function EditorScreen() {
         {mode === "timeline" ? <>
           <div className="ve-toolbar">{modeSwitch}</div>
           <div className="empty-panel">
-            <p>Create a timeline to start editing, or switch to Film to start from a script.</p>
+            <p>
+              Create a timeline to start editing, or switch to Film to start from a script.{" "}
+              <HelpLink anchor="timeline-mode" topic="video-editor" />
+            </p>
             <button className="ve-generate" onClick={handleNewTimeline} type="button">
               New timeline
             </button>
@@ -998,19 +1011,15 @@ export function EditorScreen() {
         onSelectKey={(item) => selectKeyframe(item)}
         onSelectMarker={selectMarker}
         onToggleMute={toggleTrackMute}
-        onToggleSnap={() => setSnap((value) => !value)}
         onToggleSolo={(id) => toggleMap(setTrackSoloed, id)}
-        onToggleVisible={(id) => toggleMap(setTrackVisible, id)}
         onZoomIn={() => setZoom((z) => Math.min(ZOOM_MAX, +(z + ZOOM_STEP).toFixed(2)))}
         onZoomOut={() => setZoom((z) => Math.max(ZOOM_MIN, +(z - ZOOM_STEP).toFixed(2)))}
         playheadSeconds={timelinePlayhead}
         selectedGapId={selectedGap?.id}
         selectedItemId={selectedItemId}
-        snap={snap}
         timeline={activeTimeline}
         trackMuted={Object.fromEntries((activeTimeline.tracks ?? []).filter((track) => track.kind === "audio").map((track) => [track.id, Boolean(track.muted)]))}
         trackSoloed={trackSoloed}
-        trackVisible={trackVisible}
         zoom={zoom}
       />
       </> : null}

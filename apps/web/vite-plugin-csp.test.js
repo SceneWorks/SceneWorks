@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createServer, build, preview } from "vite";
 import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -9,6 +9,7 @@ import cspPlugin, { browserPolicy } from "./vite-plugin-csp.js";
 
 let server;
 afterEach(async () => {
+  vi.unstubAllEnvs();
   if (server?.close) await server.close();
   else if (server?.httpServer) await new Promise((resolve) => server.httpServer.close(resolve));
   server = null;
@@ -31,6 +32,9 @@ describe("Docker/direct browser CSP (F-269)", () => {
   });
 
   it("enforces headers on the actual Vite shell including SPA fallback and HMR", async () => {
+    // The default API origin applies only when VITE_API_BASE_URL is unset; the test
+    // config sets it for every other test.
+    vi.stubEnv("VITE_API_BASE_URL", undefined);
     server = await createServer({ server: { host: "127.0.0.1", port: 0 }, logLevel: "silent" });
     await server.listen();
     const { port } = server.httpServer.address();

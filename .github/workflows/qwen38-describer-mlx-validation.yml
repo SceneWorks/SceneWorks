@@ -43,16 +43,21 @@ name: Qwen3.8 27B describer MLX validation
 # the AT2 and AT3 verdicts) in result/. run.sh downloads whatever of both tiers and both entries'
 # block drafts is missing into the hub. `dry_run: true` (compare only) lists both snapshots and
 # resolves the 20 images, downloading nothing and loading no model.
+# `job: compare_gemma4` (SW-F397 AT2) describes the same 20 repository images with Gemma 4 31B
+# (huihui), Gemma 4 26B-A4B (huihui), Google's original Gemma 4 31B (at bf16 only), Qwen4-35B-A3B,
+# and Qwen3.8-27B at the selected MLX tier, plus a 5-image soft-token budget subset ([70, 140,
+# 280, 560, 1120]) on both huihui Gemma 4 models, keeping comparison.md and comparison.json in
+# result/. run.sh provisions via describer_compare_provision.py --suite gemma4.
 on:
   workflow_call:
     inputs:
       job:
-        description: describer, expander or compare
+        description: describer, expander, compare or compare_gemma4
         required: false
         type: string
         default: describer
       dry_run:
-        description: compare only - list both snapshots and resolve the 20 images; no download, no model
+        description: compare / compare_gemma4 only - list pinned snapshots and resolve the 20 images; no download, no model
         required: false
         type: boolean
         default: false
@@ -88,13 +93,13 @@ on:
   workflow_dispatch:
     inputs:
       job:
-        description: describer (Qwen3.8 27B describer smoke), expander (MiniMax-H3-Image prompt expander smoke, q4/q8 only) or compare (Qwen4 vs Qwen3.8 on 20 images, SW-F394 AT2/AT3)
+        description: describer (Qwen3.8 27B describer smoke), expander (MiniMax-H3-Image prompt expander smoke, q4/q8 only), compare (Qwen4 vs Qwen3.8 on 20 images, SW-F394 AT2/AT3) or compare_gemma4 (Gemma 4 31B/26B-A4B vs Qwen4 & Qwen3.8 + 5-image budget subset, SW-F397 AT2)
         required: true
         type: choice
-        options: [describer, expander, compare]
+        options: [describer, expander, compare, compare_gemma4]
         default: describer
       dry_run:
-        description: compare only - list both snapshots and resolve the 20 images; download nothing, load no model
+        description: compare / compare_gemma4 only - list pinned snapshots and resolve the 20 images; download nothing, load no model
         required: false
         type: boolean
         default: false
@@ -142,8 +147,8 @@ jobs:
     # Routed by label only: cv-validation is carried by nax-macos-2 alone, never by Michael's dev Mac.
     # `mac_runner` (cv-validation, or the legacy nax-macos-2) is checked by run.sh before any work.
     runs-on: [self-hosted, macOS, ARM64, real-weights, cv-validation]
-    # compare: two loads, 40 describes and, the first time, the download of both tiers.
-    timeout-minutes: ${{ inputs.job == 'compare' && 360 || 120 }}
+    # compare_gemma4: up to 5 models x 20 images + 5-image budget subset; compare: 2 models x 20 images.
+    timeout-minutes: ${{ inputs.job == 'compare_gemma4' && 420 || inputs.job == 'compare' && 360 || 120 }}
     concurrency:
       group: qwen38-describer-mlx-${{ github.run_id }}-${{ github.run_attempt }}
       cancel-in-progress: false
@@ -186,7 +191,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ inputs.job == 'compare' && format('describer-compare-mlx-{0}{1}', inputs.tier, inputs.dry_run && '-dry-run' || '') || inputs.job == 'expander' && (inputs.expander_model == 'abliterated' && format('h3-expander-abliterated-mlx-{0}', inputs.tier) || format('h3-expander-mlx-{0}', inputs.tier)) || format('qwen38-describer-mlx-{0}-{1}', inputs.tier, inputs.image_side) }}-draft-${{ inputs.block_draft || 'record' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ inputs.job == 'compare_gemma4' && format('gemma4-describer-compare-mlx-{0}{1}', inputs.tier, inputs.dry_run && '-dry-run' || '') || inputs.job == 'compare' && format('describer-compare-mlx-{0}{1}', inputs.tier, inputs.dry_run && '-dry-run' || '') || inputs.job == 'expander' && (inputs.expander_model == 'abliterated' && format('h3-expander-abliterated-mlx-{0}', inputs.tier) || format('h3-expander-mlx-{0}', inputs.tier)) || format('qwen38-describer-mlx-{0}-{1}', inputs.tier, inputs.image_side) }}-draft-${{ inputs.block_draft || 'record' }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/qwen38-describer-mlx-${{ github.run_id }}-${{ github.run_attempt }}/*.txt
             ${{ runner.temp }}/qwen38-describer-mlx-${{ github.run_id }}-${{ github.run_attempt }}/*.log

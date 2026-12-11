@@ -26,7 +26,8 @@ const ADVANCED_ROUTE_DOMAINS = Object.freeze({
   Stats: [],
   Logs: [],
   Licenses: [],
-  Image: ["assets", "models", "loras", "presets", "promptBatches", "characters"],
+  Help: [],
+  Image: ["assets", "models", "loras", "presets", "promptBatches", "characters", "trainingDatasets"],
   Video: ["assets", "models", "loras", "presets", "characters", "personTracks"],
   Audio: ["assets", "models", "savedVoices"],
   Characters: ["assets", "characters", "models", "loras", "presets", "trainingDatasets"],
@@ -58,9 +59,10 @@ const ADVANCED_ROUTE_DOMAINS = Object.freeze({
 
 // Default Library startup remains assets-first so its first useful paint is not
 // blocked by secondary catalogs. Once assets settle, the selected detail panel
-// needs these domains for character linking, image VQA, and audio model labels.
+// needs these domains for character linking, image VQA, and audio model labels,
+// and the selection toolbar's Move picker lists the project's training datasets.
 const DEFERRED_ROUTE_DOMAINS = Object.freeze({
-  Library: ["characters", "models"],
+  Library: ["characters", "models", "trainingDatasets"],
 });
 
 const SIMPLE_ROUTE_DOMAINS = Object.freeze({
@@ -72,6 +74,7 @@ const SIMPLE_ROUTE_DOMAINS = Object.freeze({
   queue: [],
   settings: [],
   licenses: [],
+  help: [],
 });
 
 export function hydrationDomainsForRoute(route, { simple = false, deferred = false } = {}) {

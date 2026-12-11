@@ -25,6 +25,8 @@ TREE_GUARD_POLL_SECONDS = float(re.search(r"^POLL_SECONDS = ([0-9.]+)$", TREE_GU
 RUN_SH = ROOT / "scripts" / "ci" / "qwen38-describer-mlx" / "run.sh"
 TEST_NAME = "qwen38_describer_gpu_smoke::qwen38_describer_describes_a_synthetic_scene_on_mlx"
 EXPANDER_TEST_NAME = "h3_prompt_expander_gpu_smoke::h3_prompt_expander_expands_a_prompt_on_mlx"
+COMPARE_TEST_NAME = "qwen38_describer_gpu_smoke::describer_comparison_on_mlx"
+COMPARE_GEMMA4_TEST_NAME = "qwen38_describer_gpu_smoke::gemma4_describer_comparison_on_mlx"
 PASSED = "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3691 filtered out"
 
 pytestmark = pytest.mark.skipif(sys.platform != "darwin", reason="macOS-only lane tooling")
@@ -169,7 +171,7 @@ def run_script(tmp_path: Path, **env: str):
 
 @pytest.mark.parametrize("job,tier,fresh,error", [
     ("expander", "bf16", "false", "the prompt expander has no published bf16 tier; use q4 or q8"),
-    ("captioner", "q4", "false", "QWEN38_JOB must be describer, expander or compare, got captioner"),
+    ("captioner", "q4", "false", "QWEN38_JOB must be describer, expander, compare or compare_gemma4, got captioner"),
     # A fresh hub is the expander's isolation proof; the describer keeps its provisioned cache.
     ("describer", "q4", "true", "QWEN38_FRESH_HUB applies only to the expander job"),
     ("expander", "q4", "yes", "QWEN38_FRESH_HUB must be true or false, got yes"),
@@ -187,7 +189,7 @@ def test_run_refuses_a_bad_job_tier_or_fresh_hub_request_before_any_work(tmp_pat
 def test_run_names_each_jobs_smoke_and_the_smokes_exist_in_the_worker():
     script = RUN_SH.read_text()
     worker = ROOT / "crates" / "sceneworks-worker" / "src"
-    for name in (TEST_NAME, EXPANDER_TEST_NAME):
+    for name in (TEST_NAME, EXPANDER_TEST_NAME, COMPARE_TEST_NAME, COMPARE_GEMMA4_TEST_NAME):
         assert f"test_name={name}" in script, name
         module, function = name.split("::")
         assert f"async fn {function}()" in (worker / f"{module}.rs").read_text(), name

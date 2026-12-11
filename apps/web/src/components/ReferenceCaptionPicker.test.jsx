@@ -131,6 +131,8 @@ describe("ReferenceCaptionPicker", () => {
       ["default", "Vision Captioner (Qwen3-VL-8B)"],
       ["qwen38:q8", "Qwen3.8-27B — q8"],
       ["qwen4:q8", "Qwen4-35B-A3B — q8"],
+      ["gemma4-31b:q8", "Gemma 4 31B — q8"],
+      ["gemma4-26b-a4b:q8", "Gemma 4 26B-A4B — q8"],
     ]);
     expect(select.value).toBe("default");
     await act(async () => {

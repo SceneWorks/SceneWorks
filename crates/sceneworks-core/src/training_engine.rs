@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use gen_core::{
-    CancelFlag, LrSchedule, NetworkType, TrainingConfig as EngineTrainingConfig, TrainingItem,
-    TrainingRequest,
+    CancelFlag, LrSchedule, NetworkType, OptimizerPrecision,
+    TrainingConfig as EngineTrainingConfig, TrainingItem, TrainingRequest,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -91,6 +91,64 @@ pub fn installed_aux_training_model_dir(
         .filter(|dir| dir.join(model.file).is_file())
 }
 
+/// A resumed run keeps the optimizer-state precision its saved state was written with (SW-7507).
+/// Before SW-7507 an `adamw8bit` run trained with full-precision moments, so a run started then and
+/// resumed now must not switch to 8-bit moments: the engine would refuse the saved state. Both
+/// engines record the optimizer that wrote a resume bundle in its `optimizer` metadata
+/// (`adamw_8bit` / `adam_8bit` for 8-bit moments); a bundle without that record holds
+/// full-precision state. A fresh run, or a resume with no bundle yet, keeps the requested precision.
+pub fn keep_saved_optimizer_precision(
+    config: &mut EngineTrainingConfig,
+    output_dir: &Path,
+    file_name: &str,
+) -> Result<(), String> {
+    if !config.resume || !config.optimizer_precision.is_int8() {
+        return Ok(());
+    }
+    let stem = crate::training_paths::training_resume_stem(file_name);
+    let Some((bundle, _)) = crate::training_paths::latest_training_resume_bundle(output_dir, stem)
+    else {
+        return Ok(());
+    };
+    let header = crate::safetensors::read_file_header(
+        &bundle,
+        crate::safetensors::MAX_ADAPTER_HEADER_BYTES,
+        crate::safetensors::HeaderJsonPolicy::Standard,
+    )
+    .map_err(|error| {
+        format!(
+            "Training resume checkpoint {} is unreadable: {error}",
+            bundle.display()
+        )
+    })?;
+    let saved = header
+        .value
+        .get("__metadata__")
+        .and_then(|metadata| metadata.get("optimizer"))
+        .and_then(Value::as_str);
+    if !matches!(saved, Some("adamw_8bit" | "adam_8bit")) {
+        config.optimizer_precision = OptimizerPrecision::Fp32;
+    }
+    Ok(())
+}
+
+/// The optimizer state precision a Studio optimizer choice asks for (SW-7507). The engine parses
+/// `adamw8bit` as plain AdamW and keeps 8-bit moments for an explicit
+/// `TrainingConfig::optimizer_precision`, so the 8-bit choice must also travel there or it trains
+/// at full precision.
+fn optimizer_precision_for(optimizer: &str) -> OptimizerPrecision {
+    let name: String = optimizer
+        .to_ascii_lowercase()
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect();
+    if name == "adamw8bit" {
+        OptimizerPrecision::Int8
+    } else {
+        OptimizerPrecision::Fp32
+    }
+}
+
 pub fn map_training_config(config: &TrainingConfig) -> Result<EngineTrainingConfig, String> {
     let options = TrainingExecutionOptions::for_config(config, "", "")?;
     map_training_config_resolved(config, &options)
@@ -154,7 +212,10 @@ pub fn map_training_config_resolved(
         memory_limit_fraction: resolved.memory_limit_fraction,
         block_residency: Default::default(),
         qlora_quantized_base: resolved.qlora_quantized_base,
-        optimizer_precision: map_optimizer_precision(&resolved.optimizer_precision)?,
+        optimizer_precision: match map_optimizer_precision(&resolved.optimizer_precision)? {
+            OptimizerPrecision::Int8 => OptimizerPrecision::Int8,
+            OptimizerPrecision::Fp32 => optimizer_precision_for(&config.optimizer),
+        },
         control_type: resolved.control_type.clone(),
         sample_prompts: resolved.sample_prompts.clone(),
     })
@@ -401,6 +462,181 @@ pub fn flux3_training_config_witness(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SW-7507: a Prodigy run's `optimizerDCoef` reaches the engine's `model_options`, where the
+    /// shared optimizer builders read it, on a target whose wire forwards the advanced bag and on
+    /// MOSS, whose wire otherwise carries only its own options bag.
+    ///
+    /// *Mutation that reds this:* the MOSS branch of `training_model_options_wire` returning
+    /// `moss_model_options(advanced)` alone.
+    #[test]
+    fn the_prodigy_d_coef_reaches_the_engine_model_options() {
+        let registry = crate::training::builtin_training_targets();
+        for target_id in ["z_image_turbo_lora", "moss_image_base_lora"] {
+            let target = registry
+                .targets
+                .iter()
+                .find(|target| target.id == target_id)
+                .unwrap();
+            let mut config = target.defaults.clone();
+            config.optimizer = "prodigyopt".to_owned();
+            config
+                .advanced
+                .insert("optimizerDCoef".to_owned(), json!(0.5));
+            let options =
+                TrainingExecutionOptions::for_config(&config, &target.kernel, &target.base_model)
+                    .unwrap();
+            let mapped = map_training_config_resolved(&config, &options).unwrap();
+            assert_eq!(
+                mapped.model_options.get("optimizerDCoef"),
+                Some(&json!(0.5)),
+                "{target_id}"
+            );
+        }
+    }
+
+    /// SW-7507: the engine config SceneWorks builds for an `adamw8bit` run resolves, through the
+    /// engine's own resolver (the one both shared optimizer builders call), to 8-bit moments; every
+    /// other choice stays FP32 (Prodigy would refuse Int8).
+    ///
+    /// *Mutation that reds this:* mapping `optimizer_precision` back to `Default::default()`.
+    #[test]
+    fn the_adamw8bit_choice_reaches_the_engine_as_8_bit_optimizer_state() {
+        let registry = crate::training::builtin_training_targets();
+        let target = registry
+            .targets
+            .iter()
+            .find(|target| target.id == "z_image_turbo_lora")
+            .unwrap();
+        for (optimizer, expected) in [
+            ("adamw8bit", OptimizerPrecision::Int8),
+            ("adamw", OptimizerPrecision::Fp32),
+            ("adam", OptimizerPrecision::Fp32),
+            ("prodigyopt", OptimizerPrecision::Fp32),
+            ("rose", OptimizerPrecision::Fp32),
+        ] {
+            let mut config = target.defaults.clone();
+            config.optimizer = optimizer.to_owned();
+            let mapped = map_training_config(&config).unwrap();
+            assert_eq!(mapped.optimizer, optimizer);
+            assert_eq!(
+                gen_core_train::optimizer_precision_from_config(&mapped).unwrap(),
+                expected,
+                "{optimizer}"
+            );
+        }
+    }
+
+    /// A resume bundle named `name` carrying the engine's `optimizer` record (`None` writes a bundle
+    /// without one).
+    fn write_resume_bundle(dir: &Path, name: &str, optimizer: Option<&str>) {
+        let mut metadata = json!({"step": "4", "update_idx": "4"});
+        if let Some(optimizer) = optimizer {
+            metadata["optimizer"] = json!(optimizer);
+        }
+        let header = serde_json::to_vec(&json!({
+            "__metadata__": metadata,
+            "factor": {"dtype": "F32", "shape": [1], "data_offsets": [0, 4]}
+        }))
+        .unwrap();
+        let mut bytes = (header.len() as u64).to_le_bytes().to_vec();
+        bytes.extend(header);
+        bytes.extend(0f32.to_le_bytes());
+        std::fs::write(dir.join(name), bytes).unwrap();
+    }
+
+    /// SW-7507: a resumed `adamw8bit` run keeps the precision its saved state was written with. A
+    /// run started before SW-7507 saved full-precision AdamW state (`optimizer` = `adamw`), so its
+    /// resume resolves, through the engine's own resolver, to FP32 moments and to the config
+    /// fingerprint that run recorded; 8-bit saved state stays 8-bit, and a fresh run keeps 8-bit.
+    ///
+    /// *Mutations that red this:* `keep_saved_optimizer_precision` returning before it reads the
+    /// bundle (every resume then asks for 8-bit moments), or dropping to FP32 whatever the record
+    /// says (8-bit state would then resume at FP32).
+    #[test]
+    fn a_resumed_adamw8bit_run_keeps_the_precision_its_state_was_saved_with() {
+        let registry = crate::training::builtin_training_targets();
+        let target = registry
+            .targets
+            .iter()
+            .find(|target| target.id == "z_image_turbo_lora")
+            .unwrap();
+        let mut config = target.defaults.clone();
+        config.optimizer = "adamw8bit".to_owned();
+        let fresh = map_training_config(&config).unwrap();
+        assert_eq!(fresh.optimizer_precision, OptimizerPrecision::Int8);
+        let resolved = |resume: bool, bundles: &[(&str, Option<&str>)]| {
+            let dir = tempfile::tempdir().unwrap();
+            for (name, optimizer) in bundles {
+                write_resume_bundle(dir.path(), name, *optimizer);
+            }
+            let mut engine = fresh.clone();
+            engine.resume = resume;
+            keep_saved_optimizer_precision(&mut engine, dir.path(), "style.safetensors")
+                .map(|()| engine)
+        };
+        let precision = |engine: &EngineTrainingConfig| {
+            gen_core_train::optimizer_precision_from_config(engine).unwrap()
+        };
+
+        // Full-precision saved state (the pre-SW-7507 adamw8bit run), and a bundle with no record.
+        for optimizer in [Some("adamw"), None] {
+            let engine =
+                resolved(true, &[("style-step000004.resume.safetensors", optimizer)]).unwrap();
+            assert_eq!(
+                precision(&engine),
+                OptimizerPrecision::Fp32,
+                "{optimizer:?}"
+            );
+            let mut saved_run = fresh.clone();
+            saved_run.resume = true;
+            saved_run.optimizer_precision = OptimizerPrecision::Fp32;
+            assert_eq!(
+                gen_core_train::resume::training_config_fingerprint(&engine),
+                gen_core_train::resume::training_config_fingerprint(&saved_run),
+                "the fingerprint the saved run recorded"
+            );
+        }
+        // The latest bundle decides: 8-bit state saved after an older full-precision one.
+        let engine = resolved(
+            true,
+            &[
+                ("style-step000002.resume.safetensors", Some("adamw")),
+                ("style-step000004.resume.safetensors", Some("adamw_8bit")),
+            ],
+        )
+        .unwrap();
+        assert_eq!(precision(&engine), OptimizerPrecision::Int8);
+        // A Wan MoE expert's bundle counts too.
+        let engine = resolved(
+            true,
+            &[(
+                "style-high_noise-step000004.resume.safetensors",
+                Some("adamw"),
+            )],
+        )
+        .unwrap();
+        assert_eq!(precision(&engine), OptimizerPrecision::Fp32);
+        // A resume with no saved state yet, and a fresh run beside old state, keep 8-bit.
+        assert_eq!(
+            precision(&resolved(true, &[]).unwrap()),
+            OptimizerPrecision::Int8
+        );
+        let engine = resolved(
+            false,
+            &[("style-step000004.resume.safetensors", Some("adamw"))],
+        )
+        .unwrap();
+        assert_eq!(precision(&engine), OptimizerPrecision::Int8);
+        // An unreadable bundle is refused, not read as full precision.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("style-step000004.resume.safetensors"), b"x").unwrap();
+        let mut engine = fresh.clone();
+        engine.resume = true;
+        assert!(
+            keep_saved_optimizer_precision(&mut engine, dir.path(), "style.safetensors").is_err()
+        );
+    }
 
     #[test]
     fn training_config_only_forces_whole_block_checkpointing_for_ltx_2_3() {

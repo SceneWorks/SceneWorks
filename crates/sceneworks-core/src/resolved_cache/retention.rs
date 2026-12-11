@@ -238,6 +238,9 @@ struct EvictionCandidate {
     bytes: u64,
     activity: u64,
     created_at: u64,
+    /// A [`ResolvedCacheProduction::Derived`] entry, which size pressure evicts only after every
+    /// evictable source copy (see [`ResolvedCacheStore::enforce_retention`]).
+    derived: bool,
 }
 
 enum EvictAttempt {
@@ -250,7 +253,8 @@ enum EvictAttempt {
 impl ResolvedCacheStore {
     /// Enforces the inactivity TTL and size limit with deterministic LRU ordering under the
     /// caller-supplied clock. Never blocks on artifact locks and never removes an entry that any
-    /// protection covers; the report explains every retained entry.
+    /// protection covers; the report explains every retained entry. Size pressure evicts source
+    /// copies before derived entries, LRU within each.
     ///
     /// Clock sensitivity is deliberate and bounded. `now` is caller-supplied wall-clock seconds, so
     /// a large *forward* jump (a corrected clock, a restored VM snapshot, a bad NTP step) makes
@@ -302,6 +306,15 @@ impl ResolvedCacheStore {
                 survivors.push(candidate);
             }
         }
+        // Size pressure takes source copies before derived entries, each group in LRU order. The
+        // two cost very different amounts to get back. A source copy is only evicted once its
+        // source library is proven to hold every byte, so losing it costs nothing more than
+        // reading that library again. A derived entry (a saved runtime quantization, a backend
+        // repack) costs its producer's full compute to rebuild: minutes for one model's weights.
+        // Plain LRU across both let a freshly promoted copy push out the derived weights of the
+        // very model it copied, which the next load then rebuilt, which pushed out the copy...
+        // The sort is stable, so the LRU order computed above holds within each group.
+        survivors.sort_by_key(|candidate| candidate.derived);
         for candidate in survivors {
             if complete_total <= policy.max_bytes {
                 report.retained.push(RetainedRecord {
@@ -709,6 +722,7 @@ impl ResolvedCacheStore {
                         bytes: entry_bytes(&entry, &metadata),
                         activity: entry_activity(&metadata),
                         created_at: metadata.created_at,
+                        derived: metadata.production.is_derived(),
                     });
                 }
                 ResolvedCacheEntryState::Materializing => {
@@ -1053,7 +1067,10 @@ impl ResolvedCacheStore {
 
     /// Advisory source probe for manual-removal warnings: reachability plus per-file existence
     /// and size checks, without the full hashing pass.
-    fn probe_source_reachable(&self, metadata: &ResolvedCacheMetadata) -> Result<(), String> {
+    pub(super) fn probe_source_reachable(
+        &self,
+        metadata: &ResolvedCacheMetadata,
+    ) -> Result<(), String> {
         let library = self.source_library_for(metadata)?;
         for member in &metadata.artifact.closure.members {
             let (_, snapshot) = library

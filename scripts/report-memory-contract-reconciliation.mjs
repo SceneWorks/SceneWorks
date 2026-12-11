@@ -32,14 +32,13 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { planProjection } from "./lib/manifest-memory-declarations.mjs";
 import { projectBuiltinMemoryEvidence, readBuiltinMemoryEvidenceSync } from "./lib/builtin-memory-evidence.mjs";
 import { stripJsoncComments } from "./lib/jsonc.mjs";
+import { loadMemoryCatalog } from "./lib/memory-catalog.mjs";
 import {
-  reconcileMemoryContracts,
+  reconcileSgaCapabilityContracts,
   reconciliationMismatchKey,
 } from "./lib/memory-contract-reconciliation.mjs";
-import { buildMatrix } from "./generate-memory-matrix.mjs";
 import { triageMemoryContractMismatches } from "./lib/memory-contract-triage.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -66,39 +65,6 @@ function registryEvidenceStatus() {
   }
 }
 
-/**
- * The projection plan, for the triage join (sc-21505).
- *
- * The engine_manifest leg reports that registry evidence carries no declaration; the projector is what
- * knows WHY it could not write one. Degrades to an empty plan on any input problem, exactly like
- * `manifestFixedPoint` — an unavailable explanation must not turn a report into a failure, and an
- * empty plan classifies those findings `unclassified`, which is visible rather than silent.
- */
-function projectionPlan() {
-  const read = (relative) => readFileSync(path.join(ROOT, relative), "utf8");
-  try {
-    return planProjection({
-      manifest: projectBuiltinMemoryEvidence(
-        JSON.parse(stripJsoncComments(read("config/manifests/builtin.models.jsonc"))),
-        readBuiltinMemoryEvidenceSync(ROOT),
-      ),
-      engineFacts: ["macos-mlx", "candle-cuda"].map((profile) =>
-        JSON.parse(read(`config/engine-capabilities/sga/${profile}.json`)),
-      ),
-      enginesSource: read("crates/sceneworks-worker/src/engines.rs"),
-      strictControlSource: read("crates/sceneworks-worker/src/image_jobs/strict_control.rs"),
-      routeRegistrySource: read("crates/sceneworks-worker/src/memory_route_registry.rs"),
-      memoryRoutePolicySource: read("config/manifests/registry/memory-route-policy.json"),
-      registrySpecsSource: read("config/manifests/registry/specs.json"),
-    });
-  } catch (error) {
-    // Same degrade-never-throw contract as `registryEvidenceStatus`, but the reason travels with it: an
-    // empty plan reclassifies every engine_manifest finding as `unclassified`, and a reader must not
-    // have to guess whether that means "genuinely unexplained" or "the projection would not load".
-    return { unhosted: [], skipped: [], error: (error?.message ?? String(error)).split("\n")[0] };
-  }
-}
-
 function evidenceStatusLine() {
   const state = registryEvidenceStatus();
   if (state.error) {
@@ -109,28 +75,13 @@ function evidenceStatusLine() {
     : "  Registry evidence: unavailable.";
 }
 
-// The reconciliation needs the matrix's resolved coordinates, plus the calibration plan, the
-// provider closure ledger and the rung-4 survey. sc-22513 collapsed the matrix onto the anchor
-// store, so the last three are no longer matrix inputs and the generator no longer carries this
-// report: it asks the generator for the CELLS — the one thing only the generator can assemble — and
-// reads the report's own three inputs here. That keeps the enumeration alive without putting a
-// campaign artifact back into the matrix's fingerprint, which is exactly what E5 removed.
 async function loadReconciliation() {
-  const read = (relative) => readFileSync(path.join(ROOT, relative), "utf8");
-  const { cells } = await buildMatrix({ publish: false });
-  return reconcileMemoryContracts({
-    pin: null,
-    engineFacts: ["macos-mlx", "candle-cuda"].map((profile) =>
-      JSON.parse(read(`config/engine-capabilities/sga/${profile}.json`)),
-    ),
-    manifest: projectBuiltinMemoryEvidence(
-      JSON.parse(stripJsoncComments(read("config/manifests/builtin.models.jsonc"))),
-      readBuiltinMemoryEvidenceSync(ROOT),
-    ),
-    cells,
-    calibrationPlan: JSON.parse(read("config/memory-calibration-plan.json")),
-    closures: JSON.parse(read("config/inference-provider-closures.json")),
-    survey: JSON.parse(read("config/rung4-applicability-survey.json")),
+  const catalog = await loadMemoryCatalog({ root: ROOT });
+  return reconcileSgaCapabilityContracts({
+    engineFacts: [catalog.capabilities.mlx, catalog.capabilities.candle],
+    specs: catalog.specs,
+    evidence: catalog.evidence,
+    catalog,
   });
 }
 
@@ -159,8 +110,7 @@ async function main() {
 
   // Triage BEFORE the leg/drift filters, so every finding is classified against the whole
   // enumeration and a filter narrows what is printed rather than what was reasoned about.
-  const plan = projectionPlan();
-  const triage = triageMemoryContractMismatches(result.findings ?? [], plan);
+  const triage = triageMemoryContractMismatches(result.findings ?? []);
   const classOf = new Map();
   for (const group of triage.classes) {
     for (const entry of group.findings) classOf.set(reconciliationMismatchKey(entry), group);
@@ -242,13 +192,6 @@ async function main() {
 
   // The triage split (sc-21505). Printed BEFORE the per-leg enumeration, because the first question
   // a reader has about a four-hundred-item list is how much of it is work.
-  if (plan.error) {
-    console.log(
-      `\n  NOTE: the declaration projection could not be read (${plan.error}), so every\n` +
-        "  engine_manifest finding below is classified `unclassified` for want of a reason, not\n" +
-        "  because it is unexplained.",
-    );
-  }
   console.log(
     `\n  Triage: ${triage.byDisposition.drift} genuine drift, ` +
       `${triage.byDisposition["by-construction"]} by construction.`,

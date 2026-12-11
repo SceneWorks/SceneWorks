@@ -20,6 +20,8 @@ import { ModeTabs } from "../components/generationStudio.jsx";
 
 import { describeDevice } from "../deviceSummary.js";
 import { useAppContext } from "../context/AppContext.js";
+import { useHelpSubView, useRestoredSubView } from "../help/useHelpSubView.js";
+import { settingsHelp } from "./settings/settings.help.js";
 
 // The data-dir / GPU / worker / wizard / remote-access controls are desktop-only
 // (backed by Tauri commands in the shell) and are gated behind `isDesktop` so a
@@ -213,9 +215,12 @@ export function SettingsScreen({
   const [newScheme, setNewScheme] = useState("bearer");
   const [newToken, setNewToken] = useState("");
   const [status, setStatus] = useState("");
-  // Which tab is showing. Not persisted — the screen is short-lived.
-  const [tab, setTab] = useState("appearance");
+  // Which tab is showing. Not persisted — the screen is short-lived — but Back from Help returns
+  // to it (E4).
+  const restoredTab = useRestoredSubView(settingsHelp, "tab");
+  const [tab, setTab] = useState(restoredTab ?? "appearance");
   const sharingHeadingRef = useRef(null);
+  // App drops the request once Settings is gone (SW-7510), so a request seen here is a new one.
   useEffect(() => {
     if (!sharingFocusRequest) return undefined;
     setTab("settings");
@@ -664,6 +669,8 @@ export function SettingsScreen({
   // rather than rendering an empty panel.
   const serverTabAvailable = Boolean(isDesktop && remote);
   const activeTab = tab === "server" && !serverTabAvailable ? "appearance" : tab;
+  // The help icon opens the active tab's section of the Settings topic (SW-7493).
+  useHelpSubView(settingsHelp, { tab: activeTab });
   const tabOptions = [
     ["appearance", "Appearance"],
     ["settings", "Settings"],

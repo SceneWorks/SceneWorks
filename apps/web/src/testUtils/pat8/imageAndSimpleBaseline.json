@@ -2221,6 +2221,7 @@
         "referenceAssetIds": [
           "baseline-image"
         ],
+        "fitMode": "crop",
         "loras": [],
         "advanced": {
           "resolution": "512x512",
@@ -3059,7 +3060,7 @@
           },
           {
             "role": "checkbox",
-            "label": "Enhance promptHave the model's native prompt enhancer rewrite your prompt before generating. FLUX 3 uses its separately installed optional upsampler. The saved recipe records the original and effective prompts, including any safe fallback. Distinct from Refine; off by default.",
+            "label": "Enhance promptHave the model's native prompt enhancer rewrite your prompt before generating. FLUX 3 uses its separately installed optional upsampler. The saved recipe records the original and effective prompts, including any safe fallback. Distinct from Refine; off by default.Learn more",
             "value": false,
             "disabled": false,
             "persistenceKey": "sceneworks-studio-image-baseline-project"
@@ -4209,6 +4210,7 @@
         "referenceAssetIds": [
           "baseline-image"
         ],
+        "fitMode": "crop",
         "loras": [],
         "advanced": {
           "resolution": "512x512",

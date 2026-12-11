@@ -37,7 +37,9 @@ import {
   datasetPayload,
   datasetReferenceAssets,
   datasetReferenceCap,
-  imageAssetName,
+  assetDisplayName,
+  isDatasetItemExtrasMerge,
+  mergeDatasetItemExtras,
   preserveUneditedDatasetCaptions,
   normalizeDatasetAssetIds,
   referenceDraftsFromDataset,
@@ -94,6 +96,7 @@ import {
   irisCaptionFieldOptions,
   irisObjective,
   irisPreviousRuns,
+  isIrisGenerationTarget,
   trainingLaneFromCapabilities,
 } from "../training/irisOptions.js";
 import { irisTrainingResourceIds } from "../training/irisTaskOptions.js";
@@ -104,6 +107,10 @@ import { collectCaptionSidecars, isJsonCaptionSidecar } from "../training/captio
 import { useLatestHandlers } from "../training/useLatestHandlers.js";
 import { useDatasetDraft } from "../training/useDatasetDraft.js";
 import { DatasetEditorPanel } from "./training/DatasetEditorPanel.jsx";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView, useRestoredSubView } from "../help/useHelpSubView.js";
+import { trainingStudioHelp } from "./training/trainingStudio.help.js";
+import { dataSetsHelp } from "./training/dataSets.help.js";
 
 // Re-exported for callers/tests that import the pure config builders from the
 // screen; the implementations now live in ../training/trainingConfig.js (sc-4199).
@@ -153,8 +160,8 @@ function resolveSavedItemId(dataset, member) {
   if (byKey) {
     return byKey.id;
   }
-  const name = member?.displayName ?? imageAssetName(member);
-  return items.find((item) => (item.displayName ?? imageAssetName(item)) === name)?.id ?? null;
+  const name = assetDisplayName(member);
+  return items.find((item) => assetDisplayName(item) === name)?.id ?? null;
 }
 
 
@@ -395,7 +402,7 @@ function TrainedLoraOfferCard({ attaching, error, offer, onAccept, onDecline }) 
         </h3>
         <span>
           The adapter is already in your LoRA library. Attaching it links it to {offer.characterName}, so
-          Character Studio and the generation studios pick it up without a trip through the Attach dropdown.
+          Character Studio's test images use it. In Image Studio and Video Studio, add it in the LoRA picker.
         </span>
         {error ? <span className="trained-lora-offer-error">{error}</span> : null}
       </div>
@@ -417,7 +424,9 @@ export function TrainingDataSetsLibrary() {
 
 export function TrainingStudio({ mode = "training" } = {}) {
   const datasetLibraryMode = mode === "datasets";
-  const [trainingAction, setTrainingAction] = useState("new");
+  // Back from Help returns to this action (new, continue or RefMod) (E4).
+  const restoredAction = useRestoredSubView(trainingStudioHelp, "action");
+  const [trainingAction, setTrainingAction] = useState(restoredAction ?? "new");
   // A stopped Iris run picked from Continue training, waiting for its target (and dataset) to be
   // selected before it becomes the draft's `resumeFromJobId`. The picked runs also join the
   // resume picker's choices: a queue-cleared run is no longer in the live `jobs`.
@@ -448,6 +457,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
     createTrainingDataset,
     uploadTrainingDatasetItem,
     uploadLtxPreparedBundle,
+    removeLtxPreparedBundle,
     updateTrainingDataset,
     batchRenameTrainingDataset,
     deleteTrainingDataset,
@@ -460,6 +470,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
     createTrainingDatasetSubjectMaskJob,
     loadTrainingDatasetSubjectMasks,
     uploadTrainingDatasetSubjectMask,
+    removeTrainingDatasetSubjectMask,
     smartCropTrainingDataset,
     stripExifTrainingDataset,
     createTrainingJob,
@@ -530,6 +541,9 @@ export function TrainingStudio({ mode = "training" } = {}) {
     removeUnavailableAsset, clearDatasetDraft, discardDraft, setItemReferences, updateCaption
   } = useDatasetDraft({ activeProject, assets });
   const [movingDataset, setMovingDataset] = useState(false);
+  // SW-7466: the dataset a draft's first save created. The editor keeps its large-viewer controller
+  // (and an open viewer) across that save, since the user did not open another dataset.
+  const [savedDraft, setSavedDraft] = useState(null);
   const moveDatasetGuardRef = useRef(false);
   const destinationWorkspaces = useMemo(() => projects.filter((project) => project.id !== activeProject?.id), [projects, activeProject?.id]);
   const [importingAssets, setImportingAssets] = useState(false);
@@ -716,6 +730,10 @@ export function TrainingStudio({ mode = "training" } = {}) {
   // model's own `maxReferenceAssets`, capped by the target contract — Qwen Image 2.1: 10). 0 hides
   // the dataset editor's edit-pair affordances (sc-24161).
   const datasetReferenceLimit = datasetReferenceCap(usableTrainingTargets, models);
+  // SW-7508: a data set records no training target, and Data Sets has no target picker, so holdout
+  // (an Iris generation split) is offered while an Iris generation target is usable on this
+  // machine, the same way the Iris depth and restoration extras are offered on every image set.
+  const irisHoldoutAvailable = usableTrainingTargets.some(isIrisGenerationTarget);
   const selectedTarget = useMemo(
     () => trainingTargets.find((target) => target.id === selectedTargetId) ?? firstTarget,
     [firstTarget, selectedTargetId, trainingTargets],
@@ -1176,6 +1194,9 @@ export function TrainingStudio({ mode = "training" } = {}) {
   }, [datasetLibraryMode, studioLaunch?.id]);
 
   useEffect(() => {
+    // An immediate per-item extras action (LTX bundle, Iris sidecar) folds only that item's extras
+    // into the dataset: the unsaved drafts stay (SW-7468).
+    if (isDatasetItemExtrasMerge(activeDataset)) return;
     const datasetTriggerPhrase = triggerPhraseFromText(activeDataset?.name);
     // Seed caption drafts from the (re)loaded dataset; switching datasets or
     // saving (which swaps activeDataset) resets edits to the persisted state.
@@ -1468,6 +1489,8 @@ export function TrainingStudio({ mode = "training" } = {}) {
       setDatasetMessage(`Dataset moved to ${destination.name}`);
     } catch (error) {
       if (generation === datasetLoadGenerationRef.current) setDatasetError(error.message);
+      // The Move dialog shows the failure of the move it started (see DatasetMoveDialog).
+      return error.message;
     } finally {
       moveDatasetGuardRef.current = false;
       setMovingDataset(false);
@@ -2052,6 +2075,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
       ? await updateDataset(base.id, preserveUneditedDatasetCaptions(payload, activeDataset ?? base))
       : await createDataset(payload);
     if (dataset) {
+      if (!base) setSavedDraft(dataset);
       setActiveDataset(dataset);
       setDraftName(dataset.name ?? draftName.trim());
       setUploadedDatasetAssets([]);
@@ -2089,16 +2113,38 @@ export function TrainingStudio({ mode = "training" } = {}) {
     if (!activeDataset?.id || !itemId || typeof uploadLtxPreparedBundle !== "function") {
       throw new Error("Save this dataset item before uploading its prepared bundle.");
     }
+    const owner = committedSidecarContext.current?.owner;
     setDatasetError("");
     setDatasetMessage("");
     try {
       const dataset = await uploadLtxPreparedBundle(activeDataset.id, itemId, file);
-      setActiveDataset(dataset);
-      setSelectedAssetIds(normalizeDatasetAssetIds(dataset, assets));
-      setDatasetMessage(`Prepared LTX bundle attached to ${member.displayName ?? imageAssetName(member)}.`);
+      if (applyItemExtrasAnswer(owner, dataset, itemId)) {
+        setDatasetMessage(`Prepared LTX bundle attached to ${assetDisplayName(member)}.`);
+      }
       return dataset;
     } catch (error) {
-      setDatasetError(error.message);
+      if (isActiveDatasetOwner(owner)) setDatasetError(error.message);
+      throw error;
+    }
+  }
+
+  // SW-7468: detach one saved item's LTX prepared bundle; the API answers with the updated dataset.
+  async function removePreparedBundle(member) {
+    const itemId = resolveSavedItemId(activeDataset, member);
+    if (!activeDataset?.id || !itemId || typeof removeLtxPreparedBundle !== "function") {
+      throw new Error("Save this dataset item before removing its prepared bundle.");
+    }
+    const owner = committedSidecarContext.current?.owner;
+    setDatasetError("");
+    setDatasetMessage("");
+    try {
+      const dataset = await removeLtxPreparedBundle(activeDataset.id, itemId);
+      if (applyItemExtrasAnswer(owner, dataset, itemId)) {
+        setDatasetMessage(`Prepared LTX bundle removed from ${assetDisplayName(member)}.`);
+      }
+      return dataset;
+    } catch (error) {
+      if (isActiveDatasetOwner(owner)) setDatasetError(error.message);
       throw error;
     }
   }
@@ -2109,20 +2155,30 @@ export function TrainingStudio({ mode = "training" } = {}) {
     [activeProject?.id, activeDataset?.id, token]);
   const committedSidecarContext = useRef(null);
   useInsertionEffect(() => {
-    committedSidecarContext.current = { owner: sidecarOwner, assets };
+    committedSidecarContext.current = { owner: sidecarOwner };
     return () => { committedSidecarContext.current = null; };
-  }, [sidecarOwner, assets]);
+  }, [sidecarOwner]);
+  // An immediate per-item extras answer (LTX bundle, Iris sidecar) applies only while the dataset it
+  // was sent for is still the one open, and then only that item's extras and the dataset version
+  // change (SW-7468): unsaved captions, added/removed images and references stay as they are.
+  const isActiveDatasetOwner = useCallback((owner) => {
+    const current = committedSidecarContext.current?.owner;
+    return Boolean(owner && current && current.projectId === owner.projectId && current.datasetId === owner.datasetId);
+  }, []);
+  const applyItemExtrasAnswer = useCallback((owner, dataset, itemId) => {
+    if (!isActiveDatasetOwner(owner)) return false;
+    setActiveDataset((current) => mergeDatasetItemExtras(current, dataset, itemId));
+    return true;
+  }, [isActiveDatasetOwner, setActiveDataset]);
   const irisSidecar = useCallback(async (item, kind, file, fields) => {
     if (committedSidecarContext.current?.owner !== sidecarOwner) throw new Error("Dataset changed.");
     const dataset = await irisItemSidecar(
       { projectId: sidecarOwner.projectId, datasetId: sidecarOwner.datasetId, itemId: item.id, kind, file, fields },
       { token: sidecarOwner.token },
     );
-    if (committedSidecarContext.current?.owner !== sidecarOwner) return dataset;
-    setActiveDataset(dataset);
-    setSelectedAssetIds(normalizeDatasetAssetIds(dataset, committedSidecarContext.current.assets));
+    applyItemExtrasAnswer(sidecarOwner, dataset, item.id);
     return dataset;
-  }, [sidecarOwner, setActiveDataset, setSelectedAssetIds]);
+  }, [sidecarOwner, applyItemExtrasAnswer]);
 
   async function importParquetDataset(settings) {
     setDatasetError("");
@@ -2181,7 +2237,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
         const flagged = new Set(captionDialog.itemIds ?? []);
         itemIds = (saved.items ?? []).map((item) => item.id).filter((id) => flagged.has(id));
         if (!itemIds.length) {
-          setDatasetError("No flagged images to re-caption.");
+          setDatasetError("No mismatched images to re-caption.");
           return;
         }
       }
@@ -2377,7 +2433,20 @@ export function TrainingStudio({ mode = "training" } = {}) {
     const report = await uploadTrainingDatasetSubjectMask(activeDataset.id, itemId, file);
     // The upload answers with the updated report — authoritative, so no refetch.
     setSubjectMasks(report ?? null);
-    setDatasetMessage(`Subject mask replaced for ${member.displayName ?? imageAssetName(member)}.`);
+    setDatasetMessage(`Subject mask replaced for ${assetDisplayName(member)}.`);
+    return report;
+  }
+
+  // SW-7468: remove one image's subject mask (generated or uploaded). Like an upload, the API answers
+  // with the updated report. "Generate subject masks" writes it again.
+  async function removeSubjectMask(member) {
+    const itemId = resolveSavedItemId(activeDataset, member);
+    if (!activeDataset?.id || !itemId || typeof removeTrainingDatasetSubjectMask !== "function") {
+      throw new Error("Save this dataset item before removing its subject mask.");
+    }
+    const report = await removeTrainingDatasetSubjectMask(activeDataset.id, itemId);
+    setSubjectMasks(report ?? null);
+    setDatasetMessage(`Subject mask removed from ${assetDisplayName(member)}.`);
     return report;
   }
 
@@ -2519,7 +2588,8 @@ export function TrainingStudio({ mode = "training" } = {}) {
     removeUnavailableAsset, importParquetDataset, handleDeleteDataset, handleMoveDataset, setItemReferences, addItemReferences,
     importItemReferences, setEditPairsMode, onPreview, updateCaption, addAssets, handleImport,
     updateCaptionSetting, runCaptionJob, toggleCaptionExtraOption, toggleItemQualityAck, setActiveView,
-    cancelDatasetImport, uploadPreparedBundle, generateSubjectMasks, uploadSubjectMask,
+    cancelDatasetImport, uploadPreparedBundle, removePreparedBundle, generateSubjectMasks, uploadSubjectMask,
+    removeSubjectMask,
     onToggleHoldout: (id, on) => setHoldoutById((current) => ({ ...current, [id]: on })),
     onDownloadCaptionModel,
   });
@@ -2532,22 +2602,22 @@ export function TrainingStudio({ mode = "training" } = {}) {
     renaming, memberAssets, applyOrderedNames: sessionHandlers.applyOrderedNames, setCaptionDialog: sessionHandlers.setCaptionDialog, health,
     canSave, saveValidity, saveDataset: sessionHandlers.saveDataset, savingDataset, unavailableAssetIds, removeUnavailableAsset: sessionHandlers.removeUnavailableAsset, onImportParquet: sessionHandlers.importParquetDataset,
     onDeleteDataset: sessionHandlers.handleDeleteDataset, deletingDataset,
-    onMoveDataset: moveTrainingDataset ? sessionHandlers.handleMoveDataset : undefined, movingDataset, destinationWorkspaces,
+    onMoveDataset: moveTrainingDataset ? sessionHandlers.handleMoveDataset : undefined, movingDataset, destinationWorkspaces, savedDraft,
   }), [loadingDatasets, sessionHandlers, busyDatasetId, datasetThumbAsset, datasets, activeDataset, selectedDatasetId,
   datasetsError, datasetError, datasetMessage, draftName, dirty, renamePrefix, renaming, memberAssets, health,
-  canSave, saveValidity, savingDataset, unavailableAssetIds, deletingDataset, moveTrainingDataset, movingDataset, destinationWorkspaces]);
+  canSave, saveValidity, savingDataset, unavailableAssetIds, deletingDataset, moveTrainingDataset, movingDataset, destinationWorkspaces, savedDraft]);
   const editPairSession = useMemo(() => ({
     referenceCap: datasetReferenceLimit, referenceDraftById, setItemReferences: sessionHandlers.setItemReferences, addItemReferences: sessionHandlers.addItemReferences, importItemReferences: sessionHandlers.importItemReferences, editPairsMode, setEditPairsMode: sessionHandlers.setEditPairsMode,
   }), [datasetReferenceLimit, referenceDraftById, sessionHandlers, editPairsMode]);
   const captionDownloadAvailable = Boolean(onDownloadCaptionModel);
   const captionSession = useMemo(() => ({
     captionDraftById, namedCaptionsById, holdoutById,
-    onToggleHoldout: irisSelected ? sessionHandlers.onToggleHoldout : undefined, onPreview: sessionHandlers.onPreview, updateCaption: sessionHandlers.updateCaption, captioning, addDialogOpen,
+    onToggleHoldout: irisHoldoutAvailable ? sessionHandlers.onToggleHoldout : undefined, onPreview: sessionHandlers.onPreview, updateCaption: sessionHandlers.updateCaption, captioning, addDialogOpen,
     selectedAssetIds, addAssets: sessionHandlers.addAssets, handleImport: sessionHandlers.handleImport, captionDialog, updateCaptionSetting: sessionHandlers.updateCaptionSetting, runCaptionJob: sessionHandlers.runCaptionJob, toggleCaptionExtraOption: sessionHandlers.toggleCaptionExtraOption,
     displayedCaptionPrompt, captionSettings, captionModelMissing, onDownloadCaptionModel: captionDownloadAvailable ? sessionHandlers.onDownloadCaptionModel : undefined, captionModelSizeLabel,
     captionModelName: captionModel?.name ?? "JoyCaption",
     loopCaptionModel, onDownloadLoopModel: createModelDownloadJob,
-  }), [captionDownloadAvailable, captionDraftById, namedCaptionsById, holdoutById, irisSelected,
+  }), [captionDownloadAvailable, captionDraftById, namedCaptionsById, holdoutById, irisHoldoutAvailable,
   sessionHandlers, captioning, addDialogOpen, selectedAssetIds, captionDialog, displayedCaptionPrompt,
   captionSettings, captionModelMissing, captionModelSizeLabel, captionModel, loopCaptionModel, createModelDownloadJob]);
   const doctorSession = useMemo(() => ({
@@ -2556,6 +2626,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
   const config = useMemo(() => ({
     imageAssets, characters, associatedCharacterId, setActiveView: sessionHandlers.setActiveView,
     importingAssets, importProgress, onCancelImport: sessionHandlers.cancelDatasetImport, gpuOptions, onUploadPreparedBundle: sessionHandlers.uploadPreparedBundle,
+    onRemovePreparedBundle: sessionHandlers.removePreparedBundle,
     onIrisSidecar: activeDataset?.id ? irisSidecar : undefined,
   }), [imageAssets, characters, associatedCharacterId, sessionHandlers, importingAssets, importProgress, gpuOptions, activeDataset, irisSidecar]);
   const maskSession = useMemo(() => ({
@@ -2563,7 +2634,17 @@ export function TrainingStudio({ mode = "training" } = {}) {
     report: subjectMasks,
     onGenerateMasks: sessionHandlers.generateSubjectMasks,
     onUploadMask: sessionHandlers.uploadSubjectMask,
+    onRemoveMask: sessionHandlers.removeSubjectMask,
   }), [activeProject, subjectMasks, sessionHandlers]);
+  // The help icon follows the action row, or opens "Before you start" while a message covers the
+  // page: locked, no workspace, or the base-model gate (which New training and Data Sets sit behind).
+  const pageGated = !authenticated || !activeProject
+    || (!trainingReady && (datasetLibraryMode || trainingAction === "new"));
+  useHelpSubView(trainingStudioHelp, {
+    gate: !datasetLibraryMode && pageGated ? "setup" : null,
+    action: !datasetLibraryMode && !pageGated ? trainingAction : null,
+  });
+  useHelpSubView(dataSetsHelp, { gate: datasetLibraryMode && pageGated ? "setup" : null });
 
   return (
     <section className="page-frame training-studio">
@@ -2576,6 +2657,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
             <div>
               <strong>Pairing required</strong>
               <span>Unlock SceneWorks to load project datasets.</span>
+              <HelpLink topic="training-studio" anchor="before-you-start" />
             </div>
           </div>
         ) : !activeProject ? (
@@ -2584,6 +2666,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
             <div>
               <strong>No workspace open</strong>
               <span>Create or select a workspace before building a training dataset.</span>
+              <HelpLink topic="workspaces" />
             </div>
           </div>
         ) : (
@@ -2613,7 +2696,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
               ready={trainingReady || (!datasetLibraryMode && trainingAction === "continue")}
               initializing={modelCatalogStatus === "idle" || modelCatalogStatus === "loading"}
               title="Training needs a trainable base model"
-              description="LoRA training needs a downloaded base model (e.g. Z-Image-Turbo or SDXL). Download one to get started."
+              description={<>LoRA training needs a downloaded base model (e.g. Z-Image-Turbo or SDXL). Download one to get started. <HelpLink topic="training-studio" anchor="before-you-start" /></>}
               offers={trainingOffers}
               downloadJobs={trainingDownloadJobs}
               onDownload={installTrainingBase}

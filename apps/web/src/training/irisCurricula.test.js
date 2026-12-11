@@ -6,6 +6,17 @@ import { irisDraftFromDefaults, irisOptionsSnapshot, irisValidation } from "./ir
 
 const draft = (iris, extra = {}) => ({ iris: { ...irisDraftFromDefaults({}), ...iris }, ...extra });
 
+describe("Iris shape alignment (SW-7507)", () => {
+  // Mutation that reds this: dropping `multipleOf: 16` from the shape_align spec.
+  it("accepts only multiples of the 16 px patch under the area policy", () => {
+    const fields = (align) =>
+      irisValidation(draft({ shape_policy: "area", shape_align: align })).map((issue) => issue.field);
+    expect(fields("24")).toContain("iris.shape_align");
+    expect(fields("8")).toContain("iris.shape_align");
+    for (const align of ["16", "32", "48"]) expect(fields(align)).not.toContain("iris.shape_align");
+  });
+});
+
 describe("Iris curricula options (sc-25689)", () => {
   it("nests the dotted keys into the engine's objects and sends only filled, in-play values", () => {
     const snapshot = irisOptionsSnapshot(

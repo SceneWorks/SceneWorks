@@ -35,6 +35,12 @@ import {
   createCharacterBuilderRenderer,
   createStructuredRendererRegistry,
 } from "../optionPanels/structuredRenderers.jsx";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView, useRestoredSubView } from "../help/useHelpSubView.js";
+import { characterStudioHelp } from "./characterStudio.help.js";
+import { applyBuiltPrompt } from "./promptBuilder/returnPrompt.js";
+import { usePromptBuilderLaunch, usePromptBuilderStudioLaunch } from "./promptBuilder/usePromptBuilderLaunch.js";
+import { isPromptBatchResult, usePromptBatchRun } from "../hooks/usePromptBatchRun.js";
 
 const characterTypes = [
   ["person", "Person"],
@@ -219,6 +225,7 @@ export function CharacterStudio() {
   const {
     activeProject,
     assets,
+    backgroundCharacterBatch,
     characters,
     createCharacter,
     updateCharacter,
@@ -246,6 +253,7 @@ export function CharacterStudio() {
     setActiveView,
     deleteAsset,
     purgeAsset,
+    purgeAssets,
     imageModels,
     models = [],
     modelCatalogStatus = "ready",
@@ -262,8 +270,15 @@ export function CharacterStudio() {
     openDatasetInLibrary,
     macCapabilities = DEFAULT_CAPABILITIES,
     preferencesHydrated,
+    openPromptBuilder,
+    releasePromptBuilder,
+    studioLaunch,
   } = useAppContext();
   const latestAssets = latestImageAssets;
+  // SW-7473: every positive-prompt box here (Test, Angles, Poses) opens the full-window Prompt
+  // Builder through this one launcher; the studio stays mounted underneath, and unmounting it
+  // closes the builder it opened.
+  const launchPromptBuilder = usePromptBuilderLaunch({ openPromptBuilder, releasePromptBuilder });
   // Served platform availability: hide models blocked on the active backend.
   const macImageModels = useMemo(
     () => availableModels(imageModels, macCapabilities),
@@ -320,7 +335,9 @@ export function CharacterStudio() {
   // `characters` roster (it's fetched without them), so this view lazily fetches
   // them on open and offers a Restore action. Lives here so an archive/restore can
   // refresh it.
-  const [archivedOpen, setArchivedOpen] = useState(false);
+  // Back from Help returns with the archived list as it was (E4).
+  const restoredArchived = useRestoredSubView(characterStudioHelp, "archived");
+  const [archivedOpen, setArchivedOpen] = useState(restoredArchived === "open");
   const [archivedCharacters, setArchivedCharacters] = useState([]);
   const [archivedLoading, setArchivedLoading] = useState(false);
   const [archivedError, setArchivedError] = useState("");
@@ -342,6 +359,36 @@ export function CharacterStudio() {
   // not catalog-derived, but it still must not persist the DEFAULT tab over a stored one during
   // the window before the durable copy has arrived.
   useStudioSettingsWriter("character", activeProject?.id ?? null, { activeTab }, preferencesHydrated);
+  // SW-7479 (E18): Batch Roulette from the Test tab queues one test job per prompt with the tab's
+  // model, look, count and size. The server gives a test job no negative prompt, so the entries'
+  // negative phrases are not used. The render cap counts every image (prompts × count).
+  const testBatch = usePromptBatchRun({
+    controller: backgroundCharacterBatch,
+    activeProject,
+    settledKey: testModel,
+    portable: testFeedback,
+    origin: "Test",
+    prepare: ({ prompts }) => {
+      if (!selectedCharacter) return { error: "select a character first." };
+      const characterId = selectedCharacter.id;
+      const requests = prompts.map((entry) => ({ ...testRequest, prompt: entry.prompt.trim() }));
+      return {
+        requests,
+        renders: requests.length * Math.max(1, Number(testCount) || 1),
+        createJob: (payload) => createCharacterTestJob(characterId, payload, { openQueue: false }),
+        fallbackError: "Could not start the character test job.",
+        kind: "characterTest",
+      };
+    },
+  });
+  // SW-7473: the main-navigation entry's return targets the Test tab's prompt and model. The Test
+  // tab has no negative prompt box, so the result's negative phrases are not used (SW-7474).
+  usePromptBuilderStudioLaunch(studioLaunch, "Characters", ({ model: launchModel, result }) => {
+    setActiveTab("test");
+    if (launchModel) setTestModel(launchModel);
+    if (isPromptBatchResult(result)) return testBatch.queue(result);
+    setTestPrompt((current) => applyBuiltPrompt(current, result.prompt, result.mode, result.format));
+  });
   const tabRefs = useRef({});
   const activeTabIndex = CHARACTER_TABS.findIndex(([id]) => id === activeTab);
   // Roving-tabindex keyboard nav, matching the TrainingStudio tablist: arrows wrap,
@@ -373,6 +420,12 @@ export function CharacterStudio() {
   );
   const selectedCharacter = characters.find((item) => item.id === selectedCharacterId) ?? characters[0] ?? null;
   const approvedReferences = selectedCharacter?.approvedReferences ?? [];
+  // The help icon opens the section for the open archived list, else the active tab (SW-7501).
+  // The tabs show only once a character is selected. LikenessCompare reports `likeness`.
+  useHelpSubView(characterStudioHelp, {
+    archived: activeProject && archivedOpen ? "open" : null,
+    tab: selectedCharacter ? activeTab : null,
+  });
   // sc-2022: datasets the dataset backend reports as owned by this character,
   // and the character's own images (same match the Dataset editor's Character
   // tab uses) that a new dataset would be seeded from.
@@ -759,7 +812,10 @@ export function CharacterStudio() {
 
       <div className="character-layout">
         {!selectedCharacter ? (
-          <div className="empty-panel">No characters yet — use “New character” to start.</div>
+          <div className="empty-panel">
+            No characters yet — use “New character” to start.{" "}
+            <HelpLink anchor="choosing-a-character" topic="characters" />
+          </div>
         ) : (
           <section className="character-detail">
             <div className="mode-tabs character-tabs" role="tablist" aria-label="Character workspace">
@@ -868,6 +924,7 @@ export function CharacterStudio() {
               role="tabpanel"
             >
               <CharacterAssets
+                active={activeTab === "assets"}
                 addCharacterReference={addCharacterReference}
                 approvedReferences={approvedReferences}
                 assets={assets}
@@ -877,6 +934,7 @@ export function CharacterStudio() {
                 onPreview={onPreview}
                 projectId={activeProject?.id}
                 purgeAsset={purgeAsset}
+                purgeAssets={purgeAssets}
                 selectedCharacter={selectedCharacter}
                 updateAssetStatus={updateAssetStatus}
               />
@@ -904,7 +962,12 @@ export function CharacterStudio() {
                 ready={angleModels.length > 0}
                 initializing={modelCatalogStatus === "idle" || modelCatalogStatus === "loading"}
                 title="Angle Set needs an angle-capable model"
-                description="Generating character angle sets needs a model like InstantID (RealVisXL). Download one to get started."
+                description={
+                  <>
+                    Generating character angle sets needs a model like InstantID (RealVisXL). Download one to get
+                    started. <HelpLink anchor="angles" topic="characters" />
+                  </>
+                }
                 offers={angleOffers}
                 downloadJobs={modelDownloadJobs}
                 onDownload={createModelDownloadJob}
@@ -925,6 +988,9 @@ export function CharacterStudio() {
                 imageLocalJobs={imageLocalJobs}
                 importAsset={importAsset}
                 latestAssets={latestAssets}
+                activeProject={activeProject}
+                batchController={backgroundCharacterBatch}
+                launchPromptBuilder={launchPromptBuilder}
                 loras={loras}
                 onCancel={onCancelCharacterJob}
                 onDuplicate={onDuplicateCharacterJob}
@@ -949,7 +1015,12 @@ export function CharacterStudio() {
                 ready={poseModels.length > 0}
                 initializing={modelCatalogStatus === "idle" || modelCatalogStatus === "loading"}
                 title="Pose Library needs a pose-capable model"
-                description="Generating character poses needs a model like InstantID (RealVisXL). Download one to get started."
+                description={
+                  <>
+                    Generating character poses needs a model like InstantID (RealVisXL). Download one to get
+                    started. <HelpLink anchor="poses" topic="characters" />
+                  </>
+                }
                 offers={poseOffers}
                 downloadJobs={modelDownloadJobs}
                 onDownload={createModelDownloadJob}
@@ -968,6 +1039,9 @@ export function CharacterStudio() {
                 imageLocalJobs={imageLocalJobs}
                 importAsset={importAsset}
                 latestAssets={latestAssets}
+                activeProject={activeProject}
+                batchController={backgroundCharacterBatch}
+                launchPromptBuilder={launchPromptBuilder}
                 loras={loras}
                 onCancel={onCancelCharacterJob}
                 onDuplicate={onDuplicateCharacterJob}
@@ -991,6 +1065,8 @@ export function CharacterStudio() {
               role="tabpanel"
             >
               <CharacterTest
+                launchPromptBuilder={launchPromptBuilder}
+                promptBatch={testBatch}
                 addCharacterReference={addCharacterReference}
                 createCharacterTestJob={createCharacterTestJob}
                 createModelDownloadJob={createModelDownloadJob}
@@ -999,6 +1075,7 @@ export function CharacterStudio() {
                 latestAssets={latestAssets}
                 onPreview={onPreview}
                 purgeAsset={purgeAsset}
+                purgeAssets={purgeAssets}
                 selectedCharacter={selectedCharacter}
                 setTestCount={setTestCount}
                 setTestLookId={setTestLookId}

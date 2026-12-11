@@ -42,10 +42,6 @@ export function VideoModelOutputSettings({
   tierPickerItems,
   tierSwitching,
   tierHasMemoryRisk,
-  showTorchQuantization,
-  setQuantization,
-  quantization,
-  quantVariants,
   setRequestedGpu,
   requestedGpu,
   gpuOptions,
@@ -140,7 +136,7 @@ export function VideoModelOutputSettings({
         labelNode: (
           <span className="field-label">
             Duration
-            {durationHint ? <InfoTip label="About Duration">{durationHint}</InfoTip> : null}
+            {durationHint ? <InfoTip help="video-studio#model--output" label="About Duration">{durationHint}</InfoTip> : null}
           </span>
         ),
         /* A MENU, never a range: `limits.durations` is the model's exact renderable set,
@@ -178,9 +174,10 @@ export function VideoModelOutputSettings({
     {
       key: "source-precision",
       render: () => (
-        /* ONE quantization slot. The three are mutually exclusive (useVideoExecutionTier): a fixed
-           source precision, else the native (MLX / candle) Quant tier picker, else the torch GGUF
-           variant list. Quant tier, not the abstract Fast/Balanced/Best segment (studio-cleanup
+        /* ONE quantization slot. The two are mutually exclusive (useVideoExecutionTier): a fixed
+           source precision, else the native (MLX / candle) Quant tier picker. The torch GGUF
+           variant list is gone (SW-7506): no shipped model reached it, and the routing refused
+           every choice but Auto. Quant tier, not the abstract Fast/Balanced/Best segment (studio-cleanup
            sc-15374): the slot names the concrete thing that will load; Quality is a Sampling knob. */
         <SourcePrecisionField model={selectedModel} className="studio-field video-source-precision" />
       ),
@@ -206,23 +203,6 @@ export function VideoModelOutputSettings({
       ),
     },
     {
-      id: "advanced.quantization",
-      visible: Boolean(showTorchQuantization),
-      skipPredicate: true,
-      binding: {
-        value: quantization,
-        onChange: setQuantization,
-        options: [
-          { value: "auto", label: "Auto (per-platform default)" },
-          ...quantVariants.map(([id, variant]) => ({
-            value: id,
-            label: variant?.label ?? id,
-          })),
-          { value: "none", label: "Full precision (unquantized)" },
-        ],
-      },
-    },
-    {
       key: "requested-gpu",
       render: () => <GpuSelect options={gpuOptions} value={requestedGpu} onChange={setRequestedGpu} />,
     },
@@ -239,12 +219,12 @@ export function VideoModelOutputSettings({
           <span className="field-label">
             Text encoder model
             {textEncoderMissing ? (
-              <InfoTip label="About Text encoder model" tone="warn">
+              <InfoTip help="video-model-settings#text-encoder-model" label="About Text encoder model" tone="warn">
                 The recorded encoder is not staged on this worker. Choose the shipped default or stage the
                 alternate before rendering.
               </InfoTip>
             ) : (
-              <InfoTip label="About Text encoder model">
+              <InfoTip help="video-model-settings#text-encoder-model" label="About Text encoder model">
                 {textEncoderOptions.length > 1
                   ? "Only complete encoders already staged for this worker are listed."
                   : "The shipped encoder is the default. Complete operator-staged alternates appear here after Models is refreshed."}
@@ -301,7 +281,7 @@ export function VideoModelOutputSettings({
                   value: enhancePrompt,
                   onChange: setEnhancePrompt,
                   labelSuffix: (
-                    <InfoTip label="About Enhance prompt">
+                    <InfoTip help="video-model-settings#enhance-prompt" label="About Enhance prompt">
                       {supportsStockPromptEnhancement
                         ? "Rewrites the prompt with LTX-2.5's separately downloaded stock Gemma-4 enhancer."
                         : "Rewrites the prompt with the selected text encoder before the model encodes it."}

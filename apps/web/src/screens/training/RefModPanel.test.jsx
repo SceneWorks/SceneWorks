@@ -197,6 +197,19 @@ describe("Training Studio RefMod panel (SW-6056, SW-6057)", () => {
     await act(async () => {});
   }
 
+  // SW-7502: each field's (i) links its RefMods guide section.
+  it("links each field's (i) to its RefMods guide section", async () => {
+    await render(baseContext());
+    const more = (label) => container.querySelector(`button[aria-label="About ${label}"]`)
+      ?.closest(".info-tip").querySelector("a.info-tip-more")?.getAttribute("href");
+    expect(more("Description")).toBe("#help/refmods-guide/concept-description-and-tags");
+    await openTab("Preset");
+    expect(more("Creation preset")).toBe("#help/refmods-guide/presets");
+    await openTab("Method");
+    expect(more("Method")).toBe("#help/refmods-guide/method-encode-pooled-or-refined");
+    expect(more("Token budget")).toBe("#help/refmods-guide/token-budget-and-fitting");
+  });
+
   it("says which installed model supplies the encoder, and what is downloaded when none does", async () => {
     const encoder = () => container.querySelector('[aria-label="RefMod encoder"]');
     const answer = (value) => apiFetch.mockImplementationOnce(async () => value);

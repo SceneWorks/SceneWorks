@@ -154,7 +154,7 @@ fn moss_load_admitted<T>(
     budget: gen_core::MemoryBudget,
     load: impl FnOnce() -> gen_core::Result<T>,
 ) -> gen_core::Result<T> {
-    moss_admit(peak, 0, budget).map_err(|e| gen_core::Error::Unsupported(e.to_string()))?;
+    moss_admit(peak, 0, budget).map_err(crate::loader_error)?;
     load()
 }
 
@@ -1267,7 +1267,14 @@ pub(super) async fn generate_moss_stream_with_runtime(
             .map_err(WorkerError::InvalidPayload)?
             .iter()
             .map(|id| {
-                moss_load_reference(&settings.data_dir, &request.project_id, id, project_path)
+                let image =
+                    moss_load_reference(&settings.data_dir, &request.project_id, id, project_path)?;
+                super::geometry::fit_reference_image(
+                    image,
+                    native.width,
+                    native.height,
+                    &request.fit_mode,
+                )
             })
             .collect::<WorkerResult<Vec<_>>>()?
     } else {
@@ -1457,7 +1464,7 @@ pub(super) async fn generate_moss_stream_with_runtime(
                     peak,
                     cold_runtime
                         .budget(&cold_settings)
-                        .map_err(|e| gen_core::Error::Unsupported(e.to_string()))?,
+                        .map_err(crate::loader_error)?,
                     cold_minimum.as_ref(),
                     cold_exact_replay.as_ref(),
                     |warning| {

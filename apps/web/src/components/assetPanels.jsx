@@ -14,11 +14,10 @@ import { isDesktop, isPageFullscreen, setViewerFullscreen } from "../runtime.js"
 import { usePreviewArrowNavigation } from "../hooks/usePreviewArrowNavigation.js";
 import { usePreviewImageVariant } from "../hooks/usePreviewImageVariant.js";
 import { useImageAiAnalysis } from "../hooks/useImageAiAnalysis.js";
+import { lazyInteraction, trackedLazy } from "./LazyScreen.jsx";
 
 // Modal-only dialog; keep out of eager studio route chunks.
-const ImageAiAnalysisDialog = React.lazy(() =>
-  import("./ImageAiAnalysisDialog.jsx").then((mod) => ({ default: mod.ImageAiAnalysisDialog })),
-);
+const ImageAiAnalysisDialog = trackedLazy(() => import("./ImageAiAnalysisDialog.jsx"), "ImageAiAnalysisDialog");
 import {
   AssetMedia,
   AssetThumbnail,
@@ -55,7 +54,7 @@ export { assetSeed } from "../assetSeed.js";
 
 // SW-6132: only an asset whose job opted in to lossy attention carries a receipt, so the note is a
 // lazy chunk fetched for those assets alone (never part of the initial bundle).
-const LazyAttentionExecutionNote = React.lazy(() => import("./AttentionExecutionNote.jsx"));
+const LazyAttentionExecutionNote = trackedLazy(() => import("./AttentionExecutionNote.jsx"));
 function AttentionExecutionNote({ asset }) {
   if (!asset?.recipe?.rawAdapterSettings?.attentionExecution) return null;
   return (
@@ -67,7 +66,7 @@ function AttentionExecutionNote({ asset }) {
 
 // SW-7367, SW-7368: the RefMods and composition an image or video was rendered with, fetched only for
 // assets that record either.
-const LazyRefModsUsed = React.lazy(() => import("./RefModsUsed.jsx"));
+const LazyRefModsUsed = trackedLazy(() => import("./RefModsUsed.jsx"));
 function RefModsUsed({ asset }) {
   const { refModIds, refModComposition } = asset?.recipe?.normalizedSettings ?? {};
   if (!refModIds?.length && !refModComposition) return null;
@@ -129,17 +128,19 @@ export function clampPan(view, stageWidth, stageHeight) {
 // desktop-safe appConfirm (sc-12068) — window.confirm silently no-ops in the Tauri
 // WebView. appConfirm still falls back to window.confirm (or proceeds) when no
 // ConfirmHost is mounted, preserving the "skip the prompt → proceed" behavior in
-// headless/test contexts. Purges sequentially, stopping when the action reports
-// failure/cancellation with false, and reports progress against the original scope.
-export async function emptyTrash(trashedAssets, purgeAsset, onProgress = () => {}) {
+// headless/test contexts. With `purgeAssets` the whole scope goes through batch
+// requests (one OS-trash call per chunk instead of per item); without it, `purgeAsset`
+// runs per item, stopping when it reports failure/cancellation with false. Progress
+// is reported against the original scope either way.
+export async function emptyTrash(trashedAssets, { purgeAsset, purgeAssets } = {}, onProgress = () => {}) {
   const items = (trashedAssets ?? []).filter((asset) => asset?.status?.trashed);
-  if (!items.length || typeof purgeAsset !== "function") {
+  if (!items.length || (typeof purgeAssets !== "function" && typeof purgeAsset !== "function")) {
     return;
   }
   const proceed = await appConfirm({
     title: "Empty trash?",
-    message: `Permanently delete ${items.length} discarded item${items.length === 1 ? "" : "s"}? This cannot be undone.`,
-    confirmLabel: "Delete permanently",
+    message: `Move ${items.length} discarded item${items.length === 1 ? "" : "s"} to your computer's Trash? You can recover ${items.length === 1 ? "it" : "them"} there until you empty it. If an item cannot be moved, SceneWorks asks before deleting it permanently.`,
+    confirmLabel: "Move to Trash",
     cancelLabel: "Cancel",
     tone: "danger",
   });
@@ -147,6 +148,10 @@ export async function emptyTrash(trashedAssets, purgeAsset, onProgress = () => {
     return;
   }
   onProgress(0, items.length);
+  if (typeof purgeAssets === "function") {
+    await purgeAssets(items, { onProgress });
+    return;
+  }
   for (const [index, asset] of items.entries()) {
     // Stop on failure/cancellation so a later success cannot clear its notice.
     if (await purgeAsset(asset) === false) return;
@@ -154,7 +159,7 @@ export async function emptyTrash(trashedAssets, purgeAsset, onProgress = () => {
   }
 }
 
-export function EmptyTrashButton({ assets, purgeAsset }) {
+export function EmptyTrashButton({ assets, purgeAsset, purgeAssets }) {
   const runningRef = React.useRef(false);
   const [pending, setPending] = React.useState(false);
   const [progress, setProgress] = React.useState(null);
@@ -166,7 +171,7 @@ export function EmptyTrashButton({ assets, purgeAsset }) {
     setPending(true);
     setError("");
     try {
-      await emptyTrash(assets, purgeAsset, (completed, total) => setProgress({ completed, total }));
+      await emptyTrash(assets, { purgeAsset, purgeAssets }, (completed, total) => setProgress({ completed, total }));
     } catch (err) {
       setError(err.message);
     } finally {
@@ -180,7 +185,7 @@ export function EmptyTrashButton({ assets, purgeAsset }) {
       <button
         aria-busy={pending}
         className="danger-action empty-trash-button"
-        disabled={pending || !assets?.length || typeof purgeAsset !== "function"}
+        disabled={pending || !assets?.length || (typeof purgeAsset !== "function" && typeof purgeAssets !== "function")}
         onClick={handleClick}
         type="button"
       >
@@ -563,6 +568,8 @@ export function AssetGrid({
   selectedIds = null,
   onToggleSelect = null,
   audioPlayer = null,
+  // What an empty grid says; a page may add a help link (SW-7503).
+  empty = "No assets in this view",
 }) {
   // ONE transport per screen. The Library passes the same instance it gives AssetDetail, so a
   // grid tile and the detail stage can never play two clips over each other; a grid rendered
@@ -571,7 +578,7 @@ export function AssetGrid({
   const player = audioPlayer ?? ownPlayer;
   const loadedAudio = assets.find((asset) => asset.id === player.loadedTakeId) ?? null;
   if (!assets.length) {
-    return <div className="empty-panel">No assets in this view</div>;
+    return <div className="empty-panel">{empty}</div>;
   }
   const multi = typeof onToggleSelect === "function";
 
@@ -1042,8 +1049,28 @@ function PreviewContextMenu({ x, y, items, submenu, onClose }) {
   );
 }
 
+// SW-7466: the dataset-mode side panel and thumbnail strip, loaded only when a dataset opens the
+// viewer. Each is a retryable lazy interaction: a chunk that fails to load shows Try again in the
+// panel's or strip's place, and Try again (or reopening the viewer) imports it afresh rather than
+// replaying the failed import. The class puts the loading and failure notices in that grid area.
+const DatasetPreviewPanel = lazyInteraction(
+  () => import("../screens/training/DatasetPreviewPanel.jsx"),
+  "DatasetPreviewPanel",
+  "Dataset item",
+  { className: "preview-dataset-panel" },
+);
+const DatasetStrip = lazyInteraction(
+  () => import("../screens/training/DatasetPreviewPanel.jsx"),
+  "DatasetStrip",
+  "Dataset items",
+  { className: "preview-dataset-strip" },
+);
+const noDatasetSubscribe = () => () => {};
+const noDatasetSnapshot = () => null;
+
 function FullscreenPreviewComponent({
-  asset,
+  asset: requestedAsset,
+  dataset = null,
   deleteAsset,
   nextAsset,
   onClose,
@@ -1059,6 +1086,48 @@ function FullscreenPreviewComponent({
   updateAssetStatus,
 }) {
   React.useSyncExternalStore(subscribeMediaTicket, getMediaTicket, getMediaTicket);
+  // Dataset mode (SW-7466): the dataset editor's live drafts and item actions. A null snapshot
+  // means the editor that opened the viewer left (another dataset, another view): close rather
+  // than keep acting on a dataset that is no longer on screen.
+  const datasetState = React.useSyncExternalStore(
+    dataset ? dataset.subscribe : noDatasetSubscribe,
+    dataset ? dataset.getSnapshot : noDatasetSnapshot,
+  );
+  const datasetMode = Boolean(dataset && datasetState);
+  // The dataset is the source of truth in dataset mode: the shown item is the live member with the
+  // id asked for — never a Library fold of it — so the image, caption, holdout, findings and Remove
+  // all act on that member. One that is no longer a member (a draft's uploads are re-keyed when it
+  // is first saved) closes the viewer rather than edit captions nobody can see.
+  const asset = (datasetMode && datasetState.memberById.get(requestedAsset.id)) || requestedAsset;
+  const memberMissing = datasetMode && !datasetState.memberById.has(requestedAsset.id);
+  React.useEffect(() => {
+    if (dataset && (!datasetState || memberMissing)) onClose();
+  }, [dataset, datasetState, memberMissing, onClose]);
+  // Dataset mode steps through the grid's items as they were at open, in grid order, resolved
+  // against the live members: an item removed from the dataset (or purged from the catalog) drops
+  // out of the counter, the strip and next/previous at once.
+  const datasetItems = React.useMemo(
+    () => (datasetMode ? dataset.scopeIds.map((id) => datasetState.memberById.get(id)).filter(Boolean) : null),
+    [datasetMode, dataset, datasetState],
+  );
+  const datasetIndex = datasetItems ? datasetItems.findIndex((item) => item.id === asset.id) : -1;
+  const previousItem = !datasetItems ? previousAsset : datasetIndex > 0 ? datasetItems[datasetIndex - 1] : null;
+  const nextItem = !datasetItems ? nextAsset : datasetIndex >= 0 ? datasetItems[datasetIndex + 1] ?? null : null;
+  // Which way the user last moved, so removing an item advances in that same direction.
+  const directionRef = React.useRef("next");
+  const showItem = (item, direction) => {
+    directionRef.current = direction;
+    onPreviewAsset(item, direction);
+  };
+  const removeFromDataset = (item) => {
+    const target = directionRef.current === "previous" ? previousItem ?? nextItem : nextItem ?? previousItem;
+    datasetState.handlers.removeAsset(item.id);
+    if (target) onPreviewAsset(target);
+    else onClose();
+  };
+  // Library-only actions (send to a studio/editor, re-run a recipe, rate/discard/delete) act on a
+  // Library asset; a dataset item is not one, so dataset mode leaves them out.
+  const libraryActions = !datasetMode;
   const { displayedAsset, hasUpscaleVariants, variantMode, setVariantMode } = usePreviewImageVariant(asset);
   const { available: canAnalyze, start: analyze, dialog: analysisDialog } = useImageAiAnalysis({
     asset: assetCanRenderAsImage(displayedAsset) ? displayedAsset : null,
@@ -1103,6 +1172,7 @@ function FullscreenPreviewComponent({
   // the imported one appears where it is the only recipe there is. `hasImportedWorkflow` is also
   // the "and nowhere else" half: no envelope, no button.
   const hasRecordedRecipe = Boolean(
+    libraryActions &&
     onUseRecipe &&
       ["image", "video", "vector", "tensor"].includes(asset.type) &&
       (asset.generationSet?.recipe || asset.recipe),
@@ -1114,7 +1184,8 @@ function FullscreenPreviewComponent({
   // with nothing in between to notice. The guard belongs on the side that decides what the button
   // does.
   const hasImportedWorkflow = Boolean(
-    !hasRecordedRecipe &&
+    libraryActions &&
+      !hasRecordedRecipe &&
       onUseImportedRecipe &&
       asset.type === "image" &&
       assetImportedWorkflow(asset),
@@ -1222,8 +1293,8 @@ function FullscreenPreviewComponent({
 
   const zoomed = view.scale > PREVIEW_MIN_SCALE;
 
-  const goPrevious = previousAsset ? () => onPreviewAsset(previousAsset, "previous") : null;
-  const goNext = nextAsset ? () => onPreviewAsset(nextAsset, "next") : null;
+  const goPrevious = previousItem ? () => showItem(previousItem, "previous") : null;
+  const goNext = nextItem ? () => showItem(nextItem, "next") : null;
 
   // Right-click context menu (sc-8729). Override the native WKWebView menu on the
   // stage for BOTH the <img> and <video> paths and render our own at the cursor.
@@ -1363,10 +1434,10 @@ function FullscreenPreviewComponent({
         items.push({ key: "fit", label: "Fit to View", onSelect: fitToView });
       }
       const submenuItems = [];
-      if (onEditImage && !isVectorAsset(asset) && !isTensor) {
+      if (libraryActions && onEditImage && !isVectorAsset(asset) && !isTensor) {
         submenuItems.push({ key: "image-editor", label: "Image Editor", onSelect: () => onEditImage(displayedAsset) });
       }
-      if (onEditInStudio && !isVectorAsset(asset) && !isTensor) {
+      if (libraryActions && onEditInStudio && !isVectorAsset(asset) && !isTensor) {
         submenuItems.push({ key: "image-studio", label: "Image Studio", onSelect: () => onEditInStudio(asset) });
       }
       const submenu = submenuItems.length ? { label: "Edit in", items: submenuItems } : null;
@@ -1385,6 +1456,7 @@ function FullscreenPreviewComponent({
       zoomIn,
       zoomOut,
       fitToView,
+      libraryActions,
       onEditImage,
       onEditInStudio,
       canCompare,
@@ -1393,14 +1465,28 @@ function FullscreenPreviewComponent({
     ],
   );
 
+  const assetName = asset.displayName ?? asset.file?.path?.split("/").pop() ?? "";
   return (
     <>
     <Modal
-      className={`preview-modal${isFullscreen ? " is-fullscreen" : ""}`}
+      className={`preview-modal${datasetMode ? " is-dataset" : ""}${isFullscreen ? " is-fullscreen" : ""}`}
+      help={false}
       label="Asset preview"
       onClose={onClose}
     >
       <div className="preview-modal-topbar">
+        {datasetMode ? (
+          <>
+            <div className="preview-modal-meta preview-dataset-meta">
+              <strong>{assetName}</strong>
+              <span>
+                {datasetIndex >= 0 ? `${datasetIndex + 1} of ${datasetItems.length} · ` : ""}
+                {datasetState.filterLabel} filter · {datasetState.datasetName}
+              </span>
+            </div>
+            <span className="preview-dataset-keys">← → move · Esc close</span>
+          </>
+        ) : null}
         <button
           aria-label="Enter full screen"
           className="preview-fullscreen-button"
@@ -1419,7 +1505,7 @@ function FullscreenPreviewComponent({
           <button
             aria-label="Previous asset"
             className="preview-nav-button previous"
-            disabled={!previousAsset}
+            disabled={!previousItem}
             onClick={() => goPrevious?.()}
             type="button"
           >
@@ -1461,7 +1547,7 @@ function FullscreenPreviewComponent({
           <button
             aria-label="Next asset"
             className="preview-nav-button next"
-            disabled={!nextAsset}
+            disabled={!nextItem}
             onClick={() => goNext?.()}
             type="button"
           >
@@ -1507,11 +1593,16 @@ function FullscreenPreviewComponent({
             </div>
           ) : null}
         </div>
+        {datasetMode && datasetIndex >= 0 ? (
+          <DatasetStrip currentIndex={datasetIndex} onSelect={showItem} scope={datasetItems} />
+        ) : null}
         <footer>
-          <div className="preview-modal-meta">
-            <strong>{asset.displayName}</strong>
-            <span>{asset.recipe?.model}</span>
-          </div>
+          {datasetMode ? null : (
+            <div className="preview-modal-meta">
+              <strong>{asset.displayName}</strong>
+              <span>{asset.recipe?.model}</span>
+            </div>
+          )}
           <AssetVedaOutcome asset={asset} />
           <AttentionExecutionNote asset={asset} />
           <RefModsUsed asset={asset} />
@@ -1617,20 +1708,25 @@ function FullscreenPreviewComponent({
                 Use this recipe
               </button>
             ) : null}
-            {onEditImage && asset.type === "image" ? (
+            {libraryActions && onEditImage && asset.type === "image" ? (
               <button onClick={() => onEditImage(displayedAsset)} type="button">
                 Edit
               </button>
             ) : null}
-            <AssetStatusActions
-              asset={asset}
-              deleteAsset={deleteAsset}
-              danger
-              purgeAsset={purgeAsset}
-              updateAssetStatus={updateAssetStatus}
-            />
+            {libraryActions ? (
+              <AssetStatusActions
+                asset={asset}
+                deleteAsset={deleteAsset}
+                danger
+                purgeAsset={purgeAsset}
+                updateAssetStatus={updateAssetStatus}
+              />
+            ) : null}
           </div>
         </footer>
+        {datasetMode ? (
+          <DatasetPreviewPanel asset={asset} onRemove={removeFromDataset} state={datasetState} />
+        ) : null}
     </Modal>
     {analysisDialog ? (
       <React.Suspense fallback={null}>

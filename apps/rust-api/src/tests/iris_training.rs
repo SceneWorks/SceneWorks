@@ -1100,7 +1100,7 @@ async fn iris_full_export_registers_and_generates_through_the_iris_engine() {
     let connection = rusqlite::Connection::open(&settings.jobs_db_path).unwrap();
     let original_claims: String = connection
         .query_row(
-            "select portable_source_claims_json from workers where id = 'test-iris-source-worker'",
+            "select claims_json from worker_source_claims where worker_id = 'test-iris-source-worker'",
             [],
             |row| row.get(0),
         )
@@ -1128,7 +1128,7 @@ async fn iris_full_export_registers_and_generates_through_the_iris_engine() {
     .await;
     let copied_claims: String = connection
         .query_row(
-            "select portable_source_claims_json from workers where id = 'test-iris-source-worker'",
+            "select claims_json from worker_source_claims where worker_id = 'test-iris-source-worker'",
             [],
             |row| row.get(0),
         )

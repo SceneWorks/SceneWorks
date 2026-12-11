@@ -737,7 +737,16 @@ fn load_qwen_edit_references(
         ));
     }
     ids.iter()
-        .map(|id| load_reference_image(&settings.data_dir, &request.project_id, id, project_path))
+        .map(|id| {
+            let image =
+                load_reference_image(&settings.data_dir, &request.project_id, id, project_path)?;
+            super::geometry::fit_reference_image(
+                image,
+                request.width,
+                request.height,
+                &request.fit_mode,
+            )
+        })
         .collect()
 }
 
@@ -1135,7 +1144,12 @@ pub(super) async fn generate_candle_qwen_edit_stream(
                 // the measured hull it can price at all, so the knob is real (issue #3197).
                 ResolutionLever::Priced,
             );
-            return Err(WorkerError::InvalidPayload(format!(
+            return Err(crate::admission::memory_refusal(
+                crate::admission::BudgetDomain::DeviceVram,
+                "memory_strategy",
+                0,
+                crate::admission::budget::gib_to_bytes_rounded(available_gb),
+                format!(
                 "{model} at the {tier} tier has no exact memory strategy that fits GPU {gpu}'s \
                  ~{available} GB available budget (artifact certified: {artifact_certified}; \
                  context protocol available: {protocol_available}). {tail}",
@@ -1145,7 +1159,8 @@ pub(super) async fn generate_candle_qwen_edit_stream(
                 artifact_certified = artifact_is_certified,
                 protocol_available = provider_protocol_available,
                 tail = reject_tail,
-            )));
+            ),
+            ));
         }
         let Some(evaluation) = evaluation else {
             return Err(WorkerError::Engine(

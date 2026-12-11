@@ -4869,3 +4869,655 @@ fn sw7066_pat3_evidence_and_zero_code_edit_seams_stay_model_agnostic() {
         );
     }
 }
+
+/// Strip line and block comments from JS/Python/Shell script sources while preserving string
+/// literals verbatim so structural scanners inspect active code/paths without false positives on
+/// historical prose comments.
+fn tool_strip_script_comments(source: &str, ext: &str) -> String {
+    let bytes = source.as_bytes();
+    let len = bytes.len();
+    let mut out = String::with_capacity(len);
+    let mut i = 0;
+    let is_c_style = matches!(ext, "mjs" | "js" | "jsx");
+    let is_hash_style = matches!(ext, "py" | "sh");
+    let mut prev_non_ws: Option<u8> = None;
+
+    while i < len {
+        let b = bytes[i];
+        if b == b'"' || b == b'\'' || (is_c_style && b == b'`') {
+            let quote = b;
+            out.push(quote as char);
+            i += 1;
+            while i < len {
+                let ch = source[i..].chars().next().unwrap();
+                out.push(ch);
+                i += ch.len_utf8();
+                if ch == '\\' && i < len {
+                    let esc = source[i..].chars().next().unwrap();
+                    out.push(esc);
+                    i += esc.len_utf8();
+                } else if ch as u32 == quote as u32 || (is_c_style && quote != b'`' && ch == '\n') {
+                    break;
+                }
+            }
+            prev_non_ws = Some(quote);
+            continue;
+        }
+        if is_c_style && b == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
+            i += 2;
+            while i < len && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if is_c_style && b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                if bytes[i] == b'\n' {
+                    out.push('\n');
+                }
+                i += 1;
+            }
+            i = (i + 2).min(len);
+            continue;
+        }
+        if is_c_style
+            && b == b'/'
+            && matches!(
+                prev_non_ws,
+                None | Some(
+                    b'(' | b'['
+                        | b'{'
+                        | b','
+                        | b';'
+                        | b':'
+                        | b'='
+                        | b'!'
+                        | b'&'
+                        | b'|'
+                        | b'?'
+                        | b'+'
+                        | b'-'
+                        | b'*'
+                        | b'%'
+                        | b'^'
+                        | b'~'
+                        | b'>'
+                )
+            )
+        {
+            // JavaScript regex literal: consume through closing `/` on the same line so quotes or
+            // backticks inside regex character classes cannot desync string tracking.
+            out.push('/');
+            i += 1;
+            let mut in_class = false;
+            while i < len {
+                let ch = source[i..].chars().next().unwrap();
+                out.push(ch);
+                i += ch.len_utf8();
+                if ch == '\\' && i < len {
+                    let esc = source[i..].chars().next().unwrap();
+                    out.push(esc);
+                    i += esc.len_utf8();
+                } else if ch == '[' {
+                    in_class = true;
+                } else if ch == ']' {
+                    in_class = false;
+                } else if (!in_class && ch == '/') || ch == '\n' {
+                    break;
+                }
+            }
+            prev_non_ws = Some(b'/');
+            continue;
+        }
+        if is_hash_style && b == b'#' {
+            while i < len && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        let ch = source[i..].chars().next().unwrap();
+        out.push(ch);
+        if !ch.is_whitespace() {
+            prev_non_ws = if ch.is_ascii() { Some(b) } else { Some(b'a') };
+        }
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn collect_files_with_extensions(dir: &Path, extensions: &[&str], out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut sorted: Vec<_> = entries.flatten().collect();
+    sorted.sort_by_key(|entry| entry.file_name());
+    for entry in sorted {
+        let path = entry.path();
+        if path.is_dir() {
+            let name = entry.file_name();
+            if name == "node_modules" || name == ".git" || name == "target" {
+                continue;
+            }
+            collect_files_with_extensions(&path, extensions, out);
+        } else if let Some(ext) = path.extension().and_then(|value| value.to_str()) {
+            if extensions.contains(&ext) {
+                out.push(path);
+            }
+        }
+    }
+}
+
+fn tool1_production_script_violations(rel_path: &str, source: &str) -> Vec<String> {
+    let ext = Path::new(rel_path)
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("");
+    let stripped = tool_strip_script_comments(source, ext);
+    let forbidden = [
+        (
+            "generate-memory-matrix",
+            "re-introduces deleted memory-matrix generator reference",
+        ),
+        (
+            "docs/generated/memory-matrix.json",
+            "re-introduces deleted generated memory-matrix JSON mirror",
+        ),
+        (
+            "docs/generated/memory-matrix.md",
+            "re-introduces deleted generated memory-matrix Markdown mirror",
+        ),
+        (
+            "crates/sceneworks-memory-adapter/src/bin/",
+            "reads or regex-parses memory-adapter binary Rust sources instead of typed dumps",
+        ),
+    ];
+    let mut violations = Vec::new();
+    for (needle, reason) in forbidden {
+        if stripped.contains(needle) {
+            violations.push(format!("{rel_path}: forbidden `{needle}` ({reason})"));
+        }
+    }
+    violations
+}
+
+/// TOOL-1 / DEC-17 / DEC-6 structural guard:
+/// The generated memory-matrix mirrors (`docs/generated/memory-matrix.{json,md}`), their generator
+/// (`scripts/generate-memory-matrix.mjs`), the manifest declaration projector
+/// (`scripts/lib/manifest-memory-declarations.mjs`), and legacy matrix artifacts stay deleted, and
+/// no production script under `scripts/` may re-introduce matrix references or source-parse
+/// `crates/sceneworks-memory-adapter/src/bin/*.rs`.
+#[test]
+fn tool1_dec17_zero_memory_matrix_artifacts_or_adapter_source_parsing() {
+    // 1. Negative + positive fixture verification for the scanner helper.
+    for (fixture_path, violating_source, expected_token) in [
+        (
+            "scripts/bad-consumer.mjs",
+            r#"const m = JSON.parse(readFileSync("docs/generated/memory-matrix.json", "utf8"));"#,
+            "docs/generated/memory-matrix.json",
+        ),
+        (
+            "scripts/bad-generator.mjs",
+            r#"import { buildMatrix } from "./generate-memory-matrix.mjs";"#,
+            "generate-memory-matrix",
+        ),
+        (
+            "scripts/bad-parser.mjs",
+            r#"const src = readFileSync("crates/sceneworks-memory-adapter/src/bin/mlx.rs", "utf8");"#,
+            "crates/sceneworks-memory-adapter/src/bin/",
+        ),
+        (
+            "scripts/bad-parser.py",
+            r#"src = Path("crates/sceneworks-memory-adapter/src/bin/candle.rs").read_text()"#,
+            "crates/sceneworks-memory-adapter/src/bin/",
+        ),
+    ] {
+        let hits = tool1_production_script_violations(fixture_path, violating_source);
+        assert!(
+            hits.iter().any(|hit| hit.contains(expected_token)),
+            "TOOL-1 negative fixture `{fixture_path}` must fail with `{expected_token}`, got {hits:?}"
+        );
+    }
+
+    let legitimate_typed_consumer = r#"
+        const quotePattern = /[^"'`]/g;
+        // Historical note: replaces generate-memory-matrix.mjs and docs/generated/memory-matrix.json.
+        /* Legacy adapter bin reference in prose: `crates/sceneworks-memory-adapter/src/bin/mlx.rs` */
+        import { loadMemoryCatalog } from "./lib/memory-catalog.mjs";
+        const specs = readFileSync("config/manifests/registry/specs.json", "utf8");
+        const evidence = readFileSync("config/manifests/registry/evidence.json", "utf8");
+        const mlxCaps = readFileSync("config/engine-capabilities/sga/mlx.json", "utf8");
+        export { loadMemoryCatalog, quotePattern, specs, evidence, mlxCaps };
+    "#;
+    let positive_hits =
+        tool1_production_script_violations("scripts/good-consumer.mjs", legitimate_typed_consumer);
+    assert!(
+        positive_hits.is_empty(),
+        "TOOL-1 positive typed-dump consumer fixture must be accepted, got {positive_hits:?}"
+    );
+
+    // 2. Live repository assertions: retired artifacts must remain absent.
+    let repo_root = root();
+    for retired in [
+        "scripts/generate-memory-matrix.mjs",
+        "docs/generated/memory-matrix.json",
+        "docs/generated/memory-matrix.md",
+        "scripts/lib/manifest-memory-declarations.mjs",
+        "crates/sceneworks-core/src/jobs_store/routing/matrix.rs",
+        "config/backend-capabilities/matrix.json",
+    ] {
+        assert!(
+            !repo_root.join(retired).exists(),
+            "TOOL-1 / DEC-17 violation: retired memory-matrix artifact re-appeared at `{retired}`"
+        );
+    }
+
+    // 3. Scan all production scripts under `scripts/` (excluding test suites).
+    let mut scripts = Vec::new();
+    collect_files_with_extensions(
+        &repo_root.join("scripts"),
+        &["mjs", "py", "sh"],
+        &mut scripts,
+    );
+    let mut violations = Vec::new();
+    for path in scripts {
+        let rel = path
+            .strip_prefix(&repo_root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        let file_name = path
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or("");
+        if file_name.ends_with(".test.mjs")
+            || file_name.ends_with("_test.py")
+            || file_name.starts_with("test_")
+        {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("failed to read {rel}: {error}"));
+        violations.extend(tool1_production_script_violations(&rel, &source));
+    }
+    assert!(
+        violations.is_empty(),
+        "TOOL-1 / DEC-17 violation in production scripts/:\n{violations:#?}"
+    );
+}
+
+/// Explicit, documented backend-runtime exceptions allowed under
+/// `crates/sceneworks-memory-adapter/src/`.
+///
+/// Boundary (TOOL-2 / SW-7069):
+/// - `crates/sceneworks-memory-adapter/src/` owns the generic registered-route runner and shared
+///   protocol library (`lib.rs`, `adapter_common.rs`, `generic_runner.rs`, `native_boundary.rs`,
+///   `protocol_fields.rs`, `registered_route.rs`).
+/// - `crates/sceneworks-memory-adapter/src/bin/` owns ONLY the two backend entrypoints (`mlx.rs`,
+///   `candle.rs`), their backend-level runtime hook wrappers (`mlx_runtime_family.rs`,
+///   `candle_runtime_family.rs`), and shared test harnesses (`mlx_registered_route_tests.rs`,
+///   `candle_registered_route_tests.rs`, `mlx_exceeded_bound_tests.rs`, `adapter_test_support.rs`).
+/// - No per-model-family module file (e.g., `mlx_flux3.rs`, `candle_sdxl.rs`) and no
+///   `match provider` / `match target.provider` per-family dispatch arm may exist in this crate.
+const TOOL2_ALLOWED_ADAPTER_MODULES: &[&str] = &[
+    "crates/sceneworks-memory-adapter/src/adapter_common.rs",
+    "crates/sceneworks-memory-adapter/src/generic_runner.rs",
+    "crates/sceneworks-memory-adapter/src/lib.rs",
+    "crates/sceneworks-memory-adapter/src/native_boundary.rs",
+    "crates/sceneworks-memory-adapter/src/protocol_fields.rs",
+    "crates/sceneworks-memory-adapter/src/registered_route.rs",
+    "crates/sceneworks-memory-adapter/src/bin/adapter_test_support.rs",
+    "crates/sceneworks-memory-adapter/src/bin/candle.rs",
+    "crates/sceneworks-memory-adapter/src/bin/candle_registered_route_tests.rs",
+    "crates/sceneworks-memory-adapter/src/bin/candle_runtime_family.rs",
+    "crates/sceneworks-memory-adapter/src/bin/mlx.rs",
+    "crates/sceneworks-memory-adapter/src/bin/mlx_exceeded_bound_tests.rs",
+    "crates/sceneworks-memory-adapter/src/bin/mlx_registered_route_tests.rs",
+    "crates/sceneworks-memory-adapter/src/bin/mlx_runtime_family.rs",
+];
+
+fn tool2_disallowed_adapter_module_paths(rel_paths: &[String]) -> Vec<String> {
+    let allowed: BTreeSet<&str> = TOOL2_ALLOWED_ADAPTER_MODULES.iter().copied().collect();
+    rel_paths
+        .iter()
+        .filter(|rel| !allowed.contains(rel.as_str()))
+        .map(|rel| {
+            format!(
+                "{rel}: disallowed per-family or undocumented module in sceneworks-memory-adapter \
+                 (only generic runner + documented backend-runtime exceptions are permitted)"
+            )
+        })
+        .collect()
+}
+
+fn tool2_expr_targets_provider_dispatch(expr: &Expr) -> bool {
+    match expr {
+        Expr::Reference(reference) => tool2_expr_targets_provider_dispatch(&reference.expr),
+        Expr::Paren(paren) => tool2_expr_targets_provider_dispatch(&paren.expr),
+        Expr::Group(group) => tool2_expr_targets_provider_dispatch(&group.expr),
+        Expr::Tuple(tuple) => tuple.elems.iter().any(tool2_expr_targets_provider_dispatch),
+        Expr::MethodCall(call) => {
+            let method = call.method.to_string();
+            if matches!(
+                method.as_str(),
+                "provider" | "provider_id" | "model_id" | "family"
+            ) {
+                true
+            } else if matches!(
+                method.as_str(),
+                "as_str" | "as_ref" | "as_deref" | "to_string" | "trim"
+            ) {
+                tool2_expr_targets_provider_dispatch(&call.receiver)
+            } else {
+                false
+            }
+        }
+        Expr::Path(path) => path
+            .path
+            .segments
+            .last()
+            .map(|seg| {
+                matches!(
+                    seg.ident.to_string().as_str(),
+                    "provider" | "provider_id" | "model_id" | "family"
+                )
+            })
+            .unwrap_or(false),
+        Expr::Field(field) => match &field.member {
+            syn::Member::Named(name) => matches!(
+                name.to_string().as_str(),
+                "provider" | "provider_id" | "model_id" | "family"
+            ),
+            syn::Member::Unnamed(_) => false,
+        },
+        _ => false,
+    }
+}
+
+fn tool2_provider_dispatch_violations(rel_path: &str, source: &str) -> Vec<String> {
+    struct ProviderMatchFinder<'a> {
+        rel_path: &'a str,
+        violations: Vec<String>,
+    }
+    impl<'ast> Visit<'ast> for ProviderMatchFinder<'_> {
+        fn visit_expr_match(&mut self, node: &'ast syn::ExprMatch) {
+            if tool2_expr_targets_provider_dispatch(&node.expr) {
+                let scrutinee = node.expr.to_token_stream().to_string();
+                self.violations.push(format!(
+                    "{}: forbidden per-family dispatch `match {scrutinee}` in sceneworks-memory-adapter",
+                    self.rel_path
+                ));
+            }
+            visit::visit_expr_match(self, node);
+        }
+    }
+    let ast = parse(source);
+    let mut finder = ProviderMatchFinder {
+        rel_path,
+        violations: Vec::new(),
+    };
+    finder.visit_file(&ast);
+    finder.violations
+}
+
+/// TOOL-2 / DEC-6 structural guard:
+/// `crates/sceneworks-memory-adapter/src/` stays generic over registered routes — zero per-family
+/// module files outside the documented backend-runtime exceptions and zero `match provider` /
+/// `match target.provider` dispatch arms.
+#[test]
+fn tool2_memory_adapter_has_zero_per_family_modules_or_dispatch_arms() {
+    // 1. Negative + positive fixture verification for module allowlist.
+    let bad_modules = tool2_disallowed_adapter_module_paths(&[
+        "crates/sceneworks-memory-adapter/src/bin/mlx.rs".to_owned(),
+        "crates/sceneworks-memory-adapter/src/bin/mlx_flux3.rs".to_owned(),
+    ]);
+    assert!(
+        bad_modules.iter().any(|msg| msg.contains("mlx_flux3.rs")),
+        "TOOL-2 negative module fixture `mlx_flux3.rs` must be rejected, got {bad_modules:?}"
+    );
+    let good_modules = tool2_disallowed_adapter_module_paths(&[
+        "crates/sceneworks-memory-adapter/src/bin/mlx.rs".to_owned(),
+        "crates/sceneworks-memory-adapter/src/bin/mlx_runtime_family.rs".to_owned(),
+        "crates/sceneworks-memory-adapter/src/bin/candle_runtime_family.rs".to_owned(),
+    ]);
+    assert!(
+        good_modules.is_empty(),
+        "TOOL-2 documented backend-runtime exception modules must be accepted, got {good_modules:?}"
+    );
+
+    // 2. Negative + positive fixture verification for AST dispatch check.
+    for (fixture_name, violating_source) in [
+        (
+            "direct_provider_match",
+            r#"fn run(provider: &str) { match provider { "flux_dev" => (), _ => () } }"#,
+        ),
+        (
+            "target_provider_match",
+            r#"fn run(target: Target) { match target.provider.as_str() { "flux_dev" => (), _ => () } }"#,
+        ),
+        (
+            "method_family_match",
+            r#"fn run(dispatch: Dispatch) { match dispatch.family() { Some("flux") => (), _ => () } }"#,
+        ),
+        (
+            "tuple_provider_match",
+            r#"fn run(target: Target, modality: Modality) { match (target.provider.as_str(), modality) { ("flux_dev", _) => (), _ => () } }"#,
+        ),
+    ] {
+        let hits = tool2_provider_dispatch_violations(fixture_name, violating_source);
+        assert!(
+            !hits.is_empty(),
+            "TOOL-2 negative dispatch fixture `{fixture_name}` must be rejected"
+        );
+    }
+    let legitimate_backend_hook = r#"
+        // Comments mentioning `match provider { "flux_dev" => () }` are ignored by AST parsing.
+        fn run_backend_hook(modality: Modality, load_shape: &str) {
+            match modality {
+                Modality::Image => match load_shape {
+                    "plain" => (),
+                    _ => (),
+                },
+                Modality::Video => (),
+            }
+        }
+    "#;
+    let hook_hits =
+        tool2_provider_dispatch_violations("good_backend_hook.rs", legitimate_backend_hook);
+    assert!(
+        hook_hits.is_empty(),
+        "TOOL-2 legitimate backend-hook fixture must be accepted, got {hook_hits:?}"
+    );
+
+    // 3. Live repository assertions across `crates/sceneworks-memory-adapter/src/`.
+    let repo_root = root();
+    let adapter_files = rust_sources(&repo_root.join("crates/sceneworks-memory-adapter/src"));
+    let rel_paths: Vec<String> = adapter_files
+        .iter()
+        .map(|path| {
+            path.strip_prefix(&repo_root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect();
+    let module_violations = tool2_disallowed_adapter_module_paths(&rel_paths);
+    assert!(
+        module_violations.is_empty(),
+        "TOOL-2 violation: unexpected module(s) in crates/sceneworks-memory-adapter/src/:\n{module_violations:#?}"
+    );
+
+    let mut dispatch_violations = Vec::new();
+    for (path, rel) in adapter_files.iter().zip(rel_paths.iter()) {
+        let source = std::fs::read_to_string(path)
+            .unwrap_or_else(|error| panic!("failed to read {rel}: {error}"));
+        dispatch_violations.extend(tool2_provider_dispatch_violations(rel, &source));
+    }
+    assert!(
+        dispatch_violations.is_empty(),
+        "TOOL-2 violation: per-family provider dispatch found in sceneworks-memory-adapter:\n{dispatch_violations:#?}"
+    );
+}
+
+const TOOL3_RETIRED_WEB_MIRRORS: &[&str] = &[
+    "apps/web/src/modelCatalog.js",
+    "apps/web/src/tierSuggestion.js",
+    "apps/web/src/registryTierEvidence.js",
+];
+
+fn tool3_present_web_hand_mirrors(base: &Path) -> Vec<&'static str> {
+    TOOL3_RETIRED_WEB_MIRRORS
+        .iter()
+        .copied()
+        .filter(|rel| base.join(rel).exists())
+        .collect()
+}
+
+fn tool3_web_mirror_import_violations(rel_path: &str, source: &str) -> Vec<String> {
+    let ext = Path::new(rel_path)
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("js");
+    let stripped = tool_strip_script_comments(source, ext);
+    let mut violations = Vec::new();
+    for forbidden in [
+        "modelCatalog.js",
+        "tierSuggestion.js",
+        "registryTierEvidence.js",
+        "/modelCatalog\"",
+        "/modelCatalog'",
+        "/tierSuggestion\"",
+        "/tierSuggestion'",
+        "/registryTierEvidence\"",
+        "/registryTierEvidence'",
+        "docs/generated/memory-matrix.json",
+    ] {
+        if stripped.contains(forbidden) {
+            violations.push(format!(
+                "{rel_path}: forbidden reference to retired web hand-mirror `{forbidden}`"
+            ));
+        }
+    }
+    violations
+}
+
+/// TOOL-3 / DEC-6 structural guard:
+/// Retired web hand-mirrors (`modelCatalog.js`, `tierSuggestion.js`, `registryTierEvidence.js`)
+/// stay deleted; web UI reads served model metadata and `model.memoryGuidance` from `/api/v1/models`.
+#[test]
+fn tool3_zero_web_catalog_or_tier_suggestion_hand_mirrors() {
+    // 1. Negative + positive fixture verification (filesystem + source import guard).
+    let temp_dir = tempfile::Builder::new()
+        .prefix("sceneworks-tool3-guard-")
+        .tempdir()
+        .expect("create TOOL-3 fixture tempdir");
+    let temp_root = temp_dir.path();
+    let temp_web_src = temp_root.join("apps/web/src");
+    std::fs::create_dir_all(&temp_web_src).unwrap();
+
+    // Positive filesystem fixture: only legitimate `quantTier.js` exists.
+    std::fs::write(
+        temp_web_src.join("quantTier.js"),
+        "export function suggestTier() {}\n",
+    )
+    .unwrap();
+    assert!(
+        tool3_present_web_hand_mirrors(temp_root).is_empty(),
+        "TOOL-3 positive filesystem fixture with only quantTier.js must pass"
+    );
+
+    // Negative filesystem fixture: re-introducing `tierSuggestion.js` must be caught.
+    std::fs::write(
+        temp_web_src.join("tierSuggestion.js"),
+        "export const MIRROR = {};\n",
+    )
+    .unwrap();
+    let present = tool3_present_web_hand_mirrors(temp_root);
+    drop(temp_dir);
+    assert_eq!(
+        present,
+        vec!["apps/web/src/tierSuggestion.js"],
+        "TOOL-3 negative filesystem fixture must reject retired tierSuggestion.js"
+    );
+
+    // Negative + positive import fixtures.
+    let bad_import = tool3_web_mirror_import_violations(
+        "apps/web/src/BadCaller.jsx",
+        r#"import { suggestTier } from "./tierSuggestion.js";"#,
+    );
+    assert!(
+        bad_import
+            .iter()
+            .any(|hit| hit.contains("tierSuggestion.js")),
+        "TOOL-3 negative import fixture must reject tierSuggestion.js import, got {bad_import:?}"
+    );
+    let bad_extensionless_import = tool3_web_mirror_import_violations(
+        "apps/web/src/BadExtensionlessCaller.jsx",
+        r#"import { suggestTier } from "./tierSuggestion";"#,
+    );
+    assert!(
+        bad_extensionless_import
+            .iter()
+            .any(|hit| hit.contains("/tierSuggestion\"")),
+        "TOOL-3 negative extensionless import fixture must reject ./tierSuggestion import, got {bad_extensionless_import:?}"
+    );
+    let good_import = tool3_web_mirror_import_violations(
+        "apps/web/src/GoodCaller.jsx",
+        r#"
+            // Replaced legacy tierSuggestion.js with served model.memoryGuidance.
+            import { suggestTier, memoryLane } from "./quantTier.js";
+            import { getStatus } from "./modelCatalogStatus";
+            export { suggestTier, memoryLane, getStatus };
+        "#,
+    );
+    assert!(
+        good_import.is_empty(),
+        "TOOL-3 positive import fixture must be accepted, got {good_import:?}"
+    );
+    let good_jsx_comment = tool3_web_mirror_import_violations(
+        "apps/web/src/GoodJsxCaller.jsx",
+        r#"export function Card() { return <div>ok</div> // replaced tierSuggestion.js
+        }"#,
+    );
+    assert!(
+        good_jsx_comment.is_empty(),
+        "TOOL-3 positive JSX fixture with trailing comment after closing tag must be accepted, got {good_jsx_comment:?}"
+    );
+
+    // 2. Live repository assertions.
+    let repo_root = root();
+    let live_mirrors = tool3_present_web_hand_mirrors(&repo_root);
+    assert!(
+        live_mirrors.is_empty(),
+        "TOOL-3 violation: retired web hand-mirror file(s) re-appeared: {live_mirrors:?}"
+    );
+
+    let mut web_sources = Vec::new();
+    collect_files_with_extensions(
+        &repo_root.join("apps/web/src"),
+        &["js", "jsx"],
+        &mut web_sources,
+    );
+    let mut import_violations = Vec::new();
+    for path in web_sources {
+        let rel = path
+            .strip_prefix(&repo_root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        let file_name = path
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or("");
+        if file_name.ends_with(".test.js") || file_name.ends_with(".test.jsx") {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("failed to read {rel}: {error}"));
+        import_violations.extend(tool3_web_mirror_import_violations(&rel, &source));
+    }
+    assert!(
+        import_violations.is_empty(),
+        "TOOL-3 violation: production web sources reference retired hand-mirrors:\n{import_violations:#?}"
+    );
+}

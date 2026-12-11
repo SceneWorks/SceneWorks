@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Modal } from "./Modal.jsx";
+import { MODEL_LIBRARY_HELP_TARGETS } from "./modelLibraryHelpTargets.js";
 
 // The disclosure shown after a model library has been successfully relocated (sc-19709).
 //
@@ -54,6 +55,7 @@ export function ModelLibraryRestartDialog({
   return (
     <Modal
       className="discard-confirm-modal model-library-modal"
+      help={MODEL_LIBRARY_HELP_TARGETS.restart}
       describedBy="model-library-restart-body"
       labelledBy="model-library-restart-title"
       onClose={onLater}

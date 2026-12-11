@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { stripJsoncComments } from "./lib/jsonc.mjs";
 import { projectBuiltinMemoryEvidence, readBuiltinMemoryEvidence } from "./lib/builtin-memory-evidence.mjs";
 import { declaredSyntheticOwnedAccounting } from "./lib/flux3-owned-accounting-fixture.mjs";
-import { buildMatrix } from "./generate-memory-matrix.mjs";
+import { loadMemoryCatalog } from "./lib/memory-catalog.mjs";
 import {
   ANALYTIC_BASES,
   CONTRACT_LADDER_BACKENDS,
@@ -62,7 +62,7 @@ async function effectiveManifest() {
   );
 }
 
-// `buildMatrix` resolves the whole catalog; resolve it once and share it. Every build below uses
+// `loadMemoryCatalog` resolves the whole typed catalog; resolve it once and share it. Every build below uses
 // the DEFAULT resolution — the same one `main()` and `npm run check:memory-anchors` use — so these
 // assertions cover the shipped code path and are a property of the repo rather than of this host.
 let matrix;
@@ -70,7 +70,7 @@ let store;
 let cells;
 
 before(async () => {
-  matrix = await buildMatrix();
+  matrix = await loadMemoryCatalog();
   store = await buildAnchorStore({ matrix });
   cells = await catalogCells(matrix);
 });

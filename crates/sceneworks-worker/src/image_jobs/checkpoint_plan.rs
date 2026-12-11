@@ -2739,7 +2739,7 @@ pub(super) async fn generate_checkpoint_plan_stream(
                 let contract = model.memory_strategy_contract().ok_or_else(|| WorkerError::InvalidPayload(
                     "A reusable checkpoint loader must publish its existing request memory contract".into()))?;
                 let raw = crate::admission::budget::probe_candle_vram_fresh_blocking(gpu_id)
-                    .map_err(|_| WorkerError::InvalidPayload("Checkpoint loader device memory budget unavailable".into()))?;
+                    .map_err(|_| crate::admission::memory_probe_refusal(crate::admission::BudgetDomain::DeviceVram, "checkpoint_loader", "Checkpoint loader device memory budget unavailable"))?;
                 let bytes = |gib: f64| (gib.max(0.0) * crate::fit_gate::BYTES_PER_GIB) as u64;
                 Ok::<_, WorkerError>(checkpoint_plan_provider_memory_context(
                     contract, *precision, *quant, width, height, gen_core::MemoryBudget {

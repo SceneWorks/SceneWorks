@@ -1211,6 +1211,7 @@ pub(crate) async fn run_prompt_refine_job(
         describer_load,
         floor_check,
         loop_admitted,
+        describer_tier,
     } = parse_refine_request(settings, job).await?;
     // SW-7102: an expansion runs the request the engine assembled; only its reply contract travels
     // on to the completion.
@@ -1308,25 +1309,57 @@ pub(crate) async fn run_prompt_refine_job(
             &job.payload,
             describer,
             tier,
-            &refine_spec,
+            &mut refine_spec,
             &refine_reqs,
         )
         .await?
-    } else if let Some(admitted) = loop_admitted {
-        admitted
     } else {
-        let route_id =
-            crate::admission::resolve_llm_vlm_target(&job.job_type, &job.payload, REFINE_BACKEND)
-                .map_or_else(|| model.clone(), |t| t.model_id);
-        crate::batch_describe_jobs::admit_non_refusing_llm_vlm_job(
-            settings,
-            &job.job_type,
-            &job.payload,
-            &route_id,
-            "prompt_refine_load",
-            true,
-        )
-        .await
+        if let Some(ref reply) = h3_expand_reply {
+            // SW-7362 / SW-7363: Qwen3.8-27B BF16 prompt expansion (MiniMax-H3-Image-PE or the
+            // abliterated describer) also shards across two CUDA GPUs when dual 32+ GB cards are
+            // present and single-GPU BF16 does not fit (or TP=2 is explicitly requested), and reuses
+            // any warm TP=2 checkpoint already in `refine_model_cache`.
+            crate::batch_describe_jobs::maybe_enable_candle_bf16_tp2(
+                settings,
+                &job.payload,
+                &sceneworks_core::dataset_batch_describe::QWEN38_27B_DESCRIBER,
+                reply.tier,
+                Some(61.0),
+                &mut refine_spec,
+                &refine_reqs,
+            )
+            .await?;
+        } else if let Some((describer, tier)) = describer_tier {
+            crate::batch_describe_jobs::maybe_enable_candle_bf16_tp2(
+                settings,
+                &job.payload,
+                describer,
+                Some(tier),
+                None,
+                &mut refine_spec,
+                &refine_reqs,
+            )
+            .await?;
+        }
+        if let Some(admitted) = loop_admitted {
+            admitted
+        } else {
+            let route_id = crate::admission::resolve_llm_vlm_target(
+                &job.job_type,
+                &job.payload,
+                REFINE_BACKEND,
+            )
+            .map_or_else(|| model.clone(), |t| t.model_id);
+            crate::batch_describe_jobs::admit_non_refusing_llm_vlm_job(
+                settings,
+                &job.job_type,
+                &job.payload,
+                &route_id,
+                "prompt_refine_load",
+                true,
+            )
+            .await
+        }
     };
     if let Some(warning) = admitted_memory.warning.as_ref() {
         crate::progress::report_memory_warning(api, settings, &job.id, warning).await;
@@ -1487,7 +1520,7 @@ pub(crate) async fn run_prompt_refine_job(
                         &refiner.descriptor().capabilities,
                         thinking_mode,
                     );
-                    let request = refine_text_request(
+                    let mut request = refine_text_request(
                         messages,
                         sampling,
                         max_new_tokens,
@@ -1496,6 +1529,8 @@ pub(crate) async fn run_prompt_refine_job(
                         thinking_mode,
                         kv_compression,
                     );
+                    request.image_soft_token_budget =
+                        refine_image_soft_token_budget(&engine_label, carries_image);
                     // The resolution requirements (WITHOUT the auto-vision `from_request` derives from an image
                     // block) were built by the caller and folded into the cache key: only the request's output
                     // constraint — the JSON grammar for a caption task; NONE for the prose `image_describe` task
@@ -1796,6 +1831,25 @@ fn refine_speculation(model: &str) -> Option<gen_core::core_llm::Speculative> {
         .and_then(|model| model.speculative())
 }
 
+/// The per-image soft-token budget a vision prompt-refine request on `model` carries (SW-F397 D2:
+/// `Some(560)` for Gemma 4 31B and 26B-A4B when `carries_image` is true; `None` for text-only
+/// requests and every other model).
+#[cfg(any(test, native_lane))]
+pub(crate) fn refine_image_soft_token_budget(
+    model: &str,
+    carries_image: bool,
+) -> Option<gen_core::core_llm::gemma4::ImageSoftTokenBudget> {
+    if !carries_image {
+        return None;
+    }
+    sceneworks_core::dataset_batch_describe::tiered_describer(Some(model))
+        .and_then(|describer| describer.image_soft_token_budget)
+        .map(|budget| {
+            gen_core::core_llm::gemma4::ImageSoftTokenBudget::try_from(budget)
+                .expect("TIERED_DESCRIBERS.image_soft_token_budget is a valid Gemma 4 budget")
+        })
+}
+
 /// An engine-built request (SW-7102, the MiniMax-H3-Image expansion) as this job runs it: it gains
 /// the job's cancel flag, progress observer and KV opt-in, and keeps everything the engine set —
 /// messages, sampling recipe, budget, reasoning knobs AND its decode constraint.
@@ -1949,7 +2003,9 @@ fn generate_refined(
     );
     record.emit(job_id);
     let output = generation.map_err(|error| {
-        WorkerError::Engine(format!("prompt-refine generation failed: {error}"))
+        crate::llm_admission_refusal("prompt-refine generation failed", &error).unwrap_or_else(
+            || WorkerError::Engine(format!("prompt-refine generation failed: {error}")),
+        )
     })?;
     emit_event(
         "prompt_refine_generation",
@@ -2117,9 +2173,9 @@ mod opt_tests {
             revision: "9030fabfb5e3ca0c5c180f84927af86aa9f9a2e9".to_owned(),
             dir: PathBuf::from("/hub/dflash2"),
             precision: "q8",
+            lm_head_precision: Some("q8"),
             decided_for: "Mlx bf16".to_owned(),
             auto_keeps_mtp: None,
-            draft_lm_head_quantize: Some(Quantize::Q8),
             verify,
         }
     }

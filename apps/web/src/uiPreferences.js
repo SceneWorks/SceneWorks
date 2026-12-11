@@ -53,9 +53,11 @@ import { readAccessToken } from "./accessToken.js";
 // password-free — which is also why the fix is invisible on the desktop.
 //
 // Returns the `apiFetch` promise so a caller that reports failure (SettingsScreen) can await
-// it; the fire-and-forget callers attach their own `.catch`.
-export function putUiPreferences(patch) {
+// it; the fire-and-forget callers attach their own `.catch`. `fetchOptions` passes through to
+// `fetch` (the Prompt Builder's page-unload write sends `{ keepalive: true }`).
+export function putUiPreferences(patch, fetchOptions = {}) {
   return systemApi.uiPreferences(readAccessToken(), {
+    ...fetchOptions,
     method: "PUT",
     body: JSON.stringify(patch),
   });

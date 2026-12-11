@@ -82,13 +82,14 @@ pub(crate) async fn run_image_dlss5_job(
     settings: &Settings,
     job: &JobSnapshot,
 ) -> WorkerResult<()> {
-    let tool = Dlss5Tool::for_gpu(&settings.gpu_id).ok_or_else(|| {
-        WorkerError::InvalidPayload(
-            "DLSS 5 is not set up for this GPU. Choose the tool folder in the desktop app's \
+    let tool =
+        Dlss5Tool::for_gpu(crate::gpu::primary_gpu_id(&settings.gpu_id)).ok_or_else(|| {
+            WorkerError::InvalidPayload(
+                "DLSS 5 is not set up for this GPU. Choose the tool folder in the desktop app's \
              Settings > Device, then restart the inference worker."
-                .to_owned(),
-        )
-    })?;
+                    .to_owned(),
+            )
+        })?;
     run_image_dlss5_job_using(api, settings, job, |input, out_dir, options| {
         tool.command(input, out_dir, options)
     })
@@ -328,9 +329,10 @@ async fn make_room(
         );
         match resolved.decision {
             crate::admission::AdmissionDecision::Refuse(refusal) => {
-                Err(dlss5::check_free_vram(width, height, free.unwrap_or(0.0))
+                let message = dlss5::check_free_vram(width, height, free.unwrap_or(0.0))
                     .err()
-                    .unwrap_or(refusal.message))
+                    .unwrap_or_else(|| refusal.message.clone());
+                Err(Box::new(refusal.with_message(message)))
             }
             _ => Ok(resolved.warning),
         }
@@ -343,7 +345,8 @@ async fn make_room(
     }
     crate::generator_cache::evict_cached_generator().await?;
     crate::transform_cache::evict_resident_transform().await?;
-    let warning = check(free_gb().await).map_err(WorkerError::Engine)?;
+    let warning = check(free_gb().await)
+        .map_err(|refusal| crate::admission::refusal_to_worker_error(*refusal))?;
     if let Some(warning) = warning {
         crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
     }

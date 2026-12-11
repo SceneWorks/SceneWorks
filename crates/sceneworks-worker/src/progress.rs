@@ -549,16 +549,36 @@ pub(crate) struct HeartbeatPump {
 
 impl HeartbeatPump {
     pub(crate) fn start(api: &ApiClient, settings: &Settings, job_id: &str) -> Self {
+        // The caller has just posted a Busy heartbeat of its own alongside the status update
+        // this guard is scoped from, so an immediate first beat would be a redundant POST.
+        let first = tokio::time::Instant::now() + progress_report_interval(settings);
+        Self::start_at(api, settings, job_id, first)
+    }
+
+    /// Like [`Self::start`], but schedules the first beat one period after the worker's LAST
+    /// heartbeat (immediately when that is already overdue), as [`heartbeat_while_blocking`] does.
+    /// For a region entered after an unknown stretch without one, such as a terminal commit.
+    pub(crate) fn start_overdue(api: &ApiClient, settings: &Settings, job_id: &str) -> Self {
+        let now = tokio::time::Instant::now();
+        let period = progress_report_interval(settings);
+        let first = crate::last_heartbeat_sent(&settings.worker_id)
+            .map_or(now + period, |sent| (sent + period).max(now));
+        Self::start_at(api, settings, job_id, first)
+    }
+
+    fn start_at(
+        api: &ApiClient,
+        settings: &Settings,
+        job_id: &str,
+        first: tokio::time::Instant,
+    ) -> Self {
         let api = api.clone();
         let settings = settings.clone();
         let job_id = job_id.to_owned();
         let period = progress_report_interval(&settings);
         let handle = crate::load_progress::spawn(async move {
-            let mut interval = tokio::time::interval(period);
+            let mut interval = tokio::time::interval_at(first, period);
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            // The caller has just posted a Busy heartbeat of its own alongside the status update
-            // this guard is scoped from, so the immediate first tick would be a redundant POST.
-            interval.tick().await;
             loop {
                 interval.tick().await;
                 if let Err(error) =
@@ -655,6 +675,18 @@ tokio::task_local! {
     pub(crate) static ACTIVE_ATTEMPT: Option<crate::generation_lane::staging::AttemptContext>;
     /// Active attempt-owned output stager scoped across one generation job (`SW-7059`).
     pub(crate) static ACTIVE_ATTEMPT_STAGER: Option<crate::generation_lane::staging::SharedAttemptStager>;
+    /// The settings of the worker running the claimed job, scoped by `run_job_with_shutdown`, so a
+    /// terminal commit reached through `update_job_terminal_with_redelivery` (which carries only an
+    /// [`ApiClient`]) can keep the worker's heartbeat alive while it redelivers.
+    pub(crate) static JOB_SETTINGS: Settings;
+}
+
+/// Run one claimed job with [`JOB_SETTINGS`] bound for the whole dispatch.
+pub(crate) async fn with_job_settings<F>(settings: Settings, future: F) -> F::Output
+where
+    F: std::future::Future,
+{
+    JOB_SETTINGS.scope(settings, future).await
 }
 
 thread_local! {
@@ -874,6 +906,13 @@ pub(crate) async fn post_job_terminal_with_redelivery(
 ) -> WorkerResult<JobSnapshot> {
     let payload = prepare_job_progress_payload(api, payload).await?;
     let attempt = current_attempt_context();
+    // A terminal commit can outlast the 90s stale-worker sweep: the API promotes and indexes the
+    // job's assets before it answers, and redelivery retries up to five 30s timeouts. A worker that
+    // sends no heartbeat meanwhile is marked offline, and the stranded-job sweep then fails every
+    // queued candle job (`candle_unavailable`) although the worker is alive and about to claim them.
+    let _heartbeat = JOB_SETTINGS
+        .try_with(|settings| HeartbeatPump::start_overdue(api, settings, job_id))
+        .ok();
     let transport = crate::generation_lane::staging::ApiTerminalTransport::new(api);
     crate::generation_lane::staging::commit_terminal_with_redelivery(
         &transport,

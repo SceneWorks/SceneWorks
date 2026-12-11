@@ -883,7 +883,14 @@ fn minimax_h3_kohya_target(key: &str) -> Option<(String, KohyaRole)> {
 /// exact [`MINIMAX_H3_TRAINER_NETWORK_MODULE`]. Generic trainer modules (`networks.lora`, …) are
 /// not a claim and take the generic kohya route; an inexact H3 claim is refused, because the stamp
 /// is a code namespace and a lookalike must not silently lose the trainer census.
+/// Fizgig's exact family labels also use generic kohya layouts, not the strict trainer contract.
 fn is_lookalike_minimax_h3_module(module: &str) -> bool {
+    if matches!(
+        module,
+        "fizgig.families (minimax, lora)" | "fizgig.families (minimax_image, lora)"
+    ) {
+        return false;
+    }
     let lower = module.to_ascii_lowercase();
     module != MINIMAX_H3_TRAINER_NETWORK_MODULE
         && (lower.contains("minimax") || lower.contains("h3"))
@@ -5208,6 +5215,83 @@ mod tests {
                 trainer_stamped: false,
             })
         );
+    }
+
+    #[test]
+    fn fizgig_minimax_h3_namespaces_use_generic_kohya_validation() {
+        for (module, architecture, family, h3_expected) in [
+            (
+                "fizgig.families (minimax_image, lora)",
+                "MiniMax-H3-Image",
+                "minimax-h3-image",
+                false,
+            ),
+            (
+                "fizgig.families (minimax, lora)",
+                "MiniMax-H3",
+                "minimax-h3",
+                true,
+            ),
+        ] {
+            let mut header = unstamped_partial_minimax_h3_header();
+            header["__metadata__"] = json!({
+                "ss_network_module": module,
+                "modelspec.architecture": architecture,
+                "ss_network_dim": "16",
+                "ss_network_alpha": "16.0",
+            });
+            // A real Fizgig export uses these raw kohya leaves, but does not declare the strict
+            // trainer's token-refiner flag or require a complete 50-block census.
+            assert_eq!(detect_lora_family(&header).as_deref(), Some(family));
+            assert_eq!(
+                validate_minimax_h3_trainer_header(&header, h3_expected).unwrap(),
+                Some(MiniMaxH3TrainerHeaderReceipt {
+                    source_targets: 22,
+                    ranks: vec![16],
+                    trunk_only: true,
+                    trainer_stamped: false,
+                }),
+                "{module}"
+            );
+
+            let mut missing_up = header.clone();
+            missing_up
+                .as_object_mut()
+                .unwrap()
+                .remove("lora_unet_blocks_35_mlp_fc2.lora_up.weight");
+            let error = validate_minimax_h3_trainer_header(&missing_up, h3_expected).unwrap_err();
+            assert!(
+                error.contains("missing lora_up.weight"),
+                "{module}: {error}"
+            );
+
+            let mut wrong_rank = header.clone();
+            wrong_rank["lora_unet_blocks_31_mlp_fc1.lora_up.weight"]["shape"] = json!([28672, 8]);
+            let error = validate_minimax_h3_trainer_header(&wrong_rank, h3_expected).unwrap_err();
+            assert!(error.contains("expected [out, 16]"), "{module}: {error}");
+
+            let mut unknown_target = header.clone();
+            unknown_target["lora_unet_blocks_30_mlp_fc3.lora_down.weight"] =
+                json!({ "shape": [16, 5376] });
+            let error =
+                validate_minimax_h3_trainer_header(&unknown_target, h3_expected).unwrap_err();
+            assert!(
+                error.contains("name no MiniMax-H3 module or role"),
+                "{module}: {error}"
+            );
+
+            let mut lokr = header.clone();
+            lokr["__metadata__"]["networkType"] = json!("lokr");
+            let error = validate_minimax_h3_trainer_header(&lokr, h3_expected).unwrap_err();
+            assert!(error.contains("LoKr"), "{module}: {error}");
+
+            header["__metadata__"]["ss_network_module"] = json!(format!("{module}.guess"));
+            let error = validate_minimax_h3_trainer_header(&header, h3_expected).unwrap_err();
+            assert!(
+                error.contains("unsupported MiniMax-H3 trainer namespace"),
+                "{module}: {error}"
+            );
+        }
     }
 
     #[test]

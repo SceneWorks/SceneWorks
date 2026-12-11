@@ -55,16 +55,33 @@ export default defineConfig(() => ({
   // asset-search ownership split fragments the initial closure into many small
   // chunks, increasing its compressed size beyond the existing first-paint budget.
   // Keep App with its eager shared modules to avoid an extra compressed boundary.
+  // pollJob is pinned because the studios share it; since the prompt runners load lazily
+  // (SW-F404), nothing eager imports it, and unpinned it became one more chunk every studio fetches.
   build: { rolldownOptions: { output: { manualChunks(id) {
-    if (/\/src\/(?:context\/AppContext|api\/client|components\/(?:Modal|Icons|WorkerProgressCard)|validation\/Validation|(?:App|appConfirm|assetActions|generationQuality|characterMembership|formatting|imageJobs|modelEligibility|mossImage|portableValidationState|presetUtils|uiPreferences|workflowEmbedPreferences|workflowShare)|hooks\/(?:usePreviewArrowNavigation|usePortableFeedback))\.[jt]sx?$/.test(id)) return "app-shared";
+    if (/\/src\/(?:context\/AppContext|api\/client|components\/(?:Modal|Icons|WorkerProgressCard|audioTakeParts)|validation\/Validation|(?:App|appConfirm|assetActions|generationQuality|audioContext|characterMembership|formatting|imageJobs|modelEligibility|mossImage|pollJob|portableValidationState|presetUtils|uiPreferences|workflowEmbedPreferences|workflowShare)|hooks\/(?:usePreviewArrowNavigation|usePortableFeedback))\.[jt]sx?$/.test(id)) return "app-shared";
     if (/\/src\/(?:optionPanels\/(?:GeneratedOptionControl|GeneratedOptionPanel|customRenderers|effects|predicates|registry|structuredRenderers)|components\/AdvancedSection)\.[jt]sx?$/.test(id)) return "option-panels";
-    if (/\/src\/(?:components\/(?:generationStudio|StudioFields|WorkPanel|FitModeControl|InfoTip|LoraPickerList|ModelAvailabilityGate|RefinePromptControl|RequiredModelsNotice)|hooks\/(?:useSamplerControls|useHostMemory)|(?:samplerOptions|lossyAttention|stepCache|studioDefaults|recipeFields|styleComposer|fitMode))\.[jt]sx?$/.test(id)) return "studio-shared";
+    // HelpLink (SW-7504) gets its own small chunk. Left alone it joins studio-shared with
+    // InfoTip, so a page that only links to help (Licenses, the setup wizard) would load all
+    // of studio-shared (about 29 KB gzip) for one link.
+    if (/\/src\/help\/HelpLink\.jsx$/.test(id)) return "help-link";
+    // SW-7474: imagePromptLimit (~0.5 KB brotli) is shared by Image Studio and the lazy Prompt
+    // Builder's length meter, which both already load studio-shared. Grouped here it costs neither
+    // first paint nor an extra chunk boundary on the Image Studio route. submitShortcut (Image,
+    // Video and Audio Studio's Generate shortcut label) joins for the same reason (SW-F404).
+    if (/\/src\/(?:components\/(?:BatchConfirm|generationStudio|StudioFields|WorkPanel|FitModeControl|InfoTip|LoraPickerList|ModelAvailabilityGate|RefinePromptControl|RequiredModelsNotice|submitShortcut)|hooks\/(?:useSamplerControls|useHostMemory)|(?:samplerOptions|lossyAttention|stepCache|studioDefaults|recipeFields|styleComposer|fitMode|imagePromptLimit))\.[jt]sx?$/.test(id)) return "studio-shared";
+    // SW-7473: the studio side of the Prompt Builder (button, launch hooks, prompt return) is shared
+    // by every studio; one chunk instead of four keeps their boundaries out of each studio route.
+    if (/\/src\/(?:screens\/promptBuilder\/(?:PromptBuilderButton|usePromptBuilderLaunch|returnPrompt)|hooks\/useStudioLaunchOnce)\.[jt]sx?$/.test(id)) return "prompt-builder-launch";
   } } } },
   optimizeDeps: {
     include: ["react", "react-dom", "react-dom/client", "konva", "react-konva"],
   },
   test: {
     setupFiles: ["./test/setup-options-server.js"],
+    // Unset, the client falls back to http://localhost:8000, where a developer's
+    // running SceneWorks API answers requests a test left unstubbed. The .invalid
+    // TLD (RFC 6761) never resolves, so no test can reach a real local server.
+    env: { VITE_API_BASE_URL: "http://sceneworks-api.invalid" },
   },
   server: {
     headers: {

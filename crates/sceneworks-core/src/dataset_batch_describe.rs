@@ -62,6 +62,25 @@ pub const QWEN4_35B_A3B_DESCRIBER_REPO: &str = "aimeri/Qwen4-35B-A3B-heretic";
 /// The Qwen4 35B-A3B describer's catalog id.
 pub const QWEN4_35B_A3B_DESCRIBER_MODEL_ID: &str = "vision_describe_qwen4_35b_a3b";
 
+/// The Gemma 4 31B describer's source repository (SW-F397 D1): an abliterated Gemma 4 31B
+/// dense vision-language checkpoint. The request's `model` value for this describer on every tier
+/// and platform. SceneWorks hosts every tier itself, so nothing downloads from this repository.
+pub const GEMMA4_31B_DESCRIBER_REPO: &str = "huihui-ai/Huihui-gemma-4-31B-it-abliterated-v2";
+
+/// The Gemma 4 31B describer's catalog id.
+pub const GEMMA4_31B_DESCRIBER_MODEL_ID: &str = "vision_describe_gemma4_31b";
+
+/// Google's KV-shared assistant draft model for Gemma 4 31B (Apache-2.0, 0.97 GB BF16).
+pub const GEMMA4_31B_ASSISTANT_DRAFT_REPO: &str = "google/gemma-4-31B-it-assistant";
+
+/// The Gemma 4 26B-A4B describer's source repository (SW-F397 D1): an abliterated Gemma 4 26B-A4B
+/// mixture-of-experts vision-language checkpoint. The request's `model` value for this describer
+/// on every tier and platform. SceneWorks hosts every tier itself.
+pub const GEMMA4_26B_A4B_DESCRIBER_REPO: &str = "huihui-ai/Huihui-gemma-4-26B-A4B-it-abliterated";
+
+/// The Gemma 4 26B-A4B describer's catalog id.
+pub const GEMMA4_26B_A4B_DESCRIBER_MODEL_ID: &str = "vision_describe_gemma4_26b_a4b";
+
 /// One describer that comes in tiers. [`TIERED_DESCRIBERS`] is the one table the API validates a
 /// request and checks an install against, and the worker loads, admits and drafts from; the web
 /// app's `tieredDescribers.js` is the matching list. What a tier downloads (its repository on each
@@ -83,14 +102,18 @@ pub struct TieredDescriber {
     pub tiers: &'static [&'static str],
     /// The tier of a request that names none.
     pub default_tier: &'static str,
-    /// The catalog entry's block drafts, most preferred first; empty for a describer without one.
+    /// The per-image soft-token budget sent on vision requests (SW-F397 D2: `Some(560)` for Gemma 4
+    /// 31B and 26B-A4B), or `None` for describers without a configurable soft-token budget.
+    pub image_soft_token_budget: Option<u32>,
+    /// The catalog entry's speculative drafts, most preferred first; empty for a describer without
+    /// one.
     pub block_draft_repos: &'static [&'static str],
-    /// What the job record says when no block draft is installed.
+    /// What the job record says when no speculative draft is installed.
     pub no_block_draft: &'static str,
     /// Whether the engine has measured rows (`core_llm::AUTO_BLOCK_DRAFT_DECISIONS`) for this
     /// describer's family. The rows are keyed by backend, block-draft family, draft format and
     /// tier, so a describer whose family has none must not be answered from another family's
-    /// rows: its `auto` runs the model's own MTP head.
+    /// rows: its `auto` runs the model's own MTP head (or plain decoding where none exists).
     pub block_draft_measured: bool,
     /// The tiers beside which a block draft loads at 4-bit; beside every other tier it loads at
     /// 8-bit.
@@ -114,6 +137,7 @@ pub const QWEN38_27B_DESCRIBER: TieredDescriber = TieredDescriber {
     size: "27B",
     tiers: &QWEN38_27B_DESCRIBER_TIERS,
     default_tier: QWEN38_27B_DESCRIBER_DEFAULT_TIER,
+    image_soft_token_budget: None,
     block_draft_repos: &QWEN38_27B_BLOCK_DRAFT_REPOS,
     no_block_draft:
         "block draft: none installed (the DFlash2 and DSpine drafts download with the model's tiers)",
@@ -124,9 +148,11 @@ pub const QWEN38_27B_DESCRIBER: TieredDescriber = TieredDescriber {
 };
 
 /// The Qwen4 35B-A3B describer (SW-F394). It describes images only: Refine prompt, the film planner
-/// and the MiniMax-H3-Image expander stay on Qwen3.8 (D5). Inference measured RadixArk's DFlash2
-/// draft faster than MTP and than plain decoding on all six backend and tier pairs (CUDA and MLX;
-/// q4, q8, bf16), with the draft loaded at q8.
+/// and the MiniMax-H3-Image expander stay on Qwen3.8 (D5). Inference measured DFlash2 faster than
+/// MTP and than plain decoding on all six backend and tier pairs (CUDA and MLX; q4, q8, bf16),
+/// with the draft loaded at q8. Ships the Apache-2.0 domain-adapted draft
+/// (`SceneWorks/qwen4-35b-a3b-dflash2-domain`), LoRA-distilled onto upstream Apache-2.0
+/// `RadixArk/Qwen4-35B-A3B-Dflash2`.
 pub const QWEN4_35B_A3B_DESCRIBER: TieredDescriber = TieredDescriber {
     model_id: QWEN4_35B_A3B_DESCRIBER_MODEL_ID,
     repo: QWEN4_35B_A3B_DESCRIBER_REPO,
@@ -134,7 +160,8 @@ pub const QWEN4_35B_A3B_DESCRIBER: TieredDescriber = TieredDescriber {
     size: "35B-A3B",
     tiers: &["q4", "q8", "bf16"],
     default_tier: "q4",
-    block_draft_repos: &["RadixArk/Qwen4-35B-A3B-Dflash2"],
+    image_soft_token_budget: None,
+    block_draft_repos: &["SceneWorks/qwen4-35b-a3b-dflash2-domain"],
     no_block_draft:
         "block draft: none installed (the DFlash2 draft downloads with the model's tiers)",
     block_draft_measured: true,
@@ -143,8 +170,56 @@ pub const QWEN4_35B_A3B_DESCRIBER: TieredDescriber = TieredDescriber {
     refused_before_unloading: true,
 };
 
+/// The Gemma 4 31B describer (SW-F397). It describes images only: Refine prompt, the film planner
+/// and the MiniMax-H3-Image expander stay on Qwen3.8 (D5). Vision requests send a 560 soft-token
+/// image budget (D2). Google's KV-shared assistant draft (`google/gemma-4-31B-it-assistant`) is
+/// shipped as a soft co-requisite and runs unquantized (BF16) where `gemma4_31b_draft_preference`
+/// prefers `DraftModel`; RedHat's DFlash2 block draft is also supported when installed and
+/// preferred.
+pub const GEMMA4_31B_DESCRIBER: TieredDescriber = TieredDescriber {
+    model_id: GEMMA4_31B_DESCRIBER_MODEL_ID,
+    repo: GEMMA4_31B_DESCRIBER_REPO,
+    family: "Gemma 4",
+    size: "31B",
+    tiers: &["q4", "q8", "bf16"],
+    default_tier: "q4",
+    image_soft_token_budget: Some(560),
+    block_draft_repos: &[GEMMA4_31B_ASSISTANT_DRAFT_REPO],
+    no_block_draft:
+        "draft model: none installed (the Gemma 4 31B assistant draft downloads with the model's tiers)",
+    block_draft_measured: true,
+    four_bit_draft_tiers: &[],
+    floor_checked_from_image: true,
+    refused_before_unloading: true,
+};
+
+/// The Gemma 4 26B-A4B mixture-of-experts describer (SW-F397). It describes images only: Refine
+/// prompt, the film planner and the MiniMax-H3-Image expander stay on Qwen3.8 (D5). Vision
+/// requests send a 560 soft-token image budget (D2). Plain decoding outperformed the assistant
+/// draft on all three CUDA tiers (AT3), so no draft co-requisite is shipped.
+pub const GEMMA4_26B_A4B_DESCRIBER: TieredDescriber = TieredDescriber {
+    model_id: GEMMA4_26B_A4B_DESCRIBER_MODEL_ID,
+    repo: GEMMA4_26B_A4B_DESCRIBER_REPO,
+    family: "Gemma 4",
+    size: "26B-A4B",
+    tiers: &["q4", "q8", "bf16"],
+    default_tier: "q4",
+    image_soft_token_budget: Some(560),
+    block_draft_repos: &[],
+    no_block_draft: "draft model: none shipped (Gemma 4 26B-A4B runs plain decoding)",
+    block_draft_measured: false,
+    four_bit_draft_tiers: &[],
+    floor_checked_from_image: true,
+    refused_before_unloading: true,
+};
+
 /// Every describer that comes in tiers.
-pub const TIERED_DESCRIBERS: &[TieredDescriber] = &[QWEN38_27B_DESCRIBER, QWEN4_35B_A3B_DESCRIBER];
+pub const TIERED_DESCRIBERS: &[TieredDescriber] = &[
+    QWEN38_27B_DESCRIBER,
+    QWEN4_35B_A3B_DESCRIBER,
+    GEMMA4_31B_DESCRIBER,
+    GEMMA4_26B_A4B_DESCRIBER,
+];
 
 /// The tiered describer `model` (a request's `model` value) selects.
 pub fn tiered_describer(model: Option<&str>) -> Option<&'static TieredDescriber> {
@@ -257,6 +332,21 @@ impl TieredDescriber {
             .map(str::to_owned)
     }
 
+    /// Per-GPU Candle/CUDA free-VRAM floor (GiB) when running the unquantized `bf16` tier across
+    /// two GPUs with tensor parallelism (`tensor_parallel = 2`, `SW-7362` / `SW-7363`), or `None`
+    /// for model families that do not support Candle TP=2.
+    ///
+    /// Measured on 2× RTX PRO 6000 (Candle/CUDA):
+    /// - Qwen3.8-27B BF16: ~27.5–30.0 GB/GPU weights+KV (`30.0 GiB` per GPU -> fits dual 32 GB GPUs)
+    /// - Qwen4-35B-A3B BF16: ~38.8 / 33.9 GiB per GPU (`40.0 GiB` per GPU -> fits dual 48 GB GPUs)
+    pub const fn candle_bf16_tp2_per_gpu_gb(&self) -> Option<f64> {
+        match self.model_id.as_bytes() {
+            b"vision_describe_qwen3_8_27b" => Some(30.0),
+            b"vision_describe_qwen4_35b_a3b" => Some(40.0),
+            _ => None,
+        }
+    }
+
     /// The folder of the re-host snapshot that holds `tier` served from `repo`: the first path
     /// segment the catalog row's files share (`q4-full/config.json` ⇒ `q4-full`), so the folder a
     /// tier loads from is whatever the catalog pins, not the tier's name. `None` for a row whose
@@ -296,13 +386,13 @@ pub fn tier_snapshot_holds(snapshot: &std::path::Path, files: &[String]) -> bool
     })
 }
 
-/// The Qwen3.8-27B block drafts (SW-F374 E1, E13), in the order the worker prefers them when more
-/// than one is installed: DFlash2 first (it led the measured linear-check runs: against MTP on MLX
-/// it decoded 1.33x cold / 1.84x reused on the 4-bit tier where DSpine managed 1.29x / 1.07x,
-/// SW-7200), then DSpine. The describer's and the prompt expander's catalog entries ship both as
-/// soft co-requisites; the engine's `auto` decides per backend and tier whether a draft runs.
+/// The Qwen3.8-27B block drafts (SW-F374 E1, E13; SW-F392 E3), in the order the worker prefers
+/// them when more than one is installed: domain-adapted DFlash2 first (distilled on Apache-2.0
+/// Qwen3.8-27B describer JSON and H3 prompt-expansion distributions, SW-7361), then DSpine.
+/// The describer's and the prompt expander's catalog entries ship both as soft co-requisites; the
+/// engine's `auto` decides per backend and tier whether a draft runs.
 pub const QWEN38_27B_BLOCK_DRAFT_REPOS: [&str; 2] = [
-    "SceneWorks/qwen3.8-27b-dflash2",
+    "SceneWorks/qwen3.8-27b-dflash2-domain",
     "SceneWorks/qwen3.8-27b-dspine-b16",
 ];
 
@@ -683,7 +773,12 @@ mod tests {
 
     #[test]
     fn only_the_tiered_describers_have_tiers() {
-        for repo in [QWEN38_27B_DESCRIBER_REPO, QWEN4_35B_A3B_DESCRIBER_REPO] {
+        for repo in [
+            QWEN38_27B_DESCRIBER_REPO,
+            QWEN4_35B_A3B_DESCRIBER_REPO,
+            GEMMA4_31B_DESCRIBER_REPO,
+            GEMMA4_26B_A4B_DESCRIBER_REPO,
+        ] {
             let big = Some(repo);
             assert_eq!(resolve_describe_tier(big, None), Ok(Some("q4")));
             assert_eq!(resolve_describe_tier(big, Some("  ")), Ok(Some("q4")));
@@ -747,7 +842,9 @@ mod tests {
     #[test]
     fn a_refusal_names_the_tiered_describers() {
         let names = "the Qwen3.8 27B describer (huihui-ai/Huihui-Qwen3.8-27B-abliterated), \
-                     the Qwen4 35B-A3B describer (aimeri/Qwen4-35B-A3B-heretic)";
+                     the Qwen4 35B-A3B describer (aimeri/Qwen4-35B-A3B-heretic), \
+                     the Gemma 4 31B describer (huihui-ai/Huihui-gemma-4-31B-it-abliterated-v2), \
+                     the Gemma 4 26B-A4B describer (huihui-ai/Huihui-gemma-4-26B-A4B-it-abliterated)";
         assert_eq!(tiered_describer_names(), names);
         let refusal = resolve_describe_tier(Some(VISION_CAPTIONER_REPO), Some("q4")).unwrap_err();
         assert!(refusal.contains(names), "{refusal}");
@@ -887,11 +984,82 @@ mod tests {
         }
         let drafts = block_draft_rows(QWEN4_35B_A3B_DESCRIBER_MODEL_ID);
         assert_eq!(drafts.len(), 1);
-        assert_eq!(drafts[0].repo, "RadixArk/Qwen4-35B-A3B-Dflash2");
+        assert_eq!(drafts[0].repo, "SceneWorks/qwen4-35b-a3b-dflash2-domain");
         assert_eq!(
             drafts[0].revision,
-            "cb9d9b21871526620506c9a6fb4d3f5ffff1bdc7"
+            "8852177e00438f39fcfeffd6f6c391ac6f9a0633"
         );
+    }
+
+    /// SW-F397: both Gemma 4 describers select only their own tier folder on each OS, declare a
+    /// 560 soft-token image budget (D2), and ship only the 31B assistant soft co-requisite.
+    #[test]
+    fn each_gemma4_tier_selects_its_own_catalog_download_and_soft_token_budget() {
+        use crate::model_artifacts::artifact_selection::selected_model_artifact_closure;
+
+        assert_eq!(QWEN38_27B_DESCRIBER.image_soft_token_budget, None);
+        assert_eq!(QWEN4_35B_A3B_DESCRIBER.image_soft_token_budget, None);
+        assert_eq!(GEMMA4_31B_DESCRIBER.image_soft_token_budget, Some(560));
+        assert_eq!(GEMMA4_26B_A4B_DESCRIBER.image_soft_token_budget, Some(560));
+
+        for (describer, mlx_repo, candle_repo) in [
+            (
+                &GEMMA4_31B_DESCRIBER,
+                "SceneWorks/gemma-4-31b-it-abliterated-v2-mlx",
+                "SceneWorks/gemma-4-31b-it-abliterated-v2-candle",
+            ),
+            (
+                &GEMMA4_26B_A4B_DESCRIBER,
+                "SceneWorks/gemma-4-26b-a4b-it-abliterated-mlx",
+                "SceneWorks/gemma-4-26b-a4b-it-abliterated-candle",
+            ),
+        ] {
+            let entry = Value::Object(
+                crate::builtin_manifests::builtin_model_entry(describer.model_id)
+                    .unwrap_or_else(|| panic!("{} is a builtin", describer.model_id))
+                    .clone(),
+            );
+            for (platform, repo) in [
+                ("macos", mlx_repo),
+                ("windows", candle_repo),
+                ("linux", candle_repo),
+            ] {
+                for tier in describer.tiers {
+                    let closure = selected_model_artifact_closure(&entry, platform, Some(tier));
+                    let rows = closure["downloads"].as_array().expect("downloads");
+                    assert_eq!(
+                        rows.len(),
+                        1,
+                        "{} {platform} {tier}: {rows:?}",
+                        describer.model_id
+                    );
+                    assert_eq!(
+                        rows[0]["repo"], repo,
+                        "{} {platform} {tier}",
+                        describer.model_id
+                    );
+                    assert_eq!(
+                        rows[0]["variant"], *tier,
+                        "{} {platform} {tier}",
+                        describer.model_id
+                    );
+                    assert_eq!(
+                        describer.tier_dir(repo, tier).as_deref(),
+                        Some(*tier),
+                        "{} {platform}: every file of a tier is in that tier's folder",
+                        describer.model_id
+                    );
+                }
+            }
+        }
+        let drafts_31b = block_draft_rows(GEMMA4_31B_DESCRIBER_MODEL_ID);
+        assert_eq!(drafts_31b.len(), 1);
+        assert_eq!(drafts_31b[0].repo, GEMMA4_31B_ASSISTANT_DRAFT_REPO);
+        assert_eq!(
+            drafts_31b[0].revision,
+            "627c5ec1458b9086b841a91e0512fd31fd2fbbf1"
+        );
+        assert!(block_draft_rows(GEMMA4_26B_A4B_DESCRIBER_MODEL_ID).is_empty());
     }
 
     /// A shard glob is satisfied only by every shard the index in the glob's own folder names:

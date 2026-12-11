@@ -28,8 +28,10 @@ COPY apps/desktop/licenses ./apps/desktop/licenses
 COPY scripts ./scripts
 COPY config ./config
 COPY packages/schemas ./packages/schemas
-# The editor-guides Vite plugin bundles these first-party documents.
-COPY docs/film-script-writing.md docs/film-editor.md ./docs/
+# The editor-guides Vite plugin bundles these first-party documents, and the help topics
+# under docs/help (including the sidecar that makes the three guides topics).
+COPY docs/film-script-writing.md docs/film-editor.md docs/refmods.md ./docs/
+COPY docs/help ./docs/help
 # Explicit empty (not unset): apps/web/src/api.js maps this to window.location.origin.
 ENV VITE_API_BASE_URL=""
 # Guard the built artifact, not just the Dockerfile environment declaration:
@@ -104,10 +106,8 @@ COPY packages/schemas ./packages/schemas
 # release build of the API cannot compile without them.
 #
 # Deliberately the two singleton embeds plus the LTX evidence family rather than
-# `docs/generated`: that directory also holds
-# `memory-matrix.json`, which is regenerated and re-hashed by any change to the selector's source,
-# so copying the directory would invalidate this layer and rebuild the whole Rust graph on edits
-# the image does not depend on.
+# copying all of `docs/generated`: that directory may hold non-embedded generated reports,
+# so copying only the embedded files avoids invalidating this layer on unrelated edits.
 #
 # Every `include_str!`/`include_bytes!` that reaches outside its crate needs a line
 # here, or the Docker build breaks while `cargo build` on a checkout stays green — the
@@ -115,8 +115,7 @@ COPY packages/schemas ./packages/schemas
 # `--release` without tests.
 #
 # `docs/calibration/<campaign>/` is copied as a DIRECTORY, one line per campaign — unlike
-# `docs/generated/`, whose per-file lines exist to keep the churning `memory-matrix.json` out of the
-# layer. A campaign directory is append-only immutable evidence, so nothing in it invalidates this
+# `docs/generated/`, whose per-file lines copy only the compiled-in calibration artifacts. A campaign directory is append-only immutable evidence, so nothing in it invalidates this
 # layer that the image does not already depend on. It used to be one COPY per corpus, and the
 # sc-22738 campaign's 112 anchors pushed this stage past Docker's overlay layer limit (~125): the
 # `parity-docker` lane died with `max depth exceeded` on layer 126/143 rather than any build error.

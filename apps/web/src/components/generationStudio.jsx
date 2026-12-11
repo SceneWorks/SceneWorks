@@ -65,7 +65,7 @@ export function useQuantTierPicker({
 
   useEffect(() => {
     // The desktop webview gets a different localStorage origin on every launch. Its durable
-    // per-model tier therefore arrives asynchronously from GET /ui-preferences and is seeded into
+    // per-model tier therefore arrives asynchronously from GET /ui-preferences/private and is seeded into
     // lastTierStore by App. If the model catalog wins that startup race, selecting a tier now would
     // lock in the derived default (usually Q8); seeding the saved sticky later does not otherwise
     // change any dependency of this effect. Wait for that authoritative seed, then re-run on the
@@ -173,7 +173,7 @@ export function TierPickerField({
       <span className="field-label">
         Quant tier
         {tipContent.length || warning ? (
-          <InfoTip label="About Quant tier" tone={warning ? "warn" : undefined}>
+          <InfoTip help="quant-tiers" label="About Quant tier" tone={warning ? "warn" : undefined}>
             {warning}
             {tipContent.map((text, index) => (
               <span className="info-tip-para" id={text === conversionHint ? conversionNoteId : undefined} key={index}>

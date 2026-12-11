@@ -1,7 +1,5 @@
-import { sourcePrecisionLabel } from "../../quantTier.js";
 import {
   humanizedNumberMenu,
-  isLtx23PipelineModel,
   isLtx25VideoModel,
   LTX25_AUTO_DURATION_MIN_SECONDS,
   LTX25_AUTO_DURATION_MAX_SECONDS,
@@ -21,14 +19,15 @@ import { buildOptionContext } from "../../optionPanels/predicates.js";
 import { VIDEO_CUSTOM_RENDERERS } from "./videoOptionRenderers.jsx";
 
 // Whether the "For this model" group under Sampling has anything to show — the model-specific
-// blocks (Wan Lightning, MiniMax-H3 Turbo + Veda, LTX-2.3, LTX-2.5). The group is omitted when
-// none apply.
+// blocks (Wan Lightning, MiniMax-H3 Turbo + Veda, LTX-2.5). The group is omitted when none apply.
+// LTX-2.3 has none: its engine runs a fixed distilled pipeline with no pipeline, checkpoint or
+// precision choice to make (SW-7506).
 export function videoModelSpecificSettingsApply({ showLightning, showTurbo, veda, selectedModel }) {
-  return Boolean(showLightning || showTurbo || veda?.enabled || isLtx23PipelineModel(selectedModel) || isLtx25VideoModel(selectedModel));
+  return Boolean(showLightning || showTurbo || veda?.enabled || isLtx25VideoModel(selectedModel));
 }
 
 // Settings tab › Sampling: the sampling overrides that lived in Advanced (seed, steps, guidance,
-// sampler / scheduler / shift, negative prompt, clip strength, SVD quality, legacy LTX guidance),
+// sampler / scheduler / shift, negative prompt, clip strength, SVD quality),
 // then the "For this model" group of engine-specific blocks. Cleared values → model default.
 export function VideoSamplingSettings({
   showTurbo,
@@ -42,12 +41,6 @@ export function VideoSamplingSettings({
   selectTurboVariant,
   activeTurboVariant,
   selectedModel,
-  setLtxPipeline,
-  ltxPipeline,
-  setDistilledVariant,
-  distilledVariant,
-  setPrecision,
-  precision,
   setTransformerVariant,
   transformerVariant,
   ltx25Dev,
@@ -61,13 +54,6 @@ export function VideoSamplingSettings({
   autoDurationMaxSeconds,
   setTemporalUpsampleRounds,
   temporalUpsampleRounds,
-  showsLegacyLtxGuidanceControls,
-  setLtxVideoCfg,
-  ltxVideoCfg,
-  setLtxVideoStg,
-  ltxVideoStg,
-  setLtxVideoRescale,
-  ltxVideoRescale,
   showClipStrength,
   mode,
   setVideoConditioningStrength,
@@ -106,7 +92,6 @@ export function VideoSamplingSettings({
   stepCacheError,
   validationSummary,
 }) {
-  const isLtx23 = isLtx23PipelineModel(selectedModel);
   const isLtx25 = isLtx25VideoModel(selectedModel);
   const modelSpecific = videoModelSpecificSettingsApply({ showLightning, showTurbo, veda, selectedModel });
   const optionContext = buildOptionContext({
@@ -132,7 +117,7 @@ export function VideoSamplingSettings({
                   value: lightning,
                   onChange: setLightning,
                   labelSuffix: (
-                    <InfoTip label="About Lightning">
+                    <InfoTip help="video-model-settings#lightning-fast-4-step" label="About Lightning">
                       {lightning
                         ? "On: ~10× faster, 4 steps, CFG off, small quality trade-off. Steps and guidance are governed by the recipe."
                         : "Off: full multi-step quality with CFG (slower). Use the Steps and Guidance controls above."}
@@ -161,7 +146,7 @@ export function VideoSamplingSettings({
           <label>
             <span className="field-label">
               Turbo (step-distilled)
-              <InfoTip label="About Turbo">
+              <InfoTip help="video-studio#for-this-model" label="About Turbo">
                 {!turboVariants.length
                   ? "No turbo adapter installed for this model. Install one from the LoRA library to render in 4–8 steps instead of the full schedule."
                   : activeTurboVariant
@@ -197,46 +182,6 @@ export function VideoSamplingSettings({
       },
     },
     {
-      id: "advanced.ltxPipeline",
-      visible: isLtx23,
-      skipPredicate: true,
-      binding: {
-        value: ltxPipeline,
-        onChange: setLtxPipeline,
-        options: [
-          { value: "auto", label: "Auto (follow quality)" },
-          { value: "distilled", label: "Distilled (single-stage)" },
-          { value: "two_stage", label: "Two-stage (dev + upscaler)" },
-        ],
-      },
-    },
-    {
-      id: "advanced.distilledVariant",
-      visible: isLtx23,
-      skipPredicate: true,
-      binding: {
-        value: distilledVariant,
-        onChange: setDistilledVariant,
-        options: [
-          { value: "1.1", label: "1.1 (newer aesthetic + audio)" },
-          { value: "1.0", label: "1.0 (original)" },
-        ],
-      },
-    },
-    {
-      id: "advanced.precision",
-      visible: isLtx23 && !sourcePrecisionLabel(selectedModel),
-      skipPredicate: true,
-      binding: {
-        value: precision,
-        onChange: setPrecision,
-        options: [
-          { value: "fp8", label: "FP8 (lower VRAM)" },
-          { value: "bf16", label: "BF16 (higher quality, CPU offload)" },
-        ],
-      },
-    },
-    {
       id: "advanced.transformerVariant",
       visible: isLtx25,
       skipPredicate: true,
@@ -245,7 +190,7 @@ export function VideoSamplingSettings({
         labelNode: (
           <span className="field-label">
             Transformer
-            <InfoTip label="About Transformer">
+            <InfoTip help="video-model-settings#transformer" label="About Transformer">
               {ltx25Dev
                 ? "Dev uses the guided 30-step transformer and the bundled stage-two distilled refinement."
                 : "Distilled is the default packed transformer and does not apply the refinement adapter twice."}
@@ -269,7 +214,7 @@ export function VideoSamplingSettings({
         labelNode: (
           <span className="field-label">
             VAE decoder
-            <InfoTip label="About VAE decoder">
+            <InfoTip help="video-model-settings#vae-decoder" label="About VAE decoder">
               Conv is the fast default. DiffVAE performs a separate diffusion decode for finer faces,
               textures, and on-screen detail.
             </InfoTip>
@@ -301,7 +246,7 @@ export function VideoSamplingSettings({
                   value: autoDuration,
                   onChange: setAutoDuration,
                   labelSuffix: (
-                    <InfoTip label="About duration from the prompt">
+                    <InfoTip help="video-model-settings#choose-duration-from-the-prompt" label="About duration from the prompt">
                       Uses LTX-2.5&apos;s optional duration head. Choose a manual duration under Model &amp;
                       output to turn this off and send that explicit duration instead.
                     </InfoTip>
@@ -535,33 +480,6 @@ export function VideoSamplingSettings({
           </div>
         </label>
       ),
-    },
-    {
-      id: "advanced.videoCfgGuidanceScale",
-      visible: Boolean(showsLegacyLtxGuidanceControls),
-      skipPredicate: true,
-      binding: {
-        value: ltxVideoCfg,
-        onChange: setLtxVideoCfg,
-      },
-    },
-    {
-      id: "advanced.videoStgGuidanceScale",
-      visible: Boolean(showsLegacyLtxGuidanceControls),
-      skipPredicate: true,
-      binding: {
-        value: ltxVideoStg,
-        onChange: setLtxVideoStg,
-      },
-    },
-    {
-      id: "advanced.videoRescaleScale",
-      visible: Boolean(showsLegacyLtxGuidanceControls),
-      skipPredicate: true,
-      binding: {
-        value: ltxVideoRescale,
-        onChange: setLtxVideoRescale,
-      },
     },
     {
       id: "video.negativePrompt",

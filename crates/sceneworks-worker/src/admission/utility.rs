@@ -26,8 +26,8 @@ use sceneworks_core::admission::{
 };
 use sceneworks_core::contracts::{JobSnapshot, JobType, JsonObject};
 use sceneworks_core::dataset_batch_describe::{
-    tiered_describer, TieredDescriber, QWEN38_27B_DESCRIBER_MODEL_ID,
-    QWEN4_35B_A3B_DESCRIBER_MODEL_ID,
+    tiered_describer, TieredDescriber, GEMMA4_26B_A4B_DESCRIBER_MODEL_ID,
+    GEMMA4_31B_DESCRIBER_MODEL_ID, QWEN38_27B_DESCRIBER_MODEL_ID, QWEN4_35B_A3B_DESCRIBER_MODEL_ID,
 };
 use sceneworks_core::loop_utility;
 use serde_json::Value;
@@ -353,6 +353,18 @@ pub fn describer_admission_labels(describer: &TieredDescriber) -> DescriberAdmis
             stage_id: "qwen4_describer_load",
             budget_unavailable_code: "qwen4_budget_unavailable",
             budget_unavailable_detail: "Qwen4 describer memory budget is unavailable",
+        },
+        GEMMA4_31B_DESCRIBER_MODEL_ID => DescriberAdmissionLabels {
+            route_id: "gemma4_31b_describer",
+            stage_id: "gemma4_31b_describer_load",
+            budget_unavailable_code: "gemma4_31b_budget_unavailable",
+            budget_unavailable_detail: "Gemma 4 31B describer memory budget is unavailable",
+        },
+        GEMMA4_26B_A4B_DESCRIBER_MODEL_ID => DescriberAdmissionLabels {
+            route_id: "gemma4_26b_a4b_describer",
+            stage_id: "gemma4_26b_a4b_describer_load",
+            budget_unavailable_code: "gemma4_26b_a4b_budget_unavailable",
+            budget_unavailable_detail: "Gemma 4 26B-A4B describer memory budget is unavailable",
         },
         model_id => DescriberAdmissionLabels {
             route_id: model_id,

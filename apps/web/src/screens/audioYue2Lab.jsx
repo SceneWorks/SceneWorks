@@ -29,6 +29,9 @@ import { terminalStatuses } from "../jobTypes.js";
 import { YUE2_MODEL_ID, isCoverComponentDownload, composeKind, yue2ModelIdentity, yue2ModelInstalled, yue2PlanRequest, yue2FieldDisabledReason, yue2RequestProblems, yue2RunView, yue2TierRows } from "../yue2Lab.js";
 
 import { ErrorNotice, PolicyChips, Yue2CompareWorkbench, Yue2ScoreWorkbench } from "./audioYue2Parts.jsx";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView } from "../help/useHelpSubView.js";
+import { audioStudioHelp } from "./audioStudio/audioStudio.help.js";
 
 // ---- lab ------------------------------------------------------------------------------------
 
@@ -96,6 +99,13 @@ export function Yue2SongLab({ header }) {
   });
 
   const [guideOpen, setGuideOpen] = useState(false);
+  // The help icon opens the section for the lab's tab, or for the licence screen while it shows
+  // (SW-7501). Nothing is reported while the acknowledgment loads or the model is missing.
+  const gateShowing = Boolean(model) && !enabled && ack.status !== "loading";
+  useHelpSubView(audioStudioHelp, {
+    labGate: gateShowing ? "license" : null,
+    labTab: model && enabled ? settings.tab : null,
+  });
 
   // The version a cover follows: a transcribed one must be covered in its own mode (sc-23002).
   const coverVersion = versions.find((version) => version.id === settings.coverVersionId) ?? null;
@@ -168,7 +178,7 @@ export function Yue2SongLab({ header }) {
       <WorkPanel className="studio-work-panel yue2-lab">
         {header}
         <p className="yue2-muted" data-testid="yue2-missing">
-          YuE2 is not in this model catalog.
+          YuE2 is not in this model catalog. <HelpLink anchor="song-lab" topic="audio-studio" />
         </p>
       </WorkPanel>
     );

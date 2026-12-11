@@ -99,12 +99,14 @@ pub fn record_verification_failure(dir: &Path, problem: &str) -> std::io::Result
 
 /// Which directory currently sits at a converted-bundle path. A re-convert never edits a bundle in
 /// place: it builds a fresh directory and renames it over the old one, so the directory's own
-/// identity (device + inode on Unix, creation time everywhere) changes exactly when the bundle is
+/// identity (device + inode on Unix, an open filesystem handle on Windows) changes when the bundle is
 /// replaced. Writing the verification marker does not change it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BundleIdentity {
     #[cfg(unix)]
     dev_ino: (u64, u64),
+    #[cfg(windows)]
+    handle: std::sync::Arc<same_file::Handle>,
     created: Option<std::time::SystemTime>,
 }
 
@@ -112,6 +114,8 @@ pub struct BundleIdentity {
 pub fn bundle_identity(dir: &Path) -> Option<BundleIdentity> {
     let metadata = std::fs::metadata(dir).ok().filter(|meta| meta.is_dir())?;
     Some(BundleIdentity {
+        #[cfg(windows)]
+        handle: std::sync::Arc::new(same_file::Handle::from_path(dir).ok()?),
         #[cfg(unix)]
         dev_ino: {
             use std::os::unix::fs::MetadataExt;
@@ -426,6 +430,29 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn replacement_bundle_with_equal_creation_time_has_distinct_identity() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bundle = tmp.path().join("bundle");
+        let fresh = tmp.path().join("fresh");
+        std::fs::create_dir_all(&bundle).unwrap();
+        std::fs::create_dir_all(&fresh).unwrap();
+        let verified = bundle_identity(&bundle).unwrap();
+        assert_eq!(verified, bundle_identity(&bundle).unwrap());
+        std::fs::rename(&bundle, tmp.path().join("old")).unwrap();
+        std::fs::rename(&fresh, &bundle).unwrap();
+        let mut replacement = bundle_identity(&bundle).unwrap();
+        // NTFS creation times can collide for adjacent directory creations.
+        // Simulate that collision without relying on filesystem clock resolution.
+        replacement.created = verified.created;
+        assert_ne!(verified, replacement);
+        assert!(
+            !record_verification_failure_if_unchanged(&bundle, &verified, "old fault").unwrap()
+        );
+        assert!(recorded_verification_failure(&bundle).is_none());
     }
 
     /// sc-24217 pre-merge review: the marker lands in the bundle that was verified, never in a

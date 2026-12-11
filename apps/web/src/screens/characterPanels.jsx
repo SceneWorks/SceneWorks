@@ -26,13 +26,22 @@ import {
   extractFamilies,
 } from "../presetUtils.js";
 import { resolveJobResultAssets } from "../jobResultAssets.js";
+import { datasetCoverAsset } from "../training/datasetPaths.js";
 import { ValidationSummary } from "../validation/Validation.jsx";
+import { PromptBuilderButton } from "./promptBuilder/PromptBuilderButton.jsx";
+import { applyBuiltPrompt, mergeNegativePhrases } from "./promptBuilder/returnPrompt.js";
+import { promptBuilderSupportsModel, usePromptBuilderReturn } from "./promptBuilder/usePromptBuilderLaunch.js";
+import { isPromptBatchResult, portableBatchRefusal, promptBatchLaunch, usePromptBatchRun } from "../hooks/usePromptBatchRun.js";
+import { PromptBatchStatus } from "../components/PromptBatchStatus.jsx";
 import { issue } from "../validation/issues.js";
 import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
 import { GeneratedOptionControl } from "../optionPanels/GeneratedOptionControl.jsx";
 import { GeneratedOptionPanel } from "../optionPanels/GeneratedOptionPanel.jsx";
 import { CHARACTER_OPTION_REGISTRY } from "../optionPanels/characterSchema.js";
 import { buildOptionContext } from "../optionPanels/predicates.js";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView } from "../help/useHelpSubView.js";
+import { characterStudioHelp } from "./characterStudio.help.js";
 import {
   createPoseEditorRenderer,
   createStructuredRendererRegistry,
@@ -67,6 +76,37 @@ const POSE_LIBRARY_NEGATIVE_PROMPT =
 // warns off the SAME base the job actually renders — at the default 4K PiD tier this super-resolves
 // 4× to 4096², a multi-minute decode.
 const CHARACTER_PANEL_BASE_DIMENSION = 1024;
+
+// SW-7473: the Prompt Builder button under a Character Studio prompt box. The builder returns into
+// `setPrompt` (Replace or Append); models the builder cannot write for get no button. SW-7474: a
+// panel with a negative prompt box (Angles, Poses) passes `setNegativePrompt`, and the result's
+// negative phrases are added to what the box holds (its seeded default or the user's text) in Replace
+// and Append alike; the Test panel has none, so they are not used there.
+// SW-7479: every panel here also runs a Batch Roulette list (`promptBatch`, usePromptBatchRun) with
+// its own settings. Character Studio has no prompt-batch list, so Generate saves none; settings the
+// panel option check refuses turn Generate off with that reason (`batchReason`).
+function CharacterPromptBuilderAction({ launchPromptBuilder, model, setPrompt, setNegativePrompt = null, promptBatch, batchReason = "" }) {
+  // The panel's newest batch run and negative box answer the return (usePromptBuilderReturn).
+  const onReturn = usePromptBuilderReturn((result) => {
+    if (isPromptBatchResult(result)) return promptBatch?.queue(result);
+    const { prompt: built, negative, format, mode } = result;
+    setPrompt((current) => applyBuiltPrompt(current, built, mode, format));
+    if (negative && setNegativePrompt) setNegativePrompt((current) => mergeNegativePhrases(current, negative));
+  });
+  if (typeof launchPromptBuilder !== "function" || !promptBuilderSupportsModel(model)) return null;
+  const open = () => launchPromptBuilder({
+    studio: "character",
+    studioLabel: "Character Studio",
+    model,
+    ...(promptBatch ? promptBatchLaunch(batchReason) : {}),
+    onReturn,
+  });
+  return (
+    <div className="detail-actions">
+      <PromptBuilderButton className="secondary-action" onClick={open} />
+    </div>
+  );
+}
 
 // Resolve a character generation job's produced images from the full asset
 // catalog. Using the catalog (not just latestAssets, which is the single most
@@ -193,7 +233,11 @@ export function CharacterReferences({
             </div>
           </article>
         ))}
-        {selectedCharacter.references?.length ? null : <div className="empty-panel compact-panel">No references</div>}
+        {selectedCharacter.references?.length ? null : (
+          <div className="empty-panel compact-panel">
+            No references. <HelpLink anchor="approved-set" topic="characters" />
+          </div>
+        )}
       </div>
     </section>
   );
@@ -279,7 +323,11 @@ export function CharacterLooks({
             </div>
           </article>
         ))}
-        {selectedCharacter.looks?.length ? null : <div className="empty-panel compact-panel">No looks</div>}
+        {selectedCharacter.looks?.length ? null : (
+          <div className="empty-panel compact-panel">
+            No looks. <HelpLink anchor="saved-presets" topic="characters" />
+          </div>
+        )}
       </div>
     </section>
   );
@@ -376,7 +424,11 @@ export function CharacterLoras({
             </article>
           );
         })}
-        {selectedCharacter.loras?.length ? null : <div className="empty-panel compact-panel">No linked LoRAs</div>}
+        {selectedCharacter.loras?.length ? null : (
+          <div className="empty-panel compact-panel">
+            No linked LoRAs. <HelpLink anchor="character-adapters" topic="characters" />
+          </div>
+        )}
       </div>
     </section>
   );
@@ -389,6 +441,7 @@ export function CharacterTest({
   latestAssets,
   onPreview,
   purgeAsset,
+  purgeAssets,
   selectedCharacter,
   setTestCount,
   setTestLookId,
@@ -405,6 +458,9 @@ export function CharacterTest({
   testFeedback,
   updateAssetStatus,
   createModelDownloadJob,
+  launchPromptBuilder = null,
+  // SW-7479: the Test tab's Batch Roulette run (CharacterStudio).
+  promptBatch,
 }) {
   const [showOutputs, setShowOutputs] = React.useState(false);
   const [viewMode, setViewMode] = React.useState("active");
@@ -495,6 +551,7 @@ export function CharacterTest({
           ctx={testOptionContext}
           spec={CHARACTER_OPTION_REGISTRY.require("characterTest.prompt")}
         />
+        <CharacterPromptBuilderAction batchReason={portableBatchRefusal(testFeedback)} launchPromptBuilder={launchPromptBuilder} model={selectedTestModel} promptBatch={promptBatch} setPrompt={setTestPrompt} />
         <GeneratedOptionPanel
           className="control-grid"
           context={testOptionContext}
@@ -503,13 +560,14 @@ export function CharacterTest({
         />
         <div className="guidance-strip">
           <strong>Preset-only test</strong>
-          <span>Outputs use the prompt and record this character in metadata; image-reference conditioning and LoRA loading are not active yet.</span>
+          <span>Outputs use the prompt and the character's attached LoRAs, and record this character in metadata; image-reference conditioning is not active yet.</span>
         </div>
         {portableFeedbackStatus(testFeedback) ? <p role="status">{portableFeedbackStatus(testFeedback)}</p> : null}
         <ValidationSummary issues={testRefusal ? [issue.error(testRefusal.field, testRefusal.detail)] : []} label="Character test errors" />
         <button className="primary-action" disabled={!testPrompt.trim() || portableFeedbackBlocks(testFeedback)} type="submit">
           Test Character
         </button>
+        {promptBatch ? <PromptBatchStatus batch={promptBatch} noun="images" /> : null}
       </form>
       <div className="review-panel-head">
         <button className="advanced-toggle" onClick={() => setShowOutputs((value) => !value)} type="button">
@@ -526,7 +584,7 @@ export function CharacterTest({
           </div>
         ) : null}
         {showOutputs && showingTrash ? (
-          <EmptyTrashButton assets={trashedAssets} purgeAsset={purgeAsset} />
+          <EmptyTrashButton assets={trashedAssets} purgeAsset={purgeAsset} purgeAssets={purgeAssets} />
         ) : null}
       </div>
       {showOutputs ? (
@@ -554,7 +612,8 @@ export function CharacterTest({
             <div className="empty-panel compact-panel">
               {showingTrash
                 ? "Trashcan is empty — discarded images for this character will appear here."
-                : "No images for this character yet — generate an angle set or a test above."}
+                : "No images for this character yet — generate an angle set or a test above."}{" "}
+              <HelpLink anchor="test" topic="characters" />
             </div>
           )}
         </div>
@@ -592,6 +651,10 @@ export function CharacterGenerationPanel({
   onRetry,
   createModelDownloadJob,
   createLoraDownloadJob,
+  launchPromptBuilder = null,
+  // SW-7479: the app's background Character Studio batch and the open project, for Batch Roulette.
+  batchController = null,
+  activeProject = null,
 }) {
   // sc-2003: multi-backbone picker. `models` is the full list of capable backbones
   // (manifest order); `model` is the resolved default (kept for back-compat with the
@@ -642,6 +705,29 @@ export function CharacterGenerationPanel({
   } : null;
   const imageFeedback = usePortableFeedback("image", imageRequest, activeModel, Boolean(imageRequest && referenceAssetId));
   const imageRefusal = imageFeedback?.state === "invalid" ? imageFeedback.refusal : null;
+  // SW-7479 (E18): Batch Roulette from this panel queues one angle-set or pose job per prompt with
+  // the panel's backbone, reference, LoRAs and advanced settings. Each job's negative prompt is the
+  // panel's box plus that entry's own phrases, where the backbone takes one. The render cap counts
+  // every view or pose the jobs make.
+  const promptBatch = usePromptBatchRun({
+    controller: batchController,
+    activeProject,
+    settledKey: activeModel?.id,
+    portable: imageFeedback,
+    origin: mode.batchOrigin,
+    prepare: ({ prompts }) => {
+      if (!imageRequest) return { error: "choose a character and a backbone first." };
+      if (!referenceAssetId) return { error: `choose the ${mode.referenceNoun} first.` };
+      if (!controller.isReady || !controller.canSubmit) return { error: controller.notReady ?? "finish this panel's settings first." };
+      const requests = prompts.map((entry) => ({
+        ...imageRequest,
+        prompt: entry.prompt.trim(),
+        negativePrompt: advanced.supportsNegativePrompt ? mergeNegativePhrases(advanced.negativePrompt, entry.negativePrompt) : "",
+      }));
+      const renders = requests.reduce((total, request) => total + controller.expectedThumbnailCount({ payload: request }), 0);
+      return { requests, renders, createJob: createImageJob, fallbackError: "Could not enqueue image job.", kind: "image" };
+    },
+  });
 
   // Keep the picked reference valid without clobbering the user's choice. A refetch
   // (e.g. the panel's own upload flow via addCharacterReference) hands a fresh
@@ -786,6 +872,7 @@ export function CharacterGenerationPanel({
         </button>
       </div>
       {portableFeedbackStatus(imageFeedback) ? <p role="status">{portableFeedbackStatus(imageFeedback)}</p> : null}
+      {batchController ? <PromptBatchStatus batch={promptBatch} noun="images" /> : null}
       <ValidationSummary issues={imageRefusal ? [issue.error(imageRefusal.field, imageRefusal.detail)] : []} label="Character image errors" />
       <GeneratedOptionControl
         binding={{
@@ -794,6 +881,14 @@ export function CharacterGenerationPanel({
           inputProps: { rows: 2 },
         }}
         spec={CHARACTER_OPTION_REGISTRY.require("characterTest.prompt")}
+      />
+      <CharacterPromptBuilderAction
+        launchPromptBuilder={launchPromptBuilder}
+        model={activeModel}
+        batchReason={portableBatchRefusal(imageFeedback)}
+        promptBatch={batchController ? promptBatch : undefined}
+        setNegativePrompt={advanced.supportsNegativePrompt ? advanced.setNegativePrompt : null}
+        setPrompt={setPrompt}
       />
       <CharacterAdvancedOptions
         state={advanced}
@@ -895,6 +990,8 @@ function useAngleController({ activeModel, loraSelection, createLoraDownloadJob 
 // InstantID-style model (one that declares ui.viewAngles) is available.
 const ANGLE_MODE = {
   eyebrow: "Angle set",
+  // SW-7479: names this panel on a Batch Roulette run the Character Studio panels share.
+  batchOrigin: "Angles",
   title: (activeModel) => `${activeModel.name} turnaround`,
   // The set runs a softer landmark lock by default than single-image (sc-8354). Seed the
   // Identity-structure slider from the backbone's `identityStructure.angleSetDefault` so the
@@ -946,8 +1043,11 @@ export function CharacterAngleSet({ angleModel, angleModels, ...props }) {
 // shared worker scorer through `compareFaceLikeness` — no new scoring here. Non-fatal: a no-face /
 // non-frontal candidate is an honest N/A result (rendered by the badge), and a hard failure surfaces an
 // inline error, never crashing the panel.
-export function LikenessCompare({ candidateAsset, approvedReferences = [], projectId, compareFaceLikeness }) {
+export function LikenessCompare({ candidateAsset, approvedReferences = [], projectId, compareFaceLikeness, active = true }) {
   const [open, setOpen] = React.useState(false);
+  // The help icon opens the likeness section while a comparison is open on the visible Assets tab
+  // (SW-7501). Every tab panel stays mounted, so `active` says whether this one is showing.
+  useHelpSubView(characterStudioHelp, { likeness: active && open && approvedReferences.length ? "open" : null });
   // Default the source to the first approved reference (the primary identity face).
   const [sourceAssetId, setSourceAssetId] = React.useState(approvedReferences[0]?.assetId ?? "");
   // "idle" | "running" | "done" | "error"
@@ -1059,6 +1159,7 @@ export function LikenessCompare({ candidateAsset, approvedReferences = [], proje
 }
 
 export function CharacterAssets({
+  active = true,
   selectedCharacter,
   assets = [],
   approvedReferences = [],
@@ -1069,6 +1170,7 @@ export function CharacterAssets({
   onPreview,
   deleteAsset,
   purgeAsset,
+  purgeAssets,
   updateAssetStatus,
 }) {
   const [viewMode, setViewMode] = React.useState("active");
@@ -1153,7 +1255,7 @@ export function CharacterAssets({
           Import
         </button>
         {showingTrash ? (
-          <EmptyTrashButton assets={trashedAssets} purgeAsset={purgeAsset} />
+          <EmptyTrashButton assets={trashedAssets} purgeAsset={purgeAsset} purgeAssets={purgeAssets} />
         ) : null}
       </div>
       <div className="toolbar character-asset-search">
@@ -1239,6 +1341,7 @@ export function CharacterAssets({
                     identity face. Only meaningful for still images and outside the Trashcan view. */}
                 {!showingTrash && asset.type === "image" ? (
                   <LikenessCompare
+                    active={active}
                     approvedReferences={approvedReferences}
                     candidateAsset={asset}
                     compareFaceLikeness={compareFaceLikeness}
@@ -1255,7 +1358,8 @@ export function CharacterAssets({
             ? "No character assets match your search."
             : showingTrash
             ? "Trashcan is empty — discarded media for this character will appear here."
-            : "No media yet. Angle sets, pose generations, character tests, and any character image or video render collect here automatically."}
+            : "No media yet. Angle sets, pose generations, character tests, and any character image or video render collect here automatically."}{" "}
+          {searchNeedle ? null : <HelpLink anchor="assets" topic="characters" />}
         </p>
       )}
       <AssetBatchModal batch={batch} />
@@ -1280,8 +1384,7 @@ export function CharacterDatasets({
   if (!selectedCharacter) {
     return null;
   }
-  const coverAsset = (dataset) =>
-    dataset?.coverPath ? { projectId, type: "image", file: { path: dataset.coverPath } } : null;
+  const coverAsset = (dataset) => datasetCoverAsset(dataset, projectId);
   return (
     <section className="character-section character-datasets">
       <div className="section-heading">
@@ -1314,7 +1417,10 @@ export function CharacterDatasets({
           })}
         </ul>
       ) : (
-        <p className="muted">No datasets yet for this character. Create one from its images to start a LoRA.</p>
+        <p className="muted">
+          No datasets yet for this character. Create one from its images to start a LoRA.{" "}
+          <HelpLink anchor="training-datasets" topic="characters" />
+        </p>
       )}
       <div className="detail-actions">
         <button
@@ -1453,6 +1559,7 @@ function usePoseController({ activeModel, loraSelection, createLoraDownloadJob }
       ...(overlayBaseModel && overlayId ? { controlWeights: { overlayId } } : {}),
     },
     isReady: selectedPoseIds.length > 0,
+    notReady: "pick at least one pose first.",
     canSubmit: poses.length > 0,
     submitLabel: `Generate ${selectedPoseIds.length || ""} pose${selectedPoseIds.length === 1 ? "" : "s"}`.replace("  ", " "),
     expectedThumbnailCount: (job) =>
@@ -1463,6 +1570,7 @@ function usePoseController({ activeModel, loraSelection, createLoraDownloadJob }
 // Only rendered for a model that supports the pose library (ui.poseLibrary).
 const POSE_MODE = {
   eyebrow: "Pose library",
+  batchOrigin: "Poses",
   title: (activeModel, character) => `Generate ${character.name} in a pose`,
   defaultNegativePrompt: POSE_LIBRARY_NEGATIVE_PROMPT,
   referenceRole: "pose-set-reference",

@@ -31,7 +31,7 @@ describe("MOSS references use the shared image-source dialog", () => {
     const slots = () => container.querySelectorAll(".asset-picker-field");
     await click(slots()[1].querySelector('button[aria-haspopup="dialog"]'));
     expect(dialog().textContent).toContain("Choose image 2");
-    expect([...dialog().querySelectorAll('[role="tab"]')].map((node) => node.textContent.replace(/\d/g, ""))).toEqual(["Assets", "File Upload", "Character"]);
+    expect([...dialog().querySelectorAll('[role="tab"]')].map((node) => node.textContent.replace(/\d/g, ""))).toEqual(["Assets", "File Upload", "Character", "Dataset"]);
     expect(dialog().textContent).not.toContain("other-project");
     await click(card("landscape"));
     await click(button(dialog(), "Cancel"));

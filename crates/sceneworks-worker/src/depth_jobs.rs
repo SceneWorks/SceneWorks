@@ -271,7 +271,7 @@ where
                 pixels: rgb.into_raw(),
             },
             resolution,
-            memory: Default::default(),
+            memory: None,
             cancel: task_cancel,
         };
         let output = estimator
@@ -663,25 +663,23 @@ pub(crate) fn admission_decision_with_minimum(
     );
     match resolved.decision {
         crate::admission::AdmissionDecision::Refuse(refusal) => {
-            if refusal.reason_code == "budget_probe_unavailable" {
-                Err(typed(
-                    MEMORY_ADMISSION,
-                    "the GPU memory budget is unavailable; refusing an unbounded depth run",
-                ))
+            let detail = if refusal.reason_code == "budget_probe_unavailable" {
+                "the GPU memory budget is unavailable; refusing an unbounded depth run".to_owned()
             } else {
-                Err(typed(
-                    MEMORY_ADMISSION,
-                    format!(
-                        "depth at a {}x{} model input (source {}x{}) needs about {needed_gb:.1} GB, but \
-                         {:.1} GB is available. Choose a smaller max side.",
-                        plan.model_width,
-                        plan.model_height,
-                        plan.source_width,
-                        plan.source_height,
-                        available_gb.unwrap_or(0.0),
-                    ),
-                ))
-            }
+                format!(
+                    "depth at a {}x{} model input (source {}x{}) needs about {needed_gb:.1} GB, but \
+                     {:.1} GB is available. Choose a smaller max side.",
+                    plan.model_width,
+                    plan.model_height,
+                    plan.source_width,
+                    plan.source_height,
+                    available_gb.unwrap_or(0.0),
+                )
+            };
+            // The typed refusal keeps the code-prefixed wording `typed` gives every depth error.
+            Err(crate::admission::refusal_to_worker_error(
+                refusal.with_message(format!("[{MEMORY_ADMISSION}] {detail}")),
+            ))
         }
         _ => Ok(resolved.warning),
     }

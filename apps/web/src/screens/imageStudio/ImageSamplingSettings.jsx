@@ -18,6 +18,7 @@ const MOSS_EIGHT_STEP_SAMPLER_LABELS = { ...SAMPLER_LABELS, default: "Original 8
 // MiniMax-H3-Image's sampler, Krea 2's multi-phase denoise). Each keeps the availability
 // condition it had in Advanced; the group heading drops out when none apply.
 export function ImageSamplingSettings({
+  datasetBatchMode = false,
   mossEdit,
   mossImageAdvanced,
   setSeed,
@@ -316,6 +317,7 @@ export function ImageSamplingSettings({
     },
     {
       id: "image.width",
+      visible: !datasetBatchMode,
       skipPredicate: true,
       binding: {
         min: dimensionConstraints.min,
@@ -331,6 +333,7 @@ export function ImageSamplingSettings({
     },
     {
       id: "image.height",
+      visible: !datasetBatchMode,
       skipPredicate: true,
       binding: {
         min: dimensionConstraints.min,
@@ -370,7 +373,7 @@ export function ImageSamplingSettings({
           <span className="field-label">
             Guidance method
             {guidanceMethod === "cfg_pp" ? (
-              <InfoTip label="About CFG++" tone="warn">
+              <InfoTip help="image-model-settings#guidance-method" label="About CFG++" tone="warn">
                 CFG++ reparameterizes guidance — use a low CFG (~1.5–2.5); high values over-saturate.
               </InfoTip>
             ) : null}

@@ -37,8 +37,7 @@
         "loras": [],
         "advanced": {
           "resolution": "1280x720",
-          "durationHint": "Heavier than 5B — keep clips at 5s or less. Generates at 16fps.",
-          "motion": "slow push-in",
+          "durationHint": "Heavier than 5B \u2014 keep clips at 5s or less. Generates at 16fps.",
           "selectedPersonTrack": null,
           "replacementModeLabel": "Face Only",
           "mlxQuantize": 0,
@@ -62,47 +61,47 @@
           },
           {
             "role": "combobox",
-            "label": "Resolution832 × 480480 × 8321280 × 720720 × 1280",
+            "label": "Resolution832 \u00d7 480480 \u00d7 8321280 \u00d7 720720 \u00d7 1280",
             "value": "1280x720",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-video-baseline-project",
             "options": [
               {
                 "id": "832x480",
-                "label": "832 × 480"
+                "label": "832 \u00d7 480"
               },
               {
                 "id": "480x832",
-                "label": "480 × 832"
+                "label": "480 \u00d7 832"
               },
               {
                 "id": "1280x720",
-                "label": "1280 × 720"
+                "label": "1280 \u00d7 720"
               },
               {
                 "id": "720x1280",
-                "label": "720 × 1280"
+                "label": "720 \u00d7 1280"
               }
             ]
           },
           {
             "role": "combobox",
-            "label": "DurationHeavier than 5B — keep clips at 5s or less. Generates at 16fps.3s · 48 frames4s · 64 frames5s · 80 frames",
+            "label": "DurationHeavier than 5B \u2014 keep clips at 5s or less. Generates at 16fps.Learn more3s \u00b7 48 frames4s \u00b7 64 frames5s \u00b7 80 frames",
             "value": "5",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-video-baseline-project",
             "options": [
               {
                 "id": "3",
-                "label": "3s · 48 frames"
+                "label": "3s \u00b7 48 frames"
               },
               {
                 "id": "4",
-                "label": "4s · 64 frames"
+                "label": "4s \u00b7 64 frames"
               },
               {
                 "id": "5",
-                "label": "5s · 80 frames"
+                "label": "5s \u00b7 80 frames"
               }
             ]
           },
@@ -154,7 +153,7 @@
             "value": true,
             "disabled": false,
             "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "disabledReason": "FlashAttention-2 for this model's attention on CUDA (candle) — faster and lower VRAM. Calls the kernel can't take (masked text encoders, f32 paths) stay on the standard path."
+            "disabledReason": "FlashAttention-2 for this model's attention on CUDA (candle) \u2014 faster and lower VRAM. Calls the kernel can't take (masked text encoders, f32 paths) stay on the standard path."
           },
           {
             "role": "checkbox",
@@ -285,7 +284,7 @@
           },
           {
             "role": "checkbox",
-            "label": "Lightning (fast 4-step)On: ~10× faster, 4 steps, CFG off, small quality trade-off. Steps and guidance are governed by the recipe.",
+            "label": "Lightning (fast 4-step)On: ~10\u00d7 faster, 4 steps, CFG off, small quality trade-off. Steps and guidance are governed by the recipe.Learn more",
             "value": true,
             "disabled": false,
             "persistenceKey": "sceneworks-studio-video-baseline-project"
@@ -335,8 +334,7 @@
         "loras": [],
         "advanced": {
           "resolution": "1344x768",
-          "durationHint": "Clip lengths follow the 17n+5 frame spacing: 124–481 frames at 24fps (5.17s to 20.04s). Choose 481 frames for at least 20 seconds. Start at 576x320; longer clips and larger canvases require more memory and time.",
-          "motion": "slow push-in",
+          "durationHint": "Clip lengths follow the 17n+5 frame spacing: 124\u2013481 frames at 24fps (5.17s to 20.04s). Choose 481 frames for at least 20 seconds. Start at 576x320; longer clips and larger canvases require more memory and time.",
           "selectedPersonTrack": null,
           "replacementModeLabel": "Face Only",
           "mlxQuantize": 0
@@ -359,143 +357,143 @@
           },
           {
             "role": "combobox",
-            "label": "Resolution1536 × 672672 × 15361344 × 768768 × 13441024 × 768768 × 1024768 × 768576 × 320320 × 576",
+            "label": "Resolution1536 \u00d7 672672 \u00d7 15361344 \u00d7 768768 \u00d7 13441024 \u00d7 768768 \u00d7 1024768 \u00d7 768576 \u00d7 320320 \u00d7 576",
             "value": "1344x768",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-video-baseline-project",
             "options": [
               {
                 "id": "1536x672",
-                "label": "1536 × 672"
+                "label": "1536 \u00d7 672"
               },
               {
                 "id": "672x1536",
-                "label": "672 × 1536"
+                "label": "672 \u00d7 1536"
               },
               {
                 "id": "1344x768",
-                "label": "1344 × 768"
+                "label": "1344 \u00d7 768"
               },
               {
                 "id": "768x1344",
-                "label": "768 × 1344"
+                "label": "768 \u00d7 1344"
               },
               {
                 "id": "1024x768",
-                "label": "1024 × 768"
+                "label": "1024 \u00d7 768"
               },
               {
                 "id": "768x1024",
-                "label": "768 × 1024"
+                "label": "768 \u00d7 1024"
               },
               {
                 "id": "768x768",
-                "label": "768 × 768"
+                "label": "768 \u00d7 768"
               },
               {
                 "id": "576x320",
-                "label": "576 × 320"
+                "label": "576 \u00d7 320"
               },
               {
                 "id": "320x576",
-                "label": "320 × 576"
+                "label": "320 \u00d7 576"
               }
             ]
           },
           {
             "role": "combobox",
-            "label": "DurationClip lengths follow the 17n+5 frame spacing: 124–481 frames at 24fps (5.17s to 20.04s). Choose 481 frames for at least 20 seconds. Start at 576x320; longer clips and larger canvases require more memory and time.5.17s · 124 frames5.88s · 141 frames6.58s · 158 frames7.29s · 175 frames8s · 192 frames8.71s · 209 frames9.42s · 226 frames10.13s · 243 frames10.83s · 260 frames11.54s · 277 frames12.25s · 294 frames12.96s · 311 frames13.67s · 328 frames14.38s · 345 frames15.08s · 362 frames15.79s · 379 frames16.5s · 396 frames17.21s · 413 frames17.92s · 430 frames18.63s · 447 frames19.33s · 464 frames20.04s · 481 frames",
+            "label": "DurationClip lengths follow the 17n+5 frame spacing: 124\u2013481 frames at 24fps (5.17s to 20.04s). Choose 481 frames for at least 20 seconds. Start at 576x320; longer clips and larger canvases require more memory and time.Learn more5.17s \u00b7 124 frames5.88s \u00b7 141 frames6.58s \u00b7 158 frames7.29s \u00b7 175 frames8s \u00b7 192 frames8.71s \u00b7 209 frames9.42s \u00b7 226 frames10.13s \u00b7 243 frames10.83s \u00b7 260 frames11.54s \u00b7 277 frames12.25s \u00b7 294 frames12.96s \u00b7 311 frames13.67s \u00b7 328 frames14.38s \u00b7 345 frames15.08s \u00b7 362 frames15.79s \u00b7 379 frames16.5s \u00b7 396 frames17.21s \u00b7 413 frames17.92s \u00b7 430 frames18.63s \u00b7 447 frames19.33s \u00b7 464 frames20.04s \u00b7 481 frames",
             "value": "5.1667",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-video-baseline-project",
             "options": [
               {
                 "id": "5.1667",
-                "label": "5.17s · 124 frames"
+                "label": "5.17s \u00b7 124 frames"
               },
               {
                 "id": "5.875",
-                "label": "5.88s · 141 frames"
+                "label": "5.88s \u00b7 141 frames"
               },
               {
                 "id": "6.5833",
-                "label": "6.58s · 158 frames"
+                "label": "6.58s \u00b7 158 frames"
               },
               {
                 "id": "7.2917",
-                "label": "7.29s · 175 frames"
+                "label": "7.29s \u00b7 175 frames"
               },
               {
                 "id": "8",
-                "label": "8s · 192 frames"
+                "label": "8s \u00b7 192 frames"
               },
               {
                 "id": "8.7083",
-                "label": "8.71s · 209 frames"
+                "label": "8.71s \u00b7 209 frames"
               },
               {
                 "id": "9.4167",
-                "label": "9.42s · 226 frames"
+                "label": "9.42s \u00b7 226 frames"
               },
               {
                 "id": "10.125",
-                "label": "10.13s · 243 frames"
+                "label": "10.13s \u00b7 243 frames"
               },
               {
                 "id": "10.8333",
-                "label": "10.83s · 260 frames"
+                "label": "10.83s \u00b7 260 frames"
               },
               {
                 "id": "11.5417",
-                "label": "11.54s · 277 frames"
+                "label": "11.54s \u00b7 277 frames"
               },
               {
                 "id": "12.25",
-                "label": "12.25s · 294 frames"
+                "label": "12.25s \u00b7 294 frames"
               },
               {
                 "id": "12.9583",
-                "label": "12.96s · 311 frames"
+                "label": "12.96s \u00b7 311 frames"
               },
               {
                 "id": "13.6667",
-                "label": "13.67s · 328 frames"
+                "label": "13.67s \u00b7 328 frames"
               },
               {
                 "id": "14.375",
-                "label": "14.38s · 345 frames"
+                "label": "14.38s \u00b7 345 frames"
               },
               {
                 "id": "15.0833",
-                "label": "15.08s · 362 frames"
+                "label": "15.08s \u00b7 362 frames"
               },
               {
                 "id": "15.7917",
-                "label": "15.79s · 379 frames"
+                "label": "15.79s \u00b7 379 frames"
               },
               {
                 "id": "16.5",
-                "label": "16.5s · 396 frames"
+                "label": "16.5s \u00b7 396 frames"
               },
               {
                 "id": "17.2083",
-                "label": "17.21s · 413 frames"
+                "label": "17.21s \u00b7 413 frames"
               },
               {
                 "id": "17.9167",
-                "label": "17.92s · 430 frames"
+                "label": "17.92s \u00b7 430 frames"
               },
               {
                 "id": "18.625",
-                "label": "18.63s · 447 frames"
+                "label": "18.63s \u00b7 447 frames"
               },
               {
                 "id": "19.3333",
-                "label": "19.33s · 464 frames"
+                "label": "19.33s \u00b7 464 frames"
               },
               {
                 "id": "20.0417",
-                "label": "20.04s · 481 frames"
+                "label": "20.04s \u00b7 481 frames"
               }
             ]
           },
@@ -547,7 +545,7 @@
             "value": true,
             "disabled": false,
             "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "disabledReason": "FlashAttention-2 for this model's attention on CUDA (candle) — faster and lower VRAM. Calls the kernel can't take (masked text encoders, f32 paths) stay on the standard path."
+            "disabledReason": "FlashAttention-2 for this model's attention on CUDA (candle) \u2014 faster and lower VRAM. Calls the kernel can't take (masked text encoders, f32 paths) stay on the standard path."
           },
           {
             "role": "checkbox",
@@ -621,7 +619,7 @@
             "options": [
               {
                 "id": "",
-                "label": "Off — 50 steps"
+                "label": "Off \u2014 50 steps"
               }
             ]
           },
@@ -678,12 +676,8 @@
         "advanced": {
           "resolution": "768x512",
           "durationHint": "Best for short clips. Start with 4-8 seconds; 10 seconds is the normal ceiling for the current workflow.",
-          "motion": "slow push-in",
           "selectedPersonTrack": null,
-          "replacementModeLabel": "Face Only",
-          "ltxPipeline": "auto",
-          "distilledVariant": "1.1",
-          "precision": "fp8"
+          "replacementModeLabel": "Face Only"
         }
       },
       "sections": {
@@ -703,63 +697,63 @@
           },
           {
             "role": "combobox",
-            "label": "Resolution768 × 512512 × 768640 × 6401280 × 704704 × 1280",
+            "label": "Resolution768 \u00d7 512512 \u00d7 768640 \u00d7 6401280 \u00d7 704704 \u00d7 1280",
             "value": "768x512",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-video-baseline-project",
             "options": [
               {
                 "id": "768x512",
-                "label": "768 × 512"
+                "label": "768 \u00d7 512"
               },
               {
                 "id": "512x768",
-                "label": "512 × 768"
+                "label": "512 \u00d7 768"
               },
               {
                 "id": "640x640",
-                "label": "640 × 640"
+                "label": "640 \u00d7 640"
               },
               {
                 "id": "1280x704",
-                "label": "1280 × 704"
+                "label": "1280 \u00d7 704"
               },
               {
                 "id": "704x1280",
-                "label": "704 × 1280"
+                "label": "704 \u00d7 1280"
               }
             ]
           },
           {
             "role": "combobox",
-            "label": "DurationBest for short clips. Start with 4-8 seconds; 10 seconds is the normal ceiling for the current workflow.4s · 100 frames6s · 150 frames8s · 200 frames10s · 250 frames12s · 300 frames15s · 375 frames",
+            "label": "DurationBest for short clips. Start with 4-8 seconds; 10 seconds is the normal ceiling for the current workflow.Learn more4s \u00b7 100 frames6s \u00b7 150 frames8s \u00b7 200 frames10s \u00b7 250 frames12s \u00b7 300 frames15s \u00b7 375 frames",
             "value": "6",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-video-baseline-project",
             "options": [
               {
                 "id": "4",
-                "label": "4s · 100 frames"
+                "label": "4s \u00b7 100 frames"
               },
               {
                 "id": "6",
-                "label": "6s · 150 frames"
+                "label": "6s \u00b7 150 frames"
               },
               {
                 "id": "8",
-                "label": "8s · 200 frames"
+                "label": "8s \u00b7 200 frames"
               },
               {
                 "id": "10",
-                "label": "10s · 250 frames"
+                "label": "10s \u00b7 250 frames"
               },
               {
                 "id": "12",
-                "label": "12s · 300 frames"
+                "label": "12s \u00b7 300 frames"
               },
               {
                 "id": "15",
-                "label": "15s · 375 frames"
+                "label": "15s \u00b7 375 frames"
               }
             ]
           },
@@ -798,7 +792,7 @@
             "value": true,
             "disabled": false,
             "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "disabledReason": "FlashAttention-2 for this model's attention on CUDA (candle) — faster and lower VRAM. Calls the kernel can't take (masked text encoders, f32 paths) stay on the standard path."
+            "disabledReason": "FlashAttention-2 for this model's attention on CUDA (candle) \u2014 faster and lower VRAM. Calls the kernel can't take (masked text encoders, f32 paths) stay on the standard path."
           },
           {
             "role": "checkbox",
@@ -827,14 +821,6 @@
             "max": "80",
             "disabledReason": "LTX-2.3 is distilled: it runs a fixed 8-step schedule baked into its weights and cannot render any other step count.",
             "tooltip": "LTX-2.3 is distilled: it runs a fixed 8-step schedule baked into its weights and cannot render any other step count."
-          },
-          {
-            "role": "number",
-            "label": "Guidance",
-            "value": "",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "step": "any"
           },
           {
             "role": "combobox",
@@ -904,103 +890,12 @@
             "step": "any"
           },
           {
-            "role": "number",
-            "label": "Video CFG",
-            "value": "",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "min": "0",
-            "max": "30",
-            "step": "0.1"
-          },
-          {
-            "role": "number",
-            "label": "Video STG",
-            "value": "",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "min": "0",
-            "step": "0.1"
-          },
-          {
-            "role": "number",
-            "label": "Video rescale",
-            "value": "",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "min": "0",
-            "max": "2",
-            "step": "0.05"
-          },
-          {
-            "role": "textbox",
-            "label": "Negative prompt",
-            "value": "",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project"
-          },
-          {
             "role": "checkbox",
             "label": "Diffusion step caching",
             "value": false,
             "disabled": false,
             "persistenceKey": "sceneworks-studio-video-baseline-project",
             "disabledReason": "Optional TeaCache / First-Block Cache acceleration for multi-step DiTs. Off by default; skips DiT block evaluations on low-change steps for faster renders with slight output differences."
-          },
-          {
-            "role": "combobox",
-            "label": "LTX pipelineAuto (follow quality)Distilled (single-stage)Two-stage (dev + upscaler)",
-            "value": "auto",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "options": [
-              {
-                "id": "auto",
-                "label": "Auto (follow quality)"
-              },
-              {
-                "id": "distilled",
-                "label": "Distilled (single-stage)"
-              },
-              {
-                "id": "two_stage",
-                "label": "Two-stage (dev + upscaler)"
-              }
-            ]
-          },
-          {
-            "role": "combobox",
-            "label": "Distilled variant1.1 (newer aesthetic + audio)1.0 (original)",
-            "value": "1.1",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "options": [
-              {
-                "id": "1.1",
-                "label": "1.1 (newer aesthetic + audio)"
-              },
-              {
-                "id": "1.0",
-                "label": "1.0 (original)"
-              }
-            ]
-          },
-          {
-            "role": "combobox",
-            "label": "PrecisionFP8 (lower VRAM)BF16 (higher quality, CPU offload)",
-            "value": "fp8",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "options": [
-              {
-                "id": "fp8",
-                "label": "FP8 (lower VRAM)"
-              },
-              {
-                "id": "bf16",
-                "label": "BF16 (higher quality, CPU offload)"
-              }
-            ]
           }
         ]
       },
@@ -1048,7 +943,6 @@
         "advanced": {
           "resolution": "768x512",
           "durationHint": "Distilled is the default. Dev runs the guided 30-step recipe and its bundled stage-two refinement.",
-          "motion": "slow push-in",
           "selectedPersonTrack": null,
           "replacementModeLabel": "Face Only",
           "transformerVariant": "distilled",
@@ -1077,63 +971,63 @@
           },
           {
             "role": "combobox",
-            "label": "Resolution768 × 512512 × 768640 × 6401280 × 704704 × 1280",
+            "label": "Resolution768 \u00d7 512512 \u00d7 768640 \u00d7 6401280 \u00d7 704704 \u00d7 1280",
             "value": "768x512",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-video-baseline-project",
             "options": [
               {
                 "id": "768x512",
-                "label": "768 × 512"
+                "label": "768 \u00d7 512"
               },
               {
                 "id": "512x768",
-                "label": "512 × 768"
+                "label": "512 \u00d7 768"
               },
               {
                 "id": "640x640",
-                "label": "640 × 640"
+                "label": "640 \u00d7 640"
               },
               {
                 "id": "1280x704",
-                "label": "1280 × 704"
+                "label": "1280 \u00d7 704"
               },
               {
                 "id": "704x1280",
-                "label": "704 × 1280"
+                "label": "704 \u00d7 1280"
               }
             ]
           },
           {
             "role": "combobox",
-            "label": "DurationDistilled is the default. Dev runs the guided 30-step recipe and its bundled stage-two refinement.4s · 100 frames6s · 150 frames8s · 200 frames10s · 250 frames12s · 300 frames15s · 375 frames",
+            "label": "DurationDistilled is the default. Dev runs the guided 30-step recipe and its bundled stage-two refinement.Learn more4s \u00b7 100 frames6s \u00b7 150 frames8s \u00b7 200 frames10s \u00b7 250 frames12s \u00b7 300 frames15s \u00b7 375 frames",
             "value": "6",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-video-baseline-project",
             "options": [
               {
                 "id": "4",
-                "label": "4s · 100 frames"
+                "label": "4s \u00b7 100 frames"
               },
               {
                 "id": "6",
-                "label": "6s · 150 frames"
+                "label": "6s \u00b7 150 frames"
               },
               {
                 "id": "8",
-                "label": "8s · 200 frames"
+                "label": "8s \u00b7 200 frames"
               },
               {
                 "id": "10",
-                "label": "10s · 250 frames"
+                "label": "10s \u00b7 250 frames"
               },
               {
                 "id": "12",
-                "label": "12s · 300 frames"
+                "label": "12s \u00b7 300 frames"
               },
               {
                 "id": "15",
-                "label": "15s · 375 frames"
+                "label": "15s \u00b7 375 frames"
               }
             ]
           },
@@ -1193,7 +1087,7 @@
             "value": true,
             "disabled": false,
             "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "disabledReason": "FlashAttention-2 for this model's attention on CUDA (candle) — faster and lower VRAM. Calls the kernel can't take (masked text encoders, f32 paths) stay on the standard path."
+            "disabledReason": "FlashAttention-2 for this model's attention on CUDA (candle) \u2014 faster and lower VRAM. Calls the kernel can't take (masked text encoders, f32 paths) stay on the standard path."
           },
           {
             "role": "checkbox",
@@ -1374,11 +1268,11 @@
               },
               {
                 "id": "1",
-                "label": "1 round (2× frames)"
+                "label": "1 round (2\u00d7 frames)"
               },
               {
                 "id": "2",
-                "label": "2 rounds (4× frames)"
+                "label": "2 rounds (4\u00d7 frames)"
               }
             ]
           }
@@ -1429,7 +1323,6 @@
         "advanced": {
           "resolution": "1024x576",
           "durationHint": "Produces a fixed ~25-frame clip from one image; adjust playback fps for pacing.",
-          "motion": "slow push-in",
           "selectedPersonTrack": null,
           "replacementModeLabel": "Face Only"
         }
@@ -1451,31 +1344,31 @@
           },
           {
             "role": "combobox",
-            "label": "Resolution1024 × 576576 × 1024",
+            "label": "Resolution1024 \u00d7 576576 \u00d7 1024",
             "value": "1024x576",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-video-baseline-project",
             "options": [
               {
                 "id": "1024x576",
-                "label": "1024 × 576"
+                "label": "1024 \u00d7 576"
               },
               {
                 "id": "576x1024",
-                "label": "576 × 1024"
+                "label": "576 \u00d7 1024"
               }
             ]
           },
           {
             "role": "combobox",
-            "label": "DurationProduces a fixed ~25-frame clip from one image; adjust playback fps for pacing.4s · 28 frames",
+            "label": "DurationProduces a fixed ~25-frame clip from one image; adjust playback fps for pacing.Learn more4s \u00b7 28 frames",
             "value": "4",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-video-baseline-project",
             "options": [
               {
                 "id": "4",
-                "label": "4s · 28 frames"
+                "label": "4s \u00b7 28 frames"
               }
             ]
           },
@@ -1526,7 +1419,7 @@
             "value": true,
             "disabled": false,
             "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "disabledReason": "FlashAttention-2 for this model's attention on CUDA (candle) — faster and lower VRAM. Calls the kernel can't take (masked text encoders, f32 paths) stay on the standard path."
+            "disabledReason": "FlashAttention-2 for this model's attention on CUDA (candle) \u2014 faster and lower VRAM. Calls the kernel can't take (masked text encoders, f32 paths) stay on the standard path."
           },
           {
             "role": "checkbox",
@@ -1693,7 +1586,6 @@
         "advanced": {
           "resolution": "832x480",
           "durationHint": "Use shorter clips until local looping behavior is validated.",
-          "motion": "slow push-in",
           "selectedPersonTrack": null,
           "replacementModeLabel": "Face Only",
           "mlxQuantize": 0
@@ -1716,51 +1608,51 @@
           },
           {
             "role": "combobox",
-            "label": "Resolution832 × 4801280 × 704704 × 1280",
+            "label": "Resolution832 \u00d7 4801280 \u00d7 704704 \u00d7 1280",
             "value": "832x480",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-video-baseline-project",
             "options": [
               {
                 "id": "832x480",
-                "label": "832 × 480"
+                "label": "832 \u00d7 480"
               },
               {
                 "id": "1280x704",
-                "label": "1280 × 704"
+                "label": "1280 \u00d7 704"
               },
               {
                 "id": "704x1280",
-                "label": "704 × 1280"
+                "label": "704 \u00d7 1280"
               }
             ]
           },
           {
             "role": "combobox",
-            "label": "DurationUse shorter clips until local looping behavior is validated.4s · 96 frames5s · 120 frames6s · 144 frames7s · 168 frames8s · 192 frames",
+            "label": "DurationUse shorter clips until local looping behavior is validated.Learn more4s \u00b7 96 frames5s \u00b7 120 frames6s \u00b7 144 frames7s \u00b7 168 frames8s \u00b7 192 frames",
             "value": "5",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-video-baseline-project",
             "options": [
               {
                 "id": "4",
-                "label": "4s · 96 frames"
+                "label": "4s \u00b7 96 frames"
               },
               {
                 "id": "5",
-                "label": "5s · 120 frames"
+                "label": "5s \u00b7 120 frames"
               },
               {
                 "id": "6",
-                "label": "6s · 144 frames"
+                "label": "6s \u00b7 144 frames"
               },
               {
                 "id": "7",
-                "label": "7s · 168 frames"
+                "label": "7s \u00b7 168 frames"
               },
               {
                 "id": "8",
-                "label": "8s · 192 frames"
+                "label": "8s \u00b7 192 frames"
               }
             ]
           },
@@ -1816,7 +1708,7 @@
             "value": true,
             "disabled": false,
             "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "disabledReason": "FlashAttention-2 for this model's attention on CUDA (candle) — faster and lower VRAM. Calls the kernel can't take (masked text encoders, f32 paths) stay on the standard path."
+            "disabledReason": "FlashAttention-2 for this model's attention on CUDA (candle) \u2014 faster and lower VRAM. Calls the kernel can't take (masked text encoders, f32 paths) stay on the standard path."
           },
           {
             "role": "checkbox",
@@ -1982,12 +1874,8 @@
         "advanced": {
           "resolution": "768x512",
           "durationHint": "Best for short clips. Start with 4-8 seconds; 10 seconds is the normal ceiling for the current workflow.",
-          "motion": "slow push-in",
           "selectedPersonTrack": null,
           "replacementModeLabel": "Face Only",
-          "ltxPipeline": "auto",
-          "distilledVariant": "1.1",
-          "precision": "fp8",
           "mlxQuantize": 0
         }
       },
@@ -2008,63 +1896,63 @@
           },
           {
             "role": "combobox",
-            "label": "Resolution768 × 512512 × 768640 × 6401280 × 704704 × 1280",
+            "label": "Resolution768 \u00d7 512512 \u00d7 768640 \u00d7 6401280 \u00d7 704704 \u00d7 1280",
             "value": "768x512",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-video-baseline-project",
             "options": [
               {
                 "id": "768x512",
-                "label": "768 × 512"
+                "label": "768 \u00d7 512"
               },
               {
                 "id": "512x768",
-                "label": "512 × 768"
+                "label": "512 \u00d7 768"
               },
               {
                 "id": "640x640",
-                "label": "640 × 640"
+                "label": "640 \u00d7 640"
               },
               {
                 "id": "1280x704",
-                "label": "1280 × 704"
+                "label": "1280 \u00d7 704"
               },
               {
                 "id": "704x1280",
-                "label": "704 × 1280"
+                "label": "704 \u00d7 1280"
               }
             ]
           },
           {
             "role": "combobox",
-            "label": "DurationBest for short clips. Start with 4-8 seconds; 10 seconds is the normal ceiling for the current workflow.4s · 100 frames6s · 150 frames8s · 200 frames10s · 250 frames12s · 300 frames15s · 375 frames",
+            "label": "DurationBest for short clips. Start with 4-8 seconds; 10 seconds is the normal ceiling for the current workflow.Learn more4s \u00b7 100 frames6s \u00b7 150 frames8s \u00b7 200 frames10s \u00b7 250 frames12s \u00b7 300 frames15s \u00b7 375 frames",
             "value": "6",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-video-baseline-project",
             "options": [
               {
                 "id": "4",
-                "label": "4s · 100 frames"
+                "label": "4s \u00b7 100 frames"
               },
               {
                 "id": "6",
-                "label": "6s · 150 frames"
+                "label": "6s \u00b7 150 frames"
               },
               {
                 "id": "8",
-                "label": "8s · 200 frames"
+                "label": "8s \u00b7 200 frames"
               },
               {
                 "id": "10",
-                "label": "10s · 250 frames"
+                "label": "10s \u00b7 250 frames"
               },
               {
                 "id": "12",
-                "label": "12s · 300 frames"
+                "label": "12s \u00b7 300 frames"
               },
               {
                 "id": "15",
-                "label": "15s · 375 frames"
+                "label": "15s \u00b7 375 frames"
               }
             ]
           },
@@ -2139,14 +2027,6 @@
             "tooltip": "LTX-2.3 is distilled: it runs a fixed 8-step schedule baked into its weights and cannot render any other step count."
           },
           {
-            "role": "number",
-            "label": "Guidance",
-            "value": "",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "step": "any"
-          },
-          {
             "role": "combobox",
             "label": "SamplerModel defaultEulerEuler ancestralHeun (2nd-order)DPM++ (2M)DPM++ SDEUniPCLCMDDIM",
             "value": "default",
@@ -2214,103 +2094,12 @@
             "step": "any"
           },
           {
-            "role": "number",
-            "label": "Video CFG",
-            "value": "",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "min": "0",
-            "max": "30",
-            "step": "0.1"
-          },
-          {
-            "role": "number",
-            "label": "Video STG",
-            "value": "",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "min": "0",
-            "step": "0.1"
-          },
-          {
-            "role": "number",
-            "label": "Video rescale",
-            "value": "",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "min": "0",
-            "max": "2",
-            "step": "0.05"
-          },
-          {
-            "role": "textbox",
-            "label": "Negative prompt",
-            "value": "",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project"
-          },
-          {
             "role": "checkbox",
             "label": "Diffusion step caching",
             "value": false,
             "disabled": false,
             "persistenceKey": "sceneworks-studio-video-baseline-project",
             "disabledReason": "Optional TeaCache / First-Block Cache acceleration for multi-step DiTs. Off by default; skips DiT block evaluations on low-change steps for faster renders with slight output differences."
-          },
-          {
-            "role": "combobox",
-            "label": "LTX pipelineAuto (follow quality)Distilled (single-stage)Two-stage (dev + upscaler)",
-            "value": "auto",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "options": [
-              {
-                "id": "auto",
-                "label": "Auto (follow quality)"
-              },
-              {
-                "id": "distilled",
-                "label": "Distilled (single-stage)"
-              },
-              {
-                "id": "two_stage",
-                "label": "Two-stage (dev + upscaler)"
-              }
-            ]
-          },
-          {
-            "role": "combobox",
-            "label": "Distilled variant1.1 (newer aesthetic + audio)1.0 (original)",
-            "value": "1.1",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "options": [
-              {
-                "id": "1.1",
-                "label": "1.1 (newer aesthetic + audio)"
-              },
-              {
-                "id": "1.0",
-                "label": "1.0 (original)"
-              }
-            ]
-          },
-          {
-            "role": "combobox",
-            "label": "PrecisionFP8 (lower VRAM)BF16 (higher quality, CPU offload)",
-            "value": "fp8",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-video-baseline-project",
-            "options": [
-              {
-                "id": "fp8",
-                "label": "FP8 (lower VRAM)"
-              },
-              {
-                "id": "bf16",
-                "label": "BF16 (higher quality, CPU offload)"
-              }
-            ]
           }
         ]
       },
@@ -2383,7 +2172,7 @@
           },
           {
             "role": "combobox",
-            "label": "Refinement modelPrompt Refiner (Anubis-8B)Qwen3.8-27B — q4Qwen3.8-27B — q8Qwen3.8-27B — Full precision",
+            "label": "Refinement modelPrompt Refiner (Anubis-8B)Qwen3.8-27B \u2014 q4Qwen3.8-27B \u2014 q8Qwen3.8-27B \u2014 Full precision",
             "value": "default",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-audio-baseline-project",
@@ -2394,15 +2183,15 @@
               },
               {
                 "id": "qwen38:q4",
-                "label": "Qwen3.8-27B — q4"
+                "label": "Qwen3.8-27B \u2014 q4"
               },
               {
                 "id": "qwen38:q8",
-                "label": "Qwen3.8-27B — q8"
+                "label": "Qwen3.8-27B \u2014 q8"
               },
               {
                 "id": "qwen38:bf16",
-                "label": "Qwen3.8-27B — Full precision"
+                "label": "Qwen3.8-27B \u2014 Full precision"
               }
             ]
           },
@@ -2659,7 +2448,7 @@
           },
           {
             "role": "combobox",
-            "label": "Refinement modelPrompt Refiner (Anubis-8B)Qwen3.8-27B — q4Qwen3.8-27B — q8Qwen3.8-27B — Full precision",
+            "label": "Refinement modelPrompt Refiner (Anubis-8B)Qwen3.8-27B \u2014 q4Qwen3.8-27B \u2014 q8Qwen3.8-27B \u2014 Full precision",
             "value": "default",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-audio-baseline-project",
@@ -2670,15 +2459,15 @@
               },
               {
                 "id": "qwen38:q4",
-                "label": "Qwen3.8-27B — q4"
+                "label": "Qwen3.8-27B \u2014 q4"
               },
               {
                 "id": "qwen38:q8",
-                "label": "Qwen3.8-27B — q8"
+                "label": "Qwen3.8-27B \u2014 q8"
               },
               {
                 "id": "qwen38:bf16",
-                "label": "Qwen3.8-27B — Full precision"
+                "label": "Qwen3.8-27B \u2014 Full precision"
               }
             ]
           },
@@ -2797,16 +2586,6 @@
           },
           {
             "role": "number",
-            "label": "Edit strength",
-            "value": "",
-            "disabled": false,
-            "persistenceKey": "sceneworks-studio-audio-baseline-project",
-            "min": "0",
-            "max": "1",
-            "step": "0.05"
-          },
-          {
-            "role": "number",
             "label": "Seed",
             "value": "42",
             "disabled": false,
@@ -2913,7 +2692,7 @@
           },
           {
             "role": "combobox",
-            "label": "Refinement modelPrompt Refiner (Anubis-8B)Qwen3.8-27B — q4Qwen3.8-27B — q8Qwen3.8-27B — Full precision",
+            "label": "Refinement modelPrompt Refiner (Anubis-8B)Qwen3.8-27B \u2014 q4Qwen3.8-27B \u2014 q8Qwen3.8-27B \u2014 Full precision",
             "value": "default",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-audio-baseline-project",
@@ -2924,15 +2703,15 @@
               },
               {
                 "id": "qwen38:q4",
-                "label": "Qwen3.8-27B — q4"
+                "label": "Qwen3.8-27B \u2014 q4"
               },
               {
                 "id": "qwen38:q8",
-                "label": "Qwen3.8-27B — q8"
+                "label": "Qwen3.8-27B \u2014 q8"
               },
               {
                 "id": "qwen38:bf16",
-                "label": "Qwen3.8-27B — Full precision"
+                "label": "Qwen3.8-27B \u2014 Full precision"
               }
             ]
           },
@@ -3098,7 +2877,7 @@
           },
           {
             "role": "combobox",
-            "label": "Refinement modelPrompt Refiner (Anubis-8B)Qwen3.8-27B — q4Qwen3.8-27B — q8Qwen3.8-27B — Full precision",
+            "label": "Refinement modelPrompt Refiner (Anubis-8B)Qwen3.8-27B \u2014 q4Qwen3.8-27B \u2014 q8Qwen3.8-27B \u2014 Full precision",
             "value": "default",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-audio-baseline-project",
@@ -3109,15 +2888,15 @@
               },
               {
                 "id": "qwen38:q4",
-                "label": "Qwen3.8-27B — q4"
+                "label": "Qwen3.8-27B \u2014 q4"
               },
               {
                 "id": "qwen38:q8",
-                "label": "Qwen3.8-27B — q8"
+                "label": "Qwen3.8-27B \u2014 q8"
               },
               {
                 "id": "qwen38:bf16",
-                "label": "Qwen3.8-27B — Full precision"
+                "label": "Qwen3.8-27B \u2014 Full precision"
               }
             ]
           },
@@ -3136,7 +2915,7 @@
           },
           {
             "role": "number",
-            "label": "Match strengthOpenVoice tone-color sampling temperature (τ). Cleared → model default (0.3).",
+            "label": "Match strengthOpenVoice tone-color sampling temperature (\u03c4). Cleared \u2192 model default (0.3).",
             "value": "",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-audio-baseline-project",
@@ -3293,7 +3072,7 @@
           },
           {
             "role": "combobox",
-            "label": "Refinement modelPrompt Refiner (Anubis-8B)Qwen3.8-27B — q4Qwen3.8-27B — q8Qwen3.8-27B — Full precision",
+            "label": "Refinement modelPrompt Refiner (Anubis-8B)Qwen3.8-27B \u2014 q4Qwen3.8-27B \u2014 q8Qwen3.8-27B \u2014 Full precision",
             "value": "default",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-audio-baseline-project",
@@ -3304,15 +3083,15 @@
               },
               {
                 "id": "qwen38:q4",
-                "label": "Qwen3.8-27B — q4"
+                "label": "Qwen3.8-27B \u2014 q4"
               },
               {
                 "id": "qwen38:q8",
-                "label": "Qwen3.8-27B — q8"
+                "label": "Qwen3.8-27B \u2014 q8"
               },
               {
                 "id": "qwen38:bf16",
-                "label": "Qwen3.8-27B — Full precision"
+                "label": "Qwen3.8-27B \u2014 Full precision"
               }
             ]
           },
@@ -3443,7 +3222,7 @@
           },
           {
             "role": "combobox",
-            "label": "Output limiterModel default (clamp)Clamp — hard-clip peaksRescale — normalize the whole stem",
+            "label": "Output limiterModel default (clamp)Clamp \u2014 hard-clip peaksRescale \u2014 normalize the whole stem",
             "value": "",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-audio-baseline-project",
@@ -3454,11 +3233,11 @@
               },
               {
                 "id": "clamp",
-                "label": "Clamp — hard-clip peaks"
+                "label": "Clamp \u2014 hard-clip peaks"
               },
               {
                 "id": "rescale",
-                "label": "Rescale — normalize the whole stem"
+                "label": "Rescale \u2014 normalize the whole stem"
               }
             ]
           },
@@ -3499,7 +3278,7 @@
             "options": [
               {
                 "id": "yue2",
-                "label": "YuE2 (Experimental) · YuE2 (v2) · CC-BY-NC-4.0"
+                "label": "YuE2 (Experimental) \u00b7 YuE2 (v2) \u00b7 CC-BY-NC-4.0"
               }
             ]
           },
@@ -4278,7 +4057,7 @@
             "disabled": false,
             "persistenceKey": "sceneworks-studio-training-baseline-project",
             "min": "1",
-            "disabledReason": "Optimizer steps accumulated before an update — multiplies the effective batch size without extra VRAM."
+            "disabledReason": "Micro-batches whose gradients are averaged into one optimizer update. Trains as if the batch were batch size \u00d7 this value, without that batch's memory."
           },
           {
             "role": "combobox",
@@ -4286,7 +4065,7 @@
             "value": "lora",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-training-baseline-project",
-            "disabledReason": "What the run trains. LoRA is the standard low-rank adapter; LoKr (LyCORIS Kronecker) trains a much smaller, often more expressive adapter on targets that advertise it; Full base fine-tune updates every base weight and writes a fine-tuned checkpoint instead of an adapter — far more memory, offered only where the engine supports it.",
+            "disabledReason": "What the run trains. LoRA is the standard low-rank adapter; LoKr (LyCORIS Kronecker) trains a much smaller, often more expressive adapter on targets that advertise it; Full base fine-tune updates every base weight and writes a fine-tuned checkpoint instead of an adapter \u2014 far more memory, offered only where the engine supports it.",
             "options": [
               {
                 "id": "lora",
@@ -4439,7 +4218,7 @@
           },
           {
             "role": "combobox",
-            "label": "De-distill adapterv1 — stable (smaller)v2 — experimental (heavier de-distill)",
+            "label": "De-distill adapterv1 \u2014 stable (smaller)v2 \u2014 experimental (heavier de-distill)",
             "value": "v2",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-training-baseline-project",
@@ -4447,11 +4226,11 @@
             "options": [
               {
                 "id": "v1",
-                "label": "v1 — stable (smaller)"
+                "label": "v1 \u2014 stable (smaller)"
               },
               {
                 "id": "v2",
-                "label": "v2 — experimental (heavier de-distill)"
+                "label": "v2 \u2014 experimental (heavier de-distill)"
               }
             ]
           },
@@ -4511,7 +4290,7 @@
             "value": false,
             "disabled": false,
             "persistenceKey": "sceneworks-studio-training-baseline-project",
-            "disabledReason": "Perturb the adapter weights with small seeded noise after every optimizer step (relative to each tensor's RMS) — a regularizer against overfitting a small character dataset. Off by default."
+            "disabledReason": "Perturb the adapter weights with small seeded noise after every optimizer step (relative to each tensor's RMS) \u2014 a regularizer against overfitting a small character dataset. Off by default."
           },
           {
             "role": "checkbox",
@@ -4527,7 +4306,7 @@
             "value": true,
             "disabled": false,
             "persistenceKey": "sceneworks-studio-training-baseline-project",
-            "disabledReason": "Train every image at several resolutions with square rows, or explicitly choose width × height rows to assign images by closest aspect. Each row has its own repeat count per epoch. Replaces the single Resolution above. Off by default."
+            "disabledReason": "Train every image at several resolutions with square rows, or explicitly choose width \u00d7 height rows to assign images by closest aspect. Each row has its own repeat count per epoch. Replaces the single Resolution above. Off by default."
           },
           {
             "role": "checkbox",
@@ -4951,7 +4730,7 @@
             "disabled": false,
             "persistenceKey": "sceneworks-studio-training-baseline-project",
             "min": "1",
-            "disabledReason": "Optimizer steps accumulated before an update — multiplies the effective batch size without extra VRAM."
+            "disabledReason": "Micro-batches whose gradients are averaged into one optimizer update. Trains as if the batch were batch size \u00d7 this value, without that batch's memory."
           },
           {
             "role": "combobox",
@@ -4959,7 +4738,7 @@
             "value": "lora",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-training-baseline-project",
-            "disabledReason": "What the run trains. LoRA is the standard low-rank adapter; LoKr (LyCORIS Kronecker) trains a much smaller, often more expressive adapter on targets that advertise it; Full base fine-tune updates every base weight and writes a fine-tuned checkpoint instead of an adapter — far more memory, offered only where the engine supports it.",
+            "disabledReason": "What the run trains. LoRA is the standard low-rank adapter; LoKr (LyCORIS Kronecker) trains a much smaller, often more expressive adapter on targets that advertise it; Full base fine-tune updates every base weight and writes a fine-tuned checkpoint instead of an adapter \u2014 far more memory, offered only where the engine supports it.",
             "options": [
               {
                 "id": "lora",
@@ -5162,7 +4941,7 @@
             "value": false,
             "disabled": false,
             "persistenceKey": "sceneworks-studio-training-baseline-project",
-            "disabledReason": "Perturb the adapter weights with small seeded noise after every optimizer step (relative to each tensor's RMS) — a regularizer against overfitting a small character dataset. Off by default."
+            "disabledReason": "Perturb the adapter weights with small seeded noise after every optimizer step (relative to each tensor's RMS) \u2014 a regularizer against overfitting a small character dataset. Off by default."
           },
           {
             "role": "checkbox",
@@ -5178,7 +4957,7 @@
             "value": false,
             "disabled": false,
             "persistenceKey": "sceneworks-studio-training-baseline-project",
-            "disabledReason": "Train every image at several resolutions with square rows, or explicitly choose width × height rows to assign images by closest aspect. Each row has its own repeat count per epoch. Replaces the single Resolution above. Off by default."
+            "disabledReason": "Train every image at several resolutions with square rows, or explicitly choose width \u00d7 height rows to assign images by closest aspect. Each row has its own repeat count per epoch. Replaces the single Resolution above. Off by default."
           },
           {
             "role": "checkbox",
@@ -5486,7 +5265,7 @@
             "disabled": false,
             "persistenceKey": "sceneworks-studio-training-baseline-project",
             "min": "1",
-            "disabledReason": "Optimizer steps accumulated before an update — multiplies the effective batch size without extra VRAM."
+            "disabledReason": "Micro-batches whose gradients are averaged into one optimizer update. Trains as if the batch were batch size \u00d7 this value, without that batch's memory."
           },
           {
             "role": "combobox",
@@ -5494,7 +5273,7 @@
             "value": "lora",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-training-baseline-project",
-            "disabledReason": "What the run trains. LoRA is the standard low-rank adapter; LoKr (LyCORIS Kronecker) trains a much smaller, often more expressive adapter on targets that advertise it; Full base fine-tune updates every base weight and writes a fine-tuned checkpoint instead of an adapter — far more memory, offered only where the engine supports it.",
+            "disabledReason": "What the run trains. LoRA is the standard low-rank adapter; LoKr (LyCORIS Kronecker) trains a much smaller, often more expressive adapter on targets that advertise it; Full base fine-tune updates every base weight and writes a fine-tuned checkpoint instead of an adapter \u2014 far more memory, offered only where the engine supports it.",
             "options": [
               {
                 "id": "lora",
@@ -5679,7 +5458,7 @@
             "min": "0",
             "max": "1",
             "step": "0.05",
-            "disabledReason": "Probability of training a step with an empty caption (classifier-free guidance)."
+            "disabledReason": "Probability that each image in a batch trains with an empty caption (for classifier-free guidance). The draw is per image, so one batch can mix captioned and uncaptioned images."
           },
           {
             "role": "number",
@@ -5708,7 +5487,7 @@
             "persistenceKey": "sceneworks-studio-training-baseline-project",
             "min": "0",
             "step": "1",
-            "disabledReason": "Consecutive non-finite losses the run skips before it stops."
+            "disabledReason": "How many non-finite losses or gradient norms the run skips before it stops. The count covers the whole run (it never resets, and a resume carries it over), not consecutive steps."
           },
           {
             "role": "combobox",
@@ -5750,7 +5529,7 @@
             "value": "caption",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-training-baseline-project",
-            "disabledReason": "Which caption each item trains on. “caption” is the item's ordinary caption.",
+            "disabledReason": "Which caption each item trains on. \u201ccaption\u201d is the item's ordinary caption.",
             "options": [
               {
                 "id": "caption",
@@ -6289,7 +6068,7 @@
           {
             "role": "checkbox",
             "label": "Scale warmup by rank count",
-            "value": false,
+            "value": true,
             "disabled": false,
             "persistenceKey": "sceneworks-studio-training-baseline-project"
           },
@@ -6326,7 +6105,7 @@
         "config": {
           "rank": 1,
           "alpha": 1,
-          "learningRate": 0.00003,
+          "learningRate": 3e-05,
           "steps": 320000,
           "batchSize": 1,
           "gradientAccumulation": 32,
@@ -6815,7 +6594,7 @@
             "disabled": false,
             "persistenceKey": "sceneworks-studio-training-baseline-project",
             "min": "1",
-            "disabledReason": "Optimizer steps accumulated before an update — multiplies the effective batch size without extra VRAM."
+            "disabledReason": "Micro-batches whose gradients are averaged into one optimizer update. Trains as if the batch were batch size \u00d7 this value, without that batch's memory."
           },
           {
             "role": "combobox",
@@ -6940,7 +6719,7 @@
         "config": {
           "rank": 16,
           "alpha": 16,
-          "learningRate": 0.00001,
+          "learningRate": 1e-05,
           "steps": 10000,
           "batchSize": 1,
           "gradientAccumulation": 1,
@@ -7384,7 +7163,7 @@
             "disabled": false,
             "persistenceKey": "sceneworks-studio-training-baseline-project",
             "min": "1",
-            "disabledReason": "Optimizer steps accumulated before an update — multiplies the effective batch size without extra VRAM."
+            "disabledReason": "Micro-batches whose gradients are averaged into one optimizer update. Trains as if the batch were batch size \u00d7 this value, without that batch's memory."
           },
           {
             "role": "combobox",
@@ -7392,7 +7171,7 @@
             "value": "full",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-training-baseline-project",
-            "disabledReason": "What the run trains. LoRA is the standard low-rank adapter; LoKr (LyCORIS Kronecker) trains a much smaller, often more expressive adapter on targets that advertise it; Full base fine-tune updates every base weight and writes a fine-tuned checkpoint instead of an adapter — far more memory, offered only where the engine supports it.",
+            "disabledReason": "What the run trains. LoRA is the standard low-rank adapter; LoKr (LyCORIS Kronecker) trains a much smaller, often more expressive adapter on targets that advertise it; Full base fine-tune updates every base weight and writes a fine-tuned checkpoint instead of an adapter \u2014 far more memory, offered only where the engine supports it.",
             "options": [
               {
                 "id": "full",
@@ -7582,38 +7361,38 @@
           },
           {
             "role": "combobox",
-            "label": "Size1536 × 15362048 × 11521152 × 20481888 × 12481248 × 18881760 × 13121312 × 1760",
+            "label": "Size1536 \u00d7 15362048 \u00d7 11521152 \u00d7 20481888 \u00d7 12481248 \u00d7 18881760 \u00d7 13121312 \u00d7 1760",
             "value": "2048x1152",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-document-baseline-project",
             "options": [
               {
                 "id": "1536x1536",
-                "label": "1536 × 1536"
+                "label": "1536 \u00d7 1536"
               },
               {
                 "id": "2048x1152",
-                "label": "2048 × 1152"
+                "label": "2048 \u00d7 1152"
               },
               {
                 "id": "1152x2048",
-                "label": "1152 × 2048"
+                "label": "1152 \u00d7 2048"
               },
               {
                 "id": "1888x1248",
-                "label": "1888 × 1248"
+                "label": "1888 \u00d7 1248"
               },
               {
                 "id": "1248x1888",
-                "label": "1248 × 1888"
+                "label": "1248 \u00d7 1888"
               },
               {
                 "id": "1760x1312",
-                "label": "1760 × 1312"
+                "label": "1760 \u00d7 1312"
               },
               {
                 "id": "1312x1760",
-                "label": "1312 × 1760"
+                "label": "1312 \u00d7 1760"
               }
             ]
           },
@@ -7628,7 +7407,7 @@
           },
           {
             "role": "textbox",
-            "label": "System promptSteers the model's think / no-think composition. Prefilled with the default — edit to change behavior.You are a multimodal assistant capable of reasoning with both text and images. You support two modes: Think Mode: When reasoning is needed, you MUST start with a <think></think> block and place all reasoning inside it. You MUST interleave text with generated images using tags like <image1>, <image2>. Images can ONLY be generated between <think> and </think>, and may be referenced in the final answer. Non-Think Mode: When no reasoning is needed, directly provide the answer without reasoning. Do not use tags like <image1>, <image2>; present any images naturally alongside the text. After the think block, always provide a concise, user-facing final answer. The answer may include text, images, or both. Match the user's language in both reasoning and the final answer.",
+            "label": "System promptSteers the model's think / no-think composition. Prefilled with the default \u2014 edit to change behavior.You are a multimodal assistant capable of reasoning with both text and images. You support two modes: Think Mode: When reasoning is needed, you MUST start with a <think></think> block and place all reasoning inside it. You MUST interleave text with generated images using tags like <image1>, <image2>. Images can ONLY be generated between <think> and </think>, and may be referenced in the final answer. Non-Think Mode: When no reasoning is needed, directly provide the answer without reasoning. Do not use tags like <image1>, <image2>; present any images naturally alongside the text. After the think block, always provide a concise, user-facing final answer. The answer may include text, images, or both. Match the user's language in both reasoning and the final answer.",
             "value": "You are a multimodal assistant capable of reasoning with both text and images. You support two modes:\n\nThink Mode: When reasoning is needed, you MUST start with a <think></think> block and place all reasoning inside it. You MUST interleave text with generated images using tags like <image1>, <image2>. Images can ONLY be generated between <think> and </think>, and may be referenced in the final answer.\n\nNon-Think Mode: When no reasoning is needed, directly provide the answer without reasoning. Do not use tags like <image1>, <image2>; present any images naturally alongside the text.\n\nAfter the think block, always provide a concise, user-facing final answer. The answer may include text, images, or both. Match the user's language in both reasoning and the final answer.",
             "disabled": false,
             "persistenceKey": "sceneworks-studio-document-baseline-project"

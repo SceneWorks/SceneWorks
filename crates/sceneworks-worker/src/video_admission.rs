@@ -2023,6 +2023,9 @@ pub(crate) struct VideoAdmissionOutcome {
     /// Run-phase below-minimum memory warning (`SW-7420` / `E5`), populated when post-load
     /// admission admits a request whose live budget is below its resolved minimum.
     pub(crate) memory_warning: Option<sceneworks_core::admission::MemoryWarning>,
+    /// The typed memory refusal behind `refusal`, when the request was refused for memory (its
+    /// message is `refusal`), so the failed job records `admissionRefusal`.
+    pub(crate) memory_refusal: Option<crate::admission::AdmissionRefusal>,
 }
 
 impl VideoAdmissionOutcome {
@@ -2031,6 +2034,47 @@ impl VideoAdmissionOutcome {
             refusal: Some(reason.into()),
             ..Self::default()
         }
+    }
+
+    /// Refused because `needed_bytes` do not fit the `available_bytes` of `lane`'s pool.
+    fn refused_for_memory(
+        lane: VideoLane,
+        needed_bytes: u64,
+        available_bytes: u64,
+        message: String,
+    ) -> Self {
+        let domain = match lane {
+            VideoLane::Mlx => crate::admission::BudgetDomain::UnifiedMemory,
+            VideoLane::Candle => crate::admission::BudgetDomain::DeviceVram,
+        };
+        Self {
+            memory_refusal: Some(
+                crate::admission::AdmissionRefusal::insufficient_memory(
+                    "video",
+                    "",
+                    crate::admission::AdmissionPhase::Run,
+                    "video",
+                    domain,
+                    needed_bytes,
+                    available_bytes,
+                    0,
+                    Vec::new(),
+                    Vec::new(),
+                )
+                .with_message(message.clone()),
+            ),
+            refusal: Some(message),
+            ..Self::default()
+        }
+    }
+
+    /// The job error for this outcome's refusal, if it has one.
+    pub(crate) fn refusal_error(&self) -> Option<crate::WorkerError> {
+        let refusal = self.refusal.clone()?;
+        Some(match &self.memory_refusal {
+            Some(typed) => crate::admission::refusal_to_worker_error(typed.clone()),
+            None => crate::WorkerError::InvalidPayload(refusal),
+        })
     }
 }
 
@@ -2290,6 +2334,7 @@ fn build_optimized_minimum_outcome(
         context: Some(context),
         refusal: None,
         memory_warning,
+        memory_refusal: None,
     }
 }
 
@@ -2515,7 +2560,7 @@ fn exceeded_bound_refusal(
     contract: &MemoryProviderContract,
     request: &VideoAdmissionInputs<'_>,
     runtime: VideoRuntimeMemoryState,
-) -> Option<String> {
+) -> Option<VideoAdmissionOutcome> {
     let bound = binding_exceeded_bound(contract, request)?;
     let budget = runtime.budget;
     // The byte-exact form of `Budget::effective_gb`: the live pool plus what is reclaimable, less
@@ -2550,7 +2595,7 @@ fn exceeded_bound_refusal(
         "refusing before load: this coordinate has a measured lower bound this host cannot carry"
     );
     let gib = |bytes: u64| bytes as f64 / sceneworks_core::memory_anchor::BYTES_PER_GIB;
-    Some(format!(
+    let message = format!(
         "{} at {}x{}x{} has already been measured as too large for a machine this size. A run of \
          this exact model, tier and clip shape reached {:.1} GiB of memory at {}x{}x{} on a \
          {:.0} GiB host without finishing, and had to be stopped to keep that machine alive ({}); \
@@ -2571,6 +2616,12 @@ fn exceeded_bound_refusal(
         gib(required_bytes),
         gib(budget.total_bytes),
         gib(effective_bytes),
+    );
+    Some(VideoAdmissionOutcome::refused_for_memory(
+        request.lane,
+        required_bytes,
+        effective_bytes,
+        message,
     ))
 }
 
@@ -2745,8 +2796,8 @@ fn admit_video_generation_with_curves_and_profiles(
     // (and the request is not exact-replay pinned), admission does not refuse for memory at any
     // phase.
     if !budget_covers_minimum || request.exact_replay_pinned {
-        if let Some(refusal) = exceeded_bound_refusal(contract, &request, runtime) {
-            return VideoAdmissionOutcome::refused(refusal);
+        if let Some(refused) = exceeded_bound_refusal(contract, &request, runtime) {
+            return refused;
         }
     }
     let mut selector = LadderVideoSelector::with_profiles(
@@ -3002,13 +3053,14 @@ fn admit_video_generation_with_curves_and_profiles(
                 context: Some(context),
                 refusal: None,
                 memory_warning,
+                ..VideoAdmissionOutcome::default()
             }
         }
         sceneworks_core::video_request::VideoAdmission::Refused {
             message,
             needed_gb,
+            available_gb,
             geometry,
-            ..
         } => {
             // SW-7420 (MMA-4 / D4 / E5 / E6): when a minimum exists and the live budget covers it
             // (and the request is not exact-replay pinned), admission never refuses for memory at
@@ -3031,6 +3083,11 @@ fn admit_video_generation_with_curves_and_profiles(
                     );
                 }
             }
+            let refused_for_memory = |message: String| {
+                let (needed, available) =
+                    crate::admission::gib_pair_to_exact_bytes(needed_gb, available_gb);
+                VideoAdmissionOutcome::refused_for_memory(request.lane, needed, available, message)
+            };
             if native_cuda {
                 let phase = refusal_phases
                     .iter()
@@ -3040,7 +3097,7 @@ fn admit_video_generation_with_curves_and_profiles(
                         VideoBindingPhase::Denoise => "denoise",
                         VideoBindingPhase::Decode => "decode",
                     });
-                return VideoAdmissionOutcome::refused(format!("{message} Limiting pool: GPU; phase: {phase}. No supported residency/window configuration fits this request. Free GPU memory, reduce resolution or frame count, or use a GPU with more memory."));
+                return refused_for_memory(format!("{message} Limiting pool: GPU; phase: {phase}. No supported residency/window configuration fits this request. Free GPU memory, reduce resolution or frame count, or use a GPU with more memory."));
             }
             let Some((resident_floor_bytes, resident_floor_activation_bytes)) = resident_floors
                 .iter()
@@ -3054,7 +3111,7 @@ fn admit_video_generation_with_curves_and_profiles(
                     ?geometry,
                     "the binding refusal was absent from the resident floor transcript"
                 );
-                return VideoAdmissionOutcome::refused(message);
+                return refused_for_memory(message);
             };
             // This scope check is load-bearing on fitted curves: a measured phase peak may exceed
             // the resident weights floor, in which case the refusal is real and must survive.
@@ -3102,7 +3159,7 @@ fn admit_video_generation_with_curves_and_profiles(
                 }
                 return VideoAdmissionOutcome::default();
             }
-            VideoAdmissionOutcome::refused(message)
+            refused_for_memory(message)
         }
     }
 }

@@ -2426,16 +2426,16 @@ mod instantid_memory_tests {
             instantid_memory_context(&uncalibrated, tier, &identity, 1024, 1024, budget(64), 8)
                 .expect_err("missing calibration contract must refuse in instantid_memory_context");
         assert!(
-            matches!(&err, WorkerError::InvalidPayload(msg) if msg == expected_no_cal_msg),
-            "expected InvalidPayload({expected_no_cal_msg:?}), got {err:?}"
+            matches!(&err, WorkerError::AdmissionRefused(refusal) if refusal.message == expected_no_cal_msg),
+            "expected AdmissionRefused({expected_no_cal_msg:?}), got {err:?}"
         );
 
         let (_, _, valid_context) = admitted(&identity, 8, 64);
         let err = instantid_validate_admission(&uncalibrated, tier, &identity, &valid_context)
             .expect_err("missing calibration contract must refuse in instantid_validate_admission");
         assert!(
-            matches!(&err, WorkerError::InvalidPayload(msg) if msg == expected_no_cal_msg),
-            "expected InvalidPayload({expected_no_cal_msg:?}), got {err:?}"
+            matches!(&err, WorkerError::AdmissionRefused(refusal) if refusal.message == expected_no_cal_msg),
+            "expected AdmissionRefused({expected_no_cal_msg:?}), got {err:?}"
         );
 
         // 2. Over-budget request refuses via AdmissionPipeline in both entrypoints, propagating
@@ -2448,8 +2448,8 @@ mod instantid_memory_tests {
         let err = instantid_memory_context(&contract, tier, &identity, 1024, 1024, budget(64), 65)
             .expect_err("over-budget InstantID request must refuse in instantid_memory_context");
         assert!(
-            matches!(&err, WorkerError::InvalidPayload(msg) if msg == &expected_budget_refusal.message),
-            "expected InvalidPayload({:?}), got {err:?}",
+            matches!(&err, WorkerError::AdmissionRefused(refusal) if **refusal == expected_budget_refusal),
+            "expected AdmissionRefused({:?}), got {err:?}",
             expected_budget_refusal.message
         );
 
@@ -2460,8 +2460,8 @@ mod instantid_memory_tests {
                 "over-budget InstantID context must refuse in instantid_validate_admission",
             );
         assert!(
-            matches!(&err, WorkerError::InvalidPayload(msg) if msg == &expected_budget_refusal.message),
-            "expected InvalidPayload({:?}), got {err:?}",
+            matches!(&err, WorkerError::AdmissionRefused(refusal) if **refusal == expected_budget_refusal),
+            "expected AdmissionRefused({:?}), got {err:?}",
             expected_budget_refusal.message
         );
     }

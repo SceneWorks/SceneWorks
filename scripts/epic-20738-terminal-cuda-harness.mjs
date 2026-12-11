@@ -235,9 +235,14 @@ const REQUEST_MEMORY_STRATEGY_KEYS = [
 // SW-F384 removes eleven retired listings; the integrated native-tier listing has 182 keys.
 // SW-F385 adds the Detectra and Thermostatic CPU detector listings, bringing the census to 184.
 // SW-F394 adds the Qwen4-35B-A3B upstream and tier listings (187 keys).
+// SW-F397 adds the Gemma 4 31B, Gemma 4 26B-A4B, and Gemma 4 31B assistant listings (192 keys).
+// SW-F392 replaces SceneWorks/qwen3.8-27b-dflash2@9030fabf… with the distilled Apache-2.0 draft
+// SceneWorks/qwen3.8-27b-dflash2-domain@7e2ad844… (192 keys; every other row is unchanged).
+// Qwen4 DFlash2 follow-up replaces RadixArk/Qwen4-35B-A3B-Dflash2@cb9d9b21… with the distilled
+// Apache-2.0 draft SceneWorks/qwen4-35b-a3b-dflash2-domain@8852177e… (192 keys; every other row unchanged).
 // The digest moves with any honest re-record; what it guards is a HAND EDIT of the evidence file,
 // which is why it is pinned here rather than recomputed.
-const CURRENT_DOWNLOAD_EVIDENCE_SHA256 = "6c2e4ec5fa60eb1ed521bbde8621892b962b970af4b717e1b15eeb513ef4b20e";
+const CURRENT_DOWNLOAD_EVIDENCE_SHA256 = "d7414c7e54a368a2cd14e1bcb9afbd3db231d4a8ec0fb4bba4a39b97d0d19f68";
 const LEGACY_DOWNLOAD_EVIDENCE_SHA256 = "9eda09eeacb9386167ca4a080b4805b9c7dd3cd5134ca037ce342ad434b17e0b";
 const SCAIL2_REFERENCE_DELTA_FLOOR = 1e-6;
 

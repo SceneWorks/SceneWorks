@@ -73,6 +73,7 @@ GET	/api/v1/projects/:project_id/assets	token
 HEAD	/api/v1/projects/:project_id/assets	token
 POST	/api/v1/projects/:project_id/assets	token
 POST	/api/v1/workflows/inspect	token
+POST	/api/v1/projects/:project_id/assets/purge	token
 DELETE	/api/v1/projects/:project_id/assets/:asset_id	token
 GET	/api/v1/projects/:project_id/assets/:asset_id	token
 HEAD	/api/v1/projects/:project_id/assets/:asset_id	token
@@ -98,6 +99,7 @@ DELETE	/api/v1/projects/:project_id/training/datasets/:dataset_id	token
 GET	/api/v1/projects/:project_id/training/datasets/:dataset_id	token
 HEAD	/api/v1/projects/:project_id/training/datasets/:dataset_id	token
 PATCH	/api/v1/projects/:project_id/training/datasets/:dataset_id	token
+POST	/api/v1/projects/:project_id/training/datasets/:dataset_id/items	token
 GET	/api/v1/projects/:project_id/training/datasets/:dataset_id/video-export	token
 HEAD	/api/v1/projects/:project_id/training/datasets/:dataset_id/video-export	token
 POST	/api/v1/projects/:project_id/training/datasets/:dataset_id/move	token
@@ -106,6 +108,7 @@ HEAD	/api/v1/projects/:project_id/training/datasets/:dataset_id/readiness	token
 GET	/api/v1/projects/:project_id/training/datasets/:dataset_id/readiness/progress	token
 HEAD	/api/v1/projects/:project_id/training/datasets/:dataset_id/readiness/progress	token
 POST	/api/v1/projects/:project_id/training/datasets/:dataset_id/items/:item_id/quality-ack	token
+DELETE	/api/v1/projects/:project_id/training/datasets/:dataset_id/items/:item_id/ltx-prepared-bundle	token
 POST	/api/v1/projects/:project_id/training/datasets/:dataset_id/items/:item_id/ltx-prepared-bundle	token
 DELETE	/api/v1/projects/:project_id/training/datasets/:dataset_id/items/:item_id/iris-sidecar/:kind	token
 POST	/api/v1/projects/:project_id/training/datasets/:dataset_id/items/:item_id/iris-sidecar/:kind	token
@@ -124,6 +127,7 @@ POST	/api/v1/projects/:project_id/training/datasets/:dataset_id/subject-mask-job
 GET	/api/v1/projects/:project_id/training/datasets/:dataset_id/subject-masks	token
 HEAD	/api/v1/projects/:project_id/training/datasets/:dataset_id/subject-masks	token
 POST	/api/v1/projects/:project_id/training/datasets/:dataset_id/subject-masks	token
+DELETE	/api/v1/projects/:project_id/training/datasets/:dataset_id/items/:item_id/subject-mask	token
 POST	/api/v1/projects/:project_id/training/datasets/:dataset_id/items/:item_id/subject-mask	token
 POST	/api/v1/projects/:project_id/training/datasets/:dataset_id/analysis-embeddings	token
 POST	/api/v1/projects/:project_id/training/datasets/:dataset_id/face-embeddings	token
@@ -288,6 +292,8 @@ DELETE	/api/v1/credentials/:host	token
 GET	/api/v1/ui-preferences	public
 HEAD	/api/v1/ui-preferences	token
 PUT	/api/v1/ui-preferences	token
+GET	/api/v1/ui-preferences/private	token
+HEAD	/api/v1/ui-preferences/private	token
 GET	/api/v1/model-library	token
 HEAD	/api/v1/model-library	token
 POST	/api/v1/model-library/relocate	token
@@ -371,6 +377,13 @@ GET	/api/v1/prompt-batches/:batch_id	token
 HEAD	/api/v1/prompt-batches/:batch_id	token
 PATCH	/api/v1/prompt-batches/:batch_id	token
 POST	/api/v1/prompt-batches/:batch_id/duplicate	token
+GET	/api/v1/prompt-builds	token
+HEAD	/api/v1/prompt-builds	token
+POST	/api/v1/prompt-builds	token
+DELETE	/api/v1/prompt-builds/:build_id	token
+GET	/api/v1/prompt-builds/:build_id	token
+HEAD	/api/v1/prompt-builds/:build_id	token
+PATCH	/api/v1/prompt-builds/:build_id	token
 POST	/api/v1/image-restoration/plan	token
 GET	/api/v1/jobs	token
 HEAD	/api/v1/jobs	token

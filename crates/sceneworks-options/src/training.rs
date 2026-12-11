@@ -229,8 +229,9 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         .limits(&["control training person detector confidence floor"]),
     advanced!("qualityPreset", Text, Target("defaults.advanced.qualityPreset"), Context, "TrainingPlan.config.advanced.qualityPreset")
         .compat("Preset provenance label; no native trainer consumes it"),
-    advanced!("optimizerDCoef", Number, Absent, WhatToMake, "TrainingConfig.model_options.optimizerDCoef")
-        .compat("Built-in Prodigy preset carries 1.0; no native optimizer field consumes it"),
+    advanced!("optimizerDCoef", Number, Absent, WhatToMake, "TrainingConfig.model_options.optimizerDCoef → Prodigy d_coef")
+        .limits(&["finite number > 0; Prodigy optimizer only (training_validation::validate_prodigy_d_coef)"])
+        .compat("Absent resolves to Prodigy's default d_coef of 1").ui("Prodigy d_coef", "number"),
     advanced!("numFrames", Integer, Target("defaults.advanced.numFrames"), WhatToMake, "TrainingConfig.model_options.numFrames")
         .applies(TrainingTarget("defaults.advanced.numFrames")).compat("Legacy video preset field; carried in the plan"),
     advanced!("backend", Text, Target("defaults.advanced.backend"), Context, "TrainingConfig.model_options.backend")
@@ -458,7 +459,7 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     nested!("iris_restore", "export_weights", Text, Provider("gen_core_iris::restoration_train::RestoreTrainPlan::resolve.export_weights"), WhatToMake, RESTORE, IRIS_RESTORE_RULE).ui("Export weights", "text"),
     nested!("iris_restore", "export_dtype", Text, Target("defaults.advanced.iris_restore.export_dtype"), WhatToMake, RESTORE, IRIS_RESTORE_RULE).ui("Export precision", "text"),
     nested!("iris_restore", "preview_weights", Text, Provider("gen_core_iris::restoration_train::RestoreTrainPlan::resolve.preview_weights"), Context, RESTORE, IRIS_RESTORE_RULE).ui("Preview weights", "text"),
-    nested!("iris_restore", "lora_init", Text, Provider("gen_core_iris::restoration_train::RestoreTrainPlan::resolve.lora_init"), WhatToMake, RESTORE, IRIS_RESTORE_RULE).ui("Adapter init", "text"),
+    nested!("iris_restore", "lora_init", Text, Provider("gen_core_iris::restoration_train::RestoreTrainPlan::resolve.lora_init"), WhatToMake, RESTORE, IRIS_RESTORE_RULE).limits(&[IRIS_RESTORE_RULE, "networkType lora only: the trainers apply it to LoRA factors"]).ui("Adapter init", "text"),
     nested!("iris_restore", "optimizer_offload", Text, Literal("\"none\""), MachineBudget, RESTORE, IRIS_RESTORE_RULE).ui("Optimizer offload", "text"),
     nested!("iris_restore", "optimizer_precision", Text, Literal("\"fp32\""), WhatToMake, RESTORE, IRIS_RESTORE_RULE).ui("Optimizer precision", "text"),
     // Iris nested controls. The worker owns paths and distributed process identity.
@@ -493,7 +494,7 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     nested!("iris_restore.degradation", "use_sharpener", Bool, Provider("gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)"), WhatToMake, RESTORE, DEGRADATION_RULE),
     nested!("iris_restore.degradation", "second_blur_prob", Number, Provider("gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)"), WhatToMake, RESTORE, DEGRADATION_RULE),
     nested!("iris_restore.degradation", "stage2_scale", Number, Provider("gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)"), WhatToMake, RESTORE, DEGRADATION_RULE),
-    nested!("iris_restore.degradation", "resize_back", Bool, Provider("gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)"), WhatToMake, RESTORE, DEGRADATION_RULE),
+    nested!("iris_restore.degradation", "resize_back", Bool, Literal("true"), WhatToMake, RESTORE, DEGRADATION_RULE).limits(&[DEGRADATION_RULE, "true only: gen_core_iris::degradation::parse_degradation refuses false"]),
     nested!("iris_restore.degradation", "kernel_list", Strings, Provider("gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)"), WhatToMake, RESTORE, DEGRADATION_RULE),
     nested!("iris_restore.degradation", "kernel_prob", Numbers, Provider("gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)"), WhatToMake, RESTORE, DEGRADATION_RULE),
     nested!("iris_restore.degradation", "sinc_prob", Number, Provider("gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)"), WhatToMake, RESTORE, DEGRADATION_RULE),
