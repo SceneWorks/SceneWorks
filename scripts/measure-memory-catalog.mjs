@@ -4455,7 +4455,9 @@ export function stopProcessTree(child, signal, { detached = false, platform = pr
  */
 export function run(command, args, { cwd = ROOT, env = process.env, log = null, detached = false, input = null, timeoutMs = null } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, metalLeaseChildOptions({ cwd, env, stdio: [input === null ? "ignore" : "pipe", "pipe", "pipe"], detached }));
+    // windowsHide: on Windows a `detached` child gets its own console, which Windows Terminal
+    // opens as a visible window for every capture attempt; the capture needs no console window.
+    const child = spawn(command, args, metalLeaseChildOptions({ cwd, env, stdio: [input === null ? "ignore" : "pipe", "pipe", "pipe"], detached, windowsHide: true }));
     if (input !== null) child.stdin.end(input);
     let stdout = "";
     let stderr = "";
