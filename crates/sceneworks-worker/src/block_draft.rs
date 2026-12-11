@@ -35,10 +35,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use gen_core::core_llm::{
-    auto_block_draft_decision, gemma4_31b_draft_preference, recommended_draft_lm_head_quantize,
-    BlockDraftFamily, BlockDraftFormat, DecodeBackend, DecodeReport, LoadReport, LoadSpec,
-    Quantize, Speculative, SpeculativeProposer, SpeculativeVerify, AUTO_BLOCK_DRAFT_NOT_ADMITTED,
-    AUTO_DRAFT_MODEL_NOT_ADMITTED,
+    auto_block_draft_decision, gemma4_31b_draft_preference, recommended_block_draft_verify,
+    recommended_draft_lm_head_quantize, BlockDraftFamily, BlockDraftFormat, DecodeBackend,
+    DecodeReport, LoadReport, LoadSpec, Quantize, Speculative, SpeculativeProposer,
+    SpeculativeVerify, AUTO_BLOCK_DRAFT_NOT_ADMITTED, AUTO_DRAFT_MODEL_NOT_ADMITTED,
+    BATCH_SPECULATIVE_NOT_ADMITTED,
 };
 use sceneworks_core::dataset_batch_describe::{TieredDescriber, GEMMA4_31B_DESCRIBER_MODEL_ID};
 use serde_json::{json, Value};
@@ -56,7 +57,7 @@ const DRAFT_BACKEND: DecodeBackend = if cfg!(target_os = "macos") {
 };
 
 /// An installed block draft of a catalog entry, and whether `auto` runs it here.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct BlockDraftChoice {
     /// The draft's repository (`SceneWorks/qwen3.8-27b-dflash2-domain`).
     pub(crate) repo: String,
@@ -74,6 +75,9 @@ pub(crate) struct BlockDraftChoice {
     /// `None` when `auto` prefers this draft on [`decided_for`](Self::decided_for), so the load
     /// names it; otherwise why `auto` keeps MTP there, and the load leaves the draft out.
     pub(crate) auto_keeps_mtp: Option<String>,
+    /// Recommended verification layout from the engine's measured decision table
+    /// (`recommended_block_draft_verify`, `SW-7430` / `OPT-3`).
+    pub(crate) verify: SpeculativeVerify,
 }
 
 impl BlockDraftChoice {
@@ -88,7 +92,7 @@ impl BlockDraftChoice {
     }
 
     /// Optional draft-only shadow `lm_head` quantization for dense BF16 targets.
-    fn lm_head_quantize(&self) -> Option<Quantize> {
+    pub(crate) fn lm_head_quantize(&self) -> Option<Quantize> {
         match self.lm_head_precision {
             Some("q4") => Some(Quantize::Q4),
             Some("q8") => Some(Quantize::Q8),
@@ -294,9 +298,9 @@ pub(crate) fn evaluate_installed_draft(
 ) -> BlockDraftChoice {
     let decided_for = format!("{backend:?} {}", tier.unwrap_or("(no tier)"));
     if let Some(format) = BlockDraftFormat::of_dir(&dir) {
+        let family = draft_family(describer).filter(|_| describer.block_draft_measured);
         let lm_head_precision = tier.and_then(|tier| {
-            draft_family(describer)
-                .filter(|_| describer.block_draft_measured)
+            family
                 .and_then(|family| {
                     recommended_draft_lm_head_quantize(backend, family, format, tier)
                 })
@@ -306,6 +310,12 @@ pub(crate) fn evaluate_installed_draft(
                     _ => None,
                 })
         });
+        let verify = match (family, tier) {
+            (Some(family), Some(tier)) => {
+                recommended_block_draft_verify(backend, family, format, tier)
+            }
+            _ => SpeculativeVerify::Linear,
+        };
         return BlockDraftChoice {
             auto_keeps_mtp: auto_keeps_mtp(describer, backend, Some(format), tier),
             decided_for,
@@ -314,6 +324,7 @@ pub(crate) fn evaluate_installed_draft(
             dir,
             precision: describer.block_draft_precision(tier),
             lm_head_precision,
+            verify,
         };
     }
     if is_assistant_draft_dir(&dir) {
@@ -325,6 +336,7 @@ pub(crate) fn evaluate_installed_draft(
             dir,
             precision: "bf16",
             lm_head_precision: None,
+            verify: SpeculativeVerify::Linear,
         };
     }
     BlockDraftChoice {
@@ -335,6 +347,7 @@ pub(crate) fn evaluate_installed_draft(
         dir,
         precision: describer.block_draft_precision(tier),
         lm_head_precision: None,
+        verify: SpeculativeVerify::Linear,
     }
 }
 
@@ -426,7 +439,8 @@ pub(crate) fn installed_block_draft_on(
     select_preferred_installed_draft(describer, backend, tier, candidates)
 }
 
-/// `spec` naming `draft` at its precision when there is one and `auto` runs it; a draft `auto`
+/// `spec` naming `draft` at its precision (and its recommended shadow `lm_head` quantization on
+/// dense `bf16` targets, `SW-7430` / `OPT-3`) when there is one and `auto` runs it; a draft `auto`
 /// skips is left out of the load, so it is neither loaded nor priced. Assistant draft models
 /// (`bf16`) leave `draft_quantize` unset so they stay unquantized.
 pub(crate) fn with_block_draft(mut spec: LoadSpec, draft: Option<&BlockDraftChoice>) -> LoadSpec {
@@ -438,26 +452,64 @@ pub(crate) fn with_block_draft(mut spec: LoadSpec, draft: Option<&BlockDraftChoi
     spec
 }
 
-/// The speculative option and verify layout a describe, condense or expansion request carries: the
-/// product's option (`auto` for every tiered describer and expander request, so the engine picks
-/// the proposer and its monitor can demote it; `None` keeps the backend default for the other
-/// describers), always checked linearly.
+/// Apply `draft` to `spec` only when `allow_block_draft` is true (resident composition, `E11` /
+/// `SW-7430`). In optimized composition (`allow_block_draft == false`), drops the block draft and
+/// shadow LM head cleanly (`draft_source`, `draft_quantize`, `draft_lm_head_quantize` all `None`)
+/// so the target runs at minimum memory.
+pub(crate) fn with_block_draft_for_composition(
+    mut spec: LoadSpec,
+    draft: Option<&BlockDraftChoice>,
+    allow_block_draft: bool,
+) -> LoadSpec {
+    if !allow_block_draft {
+        spec.draft_source = None;
+        spec.draft_quantize = None;
+        spec.draft_lm_head_quantize = None;
+        return spec;
+    }
+    with_block_draft(spec, draft)
+}
+
+/// The speculative option and verify layout a describe, condense or expansion request carries
+/// (`SW-7430` / `OPT-3`):
+/// - When `allow_block_draft` is `false` (optimized composition / tight budget covering only the
+///   target minimum), drops speculative block-draft / tree verification cleanly so no extra
+///   proposer or tree workspace is allocated (`(Some(Speculative::Off), SpeculativeVerify::Linear)`
+///   when `product` asked for speculation, or `(None, SpeculativeVerify::Linear)` when `product`
+///   was `None`).
+/// - Otherwise keeps `product` (`auto` for every tiered describer and expander request) and
+///   selects `SpeculativeVerify` from the engine's measured decision table (`draft.verify`,
+///   derived from [`recommended_block_draft_verify`]) when a preferred block draft is active,
+///   defaulting to [`SpeculativeVerify::Linear`].
 pub(crate) fn request_speculation(
     product: Option<Speculative>,
+    draft: Option<&BlockDraftChoice>,
+    allow_block_draft: bool,
 ) -> (Option<Speculative>, SpeculativeVerify) {
-    (product, SpeculativeVerify::Linear)
+    if !allow_block_draft {
+        return (product.map(|_| Speculative::Off), SpeculativeVerify::Linear);
+    }
+    let verify = draft
+        .filter(|draft| draft.auto_runs())
+        .map_or(SpeculativeVerify::Linear, |draft| draft.verify);
+    (product, verify)
 }
 
 /// The speculative option a Qwen3.8-27B prompt expansion (MiniMax-H3-Image-PE or the abliterated
-/// describer, both Qwen3.8-27B) carries: `auto`, checked linearly.
-pub(crate) fn expansion_speculation() -> (Option<Speculative>, SpeculativeVerify) {
-    request_speculation(Some(Speculative::Auto))
+/// describer, both Qwen3.8-27B) carries (`SW-7430` / `OPT-3`): `auto` with the engine's measured
+/// verify layout from `draft`, or dropped cleanly when `allow_block_draft` is `false`.
+pub(crate) fn expansion_speculation(
+    draft: Option<&BlockDraftChoice>,
+    allow_block_draft: bool,
+) -> (Option<Speculative>, SpeculativeVerify) {
+    request_speculation(Some(Speculative::Auto), draft, allow_block_draft)
 }
 
 /// Why the block draft did not run: none installed, `auto` keeps MTP over it on this backend and
 /// tier (so the load left it out), the engine refused it at load (it did not fit beside the
-/// target, or its config does not match; from the load report), or the request's own memory
-/// withdrew `auto`'s block draft (the decode report's [`AUTO_BLOCK_DRAFT_NOT_ADMITTED`] fallback).
+/// target, or its config does not match; from the load report), the request's own memory
+/// withdrew `auto`'s block draft ([`AUTO_BLOCK_DRAFT_NOT_ADMITTED`]), or a batched decode dropped
+/// speculative verification for memory ([`BATCH_SPECULATIVE_NOT_ADMITTED`]).
 pub(crate) fn draft_fallback(
     draft: Option<&BlockDraftChoice>,
     load: Option<&LoadReport>,
@@ -476,6 +528,7 @@ pub(crate) fn draft_fallback(
                 .iter()
                 .find(|reason| {
                     reason.contains(AUTO_BLOCK_DRAFT_NOT_ADMITTED)
+                        || reason.contains(BATCH_SPECULATIVE_NOT_ADMITTED)
                         || reason.contains(AUTO_DRAFT_MODEL_NOT_ADMITTED)
                 })
                 .cloned()
@@ -502,12 +555,14 @@ pub(crate) struct DecodeTally {
     linear_generations: u64,
     target_passes: u64,
     tree_passes: u64,
+    proposed_tokens: u64,
     rows_checked: u64,
     accepted_tokens: u64,
     /// Zero-latency prompt-lookup cascade hits ahead of block drafting (`SW-7360` / `SW-7363`).
     lookup_cascade_steps: u64,
     lookup_cascade_accepted: u64,
     demotions: u64,
+    batch_speculative_fallbacks: u64,
     draft_fallback: Option<String>,
     fallbacks: Vec<String>,
     /// Tokens the phase's timed generations produced, and the decode time they took (prefill
@@ -649,12 +704,14 @@ impl DecodeTally {
                 self.tree_generations += 1;
                 self.target_passes += tree.passes;
                 self.tree_passes += tree.tree_passes;
+                self.proposed_tokens += decode.proposed_tokens;
                 self.rows_checked += tree.rows_verified;
                 self.accepted_tokens += tree.accepted_tokens;
             }
             None => {
                 self.linear_generations += 1;
                 self.target_passes += decode.verify_steps;
+                self.proposed_tokens += decode.proposed_tokens;
                 // A linear pass checks the anchor and the drafts proposed for it.
                 self.rows_checked += decode.verify_steps + decode.proposed_tokens;
                 self.accepted_tokens += decode.accepted_tokens;
@@ -670,6 +727,13 @@ impl DecodeTally {
         }
         if decode.speculative_demoted_at.is_some() {
             self.demotions += 1;
+        }
+        if decode
+            .fallbacks
+            .iter()
+            .any(|reason| reason.contains(BATCH_SPECULATIVE_NOT_ADMITTED))
+        {
+            self.batch_speculative_fallbacks += 1;
         }
         for reason in &decode.fallbacks {
             if !self.fallbacks.contains(reason) {
@@ -724,6 +788,7 @@ impl DecodeTally {
             "verify": verify,
             "targetPasses": self.target_passes,
             "treePasses": self.tree_passes,
+            "proposedTokens": self.proposed_tokens,
             "rowsChecked": self.rows_checked,
             "rowsCheckedPerPass": per_pass(self.rows_checked),
             "acceptedTokens": self.accepted_tokens,
@@ -731,6 +796,7 @@ impl DecodeTally {
             "lookupCascadeSteps": self.lookup_cascade_steps,
             "lookupCascadeAccepted": self.lookup_cascade_accepted,
             "demotions": self.demotions,
+            "batchSpeculativeFallbacks": self.batch_speculative_fallbacks,
             "draftFallback": self.draft_fallback,
             "fallbacks": self.fallbacks,
             "generatedTokens": self.timed_tokens + self.untimed_tokens,
@@ -835,8 +901,16 @@ impl SmokeDraftCheck {
                 let Some(draft) = draft else {
                     return fail("no block draft is installed");
                 };
-                if record["verify"] != "linear" {
-                    return fail("the target did not check linearly");
+                let expected_verify = if draft.auto_runs() {
+                    match draft.verify {
+                        SpeculativeVerify::Linear => "linear",
+                        SpeculativeVerify::Tree { .. } => "tree",
+                    }
+                } else {
+                    "linear"
+                };
+                if record["verify"] != expected_verify {
+                    return fail(&format!("the target did not check with {expected_verify}"));
                 }
                 if !draft.auto_runs() {
                     if matches!(

@@ -636,6 +636,7 @@ pub fn validate_depth_config(config: &TrainingConfig) -> Result<(), TrainingPlan
             validate_option(key, value)?;
         }
     }
+    super::validate_iris_optimizer_precision_consistency(config, IRIS_OPTIONS_KEY, &options)?;
     // The training size: `resolution` mirrors the larger side so it never says something else.
     if let Some(size) = options.get("depth_size").filter(|value| !value.is_null()) {
         let (height, width) = depth_size_value(size)?;

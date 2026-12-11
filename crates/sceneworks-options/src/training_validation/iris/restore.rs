@@ -577,6 +577,7 @@ pub fn validate_restore_config(config: &TrainingConfig) -> Result<(), TrainingPl
             validate_option(key, value)?;
         }
     }
+    super::validate_iris_optimizer_precision_consistency(config, RESTORE_OPTIONS_KEY, &options)?;
     // Both restoration trainers apply the init only to LoRA factors (SW-7507): a full fine-tune
     // has no adapter and a LoKr adapter ignores it.
     if network_type(config) != "lora"

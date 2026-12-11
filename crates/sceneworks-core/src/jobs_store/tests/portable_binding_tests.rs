@@ -21,6 +21,7 @@ fn request() -> CreateJob {
         duplicate_of_job_id: None,
         attempts: 1,
         initial_status: None,
+        memory_warning: None,
     }
 }
 
@@ -1302,5 +1303,116 @@ fn a_measure_only_describe_job_is_model_free_and_a_condense_only_one_is_not() {
     assert_eq!(
         queued.iter().map(|job| &job.id).collect::<Vec<_>>(),
         vec![&numeric.id, &condense.id]
+    );
+}
+
+#[test]
+fn memory_warning_inserts_atomically_and_idempotent_retry_preserves_worker_warning() {
+    use crate::admission::{BudgetDomain, EvidenceBasis, MemoryWarning, MemoryWarningPhase};
+
+    let temp = tempfile::tempdir().unwrap();
+    let store = JobsStore::new(temp.path().join("jobs.db"));
+    store.initialize().unwrap();
+
+    let submit_warning = MemoryWarning::below_minimum(
+        Some("minimax_h3_image".to_owned()),
+        Some("q4".to_owned()),
+        Some("mlx".to_owned()),
+        BudgetDomain::UnifiedMemory,
+        2_100_000_000,
+        EvidenceBasis::Measured,
+        1_073_741_824,
+        MemoryWarningPhase::Submit,
+    );
+    let mut req = request();
+    req.job_type = JobType::Placeholder;
+    req.memory_warning = Some(submit_warning.clone());
+
+    let job_id = "job_atomic_warning_retry";
+    let created = store
+        .create_job_with_portable_binding_once(req.clone(), None, None, None, Some(job_id), false)
+        .unwrap();
+    assert_eq!(created.memory_warning.as_ref(), Some(&submit_warning));
+
+    // Immediate claim observes the submit warning without any second-transaction update.
+    store
+        .register_worker(RegisterWorker {
+            worker_id: "w-1".into(),
+            gpu_id: "mlx".into(),
+            gpu_name: None,
+            capabilities: vec![crate::contracts::WorkerCapability::Placeholder],
+            loaded_models: vec![],
+            utilization: None,
+        })
+        .unwrap();
+    let claimed = store.claim_next_job("w-1").unwrap().unwrap();
+    assert_eq!(claimed.id, job_id);
+    assert_eq!(claimed.memory_warning.as_ref(), Some(&submit_warning));
+
+    // Worker upgrades warning to Run phase via progress update.
+    let active = store
+        .active_attempt_claim(job_id, "w-1")
+        .unwrap()
+        .expect("active attempt");
+    let attempt = AttemptProgressBinding {
+        attempt_id: Some(&active.attempt_id),
+        attempt_token: Some(&active.attempt_token),
+        finalization_key: None,
+    };
+    let run_warning = MemoryWarning::below_minimum(
+        Some("minimax_h3_image".to_owned()),
+        Some("q4".to_owned()),
+        Some("mlx".to_owned()),
+        BudgetDomain::UnifiedMemory,
+        2_100_000_000,
+        EvidenceBasis::Measured,
+        536_870_912,
+        MemoryWarningPhase::Run,
+    );
+    let outcome = store
+        .update_job_progress_for_attempt_with_memory_warning(
+            job_id,
+            ProgressUpdate {
+                status: JobStatus::Running,
+                stage: crate::contracts::ProgressStage::Generating,
+                progress: 0.2,
+                message: "Run recheck warning".into(),
+                error: None,
+                result: None,
+                eta_seconds: None,
+                peak_gpu_memory_pct: None,
+                peak_gpu_load_pct: None,
+                backend: Some("mlx".into()),
+                worker_id: Some("w-1".into()),
+            },
+            Some(&attempt),
+            None,
+            None,
+            Some(&run_warning),
+        )
+        .unwrap();
+    assert!(outcome.applied);
+
+    // Idempotent retry carrying the original Submit warning (or None) must NOT clobber the Run
+    // warning written by the worker.
+    let retried_with_submit = store
+        .create_job_with_portable_binding_once(req.clone(), None, None, None, Some(job_id), false)
+        .unwrap();
+    assert_eq!(
+        retried_with_submit.memory_warning.as_ref(),
+        Some(&run_warning)
+    );
+
+    req.memory_warning = None;
+    let retried_with_none = store
+        .create_job_with_portable_binding_once(req, None, None, None, Some(job_id), false)
+        .unwrap();
+    assert_eq!(
+        retried_with_none.memory_warning.as_ref(),
+        Some(&run_warning)
+    );
+    assert_eq!(
+        store.get_job(job_id).unwrap().memory_warning.as_ref(),
+        Some(&run_warning)
     );
 }

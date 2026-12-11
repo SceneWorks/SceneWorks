@@ -1,60 +1,72 @@
-//! Measured memory anchors and the analytic peak derivation built on them (sc-22507, epic 22505).
+//! Measured memory anchors and the two-anchor peak derivation built on them (`SW-7418` / `MMA-2`,
+//! superseding the single-anchor rule of sc-22507 / epic 22505).
 //!
-//! One anchor per `(model, quant tier, backend lane)` carries the measured per-phase peak
-//! decomposition of a single retained calibration render. Everything else is derived analytically.
-//! For the VIDEO lane (LTX-2.5 on MLX): activation terms scale linearly in latent tokens
-//! (`area x latent frames`), decode scales in output voxels, attention transients are bounded by
-//! the declared rung parameters, and bounded regimes (tiled decode, windowed transformer
-//! residency, deferred materialization) substitute architecture-bounded terms for the anchored
-//! ones. For the IMAGE lanes (candle and MLX alike) there is exactly one law and no fitted
-//! coefficient (sc-22663, epic 22657 E3): per phase, the residue is the anchor's measured peak
-//! minus the component bytes resident in that phase under the anchor's regime; the request's
-//! regime re-adds its own resident components and scales the residues by architecture facts and
-//! geometry — see the *Image derivation law* section and [`MemoryAnchor::derive_phase_peaks`].
-//! This replaces grid measurement: a request at a `(geometry, frames)` cell that was never
-//! measured is admitted from the derived estimate.
+//! # The two-anchor rule
 //!
-//! The store is checked in at `config/memory-anchors.json` and is validated against the immutable
-//! retained evidence it was extracted from (`PACKAGED_MEMORY_ANCHOR_SOURCES`): every anchor's
-//! source file must hash to the recorded digest and the anchor's phase bytes must equal the source
-//! record's measured values byte-for-byte, so the store cannot drift from the corpus it cites.
+//! Memory evidence is **two measured anchors per model quant** (`(model, quant tier, backend lane,
+//! transformer variant, decoder)`):
+//!
+//! * **Resident anchor** ([`AnchorRole::Resident`]) — measured per-phase peaks with no memory
+//!   optimization engaged (or the staged composition for an engine that unconditionally stages
+//!   every request, e.g. MLX `minimax_h3_image`).
+//! * **Optimized anchor** ([`AnchorRole::Optimized`]) — measured per-phase peaks with every
+//!   equivalent memory measure the engine implements for that model quant engaged at once. Where
+//!   the engine implements no equivalent measure, one capture serves as both anchors
+//!   ([`AnchorRole::ResidentAndOptimized`]).
+//!
+//! Every partly optimized composition between the two anchors is **derived** from both anchors
+//! ([`ModelQuantAnchors::derive_between_anchors`]): starting from the resident anchor, each
+//! bounded measure the composition engages takes its measured share from the optimized anchor in
+//! place of a single-anchor architecture bound, so derived peaks lie between the two anchors at
+//! the same geometry.
+//!
+//! Every request geometry and every job mode of a model quant is **derived**, never measured on a
+//! grid:
+//!
+//! * **Request geometry** scales from the model quant's optimized anchor
+//!   ([`MemoryAnchor::scale_optimized_image_peak`], [`MemoryAnchor::scale_optimized_video_peak`]):
+//!   bounded terms (transformer window, decode tile, attention chunk) stay fixed at the anchor's
+//!   measured level, while geometry-dependent terms (latents, conditioning tokens, references,
+//!   decode output buffers) scale to the requested canvas/frames/batch.
+//! * **Job mode** is derived from the model quant's anchors rather than refused across mode: extra
+//!   conditioning (edit references, start frames) scales as geometry, and mode-only components
+//!   add their recorded [`MemoryAnchor::mode_component_bytes`] plus activations from
+//!   [`MemoryAnchor::architecture_facts`], stamped `anchor_derived`.
+//! * **Interim minimums (D5)** — before the measurement campaign completes a model quant's
+//!   optimized anchor, a derivable resident or Candle lane-default staged anchor
+//!   ([`AnchorRole::Interim`]) derives the optimized composition from the row's own recorded
+//!   [`MemoryAnchor::component_bytes`] and [`MemoryAnchor::architecture_facts`], with zero model
+//!   files read at runtime.
+//!
+//! # Store integrity and runtime trust (E7)
+//!
+//! The store is checked in at `config/memory-anchors.json` and validated against the immutable
+//! retained evidence it cites (`PACKAGED_MEMORY_ANCHOR_SOURCES`): every anchor's source file must
+//! hash to the recorded digest and its phase peaks must match the source record byte-for-byte.
+//! Every image and video anchor row carries its own `modelQuantId`, `anchorRole`,
+//! `componentBytes` (including `modeComponentBytes` for mode-only components), and
+//! `architectureFacts`, so admission never touches model files on disk.
+//!
+//! Runtime lookups NEVER consult loader-closure digests, currency, `is_current`, or stale reasons
+//! (E7): a pin bump changes no minimum. Staleness is advisory tooling provenance for capture
+//! campaigns only.
 //!
 //! Like `video_memory_curves`, this module deliberately has no `gen-core` dependency; worker lanes
 //! translate their own backend/rung/load-shape types at the edge.
 //!
-//! # Catalog coverage (sc-22510)
+//! # Catalog coverage and validated domain
 //!
-//! The store spans the WHOLE routing catalog, image and video, both backend lanes, and it has
-//! exactly two kinds of row: a measured [`MemoryAnchor`], or an explicit [`AnalyticOnlyEntry`] for
-//! a `(model, tier, backend lane)` the retained evidence cannot anchor. There is no third state —
-//! an unclassified cell is a defect, not a silence — and a cell is classified exactly once.
-//! `scripts/extract-memory-anchors.mjs` writes both halves from the retained corpora; its test
-//! holds the catalog-coverage and determinism assertions, which need the routing catalog this
-//! crate cannot see.
+//! The store spans the WHOLE routing catalog, image and video, both backend lanes, and every
+//! catalog cell is classified either by a measured [`MemoryAnchor`] or an explicit
+//! [`AnalyticOnlyEntry`]. An anchor's model-quant identity is `(model, tier, backend lane,
+//! transformer variant, decoder)`: a request on a different transformer variant or decoder is a
+//! different model quant and is not derivable without an explicit component-delta row.
 //!
-//! Because the store is no longer one corpus, the pipeline axes and the output rate are OPTIONAL:
-//! an image capture states no transformer variant, decoder or fps. Both are bound to the source
-//! record in BOTH directions, and an axis-free anchor answers no variant-keyed lookup.
-//!
-//! # Validated domain
-//!
-//! An anchor's identity cell is `(model, tier, backend lane, transformer variant, decoder)` — the
-//! same pipeline axes the fitted curves key on. A request whose variant/decoder differ from the
-//! anchor's is NOT derivable: the retained corpus contains no dev-vs-distilled pair at a common
-//! regime, so the variant effect is unmeasurable from this evidence and must not be assumed away.
-//!
-//! An anchor's own measured REGIME is equally load-bearing. A phase that reuses the anchor's
-//! measured intercept requires the anchor to have been measured in that phase's unbounded regime;
-//! a phase priced by an architecture bound ([`COND_DEFERRED_BOUND_BYTES`],
-//! [`DENOISE_WINDOWED_BASE_BYTES`], [`decode_tiled_bound_bytes`]) does not touch the anchor at all.
-//! `derive_video_phase_peaks` enforces exactly that and returns `None` (fail open to the caller's
-//! floor) otherwise — a deferred-measured conditioning intercept applied to an eager request would
-//! under-estimate by the entire transformer residency.
-//!
-//! The retained LTX-2.5 MLX corpus measures frames at 145 and 449 only (fps 24 and 30). The frames
-//! term is therefore validated downward from f449 to f145 on `bf16 dev/diffvae` and nowhere else;
-//! every other cell's independent evidence varies AREA at f145. Frame extrapolation above f449 is
-//! architecture-justified (latent frames are affine in frames), not corpus-validated.
+//! Legacy single-anchor laws ([`MemoryAnchor::derive_phase_peaks`],
+//! [`MemoryAnchor::derive_video_phase_peaks`], [`MemoryAnchor::derive_image_phase_peaks`],
+//! [`MemoryAnchor::derive_mlx_image_phase_peaks`]) remain available for D5 interim derivation and
+//! existing lane callers; their regime guards still prevent an unbounded request from being priced
+//! from a bounded single anchor.
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -118,9 +130,7 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
     ),
     (
         "docs/calibration/sc-22738/bernini-image-bf16-mlx-exceeded-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/bernini-image-bf16-mlx-exceeded-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/bernini-image-bf16-mlx-exceeded-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/bernini-image-q4-candle-evidence.json",
@@ -280,9 +290,7 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
     ),
     (
         "docs/calibration/sc-22738/flux2-dev-bf16-mlx-exceeded-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/flux2-dev-bf16-mlx-exceeded-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/flux2-dev-bf16-mlx-exceeded-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/flux2-dev-q4-candle-evidence.json",
@@ -310,9 +318,7 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
     ),
     (
         "docs/calibration/sc-22738/flux2-klein-9b-kv-bf16-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/flux2-klein-9b-kv-bf16-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/flux2-klein-9b-kv-bf16-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/flux2-klein-9b-kv-bf16-mlx-evidence.json",
@@ -320,9 +326,7 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
     ),
     (
         "docs/calibration/sc-22738/flux2-klein-9b-kv-q4-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/flux2-klein-9b-kv-q4-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/flux2-klein-9b-kv-q4-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/flux2-klein-9b-kv-q4-mlx-evidence.json",
@@ -330,9 +334,7 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
     ),
     (
         "docs/calibration/sc-22738/flux2-klein-9b-kv-q8-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/flux2-klein-9b-kv-q8-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/flux2-klein-9b-kv-q8-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/flux2-klein-9b-kv-q8-mlx-evidence.json",
@@ -380,9 +382,7 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
     ),
     (
         "docs/calibration/sc-22738/ideogram-4-turbo-bf16-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/ideogram-4-turbo-bf16-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/ideogram-4-turbo-bf16-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/ideogram-4-turbo-bf16-mlx-evidence.json",
@@ -406,45 +406,31 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
     ),
     (
         "docs/calibration/sc-22738/illustrious-xl-v1-bf16-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/illustrious-xl-v1-bf16-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/illustrious-xl-v1-bf16-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/illustrious-xl-v1-q4-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/illustrious-xl-v1-q4-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/illustrious-xl-v1-q4-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/illustrious-xl-v1-q8-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/illustrious-xl-v1-q8-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/illustrious-xl-v1-q8-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/illustrious-xl-v2-bf16-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/illustrious-xl-v2-bf16-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/illustrious-xl-v2-bf16-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/illustrious-xl-v2-q4-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/illustrious-xl-v2-q4-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/illustrious-xl-v2-q4-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/illustrious-xl-v2-q8-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/illustrious-xl-v2-q8-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/illustrious-xl-v2-q8-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/instantid-realvisxl-bf16-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/instantid-realvisxl-bf16-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/instantid-realvisxl-bf16-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/kolors-bf16-mlx-evidence.json",
@@ -504,21 +490,15 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
     ),
     (
         "docs/calibration/sc-22738/krea-realtime-14b-bf16-mlx-exceeded-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/krea-realtime-14b-bf16-mlx-exceeded-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/krea-realtime-14b-bf16-mlx-exceeded-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/krea-realtime-14b-q4-mlx-exceeded-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/krea-realtime-14b-q4-mlx-exceeded-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/krea-realtime-14b-q4-mlx-exceeded-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/krea-realtime-14b-q8-mlx-exceeded-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/krea-realtime-14b-q8-mlx-exceeded-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/krea-realtime-14b-q8-mlx-exceeded-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/ltx-2-3-bf16-mlx-evidence.json",
@@ -566,69 +546,47 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
     ),
     (
         "docs/calibration/sc-22738/mage-flow-edit-base-bf16-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/mage-flow-edit-base-bf16-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/mage-flow-edit-base-bf16-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/mage-flow-edit-base-bf16-mlx-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/mage-flow-edit-base-bf16-mlx-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/mage-flow-edit-base-bf16-mlx-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/mage-flow-edit-base-q4-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/mage-flow-edit-base-q4-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/mage-flow-edit-base-q4-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/mage-flow-edit-base-q8-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/mage-flow-edit-base-q8-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/mage-flow-edit-base-q8-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/mage-flow-edit-turbo-bf16-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/mage-flow-edit-turbo-bf16-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/mage-flow-edit-turbo-bf16-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/mage-flow-edit-turbo-bf16-mlx-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/mage-flow-edit-turbo-bf16-mlx-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/mage-flow-edit-turbo-bf16-mlx-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/mage-flow-edit-turbo-q4-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/mage-flow-edit-turbo-q4-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/mage-flow-edit-turbo-q4-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/mage-flow-edit-turbo-q4-mlx-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/mage-flow-edit-turbo-q4-mlx-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/mage-flow-edit-turbo-q4-mlx-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/mage-flow-edit-turbo-q8-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/mage-flow-edit-turbo-q8-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/mage-flow-edit-turbo-q8-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/mage-flow-edit-turbo-q8-mlx-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/mage-flow-edit-turbo-q8-mlx-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/mage-flow-edit-turbo-q8-mlx-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/mage-flow-turbo-bf16-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/mage-flow-turbo-bf16-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/mage-flow-turbo-bf16-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/minimax-h3-bf16-candle-evidence.json",
@@ -692,57 +650,39 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
     ),
     (
         "docs/calibration/sc-22738/qwen-image-edit-2511-bf16-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/qwen-image-edit-2511-bf16-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/qwen-image-edit-2511-bf16-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/qwen-image-edit-2511-bf16-mlx-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/qwen-image-edit-2511-bf16-mlx-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/qwen-image-edit-2511-bf16-mlx-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/qwen-image-edit-2511-lightning-bf16-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/qwen-image-edit-2511-lightning-bf16-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/qwen-image-edit-2511-lightning-bf16-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/qwen-image-edit-2511-lightning-q4-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/qwen-image-edit-2511-lightning-q4-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/qwen-image-edit-2511-lightning-q4-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/qwen-image-edit-2511-lightning-q8-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/qwen-image-edit-2511-lightning-q8-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/qwen-image-edit-2511-lightning-q8-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/qwen-image-edit-2511-q4-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/qwen-image-edit-2511-q4-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/qwen-image-edit-2511-q4-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/qwen-image-edit-2511-q4-mlx-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/qwen-image-edit-2511-q4-mlx-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/qwen-image-edit-2511-q4-mlx-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/qwen-image-edit-2511-q8-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/qwen-image-edit-2511-q8-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/qwen-image-edit-2511-q8-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/qwen-image-edit-2511-q8-mlx-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/qwen-image-edit-2511-q8-mlx-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/qwen-image-edit-2511-q8-mlx-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/qwen-image-q4-candle-evidence.json",
@@ -766,21 +706,15 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
     ),
     (
         "docs/calibration/sc-22738/realvisxl-lightning-bf16-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/realvisxl-lightning-bf16-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/realvisxl-lightning-bf16-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/realvisxl-lightning-q4-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/realvisxl-lightning-q4-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/realvisxl-lightning-q4-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/realvisxl-lightning-q8-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/realvisxl-lightning-q8-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/realvisxl-lightning-q8-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/realvisxl-q4-candle-evidence.json",
@@ -808,9 +742,7 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
     ),
     (
         "docs/calibration/sc-22738/sana-sprint-1600m-bf16-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/sana-sprint-1600m-bf16-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/sana-sprint-1600m-bf16-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/sana-sprint-1600m-bf16-mlx-evidence.json",
@@ -826,9 +758,7 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
     ),
     (
         "docs/calibration/sc-22738/scail2-14b-bf16-mlx-exceeded-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/scail2-14b-bf16-mlx-exceeded-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/scail2-14b-bf16-mlx-exceeded-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/scail2-14b-q4-candle-evidence.json",
@@ -872,9 +802,7 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
     ),
     (
         "docs/calibration/sc-22738/sd3-5-large-turbo-bf16-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/sd3-5-large-turbo-bf16-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/sd3-5-large-turbo-bf16-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/sd3-5-large-turbo-bf16-mlx-evidence.json",
@@ -882,9 +810,7 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
     ),
     (
         "docs/calibration/sc-22738/sd3-5-large-turbo-q4-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/sd3-5-large-turbo-q4-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/sd3-5-large-turbo-q4-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/sd3-5-large-turbo-q4-mlx-evidence.json",
@@ -892,9 +818,7 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
     ),
     (
         "docs/calibration/sc-22738/sd3-5-large-turbo-q8-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/sd3-5-large-turbo-q8-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/sd3-5-large-turbo-q8-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/sd3-5-large-turbo-q8-mlx-evidence.json",
@@ -938,9 +862,7 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
     ),
     (
         "docs/calibration/sc-22738/sensenova-u1-8b-bf16-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/sensenova-u1-8b-bf16-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/sensenova-u1-8b-bf16-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/sensenova-u1-8b-bf16-mlx-evidence.json",
@@ -948,183 +870,123 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
     ),
     (
         "docs/calibration/sc-22738/sensenova-u1-8b-fast-bf16-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/sensenova-u1-8b-fast-bf16-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/sensenova-u1-8b-fast-bf16-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/sensenova-u1-8b-fast-bf16-mlx-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/sensenova-u1-8b-fast-bf16-mlx-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/sensenova-u1-8b-fast-bf16-mlx-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/sensenova-u1-8b-fast-q4-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/sensenova-u1-8b-fast-q4-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/sensenova-u1-8b-fast-q4-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/sensenova-u1-8b-fast-q4-mlx-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/sensenova-u1-8b-fast-q4-mlx-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/sensenova-u1-8b-fast-q4-mlx-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/sensenova-u1-8b-fast-q8-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/sensenova-u1-8b-fast-q8-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/sensenova-u1-8b-fast-q8-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/sensenova-u1-8b-fast-q8-mlx-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/sensenova-u1-8b-fast-q8-mlx-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/sensenova-u1-8b-fast-q8-mlx-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-bf16-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-bf16-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-bf16-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-bf16-mlx-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-bf16-mlx-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-bf16-mlx-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-fast-bf16-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-fast-bf16-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-fast-bf16-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-fast-bf16-mlx-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-fast-bf16-mlx-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-fast-bf16-mlx-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-fast-q4-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-fast-q4-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-fast-q4-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-fast-q4-mlx-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-fast-q4-mlx-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-fast-q4-mlx-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-fast-q8-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-fast-q8-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-fast-q8-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-fast-q8-mlx-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-fast-q8-mlx-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-fast-q8-mlx-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-q4-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-q4-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-q4-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-q4-mlx-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-q4-mlx-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-q4-mlx-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-q8-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-q8-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-q8-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-q8-mlx-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-q8-mlx-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-q8-mlx-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-bf16-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-bf16-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-bf16-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-bf16-mlx-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-bf16-mlx-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-bf16-mlx-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-fast-bf16-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-fast-bf16-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-fast-bf16-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-fast-bf16-mlx-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-fast-bf16-mlx-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-fast-bf16-mlx-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-fast-q4-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-fast-q4-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-fast-q4-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-fast-q4-mlx-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-fast-q4-mlx-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-fast-q4-mlx-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-fast-q8-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-fast-q8-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-fast-q8-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-fast-q8-mlx-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-fast-q8-mlx-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-fast-q8-mlx-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-q4-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-q4-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-q4-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-q4-mlx-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-q4-mlx-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-q4-mlx-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-q8-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-q8-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-q8-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-q8-mlx-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-q8-mlx-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-q8-mlx-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/sensenova-u1-8b-q4-candle-evidence.json",
@@ -1152,21 +1014,15 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
     ),
     (
         "docs/calibration/sc-22738/wan-2-2-i2v-14b-bf16-mlx-exceeded-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/wan-2-2-i2v-14b-bf16-mlx-exceeded-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/wan-2-2-i2v-14b-bf16-mlx-exceeded-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/wan-2-2-i2v-14b-q4-mlx-exceeded-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/wan-2-2-i2v-14b-q4-mlx-exceeded-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/wan-2-2-i2v-14b-q4-mlx-exceeded-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/wan-2-2-i2v-14b-q8-mlx-exceeded-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/wan-2-2-i2v-14b-q8-mlx-exceeded-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/wan-2-2-i2v-14b-q8-mlx-exceeded-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/wan-2-2-q4-candle-evidence.json",
@@ -1186,9 +1042,7 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
     ),
     (
         "docs/calibration/sc-22738/wan-2-2-t2v-14b-bf16-mlx-exceeded-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-22738/wan-2-2-t2v-14b-bf16-mlx-exceeded-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-22738/wan-2-2-t2v-14b-bf16-mlx-exceeded-evidence.json"),
     ),
     (
         "docs/calibration/sc-22738/z-image-bf16-candle-evidence.json",
@@ -1284,9 +1138,7 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
     ),
     (
         "docs/calibration/sc-25690/iris-3b-restore-bf16-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-25690/iris-3b-restore-bf16-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-25690/iris-3b-restore-bf16-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-25690/iris-3b-restore-bf16-mlx-evidence.json",
@@ -1294,39 +1146,27 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
     ),
     (
         "docs/calibration/sc-25909/qwen-image-2-1-turbo-bf16-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-25909/qwen-image-2-1-turbo-bf16-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-25909/qwen-image-2-1-turbo-bf16-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-25909/qwen-image-2-1-turbo-bf16-mlx-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-25909/qwen-image-2-1-turbo-bf16-mlx-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-25909/qwen-image-2-1-turbo-bf16-mlx-evidence.json"),
     ),
     (
         "docs/calibration/sc-25909/qwen-image-2-1-turbo-q4-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-25909/qwen-image-2-1-turbo-q4-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-25909/qwen-image-2-1-turbo-q4-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-25909/qwen-image-2-1-turbo-q4-mlx-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-25909/qwen-image-2-1-turbo-q4-mlx-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-25909/qwen-image-2-1-turbo-q4-mlx-evidence.json"),
     ),
     (
         "docs/calibration/sc-25909/qwen-image-2-1-turbo-q8-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-25909/qwen-image-2-1-turbo-q8-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-25909/qwen-image-2-1-turbo-q8-candle-evidence.json"),
     ),
     (
         "docs/calibration/sc-25909/qwen-image-2-1-turbo-q8-mlx-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sc-25909/qwen-image-2-1-turbo-q8-mlx-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sc-25909/qwen-image-2-1-turbo-q8-mlx-evidence.json"),
     ),
     (
         "docs/calibration/sw-7490/ideogram-4-6-dev-bf16-candle-evidence.json",
@@ -1440,45 +1280,31 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
     ),
     (
         "docs/calibration/sw-f363-candle/minimax-h3-image-bf16-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sw-f363-candle/minimax-h3-image-bf16-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sw-f363-candle/minimax-h3-image-bf16-candle-evidence.json"),
     ),
     (
         "docs/calibration/sw-f363-candle/minimax-h3-image-bf16-candle-optimized-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sw-f363-candle/minimax-h3-image-bf16-candle-optimized-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sw-f363-candle/minimax-h3-image-bf16-candle-optimized-evidence.json"),
     ),
     (
         "docs/calibration/sw-f363-candle/minimax-h3-image-q4-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sw-f363-candle/minimax-h3-image-q4-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sw-f363-candle/minimax-h3-image-q4-candle-evidence.json"),
     ),
     (
         "docs/calibration/sw-f363-candle/minimax-h3-image-q4-candle-lora-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sw-f363-candle/minimax-h3-image-q4-candle-lora-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sw-f363-candle/minimax-h3-image-q4-candle-lora-evidence.json"),
     ),
     (
         "docs/calibration/sw-f363-candle/minimax-h3-image-q4-candle-optimized-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sw-f363-candle/minimax-h3-image-q4-candle-optimized-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sw-f363-candle/minimax-h3-image-q4-candle-optimized-evidence.json"),
     ),
     (
         "docs/calibration/sw-f363-candle/minimax-h3-image-q8-candle-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sw-f363-candle/minimax-h3-image-q8-candle-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sw-f363-candle/minimax-h3-image-q8-candle-evidence.json"),
     ),
     (
         "docs/calibration/sw-f363-candle/minimax-h3-image-q8-candle-optimized-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sw-f363-candle/minimax-h3-image-q8-candle-optimized-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sw-f363-candle/minimax-h3-image-q8-candle-optimized-evidence.json"),
     ),
     (
         "docs/calibration/sw-f363-q8/minimax-h3-image-q8-mlx-evidence.json",
@@ -1486,9 +1312,7 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
     ),
     (
         "docs/calibration/sw-f363-q8/minimax-h3-image-q8-mlx-optimized-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sw-f363-q8/minimax-h3-image-q8-mlx-optimized-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sw-f363-q8/minimax-h3-image-q8-mlx-optimized-evidence.json"),
     ),
     (
         "docs/calibration/sw-f363/minimax-h3-image-bf16-mlx-evidence.json",
@@ -1496,9 +1320,7 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
     ),
     (
         "docs/calibration/sw-f363/minimax-h3-image-bf16-mlx-optimized-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sw-f363/minimax-h3-image-bf16-mlx-optimized-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sw-f363/minimax-h3-image-bf16-mlx-optimized-evidence.json"),
     ),
     (
         "docs/calibration/sw-f363/minimax-h3-image-q4-mlx-evidence.json",
@@ -1506,15 +1328,2119 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
     ),
     (
         "docs/calibration/sw-f363/minimax-h3-image-q4-mlx-lora-evidence.json",
-        include_str!(
-            "../../../docs/calibration/sw-f363/minimax-h3-image-q4-mlx-lora-evidence.json"
-        ),
+        include_str!("../../../docs/calibration/sw-f363/minimax-h3-image-q4-mlx-lora-evidence.json"),
     ),
     (
         "docs/calibration/sw-f363/minimax-h3-image-q4-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f363/minimax-h3-image-q4-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-base-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-base-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-base-bf16-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-base-bf16-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-base-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-base-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-base-bf16-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-base-bf16-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-base-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-base-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-base-q4-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-base-q4-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-base-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-base-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-base-q4-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-base-q4-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-base-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-base-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-base-q8-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-base-q8-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-base-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-base-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-base-q8-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-base-q8-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-flash-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-flash-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-flash-bf16-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-flash-bf16-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-flash-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-flash-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-flash-bf16-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-flash-bf16-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-flash-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-flash-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-flash-q4-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-flash-q4-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-flash-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-flash-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-flash-q4-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-flash-q4-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-flash-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-flash-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-flash-q8-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-flash-q8-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-flash-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-flash-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-flash-q8-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-flash-q8-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-hd-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-hd-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-hd-bf16-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-hd-bf16-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-hd-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-hd-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-hd-bf16-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-hd-bf16-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-hd-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-hd-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-hd-q4-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-hd-q4-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-hd-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-hd-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-hd-q4-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-hd-q4-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-hd-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-hd-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-hd-q8-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-hd-q8-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-hd-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-hd-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/chroma1-hd-q8-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/chroma1-hd-q8-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux-dev-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux-dev-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux-dev-bf16-candle-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux-dev-bf16-candle-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux-dev-bf16-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux-dev-bf16-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux-dev-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux-dev-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux-dev-bf16-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux-dev-bf16-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux-dev-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux-dev-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux-dev-q4-candle-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux-dev-q4-candle-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux-dev-q4-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux-dev-q4-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux-dev-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux-dev-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux-dev-q4-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux-dev-q4-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux-dev-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux-dev-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux-dev-q8-candle-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux-dev-q8-candle-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux-dev-q8-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux-dev-q8-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux-dev-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux-dev-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux-dev-q8-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux-dev-q8-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux-schnell-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux-schnell-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux-schnell-bf16-candle-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux-schnell-bf16-candle-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux-schnell-bf16-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux-schnell-bf16-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux-schnell-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux-schnell-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux-schnell-bf16-mlx-optimized-evidence.json",
         include_str!(
-            "../../../docs/calibration/sw-f363/minimax-h3-image-q4-mlx-optimized-evidence.json"
+            "../../../docs/calibration/sw-f398/flux-schnell-bf16-mlx-optimized-evidence.json"
         ),
+    ),
+    (
+        "docs/calibration/sw-f398/flux-schnell-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux-schnell-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux-schnell-q4-candle-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux-schnell-q4-candle-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux-schnell-q4-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux-schnell-q4-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux-schnell-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux-schnell-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux-schnell-q4-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux-schnell-q4-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux-schnell-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux-schnell-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux-schnell-q8-candle-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux-schnell-q8-candle-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux-schnell-q8-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux-schnell-q8-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux-schnell-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux-schnell-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux-schnell-q8-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux-schnell-q8-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-dev-bf16-candle-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-dev-bf16-candle-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-dev-bf16-mlx-exceeded-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-dev-bf16-mlx-exceeded-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-dev-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-dev-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-dev-q4-candle-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-dev-q4-candle-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-dev-q4-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-dev-q4-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-dev-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-dev-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-dev-q4-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-dev-q4-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-dev-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-dev-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-dev-q8-candle-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-dev-q8-candle-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-dev-q8-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-dev-q8-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-dev-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-dev-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-dev-q8-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-dev-q8-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-klein-9b-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-klein-9b-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-klein-9b-bf16-candle-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-klein-9b-bf16-candle-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-klein-9b-bf16-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-klein-9b-bf16-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-klein-9b-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-klein-9b-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-klein-9b-bf16-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/flux2-klein-9b-bf16-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-klein-9b-kv-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-klein-9b-kv-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-klein-9b-kv-bf16-candle-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-klein-9b-kv-bf16-candle-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-klein-9b-kv-bf16-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-klein-9b-kv-bf16-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-klein-9b-kv-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-klein-9b-kv-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-klein-9b-kv-bf16-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-klein-9b-kv-bf16-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-klein-9b-kv-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-klein-9b-kv-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-klein-9b-kv-q4-candle-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-klein-9b-kv-q4-candle-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-klein-9b-kv-q4-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-klein-9b-kv-q4-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-klein-9b-kv-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-klein-9b-kv-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-klein-9b-kv-q4-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-klein-9b-kv-q4-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-klein-9b-kv-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-klein-9b-kv-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-klein-9b-kv-q8-candle-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-klein-9b-kv-q8-candle-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-klein-9b-kv-q8-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-klein-9b-kv-q8-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-klein-9b-kv-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-klein-9b-kv-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-klein-9b-kv-q8-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-klein-9b-kv-q8-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-klein-9b-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-klein-9b-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-klein-9b-q4-candle-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-klein-9b-q4-candle-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-klein-9b-q4-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-klein-9b-q4-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-klein-9b-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-klein-9b-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-klein-9b-q4-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-klein-9b-q4-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-klein-9b-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-klein-9b-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-klein-9b-q8-candle-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-klein-9b-q8-candle-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-klein-9b-q8-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-klein-9b-q8-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-klein-9b-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-klein-9b-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/flux2-klein-9b-q8-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/flux2-klein-9b-q8-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ideogram-4-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ideogram-4-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ideogram-4-bf16-candle-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ideogram-4-bf16-candle-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ideogram-4-bf16-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ideogram-4-bf16-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ideogram-4-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ideogram-4-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ideogram-4-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ideogram-4-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ideogram-4-q4-candle-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ideogram-4-q4-candle-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ideogram-4-q4-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ideogram-4-q4-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ideogram-4-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ideogram-4-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ideogram-4-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ideogram-4-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ideogram-4-q8-candle-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ideogram-4-q8-candle-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ideogram-4-q8-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ideogram-4-q8-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ideogram-4-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ideogram-4-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ideogram-4-turbo-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ideogram-4-turbo-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ideogram-4-turbo-bf16-candle-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ideogram-4-turbo-bf16-candle-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ideogram-4-turbo-bf16-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ideogram-4-turbo-bf16-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ideogram-4-turbo-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ideogram-4-turbo-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ideogram-4-turbo-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ideogram-4-turbo-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ideogram-4-turbo-q4-candle-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ideogram-4-turbo-q4-candle-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ideogram-4-turbo-q4-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ideogram-4-turbo-q4-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ideogram-4-turbo-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ideogram-4-turbo-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ideogram-4-turbo-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ideogram-4-turbo-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ideogram-4-turbo-q8-candle-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ideogram-4-turbo-q8-candle-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ideogram-4-turbo-q8-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ideogram-4-turbo-q8-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ideogram-4-turbo-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ideogram-4-turbo-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/illustrious-xl-v1-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/illustrious-xl-v1-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/illustrious-xl-v1-bf16-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/illustrious-xl-v1-bf16-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/illustrious-xl-v1-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/illustrious-xl-v1-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/illustrious-xl-v1-bf16-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/illustrious-xl-v1-bf16-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/illustrious-xl-v1-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/illustrious-xl-v1-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/illustrious-xl-v1-q4-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/illustrious-xl-v1-q4-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/illustrious-xl-v1-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/illustrious-xl-v1-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/illustrious-xl-v1-q4-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/illustrious-xl-v1-q4-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/illustrious-xl-v1-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/illustrious-xl-v1-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/illustrious-xl-v1-q8-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/illustrious-xl-v1-q8-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/illustrious-xl-v1-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/illustrious-xl-v1-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/illustrious-xl-v1-q8-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/illustrious-xl-v1-q8-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/illustrious-xl-v2-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/illustrious-xl-v2-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/illustrious-xl-v2-bf16-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/illustrious-xl-v2-bf16-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/illustrious-xl-v2-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/illustrious-xl-v2-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/illustrious-xl-v2-bf16-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/illustrious-xl-v2-bf16-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/illustrious-xl-v2-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/illustrious-xl-v2-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/illustrious-xl-v2-q4-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/illustrious-xl-v2-q4-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/illustrious-xl-v2-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/illustrious-xl-v2-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/illustrious-xl-v2-q4-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/illustrious-xl-v2-q4-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/illustrious-xl-v2-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/illustrious-xl-v2-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/illustrious-xl-v2-q8-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/illustrious-xl-v2-q8-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/illustrious-xl-v2-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/illustrious-xl-v2-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/illustrious-xl-v2-q8-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/illustrious-xl-v2-q8-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/iris-3b-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/iris-3b-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/iris-3b-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/iris-3b-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/iris-3b-bf16-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/iris-3b-bf16-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/iris-3b-depth-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/iris-3b-depth-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/iris-3b-depth-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/iris-3b-depth-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/iris-3b-depth-bf16-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/iris-3b-depth-bf16-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/iris-3b-restore-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/iris-3b-restore-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/iris-3b-restore-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/iris-3b-restore-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/iris-3b-restore-bf16-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/iris-3b-restore-bf16-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/kolors-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/kolors-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/kolors-bf16-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/kolors-bf16-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/kolors-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/kolors-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/kolors-bf16-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/kolors-bf16-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/kolors-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/kolors-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/kolors-q4-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/kolors-q4-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/kolors-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/kolors-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/kolors-q4-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/kolors-q4-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/kolors-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/kolors-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/kolors-q8-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/kolors-q8-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/kolors-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/kolors-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/kolors-q8-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/kolors-q8-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/krea-2-raw-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/krea-2-raw-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/krea-2-raw-bf16-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/krea-2-raw-bf16-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/krea-2-raw-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/krea-2-raw-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/krea-2-raw-bf16-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/krea-2-raw-bf16-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/krea-2-raw-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/krea-2-raw-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/krea-2-raw-q4-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/krea-2-raw-q4-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/krea-2-raw-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/krea-2-raw-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/krea-2-raw-q4-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/krea-2-raw-q4-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/krea-2-raw-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/krea-2-raw-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/krea-2-raw-q8-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/krea-2-raw-q8-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/krea-2-raw-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/krea-2-raw-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/krea-2-raw-q8-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/krea-2-raw-q8-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/krea-2-turbo-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/krea-2-turbo-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/krea-2-turbo-bf16-candle-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/krea-2-turbo-bf16-candle-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/krea-2-turbo-bf16-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/krea-2-turbo-bf16-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/krea-2-turbo-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/krea-2-turbo-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/krea-2-turbo-bf16-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/krea-2-turbo-bf16-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/krea-2-turbo-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/krea-2-turbo-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/krea-2-turbo-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/krea-2-turbo-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/krea-2-turbo-q4-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/krea-2-turbo-q4-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/krea-2-turbo-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/krea-2-turbo-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/krea-2-turbo-q8-candle-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/krea-2-turbo-q8-candle-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/krea-2-turbo-q8-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/krea-2-turbo-q8-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/krea-2-turbo-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/krea-2-turbo-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/krea-2-turbo-q8-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/krea-2-turbo-q8-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/krea-realtime-14b-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/krea-realtime-14b-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ltx-2-3-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ltx-2-3-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ltx-2-3-bf16-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ltx-2-3-bf16-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ltx-2-3-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ltx-2-3-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ltx-2-3-q4-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ltx-2-3-q4-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ltx-2-3-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ltx-2-3-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ltx-2-3-q4-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ltx-2-3-q4-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ltx-2-3-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ltx-2-3-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ltx-2-3-q8-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ltx-2-3-q8-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ltx-2-5-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ltx-2-5-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ltx-2-5-bf16-candle-resident-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/ltx-2-5-bf16-candle-resident-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/ltx-2-5-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ltx-2-5-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ltx-2-5-bf16-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ltx-2-5-bf16-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ltx-2-5-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ltx-2-5-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ltx-2-5-q4-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ltx-2-5-q4-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ltx-2-5-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ltx-2-5-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ltx-2-5-q4-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ltx-2-5-q4-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ltx-2-5-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ltx-2-5-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ltx-2-5-q8-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ltx-2-5-q8-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ltx-2-5-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ltx-2-5-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ltx-2-5-q8-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ltx-2-5-q8-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/minimax-h3-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/minimax-h3-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/minimax-h3-bf16-candle-resident-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/minimax-h3-bf16-candle-resident-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/minimax-h3-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/minimax-h3-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/minimax-h3-bf16-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/minimax-h3-bf16-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/minimax-h3-image-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/minimax-h3-image-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/minimax-h3-image-bf16-candle-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/minimax-h3-image-bf16-candle-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/minimax-h3-image-bf16-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/minimax-h3-image-bf16-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/minimax-h3-image-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/minimax-h3-image-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/minimax-h3-image-bf16-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/minimax-h3-image-bf16-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/minimax-h3-image-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/minimax-h3-image-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/minimax-h3-image-q4-candle-lora-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/minimax-h3-image-q4-candle-lora-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/minimax-h3-image-q4-candle-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/minimax-h3-image-q4-candle-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/minimax-h3-image-q4-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/minimax-h3-image-q4-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/minimax-h3-image-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/minimax-h3-image-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/minimax-h3-image-q4-mlx-lora-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/minimax-h3-image-q4-mlx-lora-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/minimax-h3-image-q4-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/minimax-h3-image-q4-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/minimax-h3-image-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/minimax-h3-image-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/minimax-h3-image-q8-candle-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/minimax-h3-image-q8-candle-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/minimax-h3-image-q8-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/minimax-h3-image-q8-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/minimax-h3-image-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/minimax-h3-image-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/minimax-h3-image-q8-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/minimax-h3-image-q8-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/minimax-h3-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/minimax-h3-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/minimax-h3-q4-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/minimax-h3-q4-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/minimax-h3-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/minimax-h3-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/minimax-h3-q4-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/minimax-h3-q4-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/minimax-h3-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/minimax-h3-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/minimax-h3-q8-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/minimax-h3-q8-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/minimax-h3-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/minimax-h3-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/minimax-h3-q8-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/minimax-h3-q8-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/minimax-h3-ref-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/minimax-h3-ref-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/minimax-h3-ref-bf16-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/minimax-h3-ref-bf16-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/minimax-h3-ref-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/minimax-h3-ref-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/minimax-h3-ref-bf16-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/minimax-h3-ref-bf16-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/minimax-h3-ref-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/minimax-h3-ref-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/minimax-h3-ref-q4-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/minimax-h3-ref-q4-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/minimax-h3-ref-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/minimax-h3-ref-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/minimax-h3-ref-q4-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/minimax-h3-ref-q4-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/minimax-h3-ref-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/minimax-h3-ref-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/minimax-h3-ref-q8-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/minimax-h3-ref-q8-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/minimax-h3-ref-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/minimax-h3-ref-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/minimax-h3-ref-q8-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/minimax-h3-ref-q8-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-2-1-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-2-1-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-2-1-bf16-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-2-1-bf16-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-2-1-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-2-1-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-2-1-bf16-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/qwen-image-2-1-bf16-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-2-1-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-2-1-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-2-1-q4-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-2-1-q4-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-2-1-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-2-1-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-2-1-q4-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/qwen-image-2-1-q4-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-2-1-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-2-1-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-2-1-q8-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-2-1-q8-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-2-1-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-2-1-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-2-1-q8-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/qwen-image-2-1-q8-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-2-1-turbo-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-2-1-turbo-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-2-1-turbo-bf16-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-2-1-turbo-bf16-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-2-1-turbo-bf16-mlx-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/qwen-image-2-1-turbo-bf16-mlx-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-2-1-turbo-bf16-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/qwen-image-2-1-turbo-bf16-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-2-1-turbo-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-2-1-turbo-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-2-1-turbo-q4-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-2-1-turbo-q4-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-2-1-turbo-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-2-1-turbo-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-2-1-turbo-q4-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/qwen-image-2-1-turbo-q4-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-2-1-turbo-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-2-1-turbo-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-2-1-turbo-q8-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-2-1-turbo-q8-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-2-1-turbo-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-2-1-turbo-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-2-1-turbo-q8-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/qwen-image-2-1-turbo-q8-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-bf16-candle-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-bf16-candle-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-bf16-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-bf16-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-edit-2511-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-edit-2511-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-edit-2511-bf16-candle-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-edit-2511-bf16-candle-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-edit-2511-bf16-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-edit-2511-bf16-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-edit-2511-bf16-mlx-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/qwen-image-edit-2511-bf16-mlx-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-edit-2511-bf16-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/qwen-image-edit-2511-bf16-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-edit-2511-lightning-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-edit-2511-lightning-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-edit-2511-lightning-bf16-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-edit-2511-lightning-bf16-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-edit-2511-lightning-bf16-mlx-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/qwen-image-edit-2511-lightning-bf16-mlx-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-edit-2511-lightning-bf16-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/qwen-image-edit-2511-lightning-bf16-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-edit-2511-lightning-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-edit-2511-lightning-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-edit-2511-lightning-q4-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-edit-2511-lightning-q4-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-edit-2511-lightning-q4-mlx-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/qwen-image-edit-2511-lightning-q4-mlx-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-edit-2511-lightning-q4-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/qwen-image-edit-2511-lightning-q4-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-edit-2511-lightning-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-edit-2511-lightning-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-edit-2511-lightning-q8-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-edit-2511-lightning-q8-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-edit-2511-lightning-q8-mlx-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/qwen-image-edit-2511-lightning-q8-mlx-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-edit-2511-lightning-q8-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/qwen-image-edit-2511-lightning-q8-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-edit-2511-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-edit-2511-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-edit-2511-q4-candle-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-edit-2511-q4-candle-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-edit-2511-q4-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-edit-2511-q4-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-edit-2511-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-edit-2511-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-edit-2511-q4-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/qwen-image-edit-2511-q4-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-edit-2511-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-edit-2511-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-edit-2511-q8-candle-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-edit-2511-q8-candle-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-edit-2511-q8-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-edit-2511-q8-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-edit-2511-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-edit-2511-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-edit-2511-q8-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/qwen-image-edit-2511-q8-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-q8-candle-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-q8-candle-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-q8-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-q8-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/qwen-image-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/qwen-image-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/realvisxl-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/realvisxl-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/realvisxl-bf16-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/realvisxl-bf16-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/realvisxl-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/realvisxl-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/realvisxl-bf16-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/realvisxl-bf16-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/realvisxl-lightning-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/realvisxl-lightning-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/realvisxl-lightning-bf16-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/realvisxl-lightning-bf16-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/realvisxl-lightning-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/realvisxl-lightning-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/realvisxl-lightning-bf16-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/realvisxl-lightning-bf16-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/realvisxl-lightning-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/realvisxl-lightning-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/realvisxl-lightning-q4-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/realvisxl-lightning-q4-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/realvisxl-lightning-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/realvisxl-lightning-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/realvisxl-lightning-q4-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/realvisxl-lightning-q4-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/realvisxl-lightning-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/realvisxl-lightning-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/realvisxl-lightning-q8-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/realvisxl-lightning-q8-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/realvisxl-lightning-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/realvisxl-lightning-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/realvisxl-lightning-q8-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/realvisxl-lightning-q8-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/realvisxl-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/realvisxl-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/realvisxl-q4-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/realvisxl-q4-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/realvisxl-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/realvisxl-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/realvisxl-q4-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/realvisxl-q4-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/realvisxl-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/realvisxl-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/realvisxl-q8-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/realvisxl-q8-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/realvisxl-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/realvisxl-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/realvisxl-q8-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/realvisxl-q8-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sana-1600m-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sana-1600m-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sana-1600m-bf16-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sana-1600m-bf16-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sana-1600m-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sana-1600m-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sana-1600m-bf16-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sana-1600m-bf16-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sana-1600m-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sana-1600m-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sana-1600m-q4-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sana-1600m-q4-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sana-1600m-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sana-1600m-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sana-1600m-q8-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sana-1600m-q8-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sana-sprint-1600m-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sana-sprint-1600m-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sana-sprint-1600m-bf16-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sana-sprint-1600m-bf16-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sana-sprint-1600m-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sana-sprint-1600m-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sana-sprint-1600m-bf16-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sana-sprint-1600m-bf16-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sana-sprint-1600m-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sana-sprint-1600m-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sana-sprint-1600m-q4-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sana-sprint-1600m-q4-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sana-sprint-1600m-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sana-sprint-1600m-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sana-sprint-1600m-q8-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sana-sprint-1600m-q8-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/scail2-14b-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/scail2-14b-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-large-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-large-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-large-bf16-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-large-bf16-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-large-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-large-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-large-bf16-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-large-bf16-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-large-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-large-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-large-q4-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-large-q4-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-large-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-large-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-large-q4-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-large-q4-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-large-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-large-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-large-q8-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-large-q8-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-large-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-large-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-large-q8-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-large-q8-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-large-turbo-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-large-turbo-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-large-turbo-bf16-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-large-turbo-bf16-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-large-turbo-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-large-turbo-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-large-turbo-bf16-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-large-turbo-bf16-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-large-turbo-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-large-turbo-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-large-turbo-q4-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-large-turbo-q4-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-large-turbo-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-large-turbo-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-large-turbo-q4-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-large-turbo-q4-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-large-turbo-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-large-turbo-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-large-turbo-q8-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-large-turbo-q8-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-large-turbo-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-large-turbo-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-large-turbo-q8-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-large-turbo-q8-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-medium-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-medium-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-medium-bf16-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-medium-bf16-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-medium-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-medium-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-medium-bf16-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-medium-bf16-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-medium-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-medium-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-medium-q4-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-medium-q4-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-medium-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-medium-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-medium-q4-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-medium-q4-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-medium-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-medium-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-medium-q8-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-medium-q8-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-medium-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-medium-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sd3-5-medium-q8-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sd3-5-medium-q8-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sdxl-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sdxl-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sdxl-bf16-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sdxl-bf16-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sdxl-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sdxl-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sdxl-bf16-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sdxl-bf16-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sdxl-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sdxl-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sdxl-q4-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sdxl-q4-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sdxl-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sdxl-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sdxl-q4-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sdxl-q4-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sdxl-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sdxl-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sdxl-q8-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sdxl-q8-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sdxl-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sdxl-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sdxl-q8-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sdxl-q8-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sensenova-u1-8b-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sensenova-u1-8b-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sensenova-u1-8b-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sensenova-u1-8b-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sensenova-u1-8b-fast-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sensenova-u1-8b-fast-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sensenova-u1-8b-fast-bf16-mlx-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/sensenova-u1-8b-fast-bf16-mlx-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/sensenova-u1-8b-fast-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sensenova-u1-8b-fast-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sensenova-u1-8b-fast-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sensenova-u1-8b-fast-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sensenova-u1-8b-fast-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sensenova-u1-8b-fast-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sensenova-u1-8b-fast-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sensenova-u1-8b-fast-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-bf16-mlx-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-bf16-mlx-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-fast-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-fast-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-fast-bf16-mlx-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-fast-bf16-mlx-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-fast-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-fast-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-fast-q4-mlx-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-fast-q4-mlx-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-fast-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-fast-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-fast-q8-mlx-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-fast-q8-mlx-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-q4-mlx-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-q4-mlx-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-q8-mlx-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-q8-mlx-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v3-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sensenova-u1-8b-infographic-v3-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v3-bf16-mlx-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/sensenova-u1-8b-infographic-v3-bf16-mlx-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v3-fast-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sensenova-u1-8b-infographic-v3-fast-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v3-fast-bf16-mlx-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/sensenova-u1-8b-infographic-v3-fast-bf16-mlx-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v3-fast-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sensenova-u1-8b-infographic-v3-fast-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v3-fast-q4-mlx-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/sensenova-u1-8b-infographic-v3-fast-q4-mlx-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v3-fast-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sensenova-u1-8b-infographic-v3-fast-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v3-fast-q8-mlx-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/sensenova-u1-8b-infographic-v3-fast-q8-mlx-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v3-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sensenova-u1-8b-infographic-v3-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v3-q4-mlx-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/sensenova-u1-8b-infographic-v3-q4-mlx-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v3-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sensenova-u1-8b-infographic-v3-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v3-q8-mlx-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/sensenova-u1-8b-infographic-v3-q8-mlx-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/sensenova-u1-8b-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sensenova-u1-8b-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sensenova-u1-8b-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sensenova-u1-8b-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sensenova-u1-8b-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sensenova-u1-8b-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/sensenova-u1-8b-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/sensenova-u1-8b-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/supra2-img-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/supra2-img-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/supra2-img-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/supra2-img-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/wan-2-2-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/wan-2-2-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/wan-2-2-bf16-candle-resident-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/wan-2-2-bf16-candle-resident-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/wan-2-2-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/wan-2-2-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/wan-2-2-bf16-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/wan-2-2-bf16-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/wan-2-2-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/wan-2-2-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/wan-2-2-q4-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/wan-2-2-q4-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/wan-2-2-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/wan-2-2-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/wan-2-2-q4-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/wan-2-2-q4-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/wan-2-2-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/wan-2-2-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/wan-2-2-q8-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/wan-2-2-q8-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/wan-2-2-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/wan-2-2-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/wan-2-2-q8-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/wan-2-2-q8-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-bf16-candle-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-bf16-candle-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-bf16-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-bf16-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-bf16-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-bf16-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-edit-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-edit-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-edit-bf16-candle-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-edit-bf16-candle-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-edit-bf16-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-edit-bf16-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-edit-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-edit-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-edit-bf16-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-edit-bf16-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-edit-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-edit-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-edit-q4-candle-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-edit-q4-candle-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-edit-q4-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-edit-q4-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-edit-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-edit-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-edit-q4-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-edit-q4-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-edit-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-edit-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-edit-q8-candle-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-edit-q8-candle-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-edit-q8-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-edit-q8-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-edit-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-edit-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-edit-q8-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-edit-q8-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-q4-candle-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-q4-candle-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-q4-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-q4-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-q4-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-q4-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-q8-candle-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-q8-candle-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-q8-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-q8-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-q8-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-q8-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-turbo-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-turbo-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-turbo-bf16-candle-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-turbo-bf16-candle-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-turbo-bf16-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-turbo-bf16-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-turbo-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-turbo-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-turbo-bf16-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-turbo-bf16-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-turbo-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-turbo-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-turbo-q4-candle-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-turbo-q4-candle-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-turbo-q4-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-turbo-q4-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-turbo-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-turbo-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-turbo-q4-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-turbo-q4-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-turbo-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-turbo-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-turbo-q8-candle-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-turbo-q8-candle-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-turbo-q8-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-turbo-q8-candle-resident-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-turbo-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-turbo-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/z-image-turbo-q8-mlx-optimized-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/z-image-turbo-q8-mlx-optimized-evidence.json"),
     ),
     (
         "docs/generated/krea-candle-five-rung-sc-11045.json",
@@ -2056,6 +3982,21 @@ pub struct MemoryAnchorStore {
     /// Sampled accounting observations, NEVER input to the legacy residency/allocator laws.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub observed_operating_envelopes: Vec<ObservedOperatingEnvelope>,
+    /// Training anchor rows (`SW-7422` / `MMA-6`, `E1`, `E2`): measured resident and optimized
+    /// peaks per trainable model quant, scaled by resolution × batch, adapter rank, ranks per
+    /// busiest device, and REPA teacher with zero model-file reads at runtime.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub training_anchors: Vec<TrainingMemoryAnchor>,
+    /// Measured resident and optimized anchors for LLM and vision-language model quants
+    /// (`SW-7421` / `MMA-5`, `E1`, `E2`). Absent when empty so stores written before it existed
+    /// parse and round-trip byte-identically.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub llm_vlm_anchors: Vec<LlmVlmAnchor>,
+    /// Measured audio anchors (YuE, YuE2, SheetSage2 transcription — `SW-7423` / `MMA-7`, `E1`,
+    /// `E2`). Two anchors per model quant (`resident` and `optimized`, or `resident_and_optimized`),
+    /// scaled linearly in tokens at runtime without reading model files or loader-closure currency.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub audio_anchors: Vec<AudioMemoryAnchor>,
 }
 
 /// Exact executed recipe identity. Hashes bind actual native structs, not requested profiles.
@@ -2659,11 +4600,55 @@ pub struct AnchorMeasuredRegime {
     pub attention_chunked: bool,
 }
 
+/// Explicit two-anchor role of one [`MemoryAnchor`] row (`SW-7418` / `MMA-2`, `E1`).
+///
+/// Every packaged image and video row declares its role so no row can stand in for the other
+/// anchor:
+/// * `Resident` — measured peak with no memory optimization engaged (or staged for an
+///   always-staging engine such as MLX `minimax_h3_image`).
+/// * `Optimized` — measured peak with every equivalent measure the engine implements engaged at
+///   once.
+/// * `ResidentAndOptimized` — engine implements no equivalent measure, so one capture is both
+///   anchors.
+/// * `Interim` — Candle lane-default staged capture (or other partial capture), retained as a D5
+///   interim derivation source and explicitly neither of the two anchors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AnchorRole {
+    Resident,
+    Optimized,
+    ResidentAndOptimized,
+    Interim,
+}
+
+impl AnchorRole {
+    pub const fn as_key(self) -> &'static str {
+        match self {
+            Self::Resident => "resident",
+            Self::Optimized => "optimized",
+            Self::ResidentAndOptimized => "resident_and_optimized",
+            Self::Interim => "interim",
+        }
+    }
+
+    pub const fn is_resident(self) -> bool {
+        matches!(self, Self::Resident | Self::ResidentAndOptimized)
+    }
+
+    pub const fn is_optimized(self) -> bool {
+        matches!(self, Self::Optimized | Self::ResidentAndOptimized)
+    }
+}
+
 /// One measured anchor: identity plus the peak decomposition of exactly one retained render.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MemoryAnchor {
     pub id: String,
+    /// Canonical model-quant identity (`<modelId>:<backend>:<tier>[:<variant>:<decoder>]`,
+    /// `SW-7418` / `MMA-2`). Written on every packaged image and video anchor row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_quant_id: Option<String>,
     pub model_id: String,
     /// Catalog family of `model_id`, carried for diagnostics and for the anchor-extraction receipt.
     ///
@@ -2692,12 +4677,21 @@ pub struct MemoryAnchor {
     /// not a wildcard — because a record that never named a variant cannot certify one.
     pub transformer_variant: Option<Ltx25TransformerVariant>,
     pub decoder: Option<Ltx25Decoder>,
-    /// SW-F363: which regime anchor of its cell this row is. `None` on every
-    /// [`MemoryAnchorStore::anchors`] row (the cell's derivation anchor) and `Some` on every
-    /// [`MemoryAnchorStore::regime_anchors`] row; bound to the source record's
-    /// `target.anchorRegime` in both directions by [`validate_anchor`].
+    /// SW-F363 / SW-7418: which regime slot of its cell this row occupies in `regimeAnchors`.
+    /// `None` on every [`MemoryAnchorStore::anchors`] row and `Some` on every
+    /// [`MemoryAnchorStore::regime_anchors`] row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub regime: Option<AnchorRegime>,
+    /// Explicit two-anchor role (`SW-7418` / `MMA-2`, `E1`), marking whether this row is the
+    /// model quant's resident anchor, optimized anchor, both (no measures implemented), or a D5
+    /// interim capture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_role: Option<AnchorRole>,
+    /// Equivalent measures implemented by the engine for this model quant (`SW-7418` / `MMA-2`),
+    /// used by D5 interim derivation so a model quant missing its optimized anchor derives only
+    /// the measures its engine actually implements.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub implemented_measures: Option<AnchorMeasuredRegime>,
     pub mode: String,
     /// The anchor was measured overlay-free; a future overlay anchor is a new row, never a reuse.
     pub overlay: Option<String>,
@@ -2733,14 +4727,21 @@ pub struct MemoryAnchor {
     /// own retained evidence, never a blanket switch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub underived_reason: Option<String>,
-    /// The resident byte size of the measured model's components at the anchor's tier
-    /// (sc-22663), when the retained record states them. The derivation law takes components as
-    /// an explicit argument — the worker supplies the live contract's asset facts — so this field
-    /// is a carried fact for readers and for a future extractor that can read a record's contract
-    /// snapshot, not a prerequisite: today's retained records state no component bytes and every
-    /// packaged row is `None`.
+    /// Resident byte sizes of the model quant's core components (`conditioning`, `transformer`,
+    /// `decoder`) at the row's tier (`SW-7418` / `MMA-2`, `E1`). Populated on every packaged
+    /// image and video anchor row so runtime derivation needs zero model-file reads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub component_bytes: Option<ComponentBytes>,
+    /// Additional bytes for components loaded only by specific job modes beyond the anchor's base
+    /// mode (e.g. `edit_image` VAE/vision encoder, `image_to_video` VAE encoder; `SW-7418` /
+    /// `MMA-2`, `E2`). Added when deriving another mode of the same model quant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode_component_bytes: Option<BTreeMap<String, u64>>,
+    /// Architecture facts of the model quant (`SW-7417`, `SW-7418`, `E1`), carried on every
+    /// packaged image and video anchor row so admission scales geometry, partly optimized
+    /// compositions, and cross-mode requests without reading model files on disk.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub architecture_facts: Option<ArchitectureFacts>,
     /// The provider contract classifies `staged_residency` STRUCTURALLY NOT APPLICABLE on this
     /// anchor's lane (sc-22734), so the cell has no staged composition to be measured in.
     ///
@@ -2907,6 +4908,8 @@ pub fn load_memory_anchors(raw: &str) -> Result<MemoryAnchorStore, String> {
     validate_component_deltas(&store)?;
     validate_exceeded_bounds(&store)?;
     validate_observed_operating_envelopes(&store)?;
+    validate_training_anchors(&store)?;
+    validate_audio_anchors(&store)?;
     Ok(store)
 }
 
@@ -3519,14 +5522,103 @@ fn validate_anchor_with_sources(
             != decoder_key_opt(anchor.decoder)
         || str_at(record, "calibrationFingerprint").as_deref()
             != Some(anchor.source.calibration_fingerprint.as_str())
-        // SW-F363: both directions, like the pipeline axes — a regime capture cannot anchor a
-        // cell's derivation row, and a base capture cannot be filed as a regime.
-        || str_at(target, "anchorRegime").as_deref() != anchor.regime.map(AnchorRegime::as_key)
     {
         return Err(format!(
             "memory anchor {} identity disagrees with its source record {}",
             anchor.id, anchor.source.record_id
         ));
+    }
+    // SW-F363 / SW-7418: when the source record explicitly carries `target.anchorRegime`, bind it
+    // in both directions. When the source record predates `target.anchorRegime` (a promoted
+    // historical resident or fully optimized capture under E1), `store.anchors` rows keep
+    // `regime = None` while promoted `store.regime_anchors` rows may carry `Some(Resident)` or
+    // `Some(Optimized)` provided their measured regime is consistent with the promoted slot.
+    let record_regime = str_at(target, "anchorRegime");
+    if let Some(ref rec_regime) = record_regime {
+        if anchor.regime.map(AnchorRegime::as_key) != Some(rec_regime.as_str()) {
+            return Err(format!(
+                "memory anchor {} identity disagrees with its source record {}",
+                anchor.id, anchor.source.record_id
+            ));
+        }
+    } else if let Some(promoted_regime) = anchor.regime {
+        if !anchor.id.starts_with("regime:") {
+            return Err(format!(
+                "memory anchor {} identity disagrees with its source record {}",
+                anchor.id, anchor.source.record_id
+            ));
+        }
+        match promoted_regime {
+            AnchorRegime::Resident => {
+                let valid_resident = !anchor.measured_regime.decode_tiled
+                    && !anchor.measured_regime.attention_chunked
+                    && !anchor.measured_regime.transformer_windowed
+                    && (!anchor.measured_regime.staged
+                        || anchor.staged_residency_unconditional
+                        || anchor.staged_residency_structurally_not_applicable);
+                if !valid_resident {
+                    return Err(format!(
+                        "memory anchor {} identity disagrees with its source record {}",
+                        anchor.id, anchor.source.record_id
+                    ));
+                }
+            }
+            AnchorRegime::Optimized => {
+                let any_engaged = anchor.measured_regime.staged
+                    || anchor.measured_regime.decode_tiled
+                    || anchor.measured_regime.attention_chunked
+                    || anchor.measured_regime.transformer_windowed;
+                if !any_engaged {
+                    return Err(format!(
+                        "memory anchor {} identity disagrees with its source record {}",
+                        anchor.id, anchor.source.record_id
+                    ));
+                }
+            }
+            AnchorRegime::Lora => {
+                return Err(format!(
+                    "memory anchor {} identity disagrees with its source record {}",
+                    anchor.id, anchor.source.record_id
+                ));
+            }
+        }
+    }
+    if let Some(ref quant_id) = anchor.model_quant_id {
+        let expected = anchor.canonical_model_quant_id();
+        if quant_id != &expected {
+            return Err(format!(
+                "memory anchor {} modelQuantId {quant_id} disagrees with canonical identity {expected}",
+                anchor.id
+            ));
+        }
+    }
+    if let Some(role) = anchor.anchor_role {
+        if role.is_resident() {
+            let valid_resident = !anchor.measured_regime.decode_tiled
+                && !anchor.measured_regime.attention_chunked
+                && !anchor.measured_regime.transformer_windowed
+                && (!anchor.measured_regime.staged
+                    || anchor.staged_residency_unconditional
+                    || anchor.staged_residency_structurally_not_applicable);
+            if !valid_resident {
+                return Err(format!(
+                    "memory anchor {} declares role {} but measured regime {:?} is not resident",
+                    anchor.id,
+                    role.as_key(),
+                    anchor.measured_regime
+                ));
+            }
+        }
+    }
+    if let Some(ref mode_components) = anchor.mode_component_bytes {
+        for (mode_key, &bytes) in mode_components {
+            if mode_key.trim().is_empty() || bytes == 0 {
+                return Err(format!(
+                    "memory anchor {} declares invalid modeComponentBytes entry ({mode_key:?}: {bytes})",
+                    anchor.id
+                ));
+            }
+        }
     }
     let load_shape_key = match anchor.load_shape {
         AnchorLoadShape::EagerMaterialization => "eager_materialization",
@@ -3696,6 +5788,22 @@ fn validate_anchor_with_sources(
             "memory anchor {} states component bytes that sum to zero",
             anchor.id
         ));
+    }
+    if let Some(facts) = anchor.architecture_facts {
+        let zero_axis = facts.attention_heads == Some(0)
+            || facts.head_dim == Some(0)
+            || facts.transformer_blocks == Some(0)
+            || facts.patch_size == Some(0)
+            || facts.latent_channels == Some(0)
+            || facts.vae_spatial_scale == Some(0)
+            || facts.vae_temporal_scale == Some(0)
+            || facts.activation_dtype_width == Some(0);
+        if zero_axis {
+            return Err(format!(
+                "memory anchor {} states a zero architecture fact axis",
+                anchor.id
+            ));
+        }
     }
     Ok(())
 }
@@ -4032,6 +6140,531 @@ impl MemoryAnchorStore {
                 && anchor.transformer_variant.is_none()
                 && anchor.decoder.is_none()
         })
+    }
+
+    /// Two-anchor lookup for one model quant (`SW-7417`, `SW-7418`, `E1`, `D5`, `E7`).
+    ///
+    /// Reads both `regime_anchors` and `anchors`, never crosses transformer-variant / decoder
+    /// axes, skips overlay/LoRA rows, and NEVER consults loader-closure digests or currency
+    /// (`E7`). Respects explicit [`AnchorRole`] annotations so no row can stand in for the other
+    /// anchor.
+    pub fn anchors_for_model_quant(&self, key: &ModelQuantKey<'_>) -> ModelQuantAnchors<'_> {
+        let matches_quant = |anchor: &MemoryAnchor| {
+            anchor.model_id == key.model_id
+                && anchor.backend == key.backend
+                && anchor.tier == key.tier
+                && anchor.transformer_variant == key.transformer_variant
+                && anchor.decoder == key.decoder
+                && anchor.overlay.is_none()
+                && anchor.regime != Some(AnchorRegime::Lora)
+        };
+
+        let is_fully_optimized = |anchor: &MemoryAnchor| match anchor.anchor_role {
+            Some(role) => role.is_optimized(),
+            None => {
+                anchor.regime == Some(AnchorRegime::Optimized)
+                    || (anchor.measured_regime.decode_tiled
+                        && anchor.measured_regime.transformer_windowed
+                        && anchor.measured_regime.attention_chunked
+                        && anchor.measured_regime.staged)
+            }
+        };
+
+        let is_true_resident = |anchor: &MemoryAnchor| match anchor.anchor_role {
+            Some(role) => role.is_resident(),
+            None => {
+                anchor.regime == Some(AnchorRegime::Resident)
+                    || (!anchor.measured_regime.decode_tiled
+                        && !anchor.measured_regime.transformer_windowed
+                        && !anchor.measured_regime.attention_chunked
+                        && (!anchor.measured_regime.staged
+                            || anchor.staged_residency_unconditional
+                            || anchor.staged_residency_structurally_not_applicable))
+            }
+        };
+
+        let optimized = self
+            .regime_anchors
+            .iter()
+            .find(|anchor| matches_quant(anchor) && is_fully_optimized(anchor))
+            .or_else(|| {
+                self.anchors
+                    .iter()
+                    .find(|anchor| matches_quant(anchor) && is_fully_optimized(anchor))
+            });
+
+        let resident = self
+            .regime_anchors
+            .iter()
+            .find(|anchor| matches_quant(anchor) && is_true_resident(anchor))
+            .or_else(|| {
+                self.anchors
+                    .iter()
+                    .find(|anchor| matches_quant(anchor) && is_true_resident(anchor))
+            });
+
+        // Base derivation row (e.g. Candle staged lane-default row) usable as a D5 interim
+        // derivation source before the campaign captures the optimized anchor.
+        let interim_source = self.anchors.iter().find(|anchor| {
+            matches_quant(anchor)
+                && match anchor.anchor_role {
+                    Some(AnchorRole::Interim) => true,
+                    Some(_) => false,
+                    None => !is_fully_optimized(anchor),
+                }
+        });
+
+        ModelQuantAnchors {
+            resident,
+            optimized,
+            interim_source,
+        }
+    }
+
+    /// Compute the canonical anchor-geometry minimum summary for one model quant (`SW-7418`,
+    /// `E1`, `D5`, `AC2`, `AC3`).
+    pub fn cell_minimum(&self, key: &ModelQuantKey<'_>) -> CellMinimumSummary {
+        self.anchors_for_model_quant(key)
+            .minimum_at_anchor_geometry()
+    }
+
+    /// The measured optimized anchor for `key`, if retained in `regime_anchors` or `anchors`.
+    pub fn optimized_anchor_for(&self, key: &ModelQuantKey<'_>) -> Option<&MemoryAnchor> {
+        self.anchors_for_model_quant(key).optimized
+    }
+
+    /// The measured resident anchor for `key`, if retained in `regime_anchors` or `anchors`.
+    pub fn resident_anchor_for(&self, key: &ModelQuantKey<'_>) -> Option<&MemoryAnchor> {
+        self.anchors_for_model_quant(key).resident
+    }
+}
+
+/// Model-quant identity for two-anchor lookups (`SW-7417`, `SW-7418`, `E1`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModelQuantKey<'a> {
+    pub model_id: &'a str,
+    pub backend: AnchorBackend,
+    pub tier: &'a str,
+    pub transformer_variant: Option<Ltx25TransformerVariant>,
+    pub decoder: Option<Ltx25Decoder>,
+}
+
+impl<'a> ModelQuantKey<'a> {
+    pub const fn image(model_id: &'a str, backend: AnchorBackend, tier: &'a str) -> Self {
+        Self {
+            model_id,
+            backend,
+            tier,
+            transformer_variant: None,
+            decoder: None,
+        }
+    }
+
+    pub const fn video(
+        model_id: &'a str,
+        backend: AnchorBackend,
+        tier: &'a str,
+        transformer_variant: Option<Ltx25TransformerVariant>,
+        decoder: Option<Ltx25Decoder>,
+    ) -> Self {
+        Self {
+            model_id,
+            backend,
+            tier,
+            transformer_variant,
+            decoder,
+        }
+    }
+
+    pub const fn llm_vlm(model_id: &'a str, backend: AnchorBackend, tier: &'a str) -> Self {
+        Self {
+            model_id,
+            backend,
+            tier,
+            transformer_variant: None,
+            decoder: None,
+        }
+    }
+
+    pub fn canonical_id(&self) -> String {
+        canonical_model_quant_id(
+            self.model_id,
+            self.backend,
+            self.tier,
+            self.transformer_variant,
+            self.decoder,
+        )
+    }
+}
+
+pub(crate) fn canonical_model_quant_id(
+    model_id: &str,
+    backend: AnchorBackend,
+    tier: &str,
+    transformer_variant: Option<Ltx25TransformerVariant>,
+    decoder: Option<Ltx25Decoder>,
+) -> String {
+    if transformer_variant.is_some() || decoder.is_some() {
+        format!(
+            "{model_id}:{}:{tier}:{}:{}",
+            backend.as_key(),
+            variant_key_opt(transformer_variant),
+            decoder_key_opt(decoder),
+        )
+    } else {
+        format!("{model_id}:{}:{tier}", backend.as_key())
+    }
+}
+
+/// Basis of a cell's anchor-geometry minimum (`SW-7418`, `E1`, `D5`, `AC2`, `AC3`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CellMinimumBasis {
+    Measured,
+    AnchorDerived,
+    None,
+}
+
+impl CellMinimumBasis {
+    pub const fn as_key(self) -> &'static str {
+        match self {
+            Self::Measured => "measured",
+            Self::AnchorDerived => "anchor_derived",
+            Self::None => "none",
+        }
+    }
+}
+
+/// Canonical anchor-geometry minimum and two-anchor report for one model quant (`SW-7418`, `E1`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CellMinimumSummary {
+    pub minimum_bytes: Option<u64>,
+    pub basis: CellMinimumBasis,
+    pub source_anchor_id: Option<String>,
+    pub resident_anchor_id: Option<String>,
+    pub resident_peak_bytes: Option<u64>,
+    pub optimized_anchor_id: Option<String>,
+    pub optimized_peak_bytes: Option<u64>,
+    /// When both anchors exist and the resident anchor is derivable, the D5 resident-derived
+    /// estimate of the optimized composition at the optimized anchor's geometry (report-only).
+    pub resident_derived_optimized_bytes: Option<u64>,
+}
+
+/// Resident, optimized, and optional D5 interim anchors for one model quant (`E1`, `D5`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ModelQuantAnchors<'a> {
+    /// Measured peak with no memory optimization engaged (or the staged capture for an
+    /// always-staging engine such as MLX `minimax_h3_image`).
+    pub resident: Option<&'a MemoryAnchor>,
+    /// Measured peak with every equivalent measure engaged (`regime: optimized`).
+    pub optimized: Option<&'a MemoryAnchor>,
+    /// Lane-default derivation row (e.g. Candle staged row) usable for D5 interim derivation when
+    /// `optimized` is not yet captured.
+    pub interim_source: Option<&'a MemoryAnchor>,
+}
+
+impl<'a> ModelQuantAnchors<'a> {
+    /// Derive a partly optimized composition between the resident and optimized anchors (`SW-7418`
+    /// / `MMA-2`, `E1`, `AC1`).
+    ///
+    /// Follows `REQUIREMENTS.md` E1 directly: starts from the resident anchor's phase
+    /// decomposition (charging exact component drops for `staged` / `transformer_window` and never
+    /// attributing untiled VAE decode activation savings to `staged`), and substitutes the
+    /// optimized anchor's measured bounded phase terms only for the bounded measures the
+    /// composition actually engages (accounting for un-windowed transformer residency carried into
+    /// decode/denoise when `transformer_window` is off), clamping each phase to `[opt, res]` at
+    /// matching geometry.
+    ///
+    /// Guarantees at the common geometry:
+    /// * Resident composition -> resident anchor peak.
+    /// * Fully optimized composition -> optimized anchor peak.
+    /// * Any partly optimized composition -> lies between the optimized and resident anchor peaks.
+    pub fn derive_between_anchors(
+        &self,
+        request: &ImageDeriveRequest,
+        components: ComponentBytes,
+        facts: ArchitectureFacts,
+    ) -> Option<AnchorDerivedPhases> {
+        let res = self.resident?;
+        let opt = self.optimized?;
+        if res.geometry.frames != 1
+            || opt.geometry.frames != 1
+            || request.width == 0
+            || request.height == 0
+            || request.batch == 0
+        {
+            return None;
+        }
+        let mut scale_req = OptimizedImageScaleRequest::new(request.width, request.height);
+        scale_req.batch = request.batch;
+        scale_req.conditioning_tokens = request.conditioning_tokens;
+
+        let res_phases = res.scale_optimized_image_peak(&scale_req, facts)?;
+        let opt_phases = opt.scale_optimized_image_peak(&scale_req, facts)?;
+
+        if res.id == opt.id {
+            return Some(opt_phases);
+        }
+
+        let regime = request.regime;
+        let opt_reg = opt.measured_regime;
+        let res_reg = res.measured_regime;
+
+        let req_tiled = regime.decode_tile.is_some();
+        let req_attn = regime.attention_chunk_scores.is_some();
+        let req_win = regime.transformer_window.is_some();
+
+        // Exact endpoint matches guarantee E1's resident -> res_phases and optimized -> opt_phases
+        // invariants even when a lane drops conditioning via streaming/deferred load shape.
+        if regime.staged == opt_reg.staged
+            && req_tiled == opt_reg.decode_tiled
+            && req_attn == opt_reg.attention_chunked
+            && req_win == opt_reg.transformer_windowed
+            && regime.transformer_window.is_none_or(|w| w <= 1)
+        {
+            return Some(opt_phases);
+        }
+        if regime.staged == res_reg.staged
+            && req_tiled == res_reg.decode_tiled
+            && req_attn == res_reg.attention_chunked
+            && req_win == res_reg.transformer_windowed
+        {
+            return Some(res_phases);
+        }
+
+        let clamp_between = |value: u64, opt_val: u64, res_val: u64| -> u64 {
+            let (lo, hi) = if opt_val <= res_val {
+                (opt_val, res_val)
+            } else {
+                (res_val, opt_val)
+            };
+            value.clamp(lo, hi)
+        };
+
+        let opt_transformer = if opt_reg.transformer_windowed {
+            windowed_transformer_bytes(components.transformer, Some(1), facts.transformer_blocks)
+        } else {
+            components.transformer
+        };
+        let req_transformer = windowed_transformer_bytes(
+            components.transformer,
+            regime.transformer_window,
+            facts.transformer_blocks,
+        );
+        let extra_transformer_over_opt = req_transformer.saturating_sub(opt_transformer);
+        let transformer_drop_from_res = components.transformer.saturating_sub(req_transformer);
+
+        // 1. Conditioning phase: staged residency drops non-conditioning weights.
+        let conditioning = if !res_reg.staged && opt_reg.staged && regime.staged {
+            opt_phases.conditioning
+        } else {
+            res_phases.conditioning
+        };
+
+        // 2. Denoise phase:
+        //    - When bounded attention is engaged (and measured by `opt`), substitute `opt`'s
+        //      measured bounded-attention denoise term and add back un-engaged residency
+        //      (`conditioning` when `!staged`, extra transformer blocks when not 1-window).
+        //    - Otherwise start from `res`'s denoise phase and charge only exact component drops
+        //      (`conditioning` when `staged`, transformer window drop when windowed).
+        let denoise = if !res_reg.attention_chunked && opt_reg.attention_chunked && req_attn {
+            let mut val = opt_phases.denoise;
+            if opt_reg.staged && !regime.staged {
+                val = val.saturating_add(components.conditioning);
+            }
+            if opt_reg.transformer_windowed {
+                val = val.saturating_add(extra_transformer_over_opt);
+            }
+            clamp_between(val, opt_phases.denoise, res_phases.denoise)
+        } else if !opt_reg.attention_chunked
+            && !res_reg.transformer_windowed
+            && opt_reg.transformer_windowed
+            && req_win
+        {
+            let mut val = opt_phases.denoise;
+            if opt_reg.staged && !regime.staged {
+                val = val.saturating_add(components.conditioning);
+            }
+            val = val.saturating_add(extra_transformer_over_opt);
+            clamp_between(val, opt_phases.denoise, res_phases.denoise)
+        } else if !opt_reg.attention_chunked
+            && !opt_reg.transformer_windowed
+            && !res_reg.staged
+            && opt_reg.staged
+        {
+            if regime.staged {
+                opt_phases.denoise
+            } else {
+                res_phases.denoise
+            }
+        } else {
+            let mut val = res_phases.denoise;
+            if !res_reg.staged && opt_reg.staged && regime.staged {
+                val = val.saturating_sub(components.conditioning);
+            }
+            if !res_reg.transformer_windowed && req_win {
+                val = val.saturating_sub(transformer_drop_from_res);
+            }
+            clamp_between(val, opt_phases.denoise, res_phases.denoise)
+        };
+
+        // 3. Decode phase:
+        //    - When tiled decode is engaged (and measured by `opt`), substitute `opt`'s measured
+        //      tiled decode term and add back any un-engaged residency (`conditioning` when
+        //      `!staged`, and un-windowed transformer bytes carried into decode when
+        //      `transformer_window` is off).
+        //    - When tiled decode is OFF, start from `res`'s untiled decode phase and subtract only
+        //      exact component drops (`conditioning` when `staged`, transformer window drop when
+        //      windowed) — NEVER attributing untiled VAE decode activation savings to `staged`.
+        let decode = if !res_reg.decode_tiled && opt_reg.decode_tiled && req_tiled {
+            let mut val = opt_phases.decode;
+            if opt_reg.staged && !regime.staged {
+                val = val.saturating_add(components.conditioning);
+            }
+            if opt_reg.transformer_windowed {
+                val = val.saturating_add(extra_transformer_over_opt);
+            }
+            clamp_between(val, opt_phases.decode, res_phases.decode)
+        } else if !opt_reg.decode_tiled
+            && !opt_reg.transformer_windowed
+            && !res_reg.staged
+            && opt_reg.staged
+        {
+            if regime.staged {
+                opt_phases.decode
+            } else {
+                res_phases.decode
+            }
+        } else {
+            let mut val = res_phases.decode;
+            if !res_reg.staged && opt_reg.staged && regime.staged {
+                val = val.saturating_sub(components.conditioning);
+            }
+            if !res_reg.transformer_windowed && req_win {
+                val = val.saturating_sub(transformer_drop_from_res);
+            }
+            clamp_between(val, opt_phases.decode, res_phases.decode)
+        };
+
+        Some(AnchorDerivedPhases {
+            conditioning,
+            denoise,
+            decode,
+        })
+    }
+
+    /// Derive a partly optimized composition between both anchors using the store's own recorded
+    /// `component_bytes` and `architecture_facts` with zero model-file reads (`SW-7418`, `AC1`).
+    pub fn derive_between_anchors_from_store(
+        &self,
+        request: &ImageDeriveRequest,
+    ) -> Option<AnchorDerivedPhases> {
+        let components = self
+            .resident
+            .and_then(MemoryAnchor::resolved_component_bytes)
+            .or_else(|| {
+                self.optimized
+                    .and_then(MemoryAnchor::resolved_component_bytes)
+            })?;
+        let facts = self
+            .resident
+            .and_then(MemoryAnchor::resolved_architecture_facts)
+            .or_else(|| {
+                self.optimized
+                    .and_then(MemoryAnchor::resolved_architecture_facts)
+            })
+            .unwrap_or_default();
+        self.derive_between_anchors(request, components, facts)
+    }
+
+    /// Canonical minimum at the anchor geometry for this model quant (`SW-7418`, `E1`, `D5`,
+    /// `AC2`, `AC3`).
+    pub fn minimum_at_anchor_geometry(&self) -> CellMinimumSummary {
+        let resident_anchor_id = self.resident.map(|a| a.id.clone());
+        let resident_peak_bytes = self.resident.map(MemoryAnchor::measured_peak_bytes);
+        let optimized_anchor_id = self.optimized.map(|a| a.id.clone());
+        let optimized_peak_bytes = self.optimized.map(MemoryAnchor::measured_peak_bytes);
+
+        if let Some(opt) = self.optimized {
+            let resident_derived_optimized_bytes = self.resident.and_then(|res| {
+                if res.id == opt.id || res.underived_reason.is_some() {
+                    return None;
+                }
+                if res.geometry.frames == 1 {
+                    let components = res.resolved_component_bytes()?;
+                    let facts = res.resolved_architecture_facts().unwrap_or_default();
+                    let req =
+                        OptimizedImageScaleRequest::new(opt.geometry.width, opt.geometry.height);
+                    res.derive_d5_interim_image_minimum(&req, components, facts)
+                        .map(AnchorDerivedPhases::peak_bytes)
+                } else {
+                    res.derive_d5_interim_video_minimum(
+                        opt.geometry.width,
+                        opt.geometry.height,
+                        opt.geometry.frames,
+                        None,
+                        0,
+                    )
+                    .map(AnchorDerivedPhases::peak_bytes)
+                }
+            });
+            return CellMinimumSummary {
+                minimum_bytes: Some(opt.measured_peak_bytes()),
+                basis: CellMinimumBasis::Measured,
+                source_anchor_id: Some(opt.id.clone()),
+                resident_anchor_id,
+                resident_peak_bytes,
+                optimized_anchor_id,
+                optimized_peak_bytes,
+                resident_derived_optimized_bytes,
+            };
+        }
+
+        if let Some(base) = self.resident.or(self.interim_source) {
+            if base.underived_reason.is_none() {
+                let derived = if base.geometry.frames == 1 {
+                    base.resolved_component_bytes().and_then(|components| {
+                        let facts = base.resolved_architecture_facts().unwrap_or_default();
+                        let req = OptimizedImageScaleRequest::new(
+                            base.geometry.width,
+                            base.geometry.height,
+                        );
+                        base.derive_d5_interim_image_minimum(&req, components, facts)
+                    })
+                } else {
+                    base.derive_d5_interim_video_minimum(
+                        base.geometry.width,
+                        base.geometry.height,
+                        base.geometry.frames,
+                        None,
+                        0,
+                    )
+                };
+                if let Some(phases) = derived {
+                    return CellMinimumSummary {
+                        minimum_bytes: Some(phases.peak_bytes().min(base.measured_peak_bytes())),
+                        basis: CellMinimumBasis::AnchorDerived,
+                        source_anchor_id: Some(base.id.clone()),
+                        resident_anchor_id,
+                        resident_peak_bytes,
+                        optimized_anchor_id,
+                        optimized_peak_bytes,
+                        resident_derived_optimized_bytes: None,
+                    };
+                }
+            }
+        }
+
+        CellMinimumSummary {
+            minimum_bytes: None,
+            basis: CellMinimumBasis::None,
+            source_anchor_id: None,
+            resident_anchor_id,
+            resident_peak_bytes,
+            optimized_anchor_id,
+            optimized_peak_bytes,
+            resident_derived_optimized_bytes: None,
+        }
     }
 }
 
@@ -4809,6 +7442,1873 @@ impl MemoryAnchor {
             ArchitectureFacts::default(),
         )
     }
+
+    /// Canonical model-quant identity string for this anchor row (`SW-7418` / `MMA-2`).
+    pub fn canonical_model_quant_id(&self) -> String {
+        canonical_model_quant_id(
+            &self.model_id,
+            self.backend,
+            &self.tier,
+            self.transformer_variant,
+            self.decoder,
+        )
+    }
+
+    /// Measured maximum across the three active phase peaks (`conditioning`, `denoise`, `decode`).
+    pub const fn measured_peak_bytes(&self) -> u64 {
+        let mut peak = self.phase_active_peak_bytes.conditioning;
+        if self.phase_active_peak_bytes.denoise > peak {
+            peak = self.phase_active_peak_bytes.denoise;
+        }
+        if self.phase_active_peak_bytes.decode > peak {
+            peak = self.phase_active_peak_bytes.decode;
+        }
+        peak
+    }
+
+    /// Extra component bytes loaded only by `mode` when `mode` differs from this anchor's measured
+    /// mode (`SW-7418`, `E2`), or `0` when none is recorded.
+    pub fn mode_component_bytes_for(&self, mode: &str) -> u64 {
+        let canonical = match mode {
+            "edit" => "edit_image",
+            other => other,
+        };
+        if canonical == self.mode {
+            return 0;
+        }
+        self.mode_component_bytes
+            .as_ref()
+            .and_then(|map| map.get(canonical).or_else(|| map.get(mode)))
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Component bytes for this anchor row (`SW-7417`, `SW-7418`, `E1`).
+    ///
+    /// Reads the row's serialized [`Self::component_bytes`] written by the extractor; keeps the
+    /// verified `minimax_h3_image` fallback only for synthetic test fixtures that omit the field.
+    pub fn resolved_component_bytes(&self) -> Option<ComponentBytes> {
+        if let Some(components) = self.component_bytes {
+            return Some(components);
+        }
+        minimax_h3_image_catalog_component_bytes(&self.model_id, self.backend, &self.tier)
+    }
+
+    /// Architecture facts for this anchor row (`SW-7417`, `SW-7418`, `E1`).
+    ///
+    /// Reads the row's serialized [`Self::architecture_facts`] written by the extractor; keeps the
+    /// verified `minimax_h3_image` fallback only for synthetic test fixtures that omit the field.
+    pub fn resolved_architecture_facts(&self) -> Option<ArchitectureFacts> {
+        if let Some(facts) = self.architecture_facts {
+            return Some(facts);
+        }
+        minimax_h3_image_architecture_facts(&self.model_id)
+    }
+
+    /// Optimized request regime implied by this row's `implemented_measures` (or the full four-rung
+    /// optimized composition when `implemented_measures` is omitted on a synthetic fixture).
+    pub fn optimized_request_regime(&self) -> RequestRegime {
+        let measures = self.implemented_measures.unwrap_or(AnchorMeasuredRegime {
+            staged: !self.staged_residency_structurally_not_applicable,
+            decode_tiled: true,
+            attention_chunked: true,
+            transformer_windowed: true,
+        });
+        RequestRegime {
+            staged: measures.staged || self.staged_residency_unconditional,
+            decode_tile: measures.decode_tiled.then_some(DecodeTile {
+                edge: 256,
+                overlap: 64,
+            }),
+            attention_chunk_scores: measures.attention_chunked.then_some(64 * 1024 * 1024),
+            transformer_window: measures.transformer_windowed.then_some(1),
+        }
+    }
+
+    /// The [`RequestRegime`] that preserves this anchor's exact [`Self::measured_regime`] when
+    /// invoking the existing phase estimator [`Self::derive_phase_peaks`].
+    fn measured_request_regime(&self) -> RequestRegime {
+        RequestRegime {
+            staged: self.measured_regime.staged,
+            decode_tile: self.measured_regime.decode_tiled.then_some(DecodeTile {
+                edge: 256,
+                overlap: 64,
+            }),
+            attention_chunk_scores: self
+                .measured_regime
+                .attention_chunked
+                .then_some(64 * 1024 * 1024),
+            transformer_window: self.measured_regime.transformer_windowed.then_some(1),
+        }
+    }
+
+    /// Scale an untiled decode phase peak from `anchor_pixels` to `request_pixels * batch`,
+    /// holding `resident_dec` fixed and scaling the activation residue `anchor_decode - resident_dec`
+    /// proportionally to output pixel area × batch — the exact same scaling law used by
+    /// [`Self::derive_image_phase_split`].
+    fn scale_untiled_decode_phase(
+        anchor_decode: u64,
+        resident_dec: i128,
+        request_pixels: i128,
+        anchor_pixels: i128,
+        batch: i128,
+    ) -> Option<u64> {
+        let dec_residue = i128::from(anchor_decode) - resident_dec;
+        if dec_residue < 0 || anchor_pixels <= 0 || request_pixels <= 0 || batch <= 0 {
+            return None;
+        }
+        let dec_scaled = scale_up(dec_residue, request_pixels * batch, anchor_pixels);
+        positive(resident_dec + dec_scaled)
+    }
+
+    /// Scale a measured optimized image anchor to the request geometry and mode (`SW-7417`,
+    /// `SW-7418`, `E2`).
+    ///
+    /// Per phase, bounded terms (transformer residency window, decode tile, attention score chunk)
+    /// stay fixed at the anchor's measured level when engaged, while unbounded terms preserve
+    /// [`Self::measured_regime`] and reuse [`Self::derive_phase_peaks`] / untiled activation-residue
+    /// scaling so untiled decoders (such as `resident_and_optimized` anchors with
+    /// `decode_tiled == false`) and unchunked attention scale with request geometry × batch.
+    /// Geometry-dependent terms (latents, token hidden states, output decode buffer, conditioning
+    /// embeddings, reference image latents/tokens) are scaled from the anchor canvas to the
+    /// request canvas × batch. When `request.mode` differs from `self.mode`, mode-only component
+    /// bytes from [`Self::mode_component_bytes`] and their activation are added to conditioning;
+    /// any recorded `request.overlay_bytes` are added to denoise.
+    ///
+    /// Exact anchor geometry (`canvas == anchor_canvas`, `batch == 1`, matching reference count,
+    /// matching mode, zero overlay bytes) yields zero delta and returns the anchor's exact
+    /// measured peak.
+    pub fn scale_optimized_image_peak(
+        &self,
+        request: &OptimizedImageScaleRequest,
+        facts: ArchitectureFacts,
+    ) -> Option<AnchorDerivedPhases> {
+        if self.geometry.frames != 1
+            || self.geometry.width == 0
+            || self.geometry.height == 0
+            || request.width == 0
+            || request.height == 0
+        {
+            return None;
+        }
+        let batch = u128::from(request.batch.max(1));
+        let (req_w, req_h) = inference_canvas(&self.provider, request.width, request.height);
+        let (anc_w, anc_h) =
+            inference_canvas(&self.provider, self.geometry.width, self.geometry.height);
+        let req_pixels = u128::from(req_w) * u128::from(req_h);
+        let anc_pixels = u128::from(anc_w) * u128::from(anc_h);
+
+        let vae_scale = u128::from(facts.vae_spatial_scale.unwrap_or(8).max(1));
+        let patch = u128::from(facts.patch_size.unwrap_or(2).max(1));
+        let latent_channels = u128::from(facts.latent_channels.unwrap_or(16).max(1));
+        let dtype_bytes = u128::from(facts.activation_dtype_width.unwrap_or(2).max(1));
+        let hidden_dim = u128::from(facts.attention_heads.unwrap_or(32).max(1))
+            * u128::from(facts.head_dim.unwrap_or(128).max(1));
+
+        let vae_area = vae_scale * vae_scale;
+        let token_area = vae_area * patch * patch;
+        let latent_bytes =
+            |pixels: u128| -> u128 { pixels.div_ceil(vae_area) * latent_channels * dtype_bytes };
+        let token_state_bytes =
+            |pixels: u128| -> u128 { pixels.div_ceil(token_area) * hidden_dim * dtype_bytes };
+        let ref_vision_bytes = |pixels: u128| -> u128 {
+            // Vision-language patch tokens (14x14 ViT patch stride) projected to hidden_dim.
+            pixels.div_ceil(14 * 14) * hidden_dim * dtype_bytes
+        };
+
+        let ref_pixels_iter = |count: u32, explicit: &[(u32, u32)]| -> Vec<u128> {
+            if !explicit.is_empty() {
+                explicit
+                    .iter()
+                    .map(|&(w, h)| {
+                        let (cw, ch) = inference_canvas(&self.provider, w.max(1), h.max(1));
+                        u128::from(cw) * u128::from(ch)
+                    })
+                    .collect()
+            } else {
+                vec![req_pixels; count as usize]
+            }
+        };
+        let req_refs = ref_pixels_iter(request.reference_count, &request.reference_sizes);
+        let anc_refs = vec![anc_pixels; self.reference_count as usize];
+
+        let prompt_tokens = u128::from(
+            request
+                .conditioning_tokens
+                .unwrap_or(DEFAULT_CONDITIONING_TOKENS)
+                .max(1),
+        );
+        let anc_prompt_tokens = u128::from(DEFAULT_CONDITIONING_TOKENS);
+
+        // Cross-mode component bytes + mode-encoder activation when deriving a different job mode
+        // of the same model quant (E2).
+        let mode_extra_bytes = request
+            .mode
+            .as_deref()
+            .map_or(0, |m| self.mode_component_bytes_for(m));
+        let mode_activation_bytes = if mode_extra_bytes > 0 {
+            u64::try_from(latent_bytes(req_pixels)).unwrap_or(u64::MAX)
+        } else {
+            0
+        };
+
+        // Conditioning phase: prompt embeddings + vision-encoded reference tokens.
+        let req_cond_geo = batch * prompt_tokens * hidden_dim * dtype_bytes
+            + req_refs.iter().copied().map(ref_vision_bytes).sum::<u128>();
+        let anc_cond_geo = anc_prompt_tokens * hidden_dim * dtype_bytes
+            + anc_refs.iter().copied().map(ref_vision_bytes).sum::<u128>();
+
+        // Denoise phase: latent trajectory copies (noisy, velocity, residual) + packed hidden
+        // state stream across the windowed transformer block, plus reference latents/tokens.
+        let req_denoise_geo = batch
+            * (3 * latent_bytes(req_pixels) + 2 * token_state_bytes(req_pixels))
+            + req_refs
+                .iter()
+                .copied()
+                .map(|px| latent_bytes(px) + token_state_bytes(px))
+                .sum::<u128>();
+        let anc_denoise_geo = (3 * latent_bytes(anc_pixels) + 2 * token_state_bytes(anc_pixels))
+            + anc_refs
+                .iter()
+                .copied()
+                .map(|px| latent_bytes(px) + token_state_bytes(px))
+                .sum::<u128>();
+
+        // Decode phase: when `decode_tiled` is engaged, decode tile activations stay bounded and
+        // only the full latent tensor and assembled output RGBA buffer scale with area × batch.
+        // When `decode_tiled` is false (e.g. a `resident_and_optimized` or resident anchor), the
+        // untiled decoder activation workspace also scales with output area × batch via the
+        // existing phase estimator (`derive_phase_peaks` / `scale_untiled_decode_phase`).
+        let req_decode_geo = batch * (latent_bytes(req_pixels) + req_pixels * 4 * dtype_bytes);
+        let anc_decode_geo = latent_bytes(anc_pixels) + anc_pixels * 4 * dtype_bytes;
+
+        let apply_delta = |anchor_peak: u64, req_geo: u128, anc_geo: u128| -> u64 {
+            let fixed_floor = u128::from(anchor_peak).saturating_sub(anc_geo);
+            let adjusted = if req_geo >= anc_geo {
+                u128::from(anchor_peak).saturating_add(req_geo - anc_geo)
+            } else {
+                u128::from(anchor_peak)
+                    .saturating_sub(anc_geo - req_geo)
+                    .max(fixed_floor)
+            };
+            u64::try_from(adjusted).unwrap_or(u64::MAX)
+        };
+
+        let measured_derived =
+            if !self.measured_regime.decode_tiled || !self.measured_regime.attention_chunked {
+                self.component_bytes.and_then(|components| {
+                    let mut derive_req = ImageDeriveRequest::new(
+                        request.width,
+                        request.height,
+                        self.measured_request_regime(),
+                    );
+                    derive_req.batch = request.batch.max(1);
+                    derive_req.conditioning_tokens = request.conditioning_tokens;
+                    self.derive_phase_peaks(&derive_req, components, facts)
+                })
+            } else {
+                None
+            };
+
+        let conditioning = apply_delta(
+            self.phase_active_peak_bytes.conditioning,
+            req_cond_geo,
+            anc_cond_geo,
+        )
+        .saturating_add(mode_extra_bytes)
+        .saturating_add(mode_activation_bytes);
+        let bounded_denoise = apply_delta(
+            self.phase_active_peak_bytes.denoise,
+            req_denoise_geo,
+            anc_denoise_geo,
+        );
+        let denoise = if !self.measured_regime.attention_chunked {
+            if let Some(derived) = measured_derived {
+                let req_ref_den = req_refs
+                    .iter()
+                    .copied()
+                    .map(|px| latent_bytes(px) + token_state_bytes(px))
+                    .sum::<u128>();
+                let anc_ref_den = anc_refs
+                    .iter()
+                    .copied()
+                    .map(|px| latent_bytes(px) + token_state_bytes(px))
+                    .sum::<u128>();
+                apply_delta(derived.denoise, req_ref_den, anc_ref_den)
+            } else {
+                bounded_denoise
+            }
+        } else {
+            bounded_denoise
+        }
+        .saturating_add(request.overlay_bytes);
+
+        let bounded_decode = apply_delta(
+            self.phase_active_peak_bytes.decode,
+            req_decode_geo,
+            anc_decode_geo,
+        );
+        let decode = if self.measured_regime.decode_tiled {
+            bounded_decode
+        } else if let Some(derived) = measured_derived {
+            derived.decode
+        } else if let Some(components) = self.component_bytes {
+            let resident_dec = if self.measured_regime.staged {
+                i128::from(components.decoder)
+            } else {
+                i128::from(components.total())
+            };
+            Self::scale_untiled_decode_phase(
+                self.phase_active_peak_bytes.decode,
+                resident_dec,
+                i128::try_from(req_pixels).ok()?,
+                i128::try_from(anc_pixels).ok()?,
+                i128::try_from(batch).ok()?,
+            )
+            .unwrap_or(bounded_decode)
+        } else {
+            bounded_decode
+        };
+
+        Some(AnchorDerivedPhases {
+            conditioning,
+            denoise,
+            decode,
+        })
+    }
+
+    /// Scale a measured optimized video anchor to the request geometry and mode (`SW-7418`, `E2`).
+    ///
+    /// Exact anchor geometry + mode + zero overlays returns the anchor's exact measured phase
+    /// peaks. Larger `(width, height, frames)` scales latent tokens (`area * latent_frames`) and
+    /// output frame buffers (`area * frames`) while keeping bounded terms fixed.
+    pub fn scale_optimized_video_peak(
+        &self,
+        request: &OptimizedVideoScaleRequest,
+        facts: ArchitectureFacts,
+    ) -> Option<AnchorDerivedPhases> {
+        if self.geometry.frames <= 1
+            || self.geometry.width == 0
+            || self.geometry.height == 0
+            || request.width == 0
+            || request.height == 0
+            || request.frames == 0
+        {
+            return None;
+        }
+        let vae_scale = u128::from(facts.vae_spatial_scale.unwrap_or(8).max(1));
+        let temporal_scale = u128::from(facts.vae_temporal_scale.unwrap_or(4).max(1));
+        let patch = u128::from(facts.patch_size.unwrap_or(2).max(1));
+        let latent_channels = u128::from(facts.latent_channels.unwrap_or(16).max(1));
+        let dtype_bytes = u128::from(facts.activation_dtype_width.unwrap_or(2).max(1));
+        let hidden_dim = u128::from(facts.attention_heads.unwrap_or(32).max(1))
+            * u128::from(facts.head_dim.unwrap_or(128).max(1));
+
+        let vae_area = vae_scale * vae_scale;
+        let token_area = vae_area * patch * patch;
+        let latent_frames = |frames: u32| -> u128 {
+            1 + u128::from(frames)
+                .saturating_sub(1)
+                .div_ceil(temporal_scale)
+        };
+        let vid_latent_bytes = |w: u32, h: u32, f: u32| -> u128 {
+            (u128::from(w) * u128::from(h)).div_ceil(vae_area)
+                * latent_frames(f)
+                * latent_channels
+                * dtype_bytes
+        };
+        let vid_token_bytes = |w: u32, h: u32, f: u32| -> u128 {
+            (u128::from(w) * u128::from(h)).div_ceil(token_area)
+                * latent_frames(f)
+                * hidden_dim
+                * dtype_bytes
+        };
+        let vid_output_bytes = |w: u32, h: u32, f: u32| -> u128 {
+            u128::from(w) * u128::from(h) * u128::from(f) * 3 * dtype_bytes
+        };
+
+        let mode_extra_bytes = request
+            .mode
+            .as_deref()
+            .map_or(0, |m| self.mode_component_bytes_for(m));
+        let mode_activation_bytes = if mode_extra_bytes > 0 {
+            let start_frame_latent = (u128::from(request.width) * u128::from(request.height))
+                .div_ceil(vae_area)
+                * latent_channels
+                * dtype_bytes;
+            u64::try_from(start_frame_latent).unwrap_or(u64::MAX)
+        } else {
+            0
+        };
+
+        let req_den = 3 * vid_latent_bytes(request.width, request.height, request.frames)
+            + 2 * vid_token_bytes(request.width, request.height, request.frames);
+        let anc_den = 3 * vid_latent_bytes(
+            self.geometry.width,
+            self.geometry.height,
+            self.geometry.frames,
+        ) + 2 * vid_token_bytes(
+            self.geometry.width,
+            self.geometry.height,
+            self.geometry.frames,
+        );
+        let req_dec = vid_latent_bytes(request.width, request.height, request.frames)
+            + vid_output_bytes(request.width, request.height, request.frames);
+        let anc_dec = vid_latent_bytes(
+            self.geometry.width,
+            self.geometry.height,
+            self.geometry.frames,
+        ) + vid_output_bytes(
+            self.geometry.width,
+            self.geometry.height,
+            self.geometry.frames,
+        );
+
+        let apply_delta = |anchor_peak: u64, req_geo: u128, anc_geo: u128| -> u64 {
+            let fixed_floor = u128::from(anchor_peak).saturating_sub(anc_geo);
+            let adjusted = if req_geo >= anc_geo {
+                u128::from(anchor_peak).saturating_add(req_geo - anc_geo)
+            } else {
+                u128::from(anchor_peak)
+                    .saturating_sub(anc_geo - req_geo)
+                    .max(fixed_floor)
+            };
+            u64::try_from(adjusted).unwrap_or(u64::MAX)
+        };
+
+        // Reuse the established fitted video phase estimator (`derive_video_phase_estimates_raw`)
+        // when this anchor carries LTX-2.5 pipeline axes (`transformer_variant`, `decoder`),
+        // preserving `self.load_shape` and `self.measured_regime`. For anchored phases, this yields
+        // the exact measured peak at anchor geometry and scales token/voxel workspace with the
+        // fitted per-token / per-voxel slopes (e.g. `DENOISE_PER_TOKEN_BYTES`).
+        let raw_video = if self.transformer_variant.is_some() && self.decoder.is_some() {
+            self.derive_video_phase_estimates_raw(AnchorDeriveRequest {
+                width: request.width,
+                height: request.height,
+                frames: request.frames,
+                deferred_materialization: self.load_shape
+                    == AnchorLoadShape::DeferredMaterialization,
+                transformer_windowed: self.measured_regime.transformer_windowed,
+                decode_tiled: self.measured_regime.decode_tiled,
+            })
+        } else {
+            None
+        };
+
+        let base_conditioning = raw_video
+            .filter(|raw| raw.conditioning.anchored)
+            .and_then(|raw| positive(raw.conditioning.bytes))
+            .unwrap_or(self.phase_active_peak_bytes.conditioning);
+        let conditioning = base_conditioning
+            .saturating_add(mode_extra_bytes)
+            .saturating_add(mode_activation_bytes);
+        let bounded_denoise = apply_delta(self.phase_active_peak_bytes.denoise, req_den, anc_den);
+        let base_denoise = if let Some(raw) = raw_video {
+            if raw.denoise.anchored {
+                positive(raw.denoise.bytes).unwrap_or(bounded_denoise)
+            } else {
+                // Windowed LTX-2.5 anchor: preserve exact measured peak at anchor geometry and
+                // scale token workspace with the established `DENOISE_PER_TOKEN_BYTES` slope.
+                let anchor_tokens = latent_tokens(
+                    self.geometry.width,
+                    self.geometry.height,
+                    self.geometry.frames,
+                );
+                let req_tokens = latent_tokens(request.width, request.height, request.frames);
+                positive(
+                    i128::from(self.phase_active_peak_bytes.denoise)
+                        + DENOISE_PER_TOKEN_BYTES * (req_tokens - anchor_tokens),
+                )
+                .unwrap_or(bounded_denoise)
+            }
+        } else {
+            bounded_denoise
+        };
+        let denoise = base_denoise.saturating_add(request.overlay_bytes);
+        let bounded_decode = apply_delta(self.phase_active_peak_bytes.decode, req_dec, anc_dec);
+        let decode = if let Some(raw) = raw_video.filter(|raw| raw.decode.anchored) {
+            positive(raw.decode.bytes).unwrap_or(bounded_decode)
+        } else if self.measured_regime.decode_tiled {
+            bounded_decode
+        } else if let Some(components) = self.component_bytes {
+            let resident_dec = if self.measured_regime.staged {
+                i128::from(components.decoder)
+            } else {
+                i128::from(components.total())
+            };
+            let req_vol =
+                i128::from(request.width) * i128::from(request.height) * i128::from(request.frames);
+            let anc_vol = i128::from(self.geometry.width)
+                * i128::from(self.geometry.height)
+                * i128::from(self.geometry.frames);
+            Self::scale_untiled_decode_phase(
+                self.phase_active_peak_bytes.decode,
+                resident_dec,
+                req_vol,
+                anc_vol,
+                1,
+            )
+            .unwrap_or(bounded_decode)
+        } else {
+            bounded_decode
+        };
+
+        Some(AnchorDerivedPhases {
+            conditioning,
+            denoise,
+            decode,
+        })
+    }
+
+    /// D5 interim image minimum from a single derivable resident or Candle lane-default staged
+    /// anchor when no measured optimized anchor exists yet (`SW-7418`, `D5`, `AC2`).
+    ///
+    /// Refuses underived anchors (`underived_reason.is_some()`). Runs the exact single-anchor
+    /// image law ([`Self::derive_phase_peaks`]) first; when a cold-load MLX resident capture
+    /// progressively materialized weights phase-by-phase (so conditioning saw only the text encoder
+    /// rather than the full resident set), decomposes each phase against its progressively
+    /// resident components and applies the same bounded-rung reductions.
+    pub fn derive_d5_interim_image_minimum(
+        &self,
+        request: &OptimizedImageScaleRequest,
+        components: ComponentBytes,
+        facts: ArchitectureFacts,
+    ) -> Option<AnchorDerivedPhases> {
+        if self.underived_reason.is_some()
+            || self.geometry.frames != 1
+            || self.transformer_variant.is_some()
+            || self.decoder.is_some()
+            || request.width == 0
+            || request.height == 0
+        {
+            return None;
+        }
+        let batch = request.batch.max(1);
+        let regime = self.optimized_request_regime();
+        let mut derive_req = ImageDeriveRequest::new(request.width, request.height, regime);
+        derive_req.batch = batch;
+        derive_req.conditioning_tokens = request.conditioning_tokens;
+
+        let base_phases = self.derive_d5_progressive_image_peaks(&derive_req, components, facts)?;
+
+        // Add cross-mode component bytes + reference activations + overlay bytes.
+        let (req_w, req_h) = inference_canvas(&self.provider, request.width, request.height);
+        let req_pixels = u128::from(req_w) * u128::from(req_h);
+        let vae_scale = u128::from(facts.vae_spatial_scale.unwrap_or(8).max(1));
+        let patch = u128::from(facts.patch_size.unwrap_or(2).max(1));
+        let latent_channels = u128::from(facts.latent_channels.unwrap_or(16).max(1));
+        let dtype_bytes = u128::from(facts.activation_dtype_width.unwrap_or(2).max(1));
+        let hidden_dim = u128::from(facts.attention_heads.unwrap_or(32).max(1))
+            * u128::from(facts.head_dim.unwrap_or(128).max(1));
+        let vae_area = vae_scale * vae_scale;
+        let token_area = vae_area * patch * patch;
+        let latent_bytes = |px: u128| px.div_ceil(vae_area) * latent_channels * dtype_bytes;
+        let token_bytes = |px: u128| px.div_ceil(token_area) * hidden_dim * dtype_bytes;
+        let ref_vision_bytes = |px: u128| px.div_ceil(14 * 14) * hidden_dim * dtype_bytes;
+
+        let extra_refs = request.reference_count.saturating_sub(self.reference_count);
+        let ref_cond_extra: u64 = if !request.reference_sizes.is_empty() {
+            let sum: u128 = request
+                .reference_sizes
+                .iter()
+                .map(|&(w, h)| {
+                    let (cw, ch) = inference_canvas(&self.provider, w.max(1), h.max(1));
+                    ref_vision_bytes(u128::from(cw) * u128::from(ch))
+                })
+                .sum();
+            u64::try_from(sum).unwrap_or(u64::MAX)
+        } else {
+            u64::try_from(u128::from(extra_refs) * ref_vision_bytes(req_pixels)).unwrap_or(u64::MAX)
+        };
+        let ref_den_extra: u64 = if !request.reference_sizes.is_empty() {
+            let sum: u128 = request
+                .reference_sizes
+                .iter()
+                .map(|&(w, h)| {
+                    let (cw, ch) = inference_canvas(&self.provider, w.max(1), h.max(1));
+                    let px = u128::from(cw) * u128::from(ch);
+                    latent_bytes(px) + token_bytes(px)
+                })
+                .sum();
+            u64::try_from(sum).unwrap_or(u64::MAX)
+        } else {
+            u64::try_from(
+                u128::from(extra_refs) * (latent_bytes(req_pixels) + token_bytes(req_pixels)),
+            )
+            .unwrap_or(u64::MAX)
+        };
+        let mode_extra = request
+            .mode
+            .as_deref()
+            .map_or(0, |m| self.mode_component_bytes_for(m));
+        let mode_act = if mode_extra > 0 {
+            u64::try_from(latent_bytes(req_pixels)).unwrap_or(u64::MAX)
+        } else {
+            0
+        };
+
+        Some(AnchorDerivedPhases {
+            conditioning: base_phases
+                .conditioning
+                .saturating_add(mode_extra)
+                .saturating_add(mode_act)
+                .saturating_add(ref_cond_extra),
+            denoise: base_phases
+                .denoise
+                .saturating_add(ref_den_extra)
+                .saturating_add(request.overlay_bytes),
+            decode: base_phases.decode,
+        })
+    }
+
+    /// Progressive-materialization fallback for [`Self::derive_d5_interim_image_minimum`] when a
+    /// cold-load anchor materialized components phase-by-phase (e.g. MLX resident captures where
+    /// conditioning saw only the text encoder before denoise materialized the transformer).
+    fn derive_d5_progressive_image_peaks(
+        &self,
+        request: &ImageDeriveRequest,
+        components: ComponentBytes,
+        facts: ArchitectureFacts,
+    ) -> Option<AnchorDerivedPhases> {
+        let (anchor_width, anchor_height) =
+            inference_canvas(&self.provider, self.geometry.width, self.geometry.height);
+        let (request_width, request_height) =
+            inference_canvas(&self.provider, request.width, request.height);
+        let regime = request.regime;
+        let measured = self.measured_regime;
+        if (measured.decode_tiled && regime.decode_tile.is_none())
+            || (measured.attention_chunked && regime.attention_chunk_scores.is_none())
+            || (measured.transformer_windowed && regime.transformer_window.is_none())
+        {
+            return None;
+        }
+
+        let conditioning = i128::from(components.conditioning);
+        let transformer = i128::from(components.transformer);
+        let decoder = i128::from(components.decoder);
+        let everything = conditioning + transformer + decoder;
+
+        let peaks = self.phase_active_peak_bytes;
+        let (cond_base, den_base, dec_base) = if measured.staged {
+            (conditioning, transformer, decoder)
+        } else {
+            let cond_base = if i128::from(peaks.conditioning) >= everything {
+                everything
+            } else {
+                conditioning
+            };
+            let den_base = if i128::from(peaks.denoise) >= everything {
+                everything
+            } else if i128::from(peaks.denoise) >= conditioning + transformer {
+                conditioning + transformer
+            } else {
+                transformer
+            };
+            let dec_base = if i128::from(peaks.decode) >= everything {
+                everything
+            } else {
+                decoder
+            };
+            (cond_base, den_base, dec_base)
+        };
+        let cond_residue = (i128::from(peaks.conditioning) - cond_base).max(0);
+        let den_residue = (i128::from(peaks.denoise) - den_base).max(0);
+        let dec_residue = (i128::from(peaks.decode) - dec_base).max(0);
+
+        let batch = i128::from(request.batch.max(1));
+        let anchor_pixels = i128::from(anchor_width) * i128::from(anchor_height);
+        let request_pixels = i128::from(request_width) * i128::from(request_height);
+        let default_tokens = i128::from(DEFAULT_CONDITIONING_TOKENS);
+        let conditioning_tokens = i128::from(
+            request
+                .conditioning_tokens
+                .unwrap_or(DEFAULT_CONDITIONING_TOKENS),
+        )
+        .max(default_tokens);
+        let token_stride = match (facts.vae_spatial_scale, facts.patch_size) {
+            (Some(scale), Some(patch)) if scale > 0 && patch > 0 => {
+                Some(i128::from(scale) * i128::from(patch))
+            }
+            _ => None,
+        };
+        let tokens = |width: u32, height: u32, cond_tok: i128| {
+            token_stride.map(|stride| {
+                div_ceil_i128(i128::from(width), stride) * div_ceil_i128(i128::from(height), stride)
+                    + cond_tok
+            })
+        };
+        let anchor_tokens = tokens(anchor_width, anchor_height, default_tokens);
+        let request_tokens = tokens(request_width, request_height, conditioning_tokens);
+        let (linear_num, linear_den) = match (request_tokens, anchor_tokens) {
+            (Some(rt), Some(at)) if at > 0 => (rt * batch, at),
+            _ => (request_pixels * batch, anchor_pixels),
+        };
+
+        let windowed_transformer = i128::from(windowed_transformer_bytes(
+            components.transformer,
+            regime.transformer_window,
+            facts.transformer_blocks,
+        ));
+        let dit_drop = transformer - windowed_transformer;
+        let (request_cond, request_den, request_dec) = if regime.staged {
+            (conditioning, windowed_transformer, decoder)
+        } else {
+            // Progressive fallback: never re-add components that were not subtracted from `peaks`.
+            (
+                if cond_base == everything {
+                    (cond_base - dit_drop).max(0)
+                } else {
+                    cond_base
+                },
+                (den_base - dit_drop).max(0),
+                if dec_base == everything {
+                    (dec_base - dit_drop).max(0)
+                } else {
+                    dec_base
+                },
+            )
+        };
+
+        let cond_activation = scale_up(cond_residue * batch, conditioning_tokens, default_tokens);
+
+        let score_bytes = |width: u32, height: u32, cond_tok: i128, b: i128| {
+            let heads = i128::from(facts.attention_heads?);
+            let element = i128::from(facts.activation_dtype_width?);
+            let tok = tokens(width, height, cond_tok)?;
+            Some(heads * tok * tok * element * b)
+        };
+        let den_activation = match score_bytes(anchor_width, anchor_height, default_tokens, 1) {
+            Some(_) if measured.attention_chunked => scale_up(den_residue, linear_num, linear_den),
+            Some(anchor_scores) => {
+                let observed_scores = anchor_scores.min(den_residue);
+                let non_score = den_residue - observed_scores;
+                let unchunked_scores =
+                    score_bytes(request_width, request_height, conditioning_tokens, batch)?;
+                let scaled_scores = scale_up(observed_scores, unchunked_scores, anchor_scores);
+                let score_term = match regime.attention_chunk_scores {
+                    Some(chunk) => (i128::from(chunk)
+                        * i128::from(facts.activation_dtype_width.unwrap_or(1)))
+                    .min(scaled_scores),
+                    None => scaled_scores,
+                };
+                scale_up(non_score, linear_num, linear_den) + score_term
+            }
+            None => {
+                let quadratic_num = request_pixels * request_pixels * batch;
+                let quadratic_den = anchor_pixels * anchor_pixels;
+                let linear = scale_up(den_residue, request_pixels * batch, anchor_pixels);
+                let quadratic = scale_up(den_residue, quadratic_num, quadratic_den);
+                linear.max(quadratic)
+            }
+        };
+
+        let mut dec_scaled = scale_up(dec_residue, request_pixels * batch, anchor_pixels);
+        if let (Some(tile), false) = (regime.decode_tile, measured.decode_tiled) {
+            if let Some(element) = facts.activation_dtype_width.filter(|width| *width > 0) {
+                let floor =
+                    (request_pixels * (3 * batch * i128::from(element) + 4)).min(dec_scaled);
+                let chunk = tile.chunk_pixels(request_width)?.min(request_pixels);
+                dec_scaled = floor + scale_up(dec_scaled - floor, chunk, request_pixels);
+            }
+        }
+
+        Some(AnchorDerivedPhases {
+            conditioning: positive(request_cond + cond_activation)?,
+            denoise: positive(request_den + den_activation)?,
+            decode: positive(request_dec + dec_scaled)?,
+        })
+    }
+
+    /// D5 interim video minimum from a single derivable video anchor (`SW-7418`, `D5`, `AC2`).
+    pub fn derive_d5_interim_video_minimum(
+        &self,
+        width: u32,
+        height: u32,
+        frames: u32,
+        mode: Option<&str>,
+        overlay_bytes: u64,
+    ) -> Option<AnchorDerivedPhases> {
+        if self.underived_reason.is_some() || self.geometry.frames <= 1 {
+            return None;
+        }
+        let phases = self.derive_video_phase_peaks(AnchorDeriveRequest {
+            width,
+            height,
+            frames,
+            decode_tiled: true,
+            transformer_windowed: true,
+            deferred_materialization: true,
+        })?;
+        let mode_extra = mode.map_or(0, |m| self.mode_component_bytes_for(m));
+        Some(AnchorDerivedPhases {
+            conditioning: phases.conditioning.saturating_add(mode_extra),
+            denoise: phases.denoise.saturating_add(overlay_bytes),
+            decode: phases.decode,
+        })
+    }
+}
+
+/// Request geometry and mode for scaling a measured optimized image anchor (`SW-7417`, `SW-7418`,
+/// `E2`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OptimizedImageScaleRequest {
+    pub width: u32,
+    pub height: u32,
+    pub batch: u32,
+    pub reference_count: u32,
+    /// Optional explicit `(width, height)` per reference image when known.
+    pub reference_sizes: Vec<(u32, u32)>,
+    /// Optional explicit conditioning token count (defaults to [`DEFAULT_CONDITIONING_TOKENS`]).
+    pub conditioning_tokens: Option<u32>,
+    /// Recorded byte size of requested overlays (LoRAs, control weights, IP-Adapter).
+    pub overlay_bytes: u64,
+    /// Optional target job mode (e.g. `"edit_image"`). When `Some` and distinct from the anchor's
+    /// mode, adds mode-only component bytes and activations (`E2`).
+    pub mode: Option<String>,
+}
+
+impl OptimizedImageScaleRequest {
+    pub fn new(width: u32, height: u32) -> Self {
+        Self {
+            width,
+            height,
+            batch: 1,
+            reference_count: 0,
+            reference_sizes: Vec::new(),
+            conditioning_tokens: None,
+            overlay_bytes: 0,
+            mode: None,
+        }
+    }
+}
+
+/// Request geometry and mode for scaling a measured optimized video anchor (`SW-7418`, `E2`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OptimizedVideoScaleRequest {
+    pub width: u32,
+    pub height: u32,
+    pub frames: u32,
+    pub overlay_bytes: u64,
+    pub mode: Option<String>,
+}
+
+impl OptimizedVideoScaleRequest {
+    pub fn new(width: u32, height: u32, frames: u32) -> Self {
+        Self {
+            width,
+            height,
+            frames,
+            overlay_bytes: 0,
+            mode: None,
+        }
+    }
+}
+
+/// Default REPA teacher overhead in bytes (`4 GiB`, matching `REPA_EXTRA_FLOOR_GIB = 4` in
+/// `sceneworks-options/src/training_validation/iris/curricula.rs`) used when a
+/// [`TrainingMemoryAnchor`] omits an explicit `repa_teacher_bytes` measurement.
+pub const DEFAULT_TRAINING_REPA_TEACHER_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+
+/// Training regime axis of a [`TrainingMemoryAnchor`] (`SW-7422` / `MMA-6`, `E2`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrainingAnchorMode {
+    /// Frozen-base adapter training (LoRA / LoKr).
+    Adapter,
+    /// Full fine-tune without full activation/gradient checkpointing.
+    Full,
+    /// Full fine-tune with full activation/gradient checkpointing.
+    FullCheckpointed,
+    /// ControlNet branch training (e.g. `krea_control`).
+    ControlNet,
+}
+
+impl TrainingAnchorMode {
+    pub const fn as_key(self) -> &'static str {
+        match self {
+            Self::Adapter => "adapter",
+            Self::Full => "full",
+            Self::FullCheckpointed => "full_ac",
+            Self::ControlNet => "control",
+        }
+    }
+}
+
+/// One measured training anchor row (`SW-7422` / `MMA-6`, `E1`, `E2`, `E7`).
+///
+/// Captures a single-rank, teacher-free peak memory measurement of a training cell at its anchor
+/// geometry (`anchor_width x anchor_height x anchor_batch_size`, plus `anchor_rank` for adapters),
+/// along with the geometry-dependent activation share and per-rank trainable/optimizer state share
+/// needed by [`Self::scale_training_peak`] to scale to any request geometry without reading model
+/// files on disk.
+///
+/// Runtime lookups NEVER consult loader-closure digests or currency (`E7`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TrainingMemoryAnchor {
+    pub id: String,
+    /// Catalog base model id (e.g. `"z_image_turbo"`, `"sdxl"`, `"iris_3b"`, `"krea_2_raw"`).
+    pub model_id: String,
+    /// Optional training kernel id when one base model hosts multiple distinct trainers
+    /// (e.g. `"krea_control"` vs `"krea_lora"`, `"qwen_image_2_1_edit_lora"` vs
+    /// `"qwen_image_2_1_lora"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kernel: Option<String>,
+    pub backend: AnchorBackend,
+    /// Optional base weight tier for multi-tier trainers (e.g. `"q4"`, `"q8"`, `"bf16"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier: Option<String>,
+    pub mode: TrainingAnchorMode,
+    pub anchor_role: AnchorRole,
+    /// Whether activation/gradient checkpointing was engaged during the anchor capture.
+    #[serde(default)]
+    pub gradient_checkpointing: bool,
+    pub anchor_width: u32,
+    pub anchor_height: u32,
+    pub anchor_batch_size: u32,
+    /// Adapter rank at anchor capture (`Some` for `Adapter`, `None` for full/ControlNet).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_rank: Option<u32>,
+    /// Measured single-rank, teacher-free peak memory in bytes at anchor geometry.
+    pub peak_bytes: u64,
+    /// Geometry-dependent activation bytes at `(anchor_width * anchor_height * anchor_batch_size)`.
+    /// Scales linearly with `pixels * batch`. When `0` and [`Self::architecture_facts`] is present,
+    /// derived from architecture facts.
+    #[serde(default)]
+    pub activation_bytes_at_anchor: u64,
+    /// Trainable parameter + gradient + optimizer-state bytes per adapter rank unit (`Adapter`
+    /// mode). Scales linearly with requested `rank`.
+    #[serde(default)]
+    pub trainable_state_bytes_per_rank: u64,
+    /// Measured REPA teacher + projector + teacher activation overhead (added once per device when
+    /// REPA is enabled). Falls back to [`DEFAULT_TRAINING_REPA_TEACHER_BYTES`] when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repa_teacher_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub architecture_facts: Option<ArchitectureFacts>,
+    /// Advisory capture provenance (never checked for currency at runtime per `E7`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<AnchorSource>,
+}
+
+/// Lookup key for [`MemoryAnchorStore::training_anchors_for`] (`SW-7422`, `E1`, `E2`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TrainingAnchorKey<'a> {
+    pub model_id: &'a str,
+    pub backend: AnchorBackend,
+    pub mode: TrainingAnchorMode,
+    pub kernel: Option<&'a str>,
+    pub tier: Option<&'a str>,
+}
+
+impl<'a> TrainingAnchorKey<'a> {
+    pub const fn new(model_id: &'a str, backend: AnchorBackend, mode: TrainingAnchorMode) -> Self {
+        Self {
+            model_id,
+            backend,
+            mode,
+            kernel: None,
+            tier: None,
+        }
+    }
+
+    pub const fn with_kernel(mut self, kernel: &'a str) -> Self {
+        self.kernel = Some(kernel);
+        self
+    }
+
+    pub const fn with_tier(mut self, tier: &'a str) -> Self {
+        self.tier = Some(tier);
+        self
+    }
+}
+
+/// Resident, optimized, and optional interim training anchors for one training cell (`E1`, `D5`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TrainingAnchorPair<'a> {
+    pub resident: Option<&'a TrainingMemoryAnchor>,
+    pub optimized: Option<&'a TrainingMemoryAnchor>,
+    pub interim_source: Option<&'a TrainingMemoryAnchor>,
+}
+
+/// Request geometry for scaling a [`TrainingMemoryAnchor`] (`SW-7422` / `MMA-6`, `E2`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OptimizedTrainingScaleRequest {
+    pub width: u32,
+    pub height: u32,
+    pub batch_size: u32,
+    pub rank: Option<u32>,
+    /// Number of training ranks sharing the busiest device (`ceil(world_size / visible_devices)`).
+    pub ranks_per_device: u32,
+    /// Whether REPA (frozen DINOv2 teacher + projector) is enabled.
+    pub repa_enabled: bool,
+}
+
+impl OptimizedTrainingScaleRequest {
+    pub const fn new(width: u32, height: u32, batch_size: u32) -> Self {
+        Self {
+            width,
+            height,
+            batch_size,
+            rank: None,
+            ranks_per_device: 1,
+            repa_enabled: false,
+        }
+    }
+
+    pub const fn with_rank(mut self, rank: u32) -> Self {
+        self.rank = Some(rank);
+        self
+    }
+
+    pub const fn with_ranks_per_device(mut self, ranks_per_device: u32) -> Self {
+        self.ranks_per_device = ranks_per_device;
+        self
+    }
+
+    pub const fn with_repa(mut self, repa_enabled: bool) -> Self {
+        self.repa_enabled = repa_enabled;
+        self
+    }
+
+    /// Whether this request matches `anchor`'s captured geometry, batch, rank, single-rank, and
+    /// teacher-free coordinates exactly (yielding `EvidenceBasis::Measured` for an optimized
+    /// anchor).
+    pub fn is_exact_match_for(&self, anchor: &TrainingMemoryAnchor) -> bool {
+        let same_pixels = self.width == anchor.anchor_width && self.height == anchor.anchor_height;
+        let same_batch = self.batch_size.max(1) == anchor.anchor_batch_size.max(1);
+        let same_rank = match anchor.mode {
+            TrainingAnchorMode::Adapter => match (self.rank, anchor.anchor_rank) {
+                (Some(r), Some(a)) => r.max(1) == a.max(1),
+                (Some(r), None) if anchor.trainable_state_bytes_per_rank > 0 => r.max(1) == 16,
+                (None, _) | (_, None) => true,
+            },
+            TrainingAnchorMode::Full
+            | TrainingAnchorMode::FullCheckpointed
+            | TrainingAnchorMode::ControlNet => true,
+        };
+        same_pixels
+            && same_batch
+            && same_rank
+            && self.ranks_per_device.max(1) == 1
+            && !self.repa_enabled
+    }
+}
+
+impl TrainingMemoryAnchor {
+    /// Fallback activation bytes at the anchor geometry derived from `architecture_facts` when
+    /// `activation_bytes_at_anchor` is zero.
+    fn effective_anchor_activation_bytes(&self) -> u128 {
+        if self.activation_bytes_at_anchor > 0 {
+            return u128::from(self.activation_bytes_at_anchor);
+        }
+        let Some(facts) = self.architecture_facts else {
+            return 0;
+        };
+        let vae_scale = u128::from(facts.vae_spatial_scale.unwrap_or(8).max(1));
+        let patch = u128::from(facts.patch_size.unwrap_or(2).max(1));
+        let dtype_bytes = u128::from(facts.activation_dtype_width.unwrap_or(2).max(1));
+        let hidden_dim = u128::from(facts.attention_heads.unwrap_or(32).max(1))
+            * u128::from(facts.head_dim.unwrap_or(128).max(1));
+        let blocks = u128::from(facts.transformer_blocks.unwrap_or(24).max(1));
+        let retained_blocks = if self.gradient_checkpointing {
+            1
+        } else {
+            blocks
+        };
+        let token_area = vae_scale * vae_scale * patch * patch;
+        let pixels = u128::from(self.anchor_width) * u128::from(self.anchor_height);
+        let batch = u128::from(self.anchor_batch_size.max(1));
+        let tokens = pixels.div_ceil(token_area);
+        // Forward + backward retained hidden stream per retained block (4x hidden_dim per token).
+        let est = batch * tokens * hidden_dim * dtype_bytes * 4 * retained_blocks;
+        est.min(u128::from(self.peak_bytes))
+    }
+
+    /// Scale a training anchor peak to `request`'s geometry (`SW-7422` / `MMA-6`, `E2`):
+    /// - Activations scale linearly with `pixels * batch`.
+    /// - Trainable parameter & optimizer state scales linearly with `rank` (in `Adapter` mode).
+    /// - Per-rank scaled peak multiplies by `ranks_per_device` (ranks sharing the busiest device).
+    /// - REPA teacher overhead is added once when `request.repa_enabled` is true.
+    ///
+    /// Scaling a request back to the anchor's own geometry (`width == anchor_width`,
+    /// `height == anchor_height`, `batch_size == anchor_batch_size`, `rank == anchor_rank`,
+    /// `ranks_per_device == 1`, `repa_enabled == false`) returns `self.peak_bytes` exactly.
+    pub fn scale_training_peak(&self, request: &OptimizedTrainingScaleRequest) -> Option<u64> {
+        if self.peak_bytes == 0
+            || self.anchor_width == 0
+            || self.anchor_height == 0
+            || self.anchor_batch_size == 0
+            || request.width == 0
+            || request.height == 0
+            || request.batch_size == 0
+            || request.ranks_per_device == 0
+        {
+            return None;
+        }
+        let anc_area_batch = u128::from(self.anchor_width)
+            .checked_mul(u128::from(self.anchor_height))?
+            .checked_mul(u128::from(self.anchor_batch_size))?;
+        let req_area_batch = u128::from(request.width)
+            .checked_mul(u128::from(request.height))?
+            .checked_mul(u128::from(request.batch_size))?;
+
+        let peak = u128::from(self.peak_bytes);
+        let anc_act = self.effective_anchor_activation_bytes().min(peak);
+        let req_act = if req_area_batch == anc_area_batch {
+            anc_act
+        } else {
+            anc_act
+                .saturating_mul(req_area_batch)
+                .div_ceil(anc_area_batch)
+        };
+
+        let (anc_opt, req_opt) = if self.mode == TrainingAnchorMode::Adapter
+            && self.trainable_state_bytes_per_rank > 0
+        {
+            let anc_rank = u128::from(self.anchor_rank.unwrap_or(16).max(1));
+            let req_rank = u128::from(request.rank.unwrap_or(anc_rank as u32).max(1));
+            let per_rank_state = u128::from(self.trainable_state_bytes_per_rank);
+            (
+                anc_rank.saturating_mul(per_rank_state),
+                req_rank.saturating_mul(per_rank_state),
+            )
+        } else {
+            (0, 0)
+        };
+
+        let anc_var = anc_act.saturating_add(anc_opt);
+        let req_var = req_act.saturating_add(req_opt);
+        let fixed_floor = peak.saturating_sub(anc_var);
+        let per_rank = if req_var >= anc_var {
+            peak.saturating_add(req_var - anc_var)
+        } else {
+            peak.saturating_sub(anc_var - req_var).max(fixed_floor)
+        };
+
+        let per_device = per_rank.saturating_mul(u128::from(request.ranks_per_device));
+        let teacher = if request.repa_enabled {
+            u128::from(
+                self.repa_teacher_bytes
+                    .unwrap_or(DEFAULT_TRAINING_REPA_TEACHER_BYTES),
+            )
+        } else {
+            0
+        };
+        let total = per_device.saturating_add(teacher);
+        Some(u64::try_from(total).unwrap_or(u64::MAX))
+    }
+}
+
+fn validate_training_anchors(store: &MemoryAnchorStore) -> Result<(), String> {
+    let mut seen_ids = std::collections::BTreeSet::new();
+    let mut seen_keys = std::collections::BTreeMap::new();
+    for anchor in &store.training_anchors {
+        if anchor.id.trim().is_empty() {
+            return Err("training memory anchor has an empty id".into());
+        }
+        if !seen_ids.insert(anchor.id.as_str()) {
+            return Err(format!("duplicate training memory anchor id {}", anchor.id));
+        }
+        if anchor.model_id.trim().is_empty() {
+            return Err(format!(
+                "training memory anchor {} has an empty modelId",
+                anchor.id
+            ));
+        }
+        if anchor.anchor_width == 0
+            || anchor.anchor_height == 0
+            || anchor.anchor_batch_size == 0
+            || anchor.peak_bytes == 0
+        {
+            return Err(format!(
+                "training memory anchor {} must have positive width, height, batch size, and peakBytes",
+                anchor.id
+            ));
+        }
+        if anchor.activation_bytes_at_anchor > anchor.peak_bytes {
+            return Err(format!(
+                "training memory anchor {} has activationBytesAtAnchor ({}) > peakBytes ({})",
+                anchor.id, anchor.activation_bytes_at_anchor, anchor.peak_bytes
+            ));
+        }
+        let identity = (
+            anchor.model_id.as_str(),
+            anchor.backend,
+            anchor.mode,
+            anchor.kernel.as_deref(),
+            anchor.tier.as_deref(),
+            anchor.anchor_role,
+        );
+        if let Some(previous) = seen_keys.insert(identity, anchor.id.as_str()) {
+            return Err(format!(
+                "duplicate training memory anchor for ({}, {}, {}, {:?}, {:?}, {}): {} and {}",
+                anchor.model_id,
+                anchor.backend.as_key(),
+                anchor.mode.as_key(),
+                anchor.kernel,
+                anchor.tier,
+                anchor.anchor_role.as_key(),
+                previous,
+                anchor.id
+            ));
+        }
+    }
+    Ok(())
+}
+
+impl MemoryAnchorStore {
+    /// Two-anchor lookup for one training cell (`SW-7422` / `MMA-6`, `E1`, `E2`, `E7`).
+    ///
+    /// Matches `(model_id, backend, mode)`, preferring exact `kernel` and `tier` matches over
+    /// kernel-agnostic / tier-agnostic anchors, and NEVER consults loader-closure currency (`E7`).
+    pub fn training_anchors_for(&self, key: &TrainingAnchorKey<'_>) -> TrainingAnchorPair<'_> {
+        let base_match = |anchor: &TrainingMemoryAnchor| {
+            anchor.model_id == key.model_id
+                && anchor.backend == key.backend
+                && anchor.mode == key.mode
+        };
+        let kernel_specificity = |anchor: &TrainingMemoryAnchor| -> Option<u8> {
+            match (key.kernel, anchor.kernel.as_deref()) {
+                (Some(req_k), Some(anc_k)) if req_k == anc_k => Some(2),
+                (_, None) => Some(1),
+                _ => None,
+            }
+        };
+        let tier_specificity = |anchor: &TrainingMemoryAnchor| -> Option<u8> {
+            match (key.tier, anchor.tier.as_deref()) {
+                (Some(req_t), Some(anc_t)) if req_t == anc_t => Some(2),
+                (_, None) => Some(1),
+                _ => None,
+            }
+        };
+        let best_matching = |role_pred: fn(AnchorRole) -> bool| -> Option<&TrainingMemoryAnchor> {
+            self.training_anchors
+                .iter()
+                .filter(|anchor| base_match(anchor) && role_pred(anchor.anchor_role))
+                .filter_map(|anchor| {
+                    let ks = kernel_specificity(anchor)?;
+                    let ts = tier_specificity(anchor)?;
+                    Some(((ks, ts), anchor))
+                })
+                .max_by_key(|(score, _)| *score)
+                .map(|(_, anchor)| anchor)
+        };
+        TrainingAnchorPair {
+            resident: best_matching(AnchorRole::is_resident),
+            optimized: best_matching(AnchorRole::is_optimized),
+            interim_source: best_matching(|role| role == AnchorRole::Interim),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// LLM / VLM anchor kind and optimized-anchor scaling rule (`SW-7421` / `MMA-5`, `E1`, `E2`).
+// ---------------------------------------------------------------------------------------------
+
+const fn default_llm_anchor_batch() -> u32 {
+    1
+}
+
+/// Measured request geometry of one LLM / VLM anchor capture (`SW-7421` / `MMA-5`, `E2`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LlmVlmAnchorGeometry {
+    /// Prompt tokens measured in the anchor capture.
+    pub prompt_tokens: u32,
+    /// Generated output tokens measured in the anchor capture.
+    pub output_tokens: u32,
+    /// Vision encoder image tokens measured in the anchor capture (`0` for text-only LLMs).
+    #[serde(default)]
+    pub image_tokens: u32,
+    /// Concurrent sequence batch size measured in the anchor capture (`>= 1`).
+    #[serde(default = "default_llm_anchor_batch")]
+    pub batch: u32,
+}
+
+impl LlmVlmAnchorGeometry {
+    pub const fn new(
+        prompt_tokens: u32,
+        output_tokens: u32,
+        image_tokens: u32,
+        batch: u32,
+    ) -> Self {
+        Self {
+            prompt_tokens,
+            output_tokens,
+            image_tokens,
+            batch,
+        }
+    }
+
+    pub const fn total_tokens(self) -> u32 {
+        self.prompt_tokens.saturating_add(self.output_tokens)
+    }
+}
+
+/// Architecture facts carried by an [`LlmVlmAnchor`] so admission scales KV cache and vision
+/// encoder activations to request geometry without reading model files on disk (`E1`, `E2`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LlmVlmArchitectureFacts {
+    /// Total decoder layer count.
+    pub num_layers: u32,
+    /// Optional count of full-attention layers carrying a growing KV cache for hybrid
+    /// linear/recurrent-attention architectures (e.g. Qwen3.8-27B Gated DeltaNet has 64 total
+    /// layers, of which 16 carry a token-growing KV cache while the remaining 48 hold fixed-size
+    /// recurrent state). Defaults to [`Self::num_layers`] when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub num_kv_layers: Option<u32>,
+    /// Key/value heads per layer (GQA / MQA / MHA).
+    pub num_kv_heads: u32,
+    /// Per-head width.
+    pub head_dim: u32,
+    /// Bytes per KV cache element (e.g. `2` for bf16/fp16, `1` for fp8/q8).
+    pub kv_dtype_bytes: u32,
+    /// Optional hidden size for vision-projector activation scaling.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden_size: Option<u32>,
+    /// Optional explicit vision encoder activation bytes per image token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vision_activation_bytes_per_token: Option<u64>,
+}
+
+impl LlmVlmArchitectureFacts {
+    /// Exact KV-cache bytes per token (`2 * kv_layers * num_kv_heads * head_dim * kv_dtype_bytes`),
+    /// counting both K and V tensors across the full-attention KV layers (`num_kv_layers`,
+    /// defaulting to `num_layers` for pure-attention transformers) (`E2`).
+    pub const fn kv_bytes_per_token(self) -> u64 {
+        let kv_layers = match self.num_kv_layers {
+            Some(layers) => layers,
+            None => self.num_layers,
+        };
+        let bytes = 2u128
+            * (kv_layers as u128)
+            * (self.num_kv_heads as u128)
+            * (self.head_dim as u128)
+            * (self.kv_dtype_bytes as u128);
+        if bytes > u64::MAX as u128 {
+            u64::MAX
+        } else {
+            bytes as u64
+        }
+    }
+
+    /// Vision encoder activation bytes per image token (`E2`).
+    pub const fn vision_bytes_per_image_token(self) -> u64 {
+        if let Some(explicit) = self.vision_activation_bytes_per_token {
+            return explicit;
+        }
+        let hidden = match self.hidden_size {
+            Some(h) if h > 0 => h as u128,
+            _ => (self.num_kv_heads as u128) * (self.head_dim as u128),
+        };
+        let dtype = if self.kv_dtype_bytes > 2 {
+            self.kv_dtype_bytes as u128
+        } else {
+            2u128
+        };
+        let bytes = 4u128 * hidden * dtype;
+        if bytes > u64::MAX as u128 {
+            u64::MAX
+        } else {
+            bytes as u64
+        }
+    }
+}
+
+/// Request geometry for scaling a measured optimized LLM / VLM anchor (`SW-7421` / `MMA-5`, `E2`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OptimizedLlmVlmScaleRequest {
+    pub prompt_tokens: u32,
+    pub output_tokens: u32,
+    pub image_tokens: u32,
+    pub batch: u32,
+}
+
+impl OptimizedLlmVlmScaleRequest {
+    pub const fn new(
+        prompt_tokens: u32,
+        output_tokens: u32,
+        image_tokens: u32,
+        batch: u32,
+    ) -> Self {
+        Self {
+            prompt_tokens,
+            output_tokens,
+            image_tokens,
+            batch,
+        }
+    }
+
+    pub const fn total_tokens(self) -> u32 {
+        self.prompt_tokens.saturating_add(self.output_tokens)
+    }
+}
+
+/// One measured resident or optimized anchor for an LLM / VLM model quant (`SW-7421` / `MMA-5`,
+/// `E1`, `E2`, `E7`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LlmVlmAnchor {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_quant_id: Option<String>,
+    pub model_id: String,
+    pub backend: AnchorBackend,
+    pub tier: String,
+    pub anchor_role: AnchorRole,
+    pub geometry: LlmVlmAnchorGeometry,
+    pub architecture_facts: LlmVlmArchitectureFacts,
+    /// Measured active peak memory bytes at [`Self::geometry`].
+    pub peak_bytes: u64,
+    /// Optional recorded resident weight bytes (fixed floor beneath KV and vision activation deltas).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weights_bytes: Option<u64>,
+    /// Whether compressed KV cache (`KvCompressionPolicy::Qualified`) was engaged for this capture.
+    #[serde(default)]
+    pub kv_compression_engaged: bool,
+    /// Whether an optional speculative block draft (or MTP head) was co-resident for this capture
+    /// (`E11`: engaged in the resident anchor, left out of the optimized anchor).
+    #[serde(default)]
+    pub speculative_draft_engaged: bool,
+    /// Optional capture/source metadata (never consulted for staleness/currency at runtime — `E7`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_capture: Option<String>,
+}
+
+impl LlmVlmAnchor {
+    /// Scale a measured LLM / VLM anchor to the request geometry (`SW-7421` / `MMA-5`, `E2`).
+    ///
+    /// Bounded runtime terms (resident weights and fixed scratch) stay constant at the anchor's
+    /// measured level. Geometry-dependent terms scale linearly:
+    /// - KV cache: `batch * (prompt_tokens + output_tokens) * kv_bytes_per_token`
+    /// - Vision encoder activation: `batch * image_tokens * vision_bytes_per_image_token`
+    ///
+    /// Exact anchor geometry `(prompt_tokens, output_tokens, image_tokens, batch)` yields zero
+    /// delta and returns the anchor's exact measured [`Self::peak_bytes`].
+    pub fn scale_optimized_peak(&self, request: &OptimizedLlmVlmScaleRequest) -> Option<u64> {
+        if self.peak_bytes == 0 || self.geometry.batch == 0 || request.batch == 0 {
+            return None;
+        }
+        let kv_per_tok = u128::from(self.architecture_facts.kv_bytes_per_token());
+        let vis_per_tok = u128::from(self.architecture_facts.vision_bytes_per_image_token());
+
+        let req_batch = u128::from(request.batch);
+        let anc_batch = u128::from(self.geometry.batch);
+        let req_tokens = u128::from(request.total_tokens());
+        let anc_tokens = u128::from(self.geometry.total_tokens());
+
+        let req_geo = req_batch
+            .saturating_mul(req_tokens)
+            .saturating_mul(kv_per_tok)
+            .saturating_add(
+                req_batch
+                    .saturating_mul(u128::from(request.image_tokens))
+                    .saturating_mul(vis_per_tok),
+            );
+        let anc_geo = anc_batch
+            .saturating_mul(anc_tokens)
+            .saturating_mul(kv_per_tok)
+            .saturating_add(
+                anc_batch
+                    .saturating_mul(u128::from(self.geometry.image_tokens))
+                    .saturating_mul(vis_per_tok),
+            );
+
+        let anchor_peak = u128::from(self.peak_bytes);
+        let fixed_floor = self
+            .weights_bytes
+            .map(u128::from)
+            .unwrap_or(0)
+            .max(anchor_peak.saturating_sub(anc_geo));
+
+        let scaled = if req_geo >= anc_geo {
+            anchor_peak.saturating_add(req_geo - anc_geo)
+        } else {
+            anchor_peak
+                .saturating_sub(anc_geo - req_geo)
+                .max(fixed_floor)
+        };
+        Some(u64::try_from(scaled).unwrap_or(u64::MAX))
+    }
+
+    pub fn matches_anchor_geometry(&self, request: &OptimizedLlmVlmScaleRequest) -> bool {
+        self.geometry.prompt_tokens == request.prompt_tokens
+            && self.geometry.output_tokens == request.output_tokens
+            && self.geometry.image_tokens == request.image_tokens
+            && self.geometry.batch == request.batch
+    }
+}
+
+/// Resident, optimized, and optional interim anchors for one LLM / VLM model quant (`E1`, `D5`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LlmVlmModelQuantAnchors<'a> {
+    pub resident: Option<&'a LlmVlmAnchor>,
+    pub optimized: Option<&'a LlmVlmAnchor>,
+    pub interim_source: Option<&'a LlmVlmAnchor>,
+}
+
+impl MemoryAnchorStore {
+    /// Two-anchor lookup for one LLM / VLM model quant (`SW-7421` / `MMA-5`, `E1`, `E7`).
+    ///
+    /// Never consults loader-closure digests or staleness (`E7`).
+    pub fn llm_vlm_anchors_for_model_quant(
+        &self,
+        key: &ModelQuantKey<'_>,
+    ) -> LlmVlmModelQuantAnchors<'_> {
+        let matches = |anchor: &LlmVlmAnchor| {
+            anchor.model_id == key.model_id
+                && anchor.backend == key.backend
+                && anchor.tier == key.tier
+        };
+        let optimized = self
+            .llm_vlm_anchors
+            .iter()
+            .find(|anchor| matches(anchor) && anchor.anchor_role.is_optimized());
+        let resident = self
+            .llm_vlm_anchors
+            .iter()
+            .find(|anchor| matches(anchor) && anchor.anchor_role.is_resident());
+        let interim_source = self
+            .llm_vlm_anchors
+            .iter()
+            .find(|anchor| matches(anchor) && anchor.anchor_role == AnchorRole::Interim);
+        LlmVlmModelQuantAnchors {
+            resident,
+            optimized,
+            interim_source,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Audio anchor kind and linear-in-tokens scaling rule (`SW-7423` / `MMA-7`, `E1`, `E2`, `E7`).
+// ---------------------------------------------------------------------------------------------
+
+/// One measured audio memory anchor (YuE, YuE2, SheetSage2 transcription — `SW-7423` / `MMA-7`).
+///
+/// Carries its own anchor token count, measured peak bytes, and per-token linear scaling slope so
+/// runtime minimum computation reads zero model files and never consults loader-closure currency
+/// (`E7`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AudioMemoryAnchor {
+    pub id: String,
+    pub model_id: String,
+    pub backend: AnchorBackend,
+    pub tier: String,
+    /// Audio job mode (e.g. `"generate"`, `"plan"`, `"transcribe"`).
+    pub mode: String,
+    /// Two-anchor role (`Resident`, `Optimized`, `ResidentAndOptimized`, or `Interim`).
+    pub anchor_role: AnchorRole,
+    /// Token count at which this anchor was captured (must be > 0).
+    pub anchor_tokens: u64,
+    /// Optional audio duration in seconds at the anchor capture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_duration_secs: Option<u32>,
+    /// Measured peak bytes in the primary memory domain at `anchor_tokens` (must be > 0).
+    pub peak_bytes: u64,
+    /// Optional host-RAM peak bytes for discrete-GPU dual-domain audio jobs (e.g. YuE2 CUDA).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_peak_bytes: Option<u64>,
+    /// Linear scaling slope in bytes per token (`E2`: Audio scales linearly in tokens).
+    pub bytes_per_token: u64,
+    /// Optional lower floor in bytes when scaling down below `anchor_tokens`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fixed_floor_bytes: Option<u64>,
+    /// Optional context cap in tokens (e.g. 16,384 for YuE stage 1, 24,576 for YuE2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_tokens: Option<u64>,
+    /// Optional retained-evidence provenance (never consulted for runtime currency, `E7`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<AnchorSource>,
+}
+
+/// Lookup key for audio two-anchor resolution (`SW-7423` / `MMA-7`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AudioAnchorKey<'a> {
+    pub model_id: &'a str,
+    pub backend: AnchorBackend,
+    pub tier: &'a str,
+    /// Optional audio mode filter; when `Some`, exact mode matches are preferred over mode-agnostic
+    /// rows of the same `(model_id, backend, tier)` model quant.
+    pub mode: Option<&'a str>,
+}
+
+impl<'a> AudioAnchorKey<'a> {
+    pub const fn new(
+        model_id: &'a str,
+        backend: AnchorBackend,
+        tier: &'a str,
+        mode: Option<&'a str>,
+    ) -> Self {
+        Self {
+            model_id,
+            backend,
+            tier,
+            mode,
+        }
+    }
+}
+
+/// Resident, optimized, and optional D5 interim audio anchors for one model quant (`E1`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AudioModelQuantAnchors<'a> {
+    pub resident: Option<&'a AudioMemoryAnchor>,
+    pub optimized: Option<&'a AudioMemoryAnchor>,
+    pub interim_source: Option<&'a AudioMemoryAnchor>,
+}
+
+/// Request geometry for scaling a measured optimized audio anchor linearly in tokens (`E2`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OptimizedAudioScaleRequest {
+    /// Target token count (e.g. prompt + generated tokens or audio frame tokens; must be > 0).
+    pub tokens: u64,
+    /// Optional batch multiplier (e.g. `2` under CFG vs `1` without CFG; defaults to `1`).
+    pub batch: u32,
+}
+
+impl OptimizedAudioScaleRequest {
+    pub const fn new(tokens: u64) -> Self {
+        Self { tokens, batch: 1 }
+    }
+
+    pub const fn with_batch(mut self, batch: u32) -> Self {
+        self.batch = if batch == 0 { 1 } else { batch };
+        self
+    }
+
+    /// Derive a token count from an audio duration in seconds and the model's frame/token rate.
+    pub fn from_duration_secs(duration_secs: f64, tokens_per_sec: f64) -> Self {
+        let tokens = if duration_secs.is_finite()
+            && duration_secs > 0.0
+            && tokens_per_sec.is_finite()
+            && tokens_per_sec > 0.0
+        {
+            (duration_secs * tokens_per_sec).ceil().max(1.0) as u64
+        } else {
+            1
+        };
+        Self::new(tokens)
+    }
+}
+
+impl AudioMemoryAnchor {
+    /// Scale a measured optimized audio anchor to `request` linearly in tokens (`SW-7423`, `E2`).
+    ///
+    /// - Exact match (`effective_request_tokens == effective_anchor_tokens`, `batch == 1`) returns
+    ///   `self.peak_bytes` byte-for-byte.
+    /// - Larger token counts add `(req_tokens - anc_tokens) * bytes_per_token`, capped by
+    ///   `max_tokens` when declared.
+    /// - Smaller token counts subtract linearly down to `fixed_floor_bytes` (or the implied fixed
+    ///   base `peak_bytes - anc_tokens * bytes_per_token`).
+    /// - Never reads `self.source` or loader-closure currency (`E7`).
+    pub fn scale_optimized_peak(&self, request: &OptimizedAudioScaleRequest) -> Option<u64> {
+        if self.anchor_tokens == 0 || self.peak_bytes == 0 || request.tokens == 0 {
+            return None;
+        }
+        let anc_tokens = self
+            .max_tokens
+            .map_or(self.anchor_tokens, |cap| self.anchor_tokens.min(cap.max(1)));
+        let req_tokens_unbatched = self
+            .max_tokens
+            .map_or(request.tokens, |cap| request.tokens.min(cap.max(1)));
+        let req_tokens = req_tokens_unbatched.saturating_mul(u64::from(request.batch.max(1)));
+        let anc_token_bytes =
+            u128::from(anc_tokens).saturating_mul(u128::from(self.bytes_per_token));
+        let req_token_bytes =
+            u128::from(req_tokens).saturating_mul(u128::from(self.bytes_per_token));
+        let fixed_floor = u128::from(self.fixed_floor_bytes.unwrap_or_else(|| {
+            u64::try_from(u128::from(self.peak_bytes).saturating_sub(anc_token_bytes)).unwrap_or(0)
+        }));
+        let scaled = if req_token_bytes >= anc_token_bytes {
+            u128::from(self.peak_bytes).saturating_add(req_token_bytes - anc_token_bytes)
+        } else {
+            u128::from(self.peak_bytes)
+                .saturating_sub(anc_token_bytes - req_token_bytes)
+                .max(fixed_floor)
+        };
+        Some(u64::try_from(scaled).unwrap_or(u64::MAX))
+    }
+}
+
+fn validate_audio_anchors(store: &MemoryAnchorStore) -> Result<(), String> {
+    let mut seen = BTreeMap::new();
+    for anchor in &store.audio_anchors {
+        if anchor.id.trim().is_empty()
+            || anchor.model_id.trim().is_empty()
+            || anchor.tier.trim().is_empty()
+            || anchor.mode.trim().is_empty()
+        {
+            return Err(format!(
+                "audio memory anchor {:?} has an empty identity field",
+                anchor.id
+            ));
+        }
+        if anchor.anchor_tokens == 0 || anchor.peak_bytes == 0 {
+            return Err(format!(
+                "audio memory anchor {} has zero anchorTokens or peakBytes",
+                anchor.id
+            ));
+        }
+        if anchor.max_tokens == Some(0) {
+            return Err(format!(
+                "audio memory anchor {} has zero maxTokens",
+                anchor.id
+            ));
+        }
+        if let Some(floor) = anchor.fixed_floor_bytes {
+            if floor > anchor.peak_bytes {
+                return Err(format!(
+                    "audio memory anchor {} has fixedFloorBytes ({floor}) exceeding peakBytes ({})",
+                    anchor.id, anchor.peak_bytes
+                ));
+            }
+        }
+        let eff_anchor_tokens = anchor
+            .max_tokens
+            .map_or(anchor.anchor_tokens, |cap| anchor.anchor_tokens.min(cap));
+        let token_bytes =
+            u128::from(eff_anchor_tokens).saturating_mul(u128::from(anchor.bytes_per_token));
+        if token_bytes > u128::from(anchor.peak_bytes) {
+            return Err(format!(
+                "audio memory anchor {} has effective token bytes ({token_bytes}) exceeding peakBytes ({})",
+                anchor.id, anchor.peak_bytes
+            ));
+        }
+        let key = (
+            anchor.model_id.clone(),
+            anchor.backend,
+            anchor.tier.clone(),
+            anchor.mode.clone(),
+            anchor.anchor_role,
+        );
+        if let Some(prev) = seen.insert(key, anchor.id.as_str()) {
+            return Err(format!(
+                "duplicate audio memory anchor for ({}, {}, {}, {}, {}): {} and {}",
+                anchor.model_id,
+                anchor.backend.as_key(),
+                anchor.tier,
+                anchor.mode,
+                anchor.anchor_role.as_key(),
+                prev,
+                anchor.id
+            ));
+        }
+    }
+    Ok(())
+}
+
+impl MemoryAnchorStore {
+    /// Two-anchor lookup for an audio model quant (`SW-7423` / `MMA-7`, `E1`, `E7`).
+    ///
+    /// Prefers rows matching `key.mode` when provided, falling back to any mode of the same
+    /// `(model_id, backend, tier)` model quant. Never consults loader-closure digests or currency.
+    pub fn audio_anchors_for(&self, key: &AudioAnchorKey<'_>) -> AudioModelQuantAnchors<'_> {
+        let matches_quant = |anchor: &AudioMemoryAnchor| {
+            anchor.model_id == key.model_id
+                && anchor.backend == key.backend
+                && anchor.tier == key.tier
+        };
+        let find_role = |pred: fn(AnchorRole) -> bool| -> Option<&AudioMemoryAnchor> {
+            if let Some(mode) = key.mode {
+                if let Some(exact) = self.audio_anchors.iter().find(|anchor| {
+                    matches_quant(anchor) && anchor.mode == mode && pred(anchor.anchor_role)
+                }) {
+                    return Some(exact);
+                }
+            }
+            self.audio_anchors
+                .iter()
+                .find(|anchor| matches_quant(anchor) && pred(anchor.anchor_role))
+        };
+        AudioModelQuantAnchors {
+            resident: find_role(AnchorRole::is_resident),
+            optimized: find_role(AnchorRole::is_optimized),
+            interim_source: find_role(|role| role == AnchorRole::Interim),
+        }
+    }
+}
+
+/// Verified catalog component byte totals for the six `minimax_h3_image` rows
+/// (`config/manifests/builtin.models.jsonc`).
+pub const fn minimax_h3_image_catalog_component_bytes(
+    model_id: &str,
+    backend: AnchorBackend,
+    tier: &str,
+) -> Option<ComponentBytes> {
+    if !const_str_eq(model_id, "minimax_h3_image") {
+        return None;
+    }
+    const DECODER: u64 = 2_336_975_375;
+    match (backend, tier.as_bytes()) {
+        (AnchorBackend::Mlx, b"bf16") => Some(ComponentBytes {
+            conditioning: 61_850_519_945,
+            transformer: 66_301_884_924,
+            decoder: DECODER,
+        }),
+        (AnchorBackend::Mlx, b"q8") => Some(ComponentBytes {
+            conditioning: 33_723_765_614,
+            transformer: 35_310_991_850,
+            decoder: DECODER,
+        }),
+        (AnchorBackend::Mlx, b"q4") => Some(ComponentBytes {
+            conditioning: 18_722_713_964,
+            transformer: 18_789_037_468,
+            decoder: DECODER,
+        }),
+        (AnchorBackend::Candle, b"bf16") => Some(ComponentBytes {
+            conditioning: 66_726_510_529,
+            transformer: 66_301_884_924,
+            decoder: DECODER,
+        }),
+        (AnchorBackend::Candle, b"q8") => Some(ComponentBytes {
+            conditioning: 33_723_542_738,
+            transformer: 35_310_991_850,
+            decoder: DECODER,
+        }),
+        (AnchorBackend::Candle, b"q4") => Some(ComponentBytes {
+            conditioning: 20_597_623_690,
+            transformer: 18_789_037_468,
+            decoder: DECODER,
+        }),
+        _ => None,
+    }
+}
+
+/// Verified architecture facts for `minimax_h3_image` (`MiniMaxH3DitConfig::image()` +
+/// `MiniMaxH3VaeConfig::image()` at pinned inference).
+pub const fn minimax_h3_image_architecture_facts(model_id: &str) -> Option<ArchitectureFacts> {
+    if !const_str_eq(model_id, "minimax_h3_image") {
+        return None;
+    }
+    Some(ArchitectureFacts {
+        attention_heads: Some(56),
+        head_dim: Some(128),
+        transformer_blocks: Some(50),
+        patch_size: Some(2),
+        latent_channels: Some(24),
+        vae_spatial_scale: Some(16),
+        vae_temporal_scale: Some(1),
+        activation_dtype_width: Some(2),
+    })
+}
+
+const fn const_str_eq(a: &str, b: &str) -> bool {
+    let a = a.as_bytes();
+    let b = b.as_bytes();
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
 /// The canvas `provider` renders a `width x height` still on — what its activations are sized
@@ -4894,6 +9394,12 @@ pub const BYTES_PER_GIB: f64 = 1_073_741_824.0;
 /// MLX/wired limits); it is Decision 2's promise that no-record/out-of-envelope/stale requests
 /// take the legacy reserve rather than silently adopting a new policy.
 pub const LEGACY_UNIFIED_FALLBACK_RESERVE_GB: f64 = 2.0;
+
+/// The macOS OS/app reserve held out of unified memory for MLX residency policy and Iris MLX
+/// training admission (`mlx_fit_gate::OS_APP_RESERVE_GB`, `iris_training::under_floor`). Declared
+/// here so core minimum-memory admission (`MinimumReserveRule`) and worker admission share one
+/// constant rather than two copies.
+pub const MLX_OS_APP_RESERVE_GB: f64 = 4.0;
 
 /// Dedicated-VRAM allocator/context slack the Candle lane charges once on top of a per-tier
 /// measured peak (`fit_gate::dedicated_vram_reserve`, `vram_gate::HEADROOM_GB`). Declared here so

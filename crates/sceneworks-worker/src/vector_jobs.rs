@@ -320,6 +320,7 @@ struct NativeStarVectorProvider {
     backend: &'static str,
     inference_provider_id: &'static str,
     weights_dir: PathBuf,
+    offload_policy: gen_core::OffloadPolicy,
     terminal_outcome: Arc<Mutex<Option<TerminalProviderOutcome>>>,
     kv_cache: Arc<Mutex<Option<crate::llm_kv_cache::KvCacheRecord>>>,
 }
@@ -373,10 +374,26 @@ impl NativeStarVectorProvider {
             backend,
             inference_provider_id,
             weights_dir,
+            offload_policy: gen_core::OffloadPolicy::Resident,
             terminal_outcome: Arc::new(Mutex::new(None)),
             kv_cache: Arc::new(Mutex::new(None)),
         })
     }
+
+    fn with_offload_policy(mut self, offload_policy: gen_core::OffloadPolicy) -> Self {
+        self.offload_policy = offload_policy;
+        self
+    }
+}
+
+/// Build the StarVector generator `LoadSpec` honoring the admitted residency policy (`SW-7428` /
+/// `OPT-1`).
+pub(crate) fn starvector_load_spec(
+    weights_dir: &Path,
+    offload_policy: gen_core::OffloadPolicy,
+) -> gen_core::LoadSpec {
+    gen_core::LoadSpec::new(gen_core::WeightsSource::Dir(weights_dir.to_path_buf()))
+        .with_offload_policy(offload_policy)
 }
 
 fn starvector_trusted_weights_dir(
@@ -440,7 +457,7 @@ impl MultimodalVectorProviderAdapter for NativeStarVectorProvider {
             pixels: image_ref.pixels,
         };
         let gen_request = starvector_generation_request(request, image, cancel.clone())?;
-        let spec = gen_core::LoadSpec::new(gen_core::WeightsSource::Dir(self.weights_dir.clone()));
+        let spec = starvector_load_spec(&self.weights_dir, self.offload_policy);
         let started = Instant::now();
         let identity = self.identity;
         let backend = self.backend;
@@ -1556,15 +1573,18 @@ pub(crate) async fn run_vector_job(
 ) -> WorkerResult<()> {
     let payload: VectorJobPayload = serde_json::from_value(Value::Object(job.payload.clone()))
         .map_err(|error| WorkerError::InvalidPayload(format!("invalid VectorRequest: {error}")))?;
-    if let Some(error) = crate::vector_admission::vector_admission_error(
+    let admission = crate::vector_admission::vector_admission_check(
         &payload.model_manifest_entry,
+        &job.payload,
         &settings.gpu_id,
     )
     .await
-    {
-        return Err(WorkerError::InvalidPayload(error));
+    .map_err(WorkerError::InvalidPayload)?;
+    if let Some(warning) = admission.warning {
+        crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
     }
-    let provider = NativeStarVectorProvider::resolve(settings, &payload)?;
+    let provider = NativeStarVectorProvider::resolve(settings, &payload)?
+        .with_offload_policy(admission.offload_policy);
     run_vector_job_with_provider(api, settings, job, Arc::new(provider)).await
 }
 

@@ -50,6 +50,10 @@ export function buildImageJobAdvanced(state) {
     // SW-7048: Versioned chained denoise pass specification (`{ version: 1, passes: [...] }`),
     // already resolved by the studio (`null` / `undefined` when off or unsupported).
     chainedDenoisePasses,
+    // SW-7444 / OPT-17: explicit user opt-in diffusion step caching (`{ enabled: true, strategy,
+    // threshold?, firstStepsToKeep?, lastStepsToKeep?, maxConsecutiveSkips? }`), already resolved
+    // by the studio (`null` / `undefined` when off or unsupported).
+    stepCache,
     // Step / guidance overrides.
     stepsOverride,
     guidanceOverride,
@@ -140,6 +144,7 @@ export function buildImageJobAdvanced(state) {
     ...(nag ? { nag } : {}),
     ...(lowResStart ? { lowResStart } : {}),
     ...(chainedDenoisePasses ? { chainedDenoisePasses } : {}),
+    ...(stepCache ? { stepCache } : {}),
     ...(mossEdit ? {
       resolution,
       mossImage: editAdvanced.mossImage,

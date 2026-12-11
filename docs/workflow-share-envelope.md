@@ -417,6 +417,8 @@ smuggled under a scalar key.
 | `h3ImageSampler` | `H3ImageSampler` | MiniMax-H3-Image's sampler: `{"sampler": "lcm", "sNoise", "sNoiseEnd", "noiseClipStd"}` (or `{"sampler": "euler"}`), validated as one closed object; a malformed or unknown member drops the block. New MiniMax-H3-Image jobs send LCM `1.1 / 0.9 / 0` explicitly (the default since 2026-11-12). A shared job recorded without the block ran Euler, so it applies as Euler. |
 | `pag` | `Pag` | Perturbed-Attention Guidance controls: `{"scale", "layers"?, "start"?, "stop"?, "adaptiveScale"?}`, validated as one closed object; malformed or unknown members drop the block. |
 | `pagExecutionReport` | `PagReport` | Completed provider Perturbed-Attention Guidance execution receipt (`{"scale", "adaptiveScale", "layers", "start", "stop", "activeSteps", "totalSteps"}`). Imported receipts are display provenance only; replay discards them and computes a new receipt. |
+| `stepCache` | `StepCache` | Explicit user opt-in diffusion step caching (`{"enabled"?, "strategy"?, "threshold"?, "firstStepsToKeep"?, "lastStepsToKeep"?, "maxConsecutiveSkips"?}`), validated as one closed object; malformed, inactive, or unknown members drop the block. |
+| `stepCacheExecutionReport` | `StepCacheReport` | Completed provider diffusion step-cache execution receipt (`{"strategy", "threshold", "skippedSteps", "evaluatedSteps"}`). Imported receipts are display provenance only; replay discards them and computes a new receipt. |
 | `nag` | `Nag` | Normalized Attention Guidance settings, including the separate negative prompt and the Phi, Tau, and Alpha values. |
 | `nagExecutionReport` | `NagReport` | Provider NAG receipt for the exported image. A replay computes its own receipt. |
 | `steps` | `Scalar` | Step-count override. |

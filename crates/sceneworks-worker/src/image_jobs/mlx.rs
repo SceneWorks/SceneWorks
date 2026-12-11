@@ -195,6 +195,10 @@ struct PreparedMlxImageTier {
     /// Plan-phase admitted plan (`SW-7052` / `APP-4`), rechecked in the `Run` phase against
     /// worker-local cache/budget state immediately before execution.
     plan_admitted: Option<sceneworks_core::admission::AdmittedPlan>,
+    /// Catalog-only cell minimum computed without file reads (`SW-7419` / `MMA-3`).
+    cell_minimum: Option<sceneworks_core::admission::ComputedMinimum>,
+    /// Optional below-minimum warning emitted during `Plan` admission (`D8`, `E5`).
+    plan_warning: Option<sceneworks_core::admission::MemoryWarning>,
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -616,13 +620,17 @@ pub(super) async fn generate_stream_using(
         // A split-repo snapshot root (sc-24112's `qwen_image_2_1` bf16) names its tier only
         // through the catalog, so ask for it first; `None` for every other family. A FLUX 3
         // package names its tier by identity (sc-26241).
-        let effective_tier = flux3_plan
-            .as_ref()
-            .map(|plan| plan.tier.key())
-            .or_else(|| split_repo_root_tier_key(&request.model_manifest_entry, &weights_dir))
-            .or_else(|| {
-                resolved_mlx_artifact_tier_for_model(&request.model, &weights_dir, quant_bits)
-            });
+        let effective_tier = if dev_inputs.is_some() {
+            Some(super::ideogram46::tier(request)?)
+        } else {
+            flux3_plan
+                .as_ref()
+                .map(|plan| plan.tier.key())
+                .or_else(|| split_repo_root_tier_key(&request.model_manifest_entry, &weights_dir))
+                .or_else(|| {
+                    resolved_mlx_artifact_tier_for_model(&request.model, &weights_dir, quant_bits)
+                })
+        };
         let resolved_artifact = if calibration_opt_in || quality_opt_in {
             resolved_mlx_artifact_provenance(
                 request,
@@ -967,6 +975,26 @@ pub(super) async fn generate_stream_using(
         } else {
             None
         };
+        let admitted_tier = effective_tier.unwrap_or("default").to_owned();
+        let overlay_bytes =
+            crate::admission::image::request_overlay_bytes_for_minimum(&request.loras, Some(&spec));
+        let cell_minimum = if dev_inputs.is_none() {
+            crate::admission::image::image_cell_minimum_for_manifest(
+                &request.model,
+                &request.model_manifest_entry,
+                "mlx",
+                &admitted_tier,
+                memory_width,
+                memory_height,
+                native_batch_images,
+                reference_count,
+                overlay_bytes,
+                reference_memory_mode,
+                request.exact_replay_memory_pin().is_some(),
+            )
+        } else {
+            None
+        };
         Ok(PreparedMlxImageTier {
             weights_dir,
             spec,
@@ -974,8 +1002,10 @@ pub(super) async fn generate_stream_using(
             inputs: mlx_request_inputs,
             ideogram_memory,
             has_resident_alternative,
-            admitted_tier: effective_tier.unwrap_or("default").to_owned(),
+            admitted_tier,
             plan_admitted: None,
+            cell_minimum,
+            plan_warning: None,
         })
     };
     let exact_replay_pin = request.exact_replay_memory_pin();
@@ -1004,12 +1034,14 @@ pub(super) async fn generate_stream_using(
         let mut prepared = prepare(dir.clone(), false, false)?;
         // Query/validate the provider before considering a legacy load refusal, so malformed
         // artifacts are never mistaken for a reason to silently select another tier.
-        let mut admission = crate::mlx_fit_gate::preflight_request_with_ideogram_demand(
+        let mut admission = crate::mlx_fit_gate::preflight_request_with_minimum(
             &prepared.spec,
             &prepared.plan,
             &prepared.inputs,
             memory_budget,
             prepared.ideogram_memory.as_ref(),
+            prepared.cell_minimum.as_ref(),
+            exact_replay_pin.as_ref(),
         )?;
         // sc-24806: a manifest BTR/staging row binds Sequential even when this request needs no
         // staging or block streaming. Re-prepare the same tier eager + Resident and keep it only if
@@ -1024,17 +1056,25 @@ pub(super) async fn generate_stream_using(
         {
             // A failed Resident probe keeps the admitted declared spec, as the shared helper does.
             let released = prepare(dir.clone(), true, false).ok().and_then(|resident| {
-                let resident_admission = crate::mlx_fit_gate::preflight_request_with_ideogram_demand(
+                let resident_admission = crate::mlx_fit_gate::preflight_request_with_minimum(
                     &resident.spec,
                     &resident.plan,
                     &resident.inputs,
                     memory_budget,
                     resident.ideogram_memory.as_ref(),
+                    resident.cell_minimum.as_ref(),
+                    exact_replay_pin.as_ref(),
                 )
                 .ok()?;
                 (admission_needs_no_staging(&resident_admission)
-                    && crate::mlx_fit_gate::preflight_load_rejection(engine_id, &resident.spec)
-                        .is_none())
+                    && crate::mlx_fit_gate::preflight_load_rejection_with_minimum(
+                        engine_id,
+                        &resident.spec,
+                        Some(memory_budget.effective_bytes()),
+                        resident.cell_minimum.as_ref(),
+                        exact_replay_pin.as_ref(),
+                    )
+                    .is_none())
                 .then_some((resident, resident_admission))
             });
             if let Some((resident, resident_admission)) = released {
@@ -1052,7 +1092,14 @@ pub(super) async fn generate_stream_using(
             && prepared.spec.offload_policy != gen_core::OffloadPolicy::Sequential
             && (replay_pins_non_resident
                 || matches!(&admission, crate::mlx_fit_gate::MlxRequestAdmission::Rejected(_))
-                || crate::mlx_fit_gate::preflight_load_rejection(engine_id, &prepared.spec).is_some())
+                || crate::mlx_fit_gate::preflight_load_rejection_with_minimum(
+                    engine_id,
+                    &prepared.spec,
+                    Some(memory_budget.effective_bytes()),
+                    prepared.cell_minimum.as_ref(),
+                    exact_replay_pin.as_ref(),
+                )
+                .is_some())
         {
             // The same installed tier may fit with the paired deferred load even when its eager
             // route does not. Check the exact staged spec and source receipt before using it.
@@ -1065,8 +1112,9 @@ pub(super) async fn generate_stream_using(
                     .memory_strategy_contract(engine_id, &staged.spec).ok()??;
                 let demand = staged.ideogram_memory.as_ref()?;
                 demand.bind(sceneworks_core::memory_anchor::AnchorBackend::Mlx, &staged.spec, &contract)?;
-                let evaluation = crate::mlx_fit_gate::preflight_request_with_ideogram_demand(
+                let evaluation = crate::mlx_fit_gate::preflight_request_with_minimum(
                     &staged.spec, &staged.plan, &staged.inputs, memory_budget, Some(demand),
+                    staged.cell_minimum.as_ref(), exact_replay_pin.as_ref(),
                 ).ok()?;
                 matches!(
                     &evaluation,
@@ -1082,7 +1130,13 @@ pub(super) async fn generate_stream_using(
         }
         let admission = match admission {
             crate::mlx_fit_gate::MlxRequestAdmission::Admitted(evaluation) => {
-                match crate::mlx_fit_gate::preflight_load_rejection(engine_id, &prepared.spec) {
+                match crate::mlx_fit_gate::preflight_load_rejection_with_minimum(
+                    engine_id,
+                    &prepared.spec,
+                    Some(memory_budget.effective_bytes()),
+                    prepared.cell_minimum.as_ref(),
+                    exact_replay_pin.as_ref(),
+                ) {
                     Some(error) => crate::mlx_fit_gate::MlxRequestAdmission::Rejected(error),
                     None => crate::mlx_fit_gate::MlxRequestAdmission::Admitted(evaluation),
                 }
@@ -1091,16 +1145,26 @@ pub(super) async fn generate_stream_using(
         };
         Ok(match admission {
             crate::mlx_fit_gate::MlxRequestAdmission::Admitted(evaluation) => {
-                // SW-7052 (APP-4): price and admit the candidate plan through the shared
-                // `AdmissionPipeline` (`Plan` phase) before loading weights.
-                match crate::admission::image::admit_mlx_image_plan(
+                // SW-7052 / SW-7419: price and admit the candidate plan through the shared
+                // `AdmissionPipeline` (`Plan` phase) with minimum-memory policy before loading.
+                match crate::admission::image::admit_mlx_image_plan_with_minimum(
                     engine_id,
                     &prepared.admitted_tier,
-                    &evaluation,
+                    *evaluation,
                     exact_replay_pin.as_ref(),
+                    prepared.cell_minimum.as_ref(),
                 ) {
-                    Ok(plan_admitted) => {
-                        prepared.plan_admitted = Some(plan_admitted);
+                    Ok(admitted) => {
+                        if admitted.evaluation.memory.stage_residency
+                            && prepared.spec.offload_policy != gen_core::OffloadPolicy::Sequential
+                            && crate::mlx_fit_gate::engine_supports_sequential(engine_id)
+                        {
+                            prepared.spec = prepared
+                                .spec
+                                .with_offload_policy(gen_core::OffloadPolicy::Sequential);
+                        }
+                        prepared.plan_admitted = Some(admitted.admitted_plan);
+                        prepared.plan_warning = admitted.warning;
                         MlxTierFit::Fits(prepared)
                     }
                     Err(error) if exact_replay_pin.is_some() => return Err(error),
@@ -1142,7 +1206,12 @@ pub(super) async fn generate_stream_using(
         has_resident_alternative: _,
         admitted_tier,
         plan_admitted,
+        cell_minimum,
+        plan_warning,
     } = selected;
+    if let Some(warning) = plan_warning.as_ref() {
+        crate::progress::report_memory_warning(api, settings, &job.id, warning).await;
+    }
     let plan_admitted = plan_admitted.ok_or_else(|| {
         WorkerError::Engine(format!(
             "{engine_id}: Plan-phase admission did not produce an admitted plan"
@@ -1374,11 +1443,15 @@ pub(super) async fn generate_stream_using(
     } else {
         Box::new(|_| Ok(Vec::new()))
     };
+    let run_warning_runtime = tokio::runtime::Handle::current();
+    let run_warning_api = api.clone();
+    let run_warning_settings = settings.clone();
+    let run_warning_job_id = job.id.clone();
     let (cancel, rx, blocking) = start_cached_gen_stream_with_request_state_using_prepared(
         job.id.clone(),
         engine_id,
         adapter_count,
-        spec,
+        crate::generator_cache::GeneratorRequestLoad::from(spec).with_minimum(cell_minimum.clone()),
         format!("{engine_id} load failed"),
         prepare_render_plans,
         load_generator,
@@ -1435,41 +1508,57 @@ pub(super) async fn generate_stream_using(
                     seeds[0],
                     batch.images() as usize,
                     |preview, on_progress| {
-                        let raw_evaluation =
-                            if let Some(reference_spec) = reference_pricing_spec.as_ref() {
-                                crate::mlx_fit_gate::evaluate_request_with_reference_spec(
-                                    generator,
-                                    &mlx_request_plan,
-                                    &mlx_request_inputs,
-                                    cache_state,
-                                    loaded_policy.offload_policy,
-                                    warm_policy.take(),
-                                    request_external_committed_bytes,
-                                    reference_spec,
-                                    ideogram_memory.as_ref(),
-                                )
-                            } else {
-                                crate::mlx_fit_gate::evaluate_request(
-                                    generator,
-                                    &mlx_request_plan,
-                                    &mlx_request_inputs,
-                                    cache_state,
-                                    loaded_policy.offload_policy,
-                                    warm_policy.take(),
-                                    request_external_committed_bytes,
-                                )
-                            }?;
-                        // SW-7052 (APP-4): recheck the Plan-admitted plan against live
-                        // worker-local cache/budget state (`Run` phase) and execute precisely
-                        // the admitted plan.
-                        let admitted_run = crate::admission::image::admit_mlx_image_run(
-                            &plan_admitted,
-                            engine_id,
-                            &admitted_tier,
-                            raw_evaluation,
-                            cache_state,
-                            exact_replay_pin.as_ref(),
-                        )?;
+                        let raw_evaluation = if let Some(reference_spec) =
+                            reference_pricing_spec.as_ref()
+                        {
+                            crate::mlx_fit_gate::evaluate_request_with_reference_spec_and_minimum(
+                                generator,
+                                &mlx_request_plan,
+                                &mlx_request_inputs,
+                                cache_state,
+                                loaded_policy.offload_policy,
+                                warm_policy.take(),
+                                request_external_committed_bytes,
+                                reference_spec,
+                                ideogram_memory.as_ref(),
+                                cell_minimum.as_ref(),
+                                exact_replay_pin.as_ref(),
+                            )
+                        } else {
+                            crate::mlx_fit_gate::evaluate_request_with_minimum(
+                                generator,
+                                &mlx_request_plan,
+                                &mlx_request_inputs,
+                                cache_state,
+                                loaded_policy.offload_policy,
+                                warm_policy.take(),
+                                request_external_committed_bytes,
+                                cell_minimum.as_ref(),
+                                exact_replay_pin.as_ref(),
+                            )
+                        }?;
+                        // SW-7052 / SW-7419: recheck the Plan-admitted plan against live
+                        // worker-local cache/budget state (`Run` phase) with minimum-memory policy
+                        // and execute precisely the admitted plan.
+                        let admitted_run =
+                            crate::admission::image::admit_mlx_image_run_with_minimum(
+                                &plan_admitted,
+                                engine_id,
+                                &admitted_tier,
+                                raw_evaluation,
+                                cache_state,
+                                exact_replay_pin.as_ref(),
+                                cell_minimum.as_ref(),
+                            )?;
+                        if let Some(warning) = admitted_run.warning {
+                            crate::progress::spawn_report_memory_warning(
+                                &run_warning_runtime,
+                                run_warning_api.clone(),
+                                run_warning_settings.clone(),
+                                run_warning_job_id.clone(),
+                                warning,
+                            );
+                        }
                         let memory_evaluation = admitted_run.evaluation;
                         let run_admitted_plan = admitted_run.admitted_plan;
                         let _request_memory_limit = memory_evaluation
@@ -1482,6 +1571,7 @@ pub(super) async fn generate_stream_using(
                         let pag_report = std::cell::RefCell::new(None);
                         let nag_report = std::cell::RefCell::new(None);
                         let low_res_start_report = std::cell::RefCell::new(None);
+                        let step_cache_report = std::cell::RefCell::new(None);
                         let images = render_on_surface(
                             generator,
                             "",
@@ -1519,6 +1609,7 @@ pub(super) async fn generate_stream_using(
                                 pag_report: Some(&pag_report),
                                 nag_report: Some(&nag_report),
                                 low_res_start_report: Some(&low_res_start_report),
+                                step_cache_report: Some(&step_cache_report),
                                 source_image: None,
                                 ref_mods: None,
                                 prompt_batch: Some(batch),
@@ -1556,6 +1647,10 @@ pub(super) async fn generate_stream_using(
                             &mut facts,
                             low_res_start_report.take().as_ref(),
                         );
+                        lane_controls::record_step_cache_execution_report(
+                            &mut facts,
+                            step_cache_report.take().as_ref(),
+                        );
                         lane_controls::record_chained_denoise_passes_receipt(
                             &mut facts,
                             lane_controls.chained_denoise_passes.as_ref(),
@@ -1580,7 +1675,7 @@ pub(super) async fn generate_stream_using(
                 move |index, seed, preview, prompt_enhancement, on_progress| {
                     let raw_evaluation =
                         if let Some(reference_spec) = reference_pricing_spec.as_ref() {
-                            crate::mlx_fit_gate::evaluate_request_with_reference_spec(
+                            crate::mlx_fit_gate::evaluate_request_with_reference_spec_and_minimum(
                                 generator,
                                 &mlx_request_plan,
                                 &mlx_request_inputs,
@@ -1590,9 +1685,11 @@ pub(super) async fn generate_stream_using(
                                 request_external_committed_bytes,
                                 reference_spec,
                                 ideogram_memory.as_ref(),
+                                cell_minimum.as_ref(),
+                                exact_replay_pin.as_ref(),
                             )
                         } else {
-                            crate::mlx_fit_gate::evaluate_request(
+                            crate::mlx_fit_gate::evaluate_request_with_minimum(
                                 generator,
                                 &mlx_request_plan,
                                 &mlx_request_inputs,
@@ -1600,19 +1697,31 @@ pub(super) async fn generate_stream_using(
                                 loaded_policy.offload_policy,
                                 warm_policy.take(),
                                 request_external_committed_bytes,
+                                cell_minimum.as_ref(),
+                                exact_replay_pin.as_ref(),
                             )
                         }?;
-                    // SW-7052 (APP-4): recheck the Plan-admitted plan against live worker-local
-                    // cache/budget state (`Run` phase) and pass precisely the admitted plan into
-                    // execution.
-                    let admitted_run = crate::admission::image::admit_mlx_image_run(
+                    // SW-7052 / SW-7419: recheck the Plan-admitted plan against live worker-local
+                    // cache/budget state (`Run` phase) with minimum-memory policy and pass
+                    // precisely the admitted plan into execution.
+                    let admitted_run = crate::admission::image::admit_mlx_image_run_with_minimum(
                         &plan_admitted,
                         engine_id,
                         &admitted_tier,
                         raw_evaluation,
                         cache_state,
                         exact_replay_pin.as_ref(),
+                        cell_minimum.as_ref(),
                     )?;
+                    if let Some(warning) = admitted_run.warning {
+                        crate::progress::spawn_report_memory_warning(
+                            &run_warning_runtime,
+                            run_warning_api.clone(),
+                            run_warning_settings.clone(),
+                            run_warning_job_id.clone(),
+                            warning,
+                        );
+                    }
                     let memory_evaluation = admitted_run.evaluation;
                     let run_admitted_plan = admitted_run.admitted_plan;
                     // Exact promoted MLX evidence may tighten the soft process limit for this request.
@@ -1630,6 +1739,7 @@ pub(super) async fn generate_stream_using(
                     let pag_report = std::cell::RefCell::new(None);
                     let nag_report = std::cell::RefCell::new(None);
                     let low_res_start_report = std::cell::RefCell::new(None);
+                    let step_cache_report = std::cell::RefCell::new(None);
                     let render = |seed: i64, on_progress: &mut dyn FnMut(Progress)| {
                         let surface = LaneRgbaSurface {
                             multi_reference_alpha: &edit_ref_alpha,
@@ -1644,6 +1754,7 @@ pub(super) async fn generate_stream_using(
                             pag_report: Some(&pag_report),
                             nag_report: Some(&nag_report),
                             low_res_start_report: Some(&low_res_start_report),
+                            step_cache_report: Some(&step_cache_report),
                             source_image: flux_source_image.as_ref(),
                             ref_mods: ref_mods.as_ref(),
                             prompt_batch: None,
@@ -1781,6 +1892,10 @@ pub(super) async fn generate_stream_using(
                     lane_controls::record_low_res_start_execution_report(
                         &mut facts,
                         low_res_start_report.take().as_ref(),
+                    );
+                    lane_controls::record_step_cache_execution_report(
+                        &mut facts,
+                        step_cache_report.take().as_ref(),
                     );
                     lane_controls::record_chained_denoise_passes_receipt(
                         &mut facts,

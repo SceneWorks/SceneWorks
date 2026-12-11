@@ -1,0 +1,211 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "Wan-AI/Wan2.2-TI2V-5B-Diffusers",
+        "resolvedRevision": "b8fff7315c768468a5333511427288870b2e9635",
+        "variant": "bf16"
+      },
+      "backend": "candle",
+      "calibrationFingerprint": "sc-19223-wan2-2-ti2v-5b-candle-sequential-load-v1",
+      "capturedAt": "2026-12-11T08:12:38Z",
+      "coTenantCensus": {
+        "admission": "fits",
+        "coTenants": [],
+        "freeBytes": 102110330880,
+        "gpu": "1",
+        "observedAt": "2026-12-11T08:10:19.621Z",
+        "requirementBytes": 14375976960,
+        "requirementSource": "packaged wan_2_2:bf16:candle anchor envelope",
+        "reserveBytes": 2147483648,
+        "schemaVersion": 1,
+        "totalBytes": 102641958912,
+        "usedBytes": 61865984,
+        "utilizationPercent": 0
+      },
+      "diagnostics": {
+        "adapter": "memory-candle-adapter:wan-2-2-ti2v-5b",
+        "blockers": [
+          "this arm drives the provider's own request scope for one measured render; it runs no warm repeat and injects no calibration fault, so the determinism, cancellation and authorized-error scenarios are unexecuted and this record claims nothing about them"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "conditioningDevicePeakDelta",
+            "unit": "bytes",
+            "value": 12068061184
+          },
+          {
+            "name": "denoiseDevicePeakDelta",
+            "unit": "bytes",
+            "value": 12940476416
+          },
+          {
+            "name": "decodeDevicePeakDelta",
+            "unit": "bytes",
+            "value": 11164188672
+          },
+          {
+            "name": "overallDevicePeakDelta",
+            "unit": "bytes",
+            "value": 12940476416
+          },
+          {
+            "name": "renderedFrames",
+            "unit": "count",
+            "value": 121
+          },
+          {
+            "name": "requestedFrames",
+            "unit": "count",
+            "value": 121
+          },
+          {
+            "name": "renderedFps",
+            "unit": "fps",
+            "value": 24
+          },
+          {
+            "name": "referenceCount",
+            "unit": "count",
+            "value": 0
+          }
+        ]
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "wan-2-2-ti2v-5b-candle-bf16-832x480-f121-fps24-seed22736",
+      "hardware": {
+        "computeCapability": "12.0",
+        "deviceId": "1",
+        "driverVersion": "621.47",
+        "memoryBytes": 102641958912,
+        "name": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+        "probe": "C:\\WINDOWS\\System32\\nvidia-smi.exe selected through CUDA_VISIBLE_DEVICES",
+        "runtimeVersion": "12.9"
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-6b1358c13fd0bdd9bacf",
+      "loadShape": "eager_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "Wan-AI/Wan2.2-TI2V-5B-Diffusers@b8fff7315c768468a5333511427288870b2e9635:bf16:f121:832x480:fps24:seed22736",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-b5fad5d3b3a5d19be791",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 12068061184,
+          "allocatorBytes": 12068061184,
+          "reclaimableBytes": 0
+        },
+        "decode": {
+          "activeBytes": 11164188672,
+          "allocatorBytes": 11164188672,
+          "reclaimableBytes": 0
+        },
+        "denoise": {
+          "activeBytes": 12940476416,
+          "allocatorBytes": 12940476416,
+          "reclaimableBytes": 0
+        },
+        "overall": {
+          "activeBytes": 12940476416,
+          "allocatorBytes": 12940476416,
+          "reclaimableBytes": 0
+        }
+      },
+      "predictedPeakBytes": null,
+      "quality": {
+        "result": "not_run"
+      },
+      "repositories": {
+        "inference": {
+          "closureDigest": "666d617de9cec91bbdd0169f290cc8e66294971bfca48731769d5df35d301a1a",
+          "dirty": false,
+          "revision": "1e49f2be61536a84ba6ed9b57c32284b5a4329b8"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:cf06fae2607fa4353ae0cc3324045d30650a6caf906b2e9718c86c662ad9b940",
+          "revision": "e32ec3a83a63d1bad636205ac748f7e5a3670073"
+        }
+      },
+      "scenarios": [
+        {
+          "name": "exact_fit",
+          "reason": "this arm drives the provider's own request scope for one measured render; it runs no warm repeat and injects no calibration fault, so the determinism, cancellation and authorized-error scenarios are unexecuted and this record claims nothing about them",
+          "result": "not_run"
+        },
+        {
+          "name": "unknown_budget",
+          "reason": "this arm drives the provider's own request scope for one measured render; it runs no warm repeat and injects no calibration fault, so the determinism, cancellation and authorized-error scenarios are unexecuted and this record claims nothing about them",
+          "result": "not_run"
+        },
+        {
+          "name": "stale_evidence",
+          "reason": "this arm drives the provider's own request scope for one measured render; it runs no warm repeat and injects no calibration fault, so the determinism, cancellation and authorized-error scenarios are unexecuted and this record claims nothing about them",
+          "result": "not_run"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "this arm drives the provider's own request scope for one measured render; it runs no warm repeat and injects no calibration fault, so the determinism, cancellation and authorized-error scenarios are unexecuted and this record claims nothing about them",
+          "result": "not_run"
+        },
+        {
+          "name": "cancel",
+          "reason": "this arm drives the provider's own request scope for one measured render; it runs no warm repeat and injects no calibration fault, so the determinism, cancellation and authorized-error scenarios are unexecuted and this record claims nothing about them",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "this arm drives the provider's own request scope for one measured render; it runs no warm repeat and injects no calibration fault, so the determinism, cancellation and authorized-error scenarios are unexecuted and this record claims nothing about them",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "reason": "this arm drives the provider's own request scope for one measured render; it runs no warm repeat and injects no calibration fault, so the determinism, cancellation and authorized-error scenarios are unexecuted and this record claims nothing about them",
+          "result": "not_run"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; the Candle Wan2.2 TI2V-5B base text-to-video path executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "gated",
+      "strategy": {
+        "engagedRungs": [
+          "resident",
+          "staged_residency"
+        ],
+        "parameters": {},
+        "rung": "staged_residency"
+      },
+      "sweep": {
+        "axes": [],
+        "cases": [
+          {
+            "parameters": {},
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": false
+      },
+      "target": {
+        "geometry": {
+          "batch": 1,
+          "frames": 121,
+          "height": 480,
+          "width": 832
+        },
+        "mode": "text_to_video",
+        "modelId": "wan_2_2",
+        "overlay": "none",
+        "provider": "wan2_2_ti2v_5b",
+        "tier": "bf16"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}

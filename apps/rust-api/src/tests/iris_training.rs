@@ -1207,6 +1207,7 @@ async fn iris_full_export_registers_and_generates_through_the_iris_engine() {
             duplicate_of_job_id: None,
             attempts: 1,
             initial_status: None,
+            memory_warning: None,
         })
         .unwrap();
     let old_id = old_carrier.id.as_str();
@@ -1269,6 +1270,7 @@ async fn iris_full_export_registers_and_generates_through_the_iris_engine() {
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning: None,
             })
             .unwrap();
         let bytes = std::fs::read(&trained_file).unwrap();

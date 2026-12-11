@@ -1,5 +1,6 @@
 import { useAppDomainValue } from "../context/useAppDomainValue.js";
 import { jobsApi } from "../api/jobsResources.js";
+import { notifyJobSubmitWarning } from "../api/jobs.js";
 import { useCallback, useMemo } from "react";
 import { CREATE_JOB_DEFINITIONS, makeCreateJob } from "../createJob.js";
 import { refModsApi } from "../api/refModsResources.js";
@@ -50,7 +51,7 @@ export function useJobCreators({
     async (event, prompt) => {
       event.preventDefault();
       try {
-        await jobsApi.list(token, {
+        const job = await jobsApi.list(token, {
           method: "POST",
           body: JSON.stringify({
             type: "placeholder",
@@ -63,6 +64,7 @@ export function useJobCreators({
             },
           }),
         });
+        notifyJobSubmitWarning(job);
         setActiveView("Queue");
         setError("");
       } catch (err) {
@@ -154,6 +156,7 @@ export function useJobCreators({
         method: "POST",
         body: JSON.stringify(body),
       });
+      notifyJobSubmitWarning(job);
       setJobs((items) => upsertJobNewest(items, job));
       return job;
     },
@@ -166,6 +169,7 @@ export function useJobCreators({
         method: "POST",
         body: JSON.stringify({ ...body, requestedGpu }),
       });
+      notifyJobSubmitWarning(job);
       setJobs((items) => upsertJobNewest(items, job));
       return job;
     },

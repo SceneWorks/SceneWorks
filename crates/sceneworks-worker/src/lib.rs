@@ -126,6 +126,7 @@ pub fn portable_guard_runtime_variant(
 /// share, so a per-lane copy would be two declarations of one fact.
 #[cfg(test)]
 pub(crate) use sceneworks_core::admission_geometry;
+pub use sceneworks_core::produced_artifacts::flux3_training_derived_tier_dir;
 // Shared `advanced` knob accessors (sc-4281). The MLX image/video job paths are macOS-gated; the
 // candle InstantID lane (sc-5491) is the first off-Mac caller, so the module also compiles on the
 // Windows candle build. The candle lane calls only a subset (`flag`/`str`/`f32_clamped`), so allow
@@ -192,6 +193,7 @@ pub mod iris_restore;
 // watchdog timeout there poisons this process's command queue, so record the first timeout, refuse
 // the next claim, and clean-exit exactly once for the existing auto-worker supervisor to replace.
 // All-targets so the lifecycle and ordering regressions run weights-free on neither/Candle lanes.
+mod memory_guard;
 mod mlx_worker_recovery;
 // Request-scoped execution planning (sc-18317, epic 18304 P2): the warm-hit execution-policy
 // decision the `LoadIdentity`/`ExecutionPolicy` split (sc-18305) left owing, plus selection of
@@ -2212,13 +2214,14 @@ async fn run_placeholder_job(
         // instead of being dropped `running`. Checked before the user-cancel GET so a graceful quit
         // is honored even if the snapshot fetch is momentarily failing.
         let shutting_down = shutdown.is_cancelled();
-        let snapshot_cancel = if shutting_down {
+        let oom_cancel = crate::memory_guard::oom_cancel_requested();
+        let snapshot_cancel = if shutting_down || oom_cancel {
             false
         } else {
             let snapshot: JobSnapshot = api.get_json(&format!("/api/v1/jobs/{}", job.id)).await?;
             snapshot.cancel_requested
         };
-        if shutting_down || snapshot_cancel {
+        if shutting_down || oom_cancel || snapshot_cancel {
             let message = if shutting_down {
                 "Worker shut down before the job completed."
             } else {
@@ -2248,7 +2251,16 @@ async fn run_placeholder_job(
             progress_payload(status, stage, progress, message, None, None, None),
         )
         .await?;
-        tokio::time::sleep(Duration::from_millis(1500)).await;
+        #[cfg(test)]
+        let step_delay = job
+            .payload
+            .get("testStepDelayMs")
+            .and_then(Value::as_u64)
+            .map(Duration::from_millis)
+            .unwrap_or_else(|| Duration::from_millis(1500));
+        #[cfg(not(test))]
+        let step_delay = Duration::from_millis(1500);
+        tokio::time::sleep(step_delay).await;
     }
 
     let mut result = JsonObject::new();

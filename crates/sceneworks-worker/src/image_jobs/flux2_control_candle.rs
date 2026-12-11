@@ -516,6 +516,7 @@ pub(super) async fn generate_candle_flux2_control_stream(
         .reject_chained_denoise_passes("FLUX.2-dev strict-control")
         .map_err(WorkerError::InvalidPayload)?;
     let _ = super::sampling::resolve_bespoke_pag(request)?;
+    super::sampling::reject_bespoke_step_cache(request, "Candle FLUX.2-dev strict-control")?;
     let base = resolve_flux2_control_base(request, settings)?.ok_or_else(|| {
         WorkerError::InvalidPayload("FLUX.2-dev base (FLUX.2-dev) weights not found".to_owned())
     })?;
@@ -606,8 +607,31 @@ pub(super) async fn generate_candle_flux2_control_stream(
     let pag_workspace_bytes = crate::execution_planner::request_pag_workspace_bytes(
         request, width, height, 1, steps, None,
     );
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        "candle",
+        tier,
+        width,
+        height,
+        1,
+        0,
+        runtime_overlay_bytes.saturating_add(pag_workspace_bytes),
+        flux2_control_memory_request_mode(&request.mode),
+        exact_replay_pin.is_some(),
+    );
+    let reserve_gb = raw_budget.map_or(0.0, crate::vram_gate::ladder_reserve_gb);
+    let live_budget_bytes = raw_budget.map(|b| {
+        let free_b = crate::admission::budget::gib_to_bytes_rounded(b.free_gb);
+        let default_res = crate::admission::budget::gib_to_bytes_rounded(reserve_gb);
+        let res = cell_minimum.as_ref().map_or(default_res, |m| {
+            m.reserve_rule.resolve_reserve_bytes(default_res)
+        });
+        free_b.saturating_sub(res)
+    });
     let memory_evaluation =
-        crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag(
+        crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag_and_minimum(
             "flux2_dev",
             &request.model,
             &strategy_spec,
@@ -629,7 +653,7 @@ pub(super) async fn generate_candle_flux2_control_stream(
             false,
             false,
             raw_budget,
-            raw_budget.map_or(0.0, crate::vram_gate::ladder_reserve_gb),
+            reserve_gb,
             predicted_peak,
             runtime_overlay_bytes,
             gen_core::MemoryCacheState::Cold,
@@ -637,8 +661,16 @@ pub(super) async fn generate_candle_flux2_control_stream(
             None,
             pag_workspace_bytes,
             None,
-            None,
+            cell_minimum.as_ref(),
         )?;
+    if let Some(warning) = crate::admission::image::below_minimum_warning_for_candle_budget(
+        live_budget_bytes,
+        cell_minimum.as_ref(),
+        exact_replay_pin.as_ref(),
+        sceneworks_core::admission::MemoryWarningPhase::Claim,
+    ) {
+        crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+    }
     let generation_memory = memory_evaluation
         .as_ref()
         .and_then(|evaluation| evaluation.memory)

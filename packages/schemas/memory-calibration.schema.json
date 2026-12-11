@@ -81,13 +81,6 @@
                         "required": ["role"],
                         "properties": { "role": { "const": "selected_av" } }
                       }
-                    },
-                    {
-                      "contains": {
-                        "type": "object",
-                        "required": ["role"],
-                        "properties": { "role": { "const": "reference_av" } }
-                      }
                     }
                   ]
                 }
@@ -447,7 +440,7 @@
           "then": {
             "properties": {
               "outputs": {
-                "minItems": 3,
+                "minItems": 2,
                 "maxItems": 3,
                 "items": { "required": ["role", "bytes"] },
                 "allOf": [
@@ -463,6 +456,8 @@
                   {
                     "oneOf": [
                       {
+                        "minItems": 3,
+                        "maxItems": 3,
                         "allOf": [
                           {
                             "contains": {
@@ -485,6 +480,8 @@
                         ]
                       },
                       {
+                        "minItems": 3,
+                        "maxItems": 3,
                         "allOf": [
                           {
                             "contains": {
@@ -505,6 +502,17 @@
                             "maxContains": 1
                           }
                         ]
+                      },
+                      {
+                        "minItems": 2,
+                        "maxItems": 2,
+                        "contains": {
+                          "type": "object",
+                          "properties": { "role": { "const": "selected_av" } },
+                          "required": ["role"]
+                        },
+                        "minContains": 1,
+                        "maxContains": 1
                       }
                     ]
                   }

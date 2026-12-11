@@ -6308,8 +6308,12 @@ fn image_review_wiring_remains_single_route_lazy_and_adapter_aware() {
     );
     assert!(
         (qwen_stream.contains("crate::candle_memory_strategy::evaluate_shared_image(")
-            || qwen_stream
-                .contains("crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag("))
+            || qwen_stream.contains(
+                "crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag("
+            )
+            || qwen_stream.contains(
+                "crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag_and_minimum("
+            ))
             && qwen_stream.contains("qwen_shared_load_plan(")
             && !qwen_stream.contains("crate::vram_gate::load_plan("),
         "the shared selector must exclusively grant Qwen residency; the legacy gate may not select"
@@ -18683,7 +18687,8 @@ fn sdxl_control_bespoke_load_applies_fit_and_flash_state_before_allocation() {
         .find("let attached_spec =")
         .expect("selected text encoder is attached to the final spec");
     let mlx_gate = source
-        .find("let spec = apply_sdxl_control_mlx_residency(spec)?;")
+        .find("apply_sdxl_control_mlx_residency_with_minimum(spec, cell_minimum.as_ref())")
+        .or_else(|| source.find("let spec = apply_sdxl_control_mlx_residency(spec)?;"))
         .expect("the bespoke MLX route applies its residency/fit contract");
     let candle_gate = source
         .find("let (base, overlays) = sdxl_control_admission_paths(&spec)?;")
@@ -21190,7 +21195,8 @@ fn candle_kolors_bespoke_routes_bind_immutable_receipts_before_load() {
         ("ControlNet", control, "run_candle_strict_control("),
     ] {
         let selector = source
-            .find("evaluate_shared_bespoke_image(")
+            .find("evaluate_shared_bespoke_image_with_minimum(")
+            .or_else(|| source.find("evaluate_shared_bespoke_image("))
             .unwrap_or_else(|| panic!("{route} omitted the shared bespoke selector"));
         let dispatch = source[selector..]
             .find(dispatch_marker)
@@ -21303,8 +21309,10 @@ fn candle_sana_routes_pin_dense_artifacts_and_admit_both_hires_contexts() {
         final_selector.contains("hires_fix.is_some(), hires_fix.is_some(),"),
         "SANA Hires final pass must carry worker multipass and typed hasPhases authority"
     );
-    assert!(final_selector.contains("evaluate_shared_image_priced_and_pag("));
     assert!(final_selector.contains("evaluate_shared_image_priced_with_resources_and_pag("));
+    assert!(
+        final_selector.contains("evaluate_shared_image_priced_with_resources_and_pag_and_minimum(")
+    );
     assert!(final_selector.contains("reference_resources,"));
     let first_mode = source
         .split_once("let first_pass_shared_memory = if hires_fix.is_some()")
@@ -24065,7 +24073,7 @@ fn every_candle_conditioning_route_is_admitted_through_a_gate() {
             "Flux3Reference",
             "candle.rs",
             include_str!("candle.rs"),
-            "evaluate_shared_image_priced_with_resources_and_pag(",
+            "evaluate_shared_image_priced_with_resources_and_pag_and_minimum(",
         ),
         (
             "Ideogram46Reference",
@@ -24095,7 +24103,7 @@ fn every_candle_conditioning_route_is_admitted_through_a_gate() {
             "QwenEdit",
             "qwen_edit_candle.rs",
             include_str!("qwen_edit_candle.rs"),
-            "crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag(",
+            "crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag_and_minimum(",
         ),
         (
             "KreaEdit",
@@ -24276,7 +24284,8 @@ fn every_candle_conditioning_route_is_admitted_through_a_gate() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(
-        live_loader.contains("moss_load_admitted(")
+        (live_loader.contains("moss_load_admitted(")
+            || live_loader.contains("moss_load_admitted_with_minimum("))
             && live_loader.contains("|| load_generator(id, spec)"),
         "MOSS actual provider construction must remain inside the admitted loader closure"
     );
@@ -24503,7 +24512,11 @@ fn every_candle_conditioning_route_is_admitted_through_a_gate() {
         "the FLUX.1 opting-out lane must name the shared image-memory ladder that owns admission"
     );
     assert!(
-        flux1_source.contains("candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag("),
+        flux1_source.contains(
+            "candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag("
+        ) || flux1_source.contains(
+            "candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag_and_minimum("
+        ),
         "flux1_control_candle.rs must evaluate the shared image-memory ladder before its provider load"
     );
     let krea_source = CONDITIONING
@@ -26618,7 +26631,7 @@ fn the_plan_route_admits_through_the_same_mlx_seam_as_the_legacy_krea_lane() {
     for marker in [
         "MlxRequestPlan::try_for_spec_and_manifest(",
         "start_cached_gen_stream_with_request_state_using(",
-        "crate::mlx_fit_gate::evaluate_request(",
+        "crate::mlx_fit_gate::evaluate_request_with_minimum(",
         "WarmPolicyOnce::new(warm_policy)",
     ] {
         assert!(
@@ -29749,6 +29762,7 @@ fn the_linked_import_stamp_carries_the_plan_identity_and_no_install_path() {
                 layer_count: 1,
                 layer_roles: vec!["dit".to_owned()],
                 semantic_digest: semantic_digest.clone(),
+                size_bytes: None,
             },
         },
         plan: ImportPlanV1 {
@@ -30655,6 +30669,11 @@ fn candle_stream_emits_the_ladder_selection_and_charges_the_reserve_from_the_raw
         + render_selectors
             .match_indices(
                 "crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag(",
+            )
+            .count()
+        + render_selectors
+            .match_indices(
+                "crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag_and_minimum(",
             )
             .count();
     assert_eq!(

@@ -270,3 +270,213 @@ fn iris_legacy_task_network_defaults_are_full_at_submit_plan_and_bare_config() {
         }
     }
 }
+
+#[test]
+fn sw7435_iris_opt8_options_validate_across_generation_depth_and_restore() {
+    // Generation accepts repa_conditioning, optimizer_offload, and optimizer_precision.
+    let gen_target = iris::iris_generation_target();
+    let mut cfg = gen_target.defaults.clone();
+    cfg.advanced["iris"]["repa_conditioning"] = json!("cached");
+    cfg.advanced["iris"]["optimizer_offload"] = json!("cpu");
+    cfg.advanced["iris"]["optimizer_precision"] = json!("int8");
+    training::validate_training_config_for_target(&gen_target, &cfg)
+        .expect("generation accepts OPT-8 and OPT-9 iris options");
+
+    // Invalid values are refused.
+    for (key, bad) in [
+        ("repa_conditioning", json!("disk")),
+        ("optimizer_offload", json!("nvme")),
+        ("optimizer_precision", json!("fp16")),
+    ] {
+        let mut bad_cfg = gen_target.defaults.clone();
+        bad_cfg.advanced["iris"][key] = bad;
+        assert!(
+            training::validate_training_config_for_target(&gen_target, &bad_cfg).is_err(),
+            "generation must refuse invalid iris.{key}"
+        );
+    }
+
+    // MLX refuses optimizer_offload = "cpu" while Candle accepts it across all three objectives.
+    for (objective, target, bag_key) in [
+        (
+            iris::IrisObjective::Generation,
+            iris::iris_generation_target(),
+            "iris",
+        ),
+        (
+            iris::IrisObjective::Depth,
+            iris::depth::iris_depth_target(),
+            "iris",
+        ),
+        (
+            iris::IrisObjective::Restoration,
+            iris::restore::iris_restore_target(),
+            "iris_restore",
+        ),
+    ] {
+        let mut offload_cfg = target.defaults.clone();
+        offload_cfg.advanced[bag_key]["optimizer_offload"] = json!("cpu");
+        training::validate_training_config_for_target(&target, &offload_cfg)
+            .expect("target config validation accepts optimizer_offload = cpu");
+        let mlx_refusal = iris::iris_optimizer_offload_refusal(objective, "mlx", &offload_cfg)
+            .expect("MLX must refuse optimizer_offload = cpu");
+        assert!(mlx_refusal.contains("MLX"), "{mlx_refusal}");
+        assert!(
+            iris::iris_optimizer_offload_refusal(objective, "candle", &offload_cfg).is_none(),
+            "Candle/CUDA must allow optimizer_offload = cpu"
+        );
+
+        // Top-level optimizerPrecision contradicting nested optimizer_precision is refused.
+        let mut contradict = target.defaults.clone();
+        contradict
+            .advanced
+            .insert("optimizerPrecision".into(), json!("int8"));
+        contradict.advanced[bag_key]["optimizer_precision"] = json!("fp32");
+        assert!(
+            training::validate_training_config_for_target(&target, &contradict).is_err(),
+            "{}: contradicting optimizerPrecision vs {bag_key}.optimizer_precision must fail",
+            target.id
+        );
+    }
+}
+
+#[test]
+fn sw7436_qlora_and_optimizer_precision_defaults_opt_in_and_validation() {
+    // Supported large DiT targets accept explicit qloraQuantizedBase = true (camelCase or
+    // snake_case) and optional baseTier when opted in; defaults remain false / fp32.
+    let qwen_target = training::TrainingTarget {
+        id: "qwen_image_2_1_lora".into(),
+        name: "Qwen Image 2.1 LoRA".into(),
+        modality: training::TrainingModality::Image,
+        output_kind: training::TrainingOutputKind::Lora,
+        family: "qwen_image_2_1".into(),
+        base_model: "qwen_image_2_1".into(),
+        base_model_repo: Some("Qwen/Qwen-Image-2.1".into()),
+        kernel: "qwen_image_2_1_lora".into(),
+        defaults: iris::iris_generation_target().defaults,
+        limits: Default::default(),
+        ui: Default::default(),
+        extra: Default::default(),
+    };
+    let mut base_cfg = qwen_target.defaults.clone();
+    base_cfg.advanced.remove("iris");
+    base_cfg
+        .advanced
+        .insert("networkType".into(), json!("lora"));
+
+    // Defaults: qlora_quantized_base = false, optimizer_precision = "fp32", omitted from effective JSON.
+    let resolved_default = training::resolve_advanced_for_model(
+        &base_cfg.advanced,
+        &qwen_target.kernel,
+        &qwen_target.base_model,
+    )
+    .unwrap();
+    assert!(!resolved_default.qlora_quantized_base);
+    assert_eq!(resolved_default.optimizer_precision, "fp32");
+    let serialized_default = serde_json::to_value(&resolved_default).unwrap();
+    assert!(serialized_default.get("qloraQuantizedBase").is_none());
+    assert!(serialized_default.get("optimizerPrecision").is_none());
+
+    // Explicit QLoRA opt-in + baseTier = q4 + optimizerPrecision = int8.
+    let mut opted_in = base_cfg.clone();
+    opted_in
+        .advanced
+        .insert("qloraQuantizedBase".into(), json!(true));
+    opted_in.advanced.insert("baseTier".into(), json!("q4"));
+    opted_in
+        .advanced
+        .insert("optimizerPrecision".into(), json!("int8"));
+    training::validate_training_config_for_target(&qwen_target, &opted_in)
+        .expect("supported DiT accepts explicit QLoRA + baseTier + int8 optimizer");
+    let resolved_opt_in = training::resolve_advanced_for_model(
+        &opted_in.advanced,
+        &qwen_target.kernel,
+        &qwen_target.base_model,
+    )
+    .unwrap();
+    assert!(resolved_opt_in.qlora_quantized_base);
+    assert_eq!(resolved_opt_in.qlora_base_tier.as_deref(), Some("q4"));
+    assert_eq!(resolved_opt_in.optimizer_precision, "int8");
+
+    // Without qloraQuantizedBase = true, baseTier is still refused on non-H3 targets.
+    let mut base_tier_without_qlora = base_cfg.clone();
+    base_tier_without_qlora
+        .advanced
+        .insert("baseTier".into(), json!("q4"));
+    assert!(
+        training::validate_training_config_for_target(&qwen_target, &base_tier_without_qlora)
+            .is_err()
+    );
+
+    // QLoRA cannot be combined with full fine-tuning.
+    let mut full_qlora = opted_in.clone();
+    full_qlora
+        .advanced
+        .insert("networkType".into(), json!("full"));
+    assert!(training::validate_training_config_for_target(&qwen_target, &full_qlora).is_err());
+
+    // Unsupported target (Iris) refuses qloraQuantizedBase = true.
+    let iris_target = iris::iris_generation_target();
+    let mut iris_qlora = iris_target.defaults.clone();
+    iris_qlora
+        .advanced
+        .insert("qloraQuantizedBase".into(), json!(true));
+    assert!(training::validate_training_config_for_target(&iris_target, &iris_qlora).is_err());
+
+    // Contradicting camelCase vs snake_case aliases are refused.
+    let mut contradict_qlora = base_cfg.clone();
+    contradict_qlora
+        .advanced
+        .insert("qloraQuantizedBase".into(), json!(true));
+    contradict_qlora
+        .advanced
+        .insert("qlora_quantized_base".into(), json!(false));
+    assert!(
+        training::validate_training_config_for_target(&qwen_target, &contradict_qlora).is_err()
+    );
+
+    let mut contradict_opt = base_cfg.clone();
+    contradict_opt
+        .advanced
+        .insert("optimizerPrecision".into(), json!("int8"));
+    contradict_opt
+        .advanced
+        .insert("optimizer_precision".into(), json!("fp32"));
+    assert!(training::validate_training_config_for_target(&qwen_target, &contradict_opt).is_err());
+
+    // Support matrix covers all 7 large DiT trainer families and rejects non-QLoRA families.
+    for (kernel, base) in [
+        ("qwen_image_2_1_lora", "qwen_image_2_1"),
+        ("qwen_image_2_1_edit_lora", "qwen_image_2_1"),
+        ("wan_lora", "wan_2_2"),
+        ("wan_moe_lora", "wan_2_2_t2v_14b"),
+        ("wan_moe_lora", "wan_2_2_i2v_14b"),
+        ("ltx_mlx_lora", "ltx_2_3"),
+        ("ltx_mlx_lora", "ltx_2_5"),
+        ("sd3_lora", "sd3_5_large"),
+        ("sd3_lora", "sd3_5_medium"),
+        ("krea_lora", "krea_2_raw"),
+        ("z_image_lora", "z_image_turbo"),
+        ("flux3_klein_lora", "flux3_klein_base"),
+        ("flux3_klein_edit_lora", "flux3_klein_base"),
+    ] {
+        assert!(
+            training::supports_qlora_quantized_base(kernel, base),
+            "{kernel}/{base} must support QLoRA opt-in"
+        );
+    }
+    for (kernel, base) in [
+        ("sdxl_lora", "sdxl"),
+        ("kolors_lora", "kolors"),
+        ("anima_lora", "anima_base"),
+        ("moss_image_lora", "moss_image_base"),
+        ("iris_train", "iris_3b"),
+        ("krea_control", "krea_2_raw"),
+        ("minimax_h3_image_lora", "minimax_h3_image"),
+    ] {
+        assert!(
+            !training::supports_qlora_quantized_base(kernel, base),
+            "{kernel}/{base} must NOT support QLoRA opt-in"
+        );
+    }
+}

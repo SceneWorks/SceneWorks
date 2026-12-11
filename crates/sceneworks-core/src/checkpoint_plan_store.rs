@@ -355,6 +355,14 @@ fn windows_change_time(file: &fs::File) -> std::io::Result<i64> {
     Ok(basic.ChangeTime)
 }
 
+/// Stable per-volume file identity (`(device, inode)` on Unix; `(volume_serial_number, file_index)`
+/// on Windows). Absent when the filesystem reports no stable identity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SourceFileIdentity {
+    pub volume: u64,
+    pub file_id: u64,
+}
+
 impl SourceStampV1 {
     pub(crate) fn of(path: &Path, clock: StoreClockV1) -> std::io::Result<Self> {
         #[cfg(unix)]
@@ -436,6 +444,7 @@ impl SourceStampV1 {
     /// Whether this stamp cannot detect a same-size rewrite that restores the modified time, so it
     /// must never stand in for a hash: on Windows, a zero change time (FAT/exFAT and some network
     /// volumes report none). Unix offers no such signal (see the type's documentation).
+    #[allow(dead_code)]
     pub(crate) fn is_weak(&self) -> bool {
         #[cfg(windows)]
         {
@@ -449,8 +458,61 @@ impl SourceStampV1 {
 
     /// Whether the file's modified time is later than this observation (a clock-skewed or
     /// future-dated file), which keeps the stamp racy forever.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn is_future_dated(&self) -> bool {
         matches!((self.observed_nanos, self.modified_nanos), (Some(observed), Some(modified)) if modified > observed)
+    }
+
+    /// Stable file identity on the host volume, or `None` when the filesystem reports none
+    /// (zero device/inode on Unix; zero volume serial or file index on Windows).
+    pub(crate) fn file_identity(&self) -> Option<SourceFileIdentity> {
+        #[cfg(unix)]
+        let (volume, file_id) = (self.device, self.inode);
+        #[cfg(windows)]
+        let (volume, file_id) = (self.volume_serial_number, self.file_index);
+        #[cfg(not(any(unix, windows)))]
+        let (volume, file_id) = (0, 0);
+        (volume != 0 && file_id != 0).then_some(SourceFileIdentity { volume, file_id })
+    }
+
+    /// Whether `other` describes the same file with the same size and modification time, ignoring
+    /// `observed_nanos` and change time (`ctime` on Unix, NTFS `ChangeTime` on Windows).
+    ///
+    /// Used ONLY by [`crate::verified_source_cache::VerifiedSourceCache`] (D6/D7); other
+    /// `SourceStampV1` users keep [`Self::identifies_same_entry`].
+    pub(crate) fn matches_without_change_time(&self, other: &Self) -> bool {
+        self.may_hold_same_bytes(other)
+    }
+
+    /// Copy of this stamp with `observed_nanos` and change time cleared, for tree-level stamp
+    /// hashing inside [`crate::verified_source_cache::VerifiedSourceCache`] (D7).
+    pub(crate) fn without_observation_or_change_time(&self) -> Self {
+        let mut normalized = self.clone();
+        normalized.observed_nanos = None;
+        #[cfg(unix)]
+        {
+            normalized.changed_nanos = 0;
+        }
+        #[cfg(windows)]
+        {
+            normalized.change_time = 0;
+        }
+        normalized
+    }
+
+    /// Whether this stamp falls inside one timestamp tick of the file's modification time (a racy
+    /// write window), while permitting future-dated modification times beyond one tick (E8).
+    ///
+    /// Used ONLY by [`crate::verified_source_cache::VerifiedSourceCache`]; other `SourceStampV1`
+    /// users keep [`Self::is_racy`].
+    pub(crate) fn is_racy_for_verified_cache(&self) -> bool {
+        match (self.observed_nanos, self.modified_nanos) {
+            (Some(observed), Some(modified)) => {
+                observed.abs_diff(modified)
+                    < u64::try_from(SOURCE_STAMP_GRANULARITY_NANOS).expect("positive granularity")
+            }
+            _ => true,
+        }
     }
 
     /// Git's racy-index rule. A stamp may stand in for a hash only when the file it names was last
@@ -1314,15 +1376,42 @@ pub fn source_file_sha256_with_check(
 /// other change is an error at once.
 pub(crate) fn hash_stationary_source(
     path: &Path,
+    before: SourceStampV1,
+    stamp: &dyn Fn() -> std::io::Result<SourceStampV1>,
+    check: &dyn Fn() -> std::io::Result<()>,
+) -> std::io::Result<(String, SourceStampV1)> {
+    hash_stationary_source_inner(path, before, stamp, check, true)
+}
+
+/// [`hash_stationary_source`] for [`crate::verified_source_cache::VerifiedSourceCache`], dropping
+/// change time from the before/after comparison per D7 so a concurrent chmod or hard link does not
+/// force a second read.
+pub(crate) fn hash_stationary_source_without_change_time(
+    path: &Path,
+    before: SourceStampV1,
+    stamp: &dyn Fn() -> std::io::Result<SourceStampV1>,
+    check: &dyn Fn() -> std::io::Result<()>,
+) -> std::io::Result<(String, SourceStampV1)> {
+    hash_stationary_source_inner(path, before, stamp, check, false)
+}
+
+fn hash_stationary_source_inner(
+    path: &Path,
     mut before: SourceStampV1,
     stamp: &dyn Fn() -> std::io::Result<SourceStampV1>,
     check: &dyn Fn() -> std::io::Result<()>,
+    require_change_time: bool,
 ) -> std::io::Result<(String, SourceStampV1)> {
     for attempt in 1.. {
         let target = fs::canonicalize(path)?;
         let digest = hash_source_once(path, &before, check)?;
         let after = stamp()?;
-        if before.identifies_same_entry(&after) && fs::canonicalize(path)? == target {
+        let same = if require_change_time {
+            before.identifies_same_entry(&after)
+        } else {
+            before.matches_without_change_time(&after)
+        };
+        if same && fs::canonicalize(path)? == target {
             check()?;
             tracing::info!(event = "source_file_hash_progress", path = %path.display(),
                 acquisition = "ColdContentRead", state = "Acquired", hashed_bytes = before.size_bytes,
@@ -2281,7 +2370,7 @@ impl CheckpointPlanStore {
                 },
             });
         }
-        let record = inspection
+        let mut record = inspection
             .inventory
             .records
             .iter()
@@ -2340,6 +2429,12 @@ impl CheckpointPlanStore {
                 &|| Ok(()),
             )?;
             stamps.insert(layer.layer_id.clone(), stamp);
+        }
+        let total_size_bytes: u64 = stamps
+            .values()
+            .fold(0u64, |acc, stamp| acc.saturating_add(stamp.size_bytes));
+        if total_size_bytes > 0 {
+            record.summary.size_bytes = Some(total_size_bytes);
         }
         let bindings = SourceBindingsV1 {
             schema_version: SOURCE_BINDINGS_SCHEMA_VERSION,
@@ -2759,6 +2854,55 @@ impl CheckpointPlanStore {
             plan,
             layers,
         })
+    }
+
+    /// Publish the source digests and stamps that a compiled checkpoint just verified into the
+    /// host's [`crate::verified_source_cache::VerifiedSourceCache`], so the first job using the
+    /// imported checkpoint does not hash its files again. Best-effort; never fails an import.
+    pub fn record_compiled_verified_sources(&self, compiled: &CompiledCheckpointV1) {
+        let Ok(bindings_path) = self.bindings_path(&compiled.plan.plan_id) else {
+            return;
+        };
+        let Ok(Some(bindings)) =
+            self.read_json::<SourceBindingsV1>(&bindings_path, "source bindings")
+        else {
+            return;
+        };
+        if bindings.plan_id != compiled.plan.plan_id
+            || bindings.schema_version != SOURCE_BINDINGS_SCHEMA_VERSION
+        {
+            return;
+        }
+        for layer in &compiled.plan.layers {
+            let Ok(digest) = layer.source.content_digest() else {
+                continue;
+            };
+            let Some(stamp) = bindings.stamps.get(&layer.layer_id) else {
+                continue;
+            };
+            let path = match &layer.source {
+                SourceLocatorV1::Linked {
+                    root_id,
+                    relative_path,
+                    ..
+                } => self.resolve_root(root_id).and_then(|root| {
+                    confined_root_join(&compiled.checkpoint_id, &root, relative_path)
+                }),
+                SourceLocatorV1::Managed {
+                    install_id,
+                    relative_path,
+                    ..
+                } => self.resolve_install(install_id).and_then(|root| {
+                    confined_root_join(&compiled.checkpoint_id, &root, relative_path)
+                }),
+            };
+            if let Ok(path) = path {
+                let digest = format!("sha256:{}", digest.trim_start_matches("sha256:"));
+                let _ = self
+                    .verified_sources
+                    .record_verified_stamp(&path, &digest, stamp);
+            }
+        }
     }
 
     /// Bind the digest this store already proved for one resolved layer to the layer file's load

@@ -1,4 +1,13 @@
 import { apiFetch } from "../api.js";
+import { notifyJobSubmitWarning } from "./jobs.js";
+
+async function submitTrainingEndpoint(path, token, options = {}) {
+  const result = await apiFetch(path, token, options);
+  if (String(options?.method ?? "").toUpperCase() === "POST") {
+    notifyJobSubmitWarning(result);
+  }
+  return result;
+}
 
 const datasetsPath = (projectId) => `/api/v1/projects/${encodeURIComponent(projectId)}/training/datasets`;
 const datasetPath = (projectId, datasetId) => `${datasetsPath(projectId)}/${encodeURIComponent(datasetId)}`;
@@ -34,15 +43,15 @@ export const trainingApi = {
   captionSidecars: (projectId, datasetId, token, options = {}) =>
     apiFetch(`${datasetPath(projectId, datasetId)}/caption-sidecars`, token, options),
   captionJobs: (projectId, datasetId, token, options = {}) =>
-    apiFetch(`${datasetPath(projectId, datasetId)}/caption-jobs`, token, options),
+    submitTrainingEndpoint(`${datasetPath(projectId, datasetId)}/caption-jobs`, token, options),
   parquetImportJobs: (projectId, datasetId, token, options = {}) =>
-    apiFetch(`${datasetPath(projectId, datasetId)}/parquet-import-jobs`, token, options),
+    submitTrainingEndpoint(`${datasetPath(projectId, datasetId)}/parquet-import-jobs`, token, options),
   upscaleJobs: (projectId, datasetId, token, options = {}) =>
-    apiFetch(`${datasetPath(projectId, datasetId)}/upscale-jobs`, token, options),
+    submitTrainingEndpoint(`${datasetPath(projectId, datasetId)}/upscale-jobs`, token, options),
   analysisJobs: (projectId, datasetId, token, options = {}) =>
-    apiFetch(`${datasetPath(projectId, datasetId)}/analysis-jobs`, token, options),
+    submitTrainingEndpoint(`${datasetPath(projectId, datasetId)}/analysis-jobs`, token, options),
   batchDescribeJobs: (projectId, datasetId, token, options = {}) =>
-    apiFetch(`${datasetPath(projectId, datasetId)}/batch-describe-jobs`, token, options),
+    submitTrainingEndpoint(`${datasetPath(projectId, datasetId)}/batch-describe-jobs`, token, options),
   // A page of the dataset's describe jobs, newest first (GET), so the dialog can rebuild its table.
   // `unfinished` keeps only jobs still queued or running.
   listBatchDescribeJobs: (projectId, datasetId, token, { offset = 0, limit, unfinished = false } = {}, options = {}) =>
@@ -60,9 +69,9 @@ export const trainingApi = {
   describePromptPreset: (presetId, token, options = {}) =>
     apiFetch(`/api/v1/training/describe-prompt/presets/${encodeURIComponent(presetId)}`, token, options),
   faceAnalysisJobs: (projectId, datasetId, token, options = {}) =>
-    apiFetch(`${datasetPath(projectId, datasetId)}/face-analysis-jobs`, token, options),
+    submitTrainingEndpoint(`${datasetPath(projectId, datasetId)}/face-analysis-jobs`, token, options),
   subjectMaskJobs: (projectId, datasetId, token, options = {}) =>
-    apiFetch(`${datasetPath(projectId, datasetId)}/subject-mask-jobs`, token, options),
+    submitTrainingEndpoint(`${datasetPath(projectId, datasetId)}/subject-mask-jobs`, token, options),
   subjectMasks: (projectId, datasetId, token, options = {}) =>
     apiFetch(`${datasetPath(projectId, datasetId)}/subject-masks`, token, options),
   subjectMask: (projectId, datasetId, itemId, token, options = {}) =>
@@ -72,7 +81,7 @@ export const trainingApi = {
   stripExif: (projectId, datasetId, token, options = {}) =>
     apiFetch(`${datasetPath(projectId, datasetId)}/strip-exif`, token, options),
   jobs: (projectId, token, options = {}) =>
-    apiFetch(`/api/v1/projects/${encodeURIComponent(projectId)}/training/jobs`, token, options),
+    submitTrainingEndpoint(`/api/v1/projects/${encodeURIComponent(projectId)}/training/jobs`, token, options),
   savedRuns: (projectId, token, { offset = 0, limit = 25 } = {}, options = {}) =>
     apiFetch(`/api/v1/projects/${encodeURIComponent(projectId)}/training/runs?offset=${encodeURIComponent(offset)}&limit=${encodeURIComponent(limit)}`, token, options),
   removeSavedRun: (projectId, jobId, token, options = {}) =>

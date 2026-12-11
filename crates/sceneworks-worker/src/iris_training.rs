@@ -158,6 +158,113 @@ where
     smallest.ok_or_else(|| "no GPU memory reading".to_owned())
 }
 
+/// Apply the engine's numerically equivalent OPT-8 / MMA-6 memory reductions to an Iris-3B
+/// runtime [`gen_core::TrainingConfig`] when admission selects the **optimized composition**
+/// (`SW-7435` / `OPT-8`, `SW-7422` / `E6`).
+///
+/// - **Generation (`iris_3b`)**:
+///   - Enforces `model_options["iris"]["text_conditioning"] = "cached"` (precompute-and-drop
+///     Qwen3-VL text encoder before step 0) on both Candle and MLX, for full and adapter runs.
+///   - When REPA is enabled (`repa.weight > 0`), enforces
+///     `model_options["iris"]["repa_conditioning"] = "cached"` (precompute-and-drop DINOv2
+///     teacher before step 0) on both Candle and MLX, for full and adapter runs.
+///   - For full fine-tune runs (`config.full_finetune`): upgrades `activation_checkpointing` to
+///     `"full"` (clearing any stale `ac_selective_every`), and on **Candle/CUDA discrete VRAM
+///     ONLY** (`lane == "candle"`, NEVER on MLX unified memory!) enforces
+///     `model_options["iris"]["optimizer_offload"] = "cpu"`.
+/// - **Depth (`iris_3b_depth`) & Restoration (`iris_3b_restore`)**:
+///   - Enables `config.gradient_checkpointing = true` on lanes that implement it.
+///   - For full fine-tune runs (`config.full_finetune`) on **Candle/CUDA discrete VRAM ONLY**
+///     (`lane == "candle"`, NEVER on MLX!), enforces `optimizer_offload = "cpu"` in that
+///     objective's options bag (`"iris"` for depth, `"iris_restore"` for restoration).
+///
+/// **E11 invariant**: never enables output-changing OPT-9 controls (`qlora_quantized_base` or
+/// `optimizer_precision = Int8`); those remain strictly explicit user opt-ins.
+pub(crate) fn apply_iris_optimized_composition(
+    config: &mut gen_core::TrainingConfig,
+    objective: sceneworks_core::training::iris::IrisObjective,
+    lane: &str,
+) -> bool {
+    use sceneworks_core::training::iris::{
+        curricula::iris_repa_enabled, iris_gradient_checkpointing_lanes, IrisObjective,
+    };
+    use serde_json::Value;
+
+    match objective {
+        IrisObjective::Generation => {
+            let iris = config
+                .model_options
+                .entry("iris".to_owned())
+                .or_insert_with(|| serde_json::json!({}));
+            let Some(iris_obj) = iris.as_object_mut() else {
+                return false;
+            };
+            let mut changed = false;
+            // OPT-8 Part 1a: precompute-and-drop Qwen3-VL text encoder on both Candle and MLX.
+            if iris_obj.get("text_conditioning").and_then(Value::as_str) != Some("cached") {
+                iris_obj.insert("text_conditioning".to_owned(), Value::from("cached"));
+                changed = true;
+            }
+            // OPT-8 Part 1b: precompute-and-drop DINOv2 REPA teacher when REPA is enabled.
+            if iris_repa_enabled(iris_obj)
+                && iris_obj.get("repa_conditioning").and_then(Value::as_str) != Some("cached")
+            {
+                iris_obj.insert("repa_conditioning".to_owned(), Value::from("cached"));
+                changed = true;
+            }
+            if config.full_finetune {
+                let current_ac = iris_obj
+                    .get("activation_checkpointing")
+                    .and_then(Value::as_str);
+                if matches!(current_ac, None | Some("none" | "selective_layer")) {
+                    iris_obj.insert("activation_checkpointing".to_owned(), Value::from("full"));
+                    iris_obj.remove("ac_selective_every");
+                    changed = true;
+                }
+                // OPT-8 Part 2: CPU-offloaded FP32 AdamW/EMA is Candle/CUDA discrete VRAM ONLY
+                // (never MLX unified memory, where CPU and GPU share one physical pool).
+                if lane == "candle"
+                    && iris_obj.get("optimizer_offload").and_then(Value::as_str) != Some("cpu")
+                {
+                    iris_obj.insert("optimizer_offload".to_owned(), Value::from("cpu"));
+                    changed = true;
+                }
+            }
+            changed
+        }
+        IrisObjective::Depth | IrisObjective::Restoration => {
+            let mut changed = false;
+            if iris_gradient_checkpointing_lanes(objective).contains(&lane)
+                && !config.gradient_checkpointing
+            {
+                config.gradient_checkpointing = true;
+                changed = true;
+            }
+            // OPT-8 Part 2: Candle/CUDA discrete VRAM ONLY for full fine-tune runs.
+            if config.full_finetune && lane == "candle" {
+                let bag = match objective {
+                    IrisObjective::Depth => config
+                        .model_options
+                        .entry("iris".to_owned())
+                        .or_insert_with(|| serde_json::json!({})),
+                    IrisObjective::Restoration => config
+                        .model_options
+                        .entry("iris_restore".to_owned())
+                        .or_insert_with(|| serde_json::json!({})),
+                    IrisObjective::Generation => unreachable!(),
+                };
+                if let Some(bag_obj) = bag.as_object_mut() {
+                    if bag_obj.get("optimizer_offload").and_then(Value::as_str) != Some("cpu") {
+                        bag_obj.insert("optimizer_offload".to_owned(), Value::from("cpu"));
+                        changed = true;
+                    }
+                }
+            }
+            changed
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3055,6 +3162,7 @@ mod job_tests {
         let spec = crate::iris_dist::RankSpec {
             job_id: "job-iris-train".to_owned(),
             plan,
+            optimized_composition: false,
         };
         let world = crate::iris_dist::RankWorld {
             rank: 1,
@@ -3131,5 +3239,862 @@ mod job_tests {
         assert_eq!(code, 1);
         let text = String::from_utf8(out).unwrap();
         assert!(text.contains("split world"), "{text}");
+    }
+
+    fn run_with_admission(
+        expected_engine: &'static str,
+        behavior: Behavior,
+        plan: TrainingPlan,
+        data: &Path,
+        admission: crate::admission::training::TrainingExecutionAdmission,
+        memory_warning: Option<crate::admission::MemoryWarning>,
+    ) -> Run {
+        let seen = Arc::new(Mutex::new(Seen::default()));
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let (outcome, posts) = runtime.block_on(async {
+            let user_cancel = CancelSwitch::default();
+            let (base_url, posts) = spawn_job_api(Arc::clone(&user_cancel)).await;
+            let mut settings = crate::tests::test_settings("http://127.0.0.1:0".to_owned(), None);
+            #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+            {
+                settings.gpu_id = "0".to_owned();
+            }
+            settings.api_url = base_url;
+            settings.data_dir = data.to_path_buf();
+            settings.heartbeat_seconds = 5;
+            let api = ApiClient::new(&settings);
+            let mut job: JobSnapshot =
+                serde_json::from_value(crate::tests::job_snapshot_json("job-iris-train", false))
+                    .unwrap();
+            job.memory_warning = memory_warning;
+            let descriptor = crate::inference_runtime::trainer_descriptor(expected_engine)
+                .expect("this backend links the Iris trainer");
+            let loader_seen = Arc::clone(&seen);
+            let user_cancel = Arc::clone(&user_cancel);
+            let loader = move |engine: &str, spec: &LoadSpec| {
+                assert_eq!(engine, expected_engine);
+                let mut seen = loader_seen.lock().unwrap();
+                seen.loads += 1;
+                if let WeightsSource::Dir(dir) = &spec.weights {
+                    seen.weights = Some(dir.clone());
+                }
+                if let Some(WeightsSource::Dir(dir)) = spec.components.get("text_encoder") {
+                    seen.text_encoder = Some(dir.clone());
+                }
+                Ok(Box::new(FakeIrisTrainer {
+                    descriptor,
+                    behavior,
+                    seen: Arc::clone(&loader_seen),
+                    user_cancel,
+                }) as Box<dyn Trainer>)
+            };
+            let outcome = tokio::time::timeout(
+                Duration::from_secs(90),
+                crate::training_jobs::run_training_execution_drive_observing_cancel(
+                    &api,
+                    &settings,
+                    &job,
+                    &plan,
+                    admission,
+                    loader,
+                    Arc::new(crate::iris_dist::CurrentExeLauncher),
+                    |_| {},
+                ),
+            )
+            .await
+            .expect("the training job finished");
+            let posts = posts.lock().unwrap().clone();
+            (outcome, posts)
+        });
+        let seen = std::mem::take(&mut *seen.lock().unwrap());
+        Run {
+            outcome,
+            posts,
+            seen,
+        }
+    }
+
+    /// SW-7422 (D4 / E5 / E6): verify ALL THREE regimes for Iris-3B full training when a measured
+    /// training anchor is present in the store:
+    /// (a) `live_budget < anchor_min` & old table refuses -> pre-guard refusal before source guard;
+    /// (b) `live_budget < anchor_min` & old table admits -> pre-guard warning + optimized
+    ///     composition (`activation_checkpointing = "full"`, `ac_selective_every` cleared);
+    /// (c) `anchor_min <= live_budget < old_table` -> pre-guard `Fits` (no warning) AND
+    ///     `iris_training_preflight` honors D4 (no post-source-guard refusal) with `Optimized`
+    ///     composition.
+    #[test]
+    fn d4_iris_measured_anchor_three_regimes_pre_guard_and_preflight() {
+        use crate::admission::{
+            compute_training_resident_peak_bytes,
+            image::SnapshotBackendBudget,
+            training::{
+                training_execution_admission_from_pre_guard, TrainingCompositionSelection,
+                TrainingExecutionAdmission,
+            },
+            BudgetDomain, DomainBudget, EvidenceBasis, MarginPolicy, MemoryBudgetSnapshot,
+            MinimumLookupContext, PreGuardDecision,
+        };
+        use gen_core::MemoryCacheState;
+        use sceneworks_core::contracts::JobType;
+        use sceneworks_core::memory_anchor::load_memory_anchors;
+
+        const GIB: u64 = 1024 * 1024 * 1024;
+        let lane = crate::iris_training::training_lane();
+        let domain = if lane == "mlx" {
+            BudgetDomain::UnifiedMemory
+        } else {
+            BudgetDomain::DeviceVram
+        };
+        let reserve_gib: u64 = if lane == "mlx" { 4 } else { 2 };
+        let table_reserve_gib: u64 = if lane == "mlx" { 4 } else { 0 };
+
+        let data_holder = tempfile::tempdir().unwrap();
+        let data = data_holder.path().canonicalize().unwrap();
+        let install = {
+            let _env = isolated_env("96");
+            stage_install(&data)
+        };
+        let plan = plan(&data, &install.backbone, 2, |cfg| {
+            cfg.resolution = 512;
+            cfg.advanced.insert("networkType".to_owned(), json!("full"));
+            cfg.advanced.insert(
+                "iris".to_owned(),
+                json!({
+                    "activation_checkpointing": "selective_layer",
+                    "ac_selective_every": 2
+                }),
+            );
+        });
+
+        let old_table_gib = u64::from(
+            sceneworks_core::training::iris::curricula::iris_run_memory_floor(
+                lane,
+                &plan.config,
+                1,
+            )
+            .expect("Iris full@512 table floor exists")
+            .gib,
+        );
+        // Host total capacity needed to satisfy the old table floor.
+        let table_pass_total_gib = old_table_gib + table_reserve_gib;
+        let payload = json!({
+            "dryRun": false,
+            "plan": serde_json::to_value(&plan).expect("plan serializes")
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+
+        let make_budget = |total_gib: u64| {
+            SnapshotBackendBudget::single(
+                lane,
+                Ok(MemoryBudgetSnapshot::single_domain(
+                    DomainBudget::from_total_and_free(
+                        domain,
+                        total_gib * GIB,
+                        total_gib * GIB,
+                        0,
+                        reserve_gib * GIB,
+                    ),
+                    MemoryCacheState::Cold,
+                )),
+                0,
+                MarginPolicy::ZERO,
+            )
+        };
+
+        // ---- Regime (a) & (c): measured anchor BELOW old table floor ----
+        // Anchor says optimized Iris full@512 needs `old_table_gib - 20` GiB (raw peak).
+        let low_anchor_gib = old_table_gib - 20;
+        let low_anchor_store = load_memory_anchors(
+            &json!({
+                "schemaVersion": 1,
+                "anchors": [],
+                "trainingAnchors": [
+                    {
+                        "id": format!("train:iris_3b:{lane}:full:opt"),
+                        "modelId": "iris_3b",
+                        "kernel": "iris_train",
+                        "backend": lane,
+                        "mode": "full",
+                        "anchorRole": "optimized",
+                        "gradientCheckpointing": true,
+                        "anchorWidth": 512,
+                        "anchorHeight": 512,
+                        "anchorBatchSize": 1,
+                        "peakBytes": low_anchor_gib * GIB,
+                        "activationBytesAtAnchor": 8 * GIB
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .expect("low anchor store parses");
+
+        // (a) live_budget < anchor_min AND old table refuses => pre-guard refuses before source guard.
+        let total_below_anchor_gib = low_anchor_gib; // usable = low_anchor_gib - reserve_gib < low_anchor_gib
+        let decision_a = crate::utility_dispatch::evaluate_worker_pre_guard_minimum_with_budget(
+            &JobType::LoraTrain,
+            &payload,
+            lane,
+            1,
+            Some(&low_anchor_store),
+            &make_budget(total_below_anchor_gib),
+        );
+        assert!(
+            matches!(
+                decision_a,
+                PreGuardDecision::Refuse { ref minimum, .. }
+                if minimum.basis == EvidenceBasis::Measured
+            ),
+            "regime (a): live_budget < anchor_min & old table refuses must refuse before source guard, got {decision_a:?}"
+        );
+
+        // (c) anchor_min <= live_budget < old_table => pre-guard Fits (no warning!) AND
+        //     iris_training_preflight honors D4 (NO post-source-guard refusal) with Optimized!
+        let total_between_gib = table_pass_total_gib - 6;
+        assert!(
+            total_between_gib - reserve_gib >= low_anchor_gib,
+            "usable budget ({}) must cover low_anchor_gib ({})",
+            total_between_gib - reserve_gib,
+            low_anchor_gib
+        );
+        assert!(
+            total_between_gib < table_pass_total_gib,
+            "host capacity ({total_between_gib}) must be strictly below old table ({table_pass_total_gib})"
+        );
+        let decision_c = crate::utility_dispatch::evaluate_worker_pre_guard_minimum_with_budget(
+            &JobType::LoraTrain,
+            &payload,
+            lane,
+            1,
+            Some(&low_anchor_store),
+            &make_budget(total_between_gib),
+        );
+        assert!(
+            matches!(decision_c, PreGuardDecision::Fits { .. }),
+            "regime (c): anchor_min <= live_budget < old_table must Fit at pre-guard with no warning, got {decision_c:?}"
+        );
+        let ctx_c =
+            MinimumLookupContext::new(&JobType::LoraTrain, &payload, lane, Some(&low_anchor_store));
+        let admission_c = training_execution_admission_from_pre_guard(
+            &decision_c,
+            compute_training_resident_peak_bytes(&ctx_c),
+        );
+        assert_eq!(
+            admission_c,
+            TrainingExecutionAdmission {
+                composition: TrainingCompositionSelection::Optimized,
+                admitted_at_minimum: true,
+            }
+        );
+        let run_c = {
+            let cap_str = total_between_gib.to_string();
+            let _env = isolated_env(&cap_str);
+            run_with_admission(
+                "iris_3b",
+                Behavior::Completes,
+                plan.clone(),
+                &data,
+                admission_c,
+                None,
+            )
+        };
+        assert!(
+            run_c.outcome.is_ok(),
+            "regime (c): iris_training_preflight must honor D4 and NOT refuse when admitted at minimum, got {:?}",
+            run_c.outcome
+        );
+        let req_c = run_c.seen.request.as_ref().expect("regime (c) trainer ran");
+        assert!(!req_c.config.gradient_checkpointing);
+        let iris_c = req_c.config.model_options["iris"]
+            .as_object()
+            .expect("iris options");
+        assert_eq!(iris_c.get("activation_checkpointing"), Some(&json!("full")));
+        assert!(!iris_c.contains_key("ac_selective_every"));
+
+        // ---- Regime (b): live_budget < anchor_min & old table admits => pre-guard Warn + Optimized ----
+        let high_anchor_gib = old_table_gib + 12;
+        let high_anchor_store = load_memory_anchors(
+            &json!({
+                "schemaVersion": 1,
+                "anchors": [],
+                "trainingAnchors": [
+                    {
+                        "id": format!("train:iris_3b:{lane}:full:opt"),
+                        "modelId": "iris_3b",
+                        "kernel": "iris_train",
+                        "backend": lane,
+                        "mode": "full",
+                        "anchorRole": "optimized",
+                        "gradientCheckpointing": true,
+                        "anchorWidth": 512,
+                        "anchorHeight": 512,
+                        "anchorBatchSize": 1,
+                        "peakBytes": high_anchor_gib * GIB,
+                        "activationBytesAtAnchor": 8 * GIB
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .expect("high anchor store parses");
+        let total_table_admits_gib = table_pass_total_gib + 4;
+        assert!(
+            total_table_admits_gib - reserve_gib < high_anchor_gib,
+            "usable budget must stay below high_anchor_gib"
+        );
+        let decision_b = crate::utility_dispatch::evaluate_worker_pre_guard_minimum_with_budget(
+            &JobType::LoraTrain,
+            &payload,
+            lane,
+            1,
+            Some(&high_anchor_store),
+            &make_budget(total_table_admits_gib),
+        );
+        let warning_b = match &decision_b {
+            PreGuardDecision::Warn { warning, .. } => warning.clone(),
+            other => panic!(
+                "regime (b): live_budget < anchor_min & old table admits must Warn, got {other:?}"
+            ),
+        };
+        let ctx_b = MinimumLookupContext::new(
+            &JobType::LoraTrain,
+            &payload,
+            lane,
+            Some(&high_anchor_store),
+        );
+        let admission_b = training_execution_admission_from_pre_guard(
+            &decision_b,
+            compute_training_resident_peak_bytes(&ctx_b),
+        );
+        assert_eq!(
+            admission_b,
+            TrainingExecutionAdmission {
+                composition: TrainingCompositionSelection::Optimized,
+                admitted_at_minimum: false,
+            }
+        );
+        let run_b = {
+            let cap_str = total_table_admits_gib.to_string();
+            let _env = isolated_env(&cap_str);
+            run_with_admission(
+                "iris_3b",
+                Behavior::Completes,
+                plan,
+                &data,
+                admission_b,
+                Some(warning_b),
+            )
+        };
+        assert!(
+            run_b.outcome.is_ok(),
+            "regime (b) must complete with warning + optimized composition, got {:?}",
+            run_b.outcome
+        );
+        let req_b = run_b.seen.request.as_ref().expect("regime (b) trainer ran");
+        let iris_b = req_b.config.model_options["iris"]
+            .as_object()
+            .expect("iris options");
+        assert_eq!(iris_b.get("activation_checkpointing"), Some(&json!("full")));
+        assert!(!iris_b.contains_key("ac_selective_every"));
+    }
+
+    /// SW-7422 (E5 / E6): verify `run_training_execution_drive_observing_cancel` selects the
+    /// training composition from the threaded pre-guard `TrainingExecutionAdmission` (NOT
+    /// `job.memory_warning`):
+    /// (a) `minimum <= live_budget < resident_peak` (no warning) -> engages Optimized;
+    /// (b) `live_budget >= resident_peak` WITH stale `Submit` warning -> keeps Resident;
+    /// (c) `resident_peak == None` with optimized anchor (no warning) -> engages Optimized.
+    #[test]
+    fn e5_training_execution_uses_pre_guard_composition_not_memory_warning() {
+        use crate::admission::{
+            compute_training_resident_peak_bytes,
+            image::SnapshotBackendBudget,
+            training::{training_execution_admission_from_pre_guard, TrainingCompositionSelection},
+            BudgetDomain, DomainBudget, EvidenceBasis, MarginPolicy, MemoryBudgetSnapshot,
+            MemoryWarning, MemoryWarningPhase, MinimumLookupContext, PreGuardDecision,
+        };
+        use gen_core::MemoryCacheState;
+        use sceneworks_core::contracts::JobType;
+        use sceneworks_core::memory_anchor::load_memory_anchors;
+
+        const GIB: u64 = 1024 * 1024 * 1024;
+        let lane = crate::iris_training::training_lane();
+        let domain = if lane == "mlx" {
+            BudgetDomain::UnifiedMemory
+        } else {
+            BudgetDomain::DeviceVram
+        };
+        let reserve_gib: u64 = if lane == "mlx" { 4 } else { 2 };
+
+        let data_holder = tempfile::tempdir().unwrap();
+        let data = data_holder.path().canonicalize().unwrap();
+        let install = {
+            let _env = isolated_env("96");
+            stage_install(&data)
+        };
+        let plan = plan(&data, &install.backbone, 2, |cfg| {
+            cfg.resolution = 512;
+            cfg.advanced.insert("networkType".to_owned(), json!("full"));
+            cfg.advanced.insert(
+                "iris".to_owned(),
+                json!({
+                    "activation_checkpointing": "selective_layer",
+                    "ac_selective_every": 2
+                }),
+            );
+        });
+        let payload = json!({
+            "dryRun": false,
+            "plan": serde_json::to_value(&plan).expect("plan serializes")
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+
+        let paired_store = load_memory_anchors(
+            &json!({
+                "schemaVersion": 1,
+                "anchors": [],
+                "trainingAnchors": [
+                    {
+                        "id": format!("train:iris_3b:{lane}:full:opt"),
+                        "modelId": "iris_3b",
+                        "kernel": "iris_train",
+                        "backend": lane,
+                        "mode": "full",
+                        "anchorRole": "optimized",
+                        "gradientCheckpointing": true,
+                        "anchorWidth": 512,
+                        "anchorHeight": 512,
+                        "anchorBatchSize": 1,
+                        "peakBytes": 84 * GIB,
+                        "activationBytesAtAnchor": 8 * GIB
+                    },
+                    {
+                        "id": format!("train:iris_3b:{lane}:full:res"),
+                        "modelId": "iris_3b",
+                        "kernel": "iris_train",
+                        "backend": lane,
+                        "mode": "full",
+                        "anchorRole": "resident",
+                        "gradientCheckpointing": false,
+                        "anchorWidth": 512,
+                        "anchorHeight": 512,
+                        "anchorBatchSize": 1,
+                        "peakBytes": 110 * GIB,
+                        "activationBytesAtAnchor": 24 * GIB
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .expect("paired store parses");
+
+        let make_budget = |total_gib: u64| {
+            SnapshotBackendBudget::single(
+                lane,
+                Ok(MemoryBudgetSnapshot::single_domain(
+                    DomainBudget::from_total_and_free(
+                        domain,
+                        total_gib * GIB,
+                        total_gib * GIB,
+                        0,
+                        reserve_gib * GIB,
+                    ),
+                    MemoryCacheState::Cold,
+                )),
+                0,
+                MarginPolicy::ZERO,
+            )
+        };
+
+        let ctx_paired =
+            MinimumLookupContext::new(&JobType::LoraTrain, &payload, lane, Some(&paired_store));
+        let resident_peak = compute_training_resident_peak_bytes(&ctx_paired);
+        assert_eq!(resident_peak, Some(110 * GIB));
+
+        // (a) minimum (84 GiB) <= live_budget (96 GiB) < resident_peak (110 GiB) => Fits (NO
+        //     warning) AND engages Optimized composition!
+        let decision_a = crate::utility_dispatch::evaluate_worker_pre_guard_minimum_with_budget(
+            &JobType::LoraTrain,
+            &payload,
+            lane,
+            1,
+            Some(&paired_store),
+            &make_budget(96 + reserve_gib),
+        );
+        assert!(matches!(decision_a, PreGuardDecision::Fits { .. }));
+        let admission_a = training_execution_admission_from_pre_guard(&decision_a, resident_peak);
+        assert_eq!(
+            admission_a.composition,
+            TrainingCompositionSelection::Optimized
+        );
+        let run_a = {
+            let cap_str = (96 + reserve_gib).to_string();
+            let _env = isolated_env(&cap_str);
+            run_with_admission(
+                "iris_3b",
+                Behavior::Completes,
+                plan.clone(),
+                &data,
+                admission_a,
+                None, // NO warning on job!
+            )
+        };
+        assert!(run_a.outcome.is_ok(), "{:?}", run_a.outcome);
+        let iris_a = run_a.seen.request.as_ref().unwrap().config.model_options["iris"]
+            .as_object()
+            .unwrap();
+        assert_eq!(iris_a.get("activation_checkpointing"), Some(&json!("full")));
+        assert!(!iris_a.contains_key("ac_selective_every"));
+
+        // (b) live_budget (120 GiB) >= resident_peak (110 GiB) WITH stale Submit warning =>
+        //     keeps Resident composition (submitted selective_layer + ac_selective_every = 2)!
+        let decision_b = crate::utility_dispatch::evaluate_worker_pre_guard_minimum_with_budget(
+            &JobType::LoraTrain,
+            &payload,
+            lane,
+            1,
+            Some(&paired_store),
+            &make_budget(120 + reserve_gib),
+        );
+        assert!(matches!(decision_b, PreGuardDecision::Fits { .. }));
+        let admission_b = training_execution_admission_from_pre_guard(&decision_b, resident_peak);
+        assert_eq!(
+            admission_b.composition,
+            TrainingCompositionSelection::Resident
+        );
+        let stale_submit_warning = MemoryWarning::below_minimum(
+            Some("iris_3b".to_owned()),
+            Some("full".to_owned()),
+            Some(lane.to_owned()),
+            domain,
+            84 * GIB,
+            EvidenceBasis::Measured,
+            64 * GIB,
+            MemoryWarningPhase::Submit,
+        );
+        let run_b = {
+            let cap_str = (120 + reserve_gib).to_string();
+            let _env = isolated_env(&cap_str);
+            run_with_admission(
+                "iris_3b",
+                Behavior::Completes,
+                plan.clone(),
+                &data,
+                admission_b,
+                Some(stale_submit_warning),
+            )
+        };
+        assert!(run_b.outcome.is_ok(), "{:?}", run_b.outcome);
+        let iris_b = run_b.seen.request.as_ref().unwrap().config.model_options["iris"]
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            iris_b.get("activation_checkpointing"),
+            Some(&json!("selective_layer")),
+            "stale Submit warning on a larger remote worker must NOT force Optimized composition"
+        );
+        assert_eq!(iris_b.get("ac_selective_every"), Some(&json!(2)));
+
+        // (c) resident_peak == None with only an optimized anchor recorded (no warning) =>
+        //     engages Optimized composition!
+        let opt_only_store = load_memory_anchors(
+            &json!({
+                "schemaVersion": 1,
+                "anchors": [],
+                "trainingAnchors": [
+                    {
+                        "id": format!("train:iris_3b:{lane}:full:opt"),
+                        "modelId": "iris_3b",
+                        "kernel": "iris_train",
+                        "backend": lane,
+                        "mode": "full",
+                        "anchorRole": "optimized",
+                        "gradientCheckpointing": true,
+                        "anchorWidth": 512,
+                        "anchorHeight": 512,
+                        "anchorBatchSize": 1,
+                        "peakBytes": 84 * GIB,
+                        "activationBytesAtAnchor": 8 * GIB
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .expect("opt-only store parses");
+        let ctx_opt_only =
+            MinimumLookupContext::new(&JobType::LoraTrain, &payload, lane, Some(&opt_only_store));
+        assert_eq!(compute_training_resident_peak_bytes(&ctx_opt_only), None);
+        let decision_c = crate::utility_dispatch::evaluate_worker_pre_guard_minimum_with_budget(
+            &JobType::LoraTrain,
+            &payload,
+            lane,
+            1,
+            Some(&opt_only_store),
+            &make_budget(120 + reserve_gib),
+        );
+        assert!(matches!(decision_c, PreGuardDecision::Fits { .. }));
+        let admission_c = training_execution_admission_from_pre_guard(&decision_c, None);
+        assert_eq!(
+            admission_c.composition,
+            TrainingCompositionSelection::Optimized
+        );
+        let run_c = {
+            let cap_str = (120 + reserve_gib).to_string();
+            let _env = isolated_env(&cap_str);
+            run_with_admission(
+                "iris_3b",
+                Behavior::Completes,
+                plan,
+                &data,
+                admission_c,
+                None,
+            )
+        };
+        assert!(run_c.outcome.is_ok(), "{:?}", run_c.outcome);
+        let iris_c = run_c.seen.request.as_ref().unwrap().config.model_options["iris"]
+            .as_object()
+            .unwrap();
+        assert_eq!(iris_c.get("activation_checkpointing"), Some(&json!("full")));
+        assert!(!iris_c.contains_key("ac_selective_every"));
+    }
+
+    /// SW-7435 (OPT-8): Optimized composition enforces `text_conditioning: "cached"` and
+    /// `repa_conditioning: "cached"` (when REPA is enabled) on both Candle and MLX, enforces
+    /// `optimizer_offload: "cpu"` on Candle/CUDA discrete VRAM ONLY for full fine-tune runs
+    /// (NEVER on MLX unified memory), preserves user/default values in resident composition,
+    /// refuses explicit `optimizer_offload: "cpu"` on MLX, and NEVER auto-enables OPT-9 options
+    /// (`qlora_quantized_base` / `optimizer_precision = Int8`, E11).
+    #[test]
+    fn sw7435_opt8_iris_optimized_composition_candle_vs_mlx_and_resident() {
+        use super::{apply_iris_optimized_composition, iris_plan_memory_refusal};
+        use sceneworks_core::training::iris::IrisObjective;
+        use serde_json::json;
+
+        let generation_config = |network: &str, resolution: u32, iris: serde_json::Value| {
+            let mut config = sceneworks_core::training::iris::iris_generation_target().defaults;
+            config.resolution = resolution;
+            config
+                .advanced
+                .insert("networkType".into(), serde_json::json!(network));
+            config.advanced.insert("iris".into(), iris);
+            config
+        };
+
+        let make_iris_cfg =
+            |full_finetune: bool, iris_bag: serde_json::Value| gen_core::TrainingConfig {
+                full_finetune,
+                gradient_checkpointing: false,
+                model_options: json!({ "iris": iris_bag }).as_object().cloned().unwrap(),
+                ..Default::default()
+            };
+
+        // (a) Optimized composition on Candle/CUDA (full fine-tune + REPA enabled):
+        //     sets text_conditioning = "cached", repa_conditioning = "cached",
+        //     activation_checkpointing = "full", and optimizer_offload = "cpu".
+        let mut candle_full_repa = make_iris_cfg(
+            true,
+            json!({
+                "text_conditioning": "on_the_fly",
+                "repa": { "weight": 0.5 },
+                "repa_conditioning": "on_the_fly",
+                "activation_checkpointing": "none",
+                "optimizer_offload": "none"
+            }),
+        );
+        assert!(apply_iris_optimized_composition(
+            &mut candle_full_repa,
+            IrisObjective::Generation,
+            "candle"
+        ));
+        let iris_candle = candle_full_repa.model_options["iris"].as_object().unwrap();
+        assert_eq!(iris_candle.get("text_conditioning"), Some(&json!("cached")));
+        assert_eq!(iris_candle.get("repa_conditioning"), Some(&json!("cached")));
+        assert_eq!(
+            iris_candle.get("activation_checkpointing"),
+            Some(&json!("full"))
+        );
+        assert_eq!(iris_candle.get("optimizer_offload"), Some(&json!("cpu")));
+        assert!(!candle_full_repa.gradient_checkpointing);
+        // E11: never auto-enable OPT-9 options.
+        assert!(!candle_full_repa.qlora_quantized_base);
+        assert_eq!(
+            candle_full_repa.optimizer_precision,
+            gen_core::OptimizerPrecision::Fp32
+        );
+        assert!(!iris_candle.contains_key("optimizer_precision"));
+
+        // (a2) Candle adapter (LoRA) + REPA: sets text_conditioning = "cached" and
+        //      repa_conditioning = "cached", but does NOT set optimizer_offload = "cpu" or full AC.
+        let mut candle_lora_repa = make_iris_cfg(
+            false,
+            json!({
+                "text_conditioning": "on_the_fly",
+                "repa": { "weight": 0.5 }
+            }),
+        );
+        assert!(apply_iris_optimized_composition(
+            &mut candle_lora_repa,
+            IrisObjective::Generation,
+            "candle"
+        ));
+        let iris_lora = candle_lora_repa.model_options["iris"].as_object().unwrap();
+        assert_eq!(iris_lora.get("text_conditioning"), Some(&json!("cached")));
+        assert_eq!(iris_lora.get("repa_conditioning"), Some(&json!("cached")));
+        assert!(
+            iris_lora.get("optimizer_offload").is_none(),
+            "adapter run must not force CPU optimizer offload"
+        );
+        assert!(iris_lora.get("activation_checkpointing").is_none());
+
+        // (a3) Candle depth & restoration full fine-tunes set gradient_checkpointing = true and
+        //      optimizer_offload = "cpu" in their own options bag (no text_conditioning/repa_conditioning).
+        let mut candle_depth = gen_core::TrainingConfig {
+            full_finetune: true,
+            gradient_checkpointing: false,
+            ..Default::default()
+        };
+        assert!(apply_iris_optimized_composition(
+            &mut candle_depth,
+            IrisObjective::Depth,
+            "candle"
+        ));
+        assert!(candle_depth.gradient_checkpointing);
+        let depth_bag = candle_depth.model_options["iris"].as_object().unwrap();
+        assert_eq!(depth_bag.get("optimizer_offload"), Some(&json!("cpu")));
+        assert!(!depth_bag.contains_key("text_conditioning"));
+        assert!(!depth_bag.contains_key("repa_conditioning"));
+
+        let mut candle_restore = gen_core::TrainingConfig {
+            full_finetune: true,
+            gradient_checkpointing: false,
+            ..Default::default()
+        };
+        assert!(apply_iris_optimized_composition(
+            &mut candle_restore,
+            IrisObjective::Restoration,
+            "candle"
+        ));
+        assert!(candle_restore.gradient_checkpointing);
+        let restore_bag = candle_restore.model_options["iris_restore"]
+            .as_object()
+            .unwrap();
+        assert_eq!(restore_bag.get("optimizer_offload"), Some(&json!("cpu")));
+        assert!(!restore_bag.contains_key("text_conditioning"));
+        assert!(!restore_bag.contains_key("repa_conditioning"));
+
+        // (b) Optimized composition on MLX (full fine-tune + REPA enabled):
+        //     sets text_conditioning = "cached", repa_conditioning = "cached",
+        //     activation_checkpointing = "full", and NEVER sets optimizer_offload = "cpu"!
+        let mut mlx_full_repa = make_iris_cfg(
+            true,
+            json!({
+                "text_conditioning": "on_the_fly",
+                "repa": { "weight": 0.5 },
+                "repa_conditioning": "on_the_fly",
+                "activation_checkpointing": "none"
+            }),
+        );
+        assert!(apply_iris_optimized_composition(
+            &mut mlx_full_repa,
+            IrisObjective::Generation,
+            "mlx"
+        ));
+        let iris_mlx = mlx_full_repa.model_options["iris"].as_object().unwrap();
+        assert_eq!(iris_mlx.get("text_conditioning"), Some(&json!("cached")));
+        assert_eq!(iris_mlx.get("repa_conditioning"), Some(&json!("cached")));
+        assert_eq!(
+            iris_mlx.get("activation_checkpointing"),
+            Some(&json!("full"))
+        );
+        assert_ne!(
+            iris_mlx.get("optimizer_offload"),
+            Some(&json!("cpu")),
+            "MLX unified memory must NEVER enable optimizer_offload = cpu"
+        );
+        assert!(!mlx_full_repa.qlora_quantized_base);
+        assert_eq!(
+            mlx_full_repa.optimizer_precision,
+            gen_core::OptimizerPrecision::Fp32
+        );
+
+        // MLX depth & restoration full fine-tunes NEVER set optimizer_offload = "cpu".
+        for (objective, bag_key) in [
+            (IrisObjective::Depth, "iris"),
+            (IrisObjective::Restoration, "iris_restore"),
+        ] {
+            let mut mlx_task = gen_core::TrainingConfig {
+                full_finetune: true,
+                gradient_checkpointing: false,
+                ..Default::default()
+            };
+            assert!(apply_iris_optimized_composition(
+                &mut mlx_task,
+                objective,
+                "mlx"
+            ));
+            assert!(mlx_task.gradient_checkpointing);
+            let offload = mlx_task
+                .model_options
+                .get(bag_key)
+                .and_then(|v| v.get("optimizer_offload"));
+            assert_ne!(
+                offload,
+                Some(&json!("cpu")),
+                "{objective:?} on MLX must NEVER set optimizer_offload = cpu"
+            );
+        }
+
+        // (c) Resident composition preserves user/default values untouched.
+        let resident_user = generation_config(
+            "full",
+            512,
+            json!({
+                "text_conditioning": "on_the_fly",
+                "repa": { "weight": 0.5 },
+                "repa_conditioning": "on_the_fly",
+                "optimizer_offload": "none"
+            }),
+        );
+        let resident_mapped = sceneworks_core::training_engine::map_training_config(&resident_user)
+            .expect("resident user config maps cleanly");
+        let resident_iris = resident_mapped.model_options["iris"].as_object().unwrap();
+        assert_eq!(
+            resident_iris.get("text_conditioning"),
+            Some(&json!("on_the_fly"))
+        );
+        assert_eq!(
+            resident_iris.get("repa_conditioning"),
+            Some(&json!("on_the_fly"))
+        );
+        assert_eq!(resident_iris.get("optimizer_offload"), Some(&json!("none")));
+        assert!(!resident_mapped.qlora_quantized_base);
+        assert_eq!(
+            resident_mapped.optimizer_precision,
+            gen_core::OptimizerPrecision::Fp32
+        );
+
+        // (d) Explicit optimizer_offload = "cpu" is refused on MLX unified memory before load
+        //     and accepted on Candle/CUDA.
+        let cpu_offload_cfg = generation_config("full", 512, json!({ "optimizer_offload": "cpu" }));
+        let mlx_refusal =
+            iris_plan_memory_refusal("mlx", "iris_3b", &cpu_offload_cfg, 1, Some(512.0))
+                .expect("MLX must refuse explicit optimizer_offload = cpu");
+        assert!(
+            mlx_refusal.contains("optimizer_offload") && mlx_refusal.contains("MLX"),
+            "{mlx_refusal}"
+        );
+        assert_eq!(
+            iris_plan_memory_refusal("candle", "iris_3b", &cpu_offload_cfg, 1, Some(512.0)),
+            None,
+            "Candle/CUDA must accept explicit optimizer_offload = cpu"
+        );
     }
 }

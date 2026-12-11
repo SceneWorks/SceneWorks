@@ -1411,6 +1411,9 @@ test("the candle SCAIL-2 rows plan the resident composition through the strategy
   // publish `StagedResidency` as `Missing` — and `readDeclaredStrategySupport` reads exactly that off
   // the pinned checkout. This was invisible until sc-22737 taught the parser Bernini's declaration
   // shape: before that the rule died on the unreadable shape instead of judging these eight rows.
+  // SW-7440/SW-7441 (OPT-13/14): candle-gen-ltx (LTX-2.3 & LTX-2.5), candle-gen-scail2, and
+  // candle-gen-supra2 now implement `staged_residency`, so their bare Candle rows inherit the lane
+  // default alongside MiniMax-H3. Bernini still declares `staged_residency: Missing`.
   const plan = JSON.parse(await readFile(new URL("../config/memory-calibration-plan.json", import.meta.url)));
   for (const key of [
     ...["bf16", "q4", "q8"].flatMap((tier) => [

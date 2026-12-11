@@ -4394,7 +4394,12 @@ mod tests {
         assert_eq!(capture_registered_files(&store, &model).unwrap(), first);
         assert_eq!(hashed(), start, "an unchanged source is not read again");
         std::fs::write(&weights, b"WEIGHTS").unwrap();
-        settle(&weights);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&weights)
+            .unwrap()
+            .set_modified(settled + Duration::from_secs(2))
+            .unwrap();
         let changed = capture_registered_files(&store, &model).unwrap();
         assert_eq!(hashed(), start + 1);
         assert_ne!(changed, first, "the rewritten bytes get their own digest");

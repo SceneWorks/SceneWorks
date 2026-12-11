@@ -833,6 +833,7 @@ mod portable_redaction_tests {
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning: None,
             })
             .unwrap();
         let mut raw_with_echo = raw.clone();

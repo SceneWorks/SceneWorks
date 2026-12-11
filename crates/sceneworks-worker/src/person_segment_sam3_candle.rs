@@ -11,19 +11,22 @@
 //!
 //! Off-Mac + `backend-candle` only (`candle-gen-sam3` builds candle/CUDA). It loads the **stock
 //! `facebook/sam3` checkpoint directly** (`model.safetensors` + `tokenizer.json`; no conversion).
-//! Affine quant (`Sam3VideoModel::quantize`, sc-6246) is available via `SCENEWORKS_SAM3_QUANT`
-//! (`q8`/`q4`), but the off-Mac default is **dense** — quantizing SAM3's PE vision ViT backbone NaNs
-//! (its massive activations overflow GGUF's f16 quant scale, sc-6361; NOT a candle/Blackwell bug —
-//! candle GGUF quant is correct on sm_120), and dense is bit-exact and fits the box. The pure
-//! association/mask helpers are shared line-for-line with the MLX module; only the seam is candle.
+//! By default (`OPT-24` / `SW-7451`), precision follows `Sam3Precision::recommended_for_device`:
+//! **BF16 compute on CUDA** (~2× VRAM reduction + BF16 Tensor Cores/FlashAttention with F32 norms
+//! and coordinate heads, mask IoU ≥ 0.998 vs F32, avoiding the `sc-6361` PE ViT GGUF overflow) and
+//! clean **F32 fallback on CPU**. Operators can override via `SCENEWORKS_SAM3_PRECISION` (`bf16`,
+//! `f32`, `bf16_selective_q8`, `f32_selective_q8`) or legacy `SCENEWORKS_SAM3_QUANT` (`q8`/`q4`).
+//! The pure association/mask helpers are shared line-for-line with the MLX module; only the seam
+//! is candle.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-use crate::inference_runtime::cuda::media::candle_core::{DType, Device, Tensor};
+use crate::inference_runtime::cuda::media::candle_core::{DType, Device, DeviceLocation, Tensor};
 use crate::inference_runtime::cuda::media::{default_device, CandleError};
 use crate::inference_runtime::cuda::utilities::sam3::{
-    Sam3ImageSegmenter, Sam3TextConfig, Sam3Tokenizer, Sam3VideoModel, VideoFrameOutput, Weights,
+    estimate_sam3_memory_for_device, Sam3ImageSegmenter, Sam3MemoryEstimate, Sam3Precision,
+    Sam3TextConfig, Sam3Tokenizer, Sam3VideoModel, Sam3Workload, VideoFrameOutput, Weights,
 };
 use gen_core::CancelFlag;
 use gen_core::Quant;
@@ -53,19 +56,10 @@ impl Sam3FrameOutput for VideoFrameOutput {
     }
 }
 
-/// Affine-quantization level for the segmenter, from `SCENEWORKS_SAM3_QUANT`: **dense by default**
-/// off-Mac (quantizing SAM3's PE vision backbone NaNs — its massive activations overflow GGUF's f16
-/// quant scale, sc-6361, not a candle/Blackwell bug); `q8`/`q4` opt back in. `None` = dense F32.
-fn quant_level() -> Option<Quant> {
-    parse_quant(&std::env::var("SCENEWORKS_SAM3_QUANT").unwrap_or_default())
-}
-
-/// Parse the `SCENEWORKS_SAM3_QUANT` value (split out so the mapping is unit-testable). The default
-/// off-Mac is **dense** (`None`): quantizing SAM3's PE vision ViT backbone produces NaN masks — its
-/// massive activations overflow GGUF's f16 q8_1 block scale (sc-6361), hardware-agnostic and NOT a
-/// candle/Blackwell bug (candle GGUF quant is correct on sm_120; the heads quantize fine, only the
-/// backbone breaks). Dense is bit-exact and ~3.4 GB fits the GPU-worker box, so quant buys ~nothing
-/// for SAM3. `q8`/`q4` remain opt-in; `off`/`f32`/`none`/unset/unrecognized all stay dense.
+/// Parse the legacy `SCENEWORKS_SAM3_QUANT` affine-quant override (split out so the mapping is
+/// unit-testable). Explicit full-model `q8`/`q4` remain opt-in; unset/`off`/`none`/unrecognized
+/// leave full-model quant disabled so the precision policy ([`resolve_precision_config`]) stays in
+/// control without quantizing the `sc-6361` PE ViT vision backbone.
 fn parse_quant(value: &str) -> Option<Quant> {
     match value.trim().to_ascii_lowercase().as_str() {
         "q4" | "4" => Some(Quant::Q4),
@@ -74,12 +68,84 @@ fn parse_quant(value: &str) -> Option<Quant> {
     }
 }
 
-/// The parsed SAM3 checkpoint is cached process-wide (the multi-GB safetensors parse is the expensive
-/// part). A fresh `Sam3VideoModel` is assembled from it per clip. The engine resets its per-session
-/// tracking state at every `propagate` (F-093), which is what lets [`segment_persons_per_image`]
-/// reuse ONE built model across a whole dataset of stills. Mirrors the MLX module's cache +
-/// poison-recovery idiom.
-static WEIGHTS: OnceLock<Mutex<Option<Weights>>> = OnceLock::new();
+/// Resolve the effective Candle SAM3 precision and optional explicit full-model quant override for
+/// `device` (`OPT-24` / `SW-7451`):
+///
+/// 1. `SCENEWORKS_SAM3_PRECISION` (`bf16`, `f32`, `bf16_selective_q8`, `f32_selective_q8`,
+///    `selective_q8`, `dense`, `off`) takes precedence when set and recognized, resolved onto
+///    `device` via [`Sam3Precision::effective_for_device`].
+/// 2. Otherwise, `SCENEWORKS_SAM3_QUANT` honors precision-style overrides (`f32`/`fp32`/`dense` →
+///    `F32`, `bf16_selective_q8`/`selective_q8`/`f32_selective_q8` → selective Q8 heads) as well
+///    as explicit legacy `q8`/`q4` full-model opt-ins (`off`/`none`/unset stay on the device
+///    default).
+/// 3. Default: [`Sam3Precision::recommended_for_device`] (`Bf16` on CUDA, clean `F32` fallback on
+///    CPU) with no full-model backbone quantization.
+fn resolve_precision_config(
+    precision_env: Option<&str>,
+    quant_env: Option<&str>,
+    device: &Device,
+) -> (Sam3Precision, Option<Quant>) {
+    if let Some(precision) = precision_env.and_then(Sam3Precision::parse_name) {
+        // Explicit `SCENEWORKS_SAM3_PRECISION` takes strict precedence over any stale
+        // `SCENEWORKS_SAM3_QUANT` so setting `bf16` / `f32` / `dense` / `off` never falls through
+        // into full-model PE ViT backbone quantization (`sc-6361`).
+        return (precision.effective_for_device(device), None);
+    }
+
+    if let Some(raw_quant) = quant_env {
+        let normalized = raw_quant.trim().to_ascii_lowercase();
+        if matches!(normalized.as_str(), "f32" | "fp32" | "dense") {
+            return (Sam3Precision::F32, None);
+        }
+        if let Some(precision) = (!matches!(normalized.as_str(), "" | "off" | "none"))
+            .then(|| Sam3Precision::parse_name(&normalized))
+            .flatten()
+        {
+            return (precision.effective_for_device(device), None);
+        }
+        return (
+            Sam3Precision::recommended_for_device(device),
+            parse_quant(&normalized),
+        );
+    }
+
+    (Sam3Precision::recommended_for_device(device), None)
+}
+
+/// Read `SCENEWORKS_SAM3_PRECISION` and `SCENEWORKS_SAM3_QUANT` for `device`.
+fn configured_precision(device: &Device) -> (Sam3Precision, Option<Quant>) {
+    let precision_env = std::env::var("SCENEWORKS_SAM3_PRECISION").ok();
+    let quant_env = std::env::var("SCENEWORKS_SAM3_QUANT").ok();
+    resolve_precision_config(precision_env.as_deref(), quant_env.as_deref(), device)
+}
+
+/// Single-source Candle SAM3 memory estimate for `precision` on `device` (`OPT-24` / `SW-7451`),
+/// delegating directly to `candle-gen-sam3`'s [`estimate_sam3_memory_for_device`].
+pub(crate) fn estimate_sam3_memory_for_precision(
+    precision: Sam3Precision,
+    device: &Device,
+    workload: Sam3Workload,
+) -> Sam3MemoryEstimate {
+    estimate_sam3_memory_for_device(precision, device, workload)
+}
+
+struct CachedSam3Weights {
+    model_path: PathBuf,
+    compute_dtype: DType,
+    device_location: DeviceLocation,
+    weights: Weights,
+}
+
+/// The parsed SAM3 checkpoint is cached process-wide keyed by `(model_path, compute_dtype,
+/// device_location)` (the multi-GB safetensors parse is the expensive part). Keying on
+/// [`DeviceLocation`] (not `Device::same_device`, which compares monotonic `DeviceId`s allocated
+/// fresh on each `Device::new_cuda(0)` call) keeps the cache hit rate at 100% on CUDA. On a
+/// genuine miss, the previous entry is dropped before loading so two multi-GB checkpoints never
+/// coexist in GPU VRAM. A fresh `Sam3VideoModel` or `Sam3ImageSegmenter` is assembled from it per
+/// call. The engine resets its per-session tracking state at every `propagate` (F-093), which is
+/// what lets [`segment_persons_per_image`] reuse ONE built model across a whole dataset of stills.
+/// Mirrors the MLX module's cache + poison-recovery idiom.
+static WEIGHTS: OnceLock<Mutex<Option<CachedSam3Weights>>> = OnceLock::new();
 
 /// Evict the resident parsed Candle SAM3 checkpoint cache (`SW-7063` / `LANE-3`).
 #[allow(dead_code)] // Called by `cache_thread::evict_lane_managed_caches` and tests.
@@ -91,29 +157,51 @@ pub(crate) fn evict_cached_weights() -> bool {
     guard.take().is_some()
 }
 
-/// Run `f` with the process-wide cached SAM3 checkpoint (parsed on first use), holding its lock for
-/// the duration — the one place both the per-clip and the per-image-batch paths acquire it.
+/// Run `f` with the process-wide cached SAM3 checkpoint loaded for `(model_path, device, precision)`,
+/// holding its lock for the duration — the one place the per-clip, per-image-batch, and box-PVS
+/// paths acquire it.
 fn with_sam3_weights<R>(
     model_path: &Path,
     device: &Device,
+    precision: Sam3Precision,
     f: impl FnOnce(&Weights) -> WorkerResult<R>,
 ) -> WorkerResult<R> {
+    let effective = precision.effective_for_device(device);
+    let target_dtype = effective.compute_dtype();
+    let target_location = device.location();
     let cell = WEIGHTS.get_or_init(|| Mutex::new(None));
     let mut guard = crate::cache_thread::lock_resetting(cell, |slot| *slot = None);
-    let weights = crate::cache_thread::get_or_load(
+    let matches = guard.as_ref().is_some_and(|entry| {
+        entry.model_path == model_path
+            && entry.compute_dtype == target_dtype
+            && entry.device_location == target_location
+    });
+    if !matches {
+        // Release any prior checkpoint BEFORE loading the replacement so two multi-GB SAM3 copies
+        // never coexist in VRAM on a precision/path/device switch.
+        *guard = None;
+    }
+    let cached = crate::cache_thread::get_or_load(
         &mut guard,
         |_| true,
         || {
-            Weights::from_file(model_path, device)
-                .map_err(|e| crate::generation_error("sam3 weights load", e))
+            let weights = Weights::from_file_with_precision(model_path, device, effective)
+                .map_err(|e| crate::generation_error("sam3 weights load", e))?;
+            Ok(CachedSam3Weights {
+                model_path: model_path.to_path_buf(),
+                compute_dtype: target_dtype,
+                device_location: target_location,
+                weights,
+            })
         },
     )?;
-    f(weights)
+    f(&cached.weights)
 }
 
-/// A built (optionally quantized) `Sam3VideoModel` with the `"person"` concept already tokenized.
-/// `propagate` resets the engine's session state on entry (F-093), so one session serves any number
-/// of independent propagations (a clip, or a dataset's stills one frame at a time).
+/// A built (BF16/F32 or selectively/explicitly quantized) `Sam3VideoModel` with the `"person"`
+/// concept already tokenized. `propagate` resets the engine's session state on entry (F-093), so
+/// one session serves any number of independent propagations (a clip, or a dataset's stills one
+/// frame at a time).
 struct PersonConceptSession {
     model: Sam3VideoModel,
     input_ids: Tensor,
@@ -125,11 +213,24 @@ impl PersonConceptSession {
         weights: &Weights,
         tokenizer_path: &Path,
         device: &Device,
+        precision: Sam3Precision,
+        explicit_quant: Option<Quant>,
         cancel: Option<&CancelFlag>,
     ) -> WorkerResult<Self> {
-        let mut model = Sam3VideoModel::from_weights(weights)
+        let estimate =
+            estimate_sam3_memory_for_precision(precision, device, Sam3Workload::video_default());
+        tracing::info!(
+            precision = estimate.precision.label(),
+            compute_dtype = ?estimate.compute_dtype,
+            selective_q8_heads = estimate.selective_q8_heads,
+            resident_weight_bytes = estimate.resident_weight_bytes,
+            working_set_bytes = estimate.working_set_bytes,
+            estimated_peak_bytes = estimate.estimated_peak_bytes,
+            "sam3 candle video session configured (OPT-24)"
+        );
+        let mut model = Sam3VideoModel::from_weights_with_precision(weights, precision)
             .map_err(|e| crate::generation_error("sam3 model build", e))?;
-        if let Some(quant) = quant_level() {
+        if let Some(quant) = explicit_quant.filter(|_| precision.heads_quant().is_none()) {
             model
                 .quantize(quant)
                 .map_err(|e| crate::generation_error("sam3 quantize", e))?;
@@ -179,9 +280,17 @@ fn propagate_person_concept(
     progress: Option<SegmentProgress>,
 ) -> WorkerResult<Vec<VideoFrameOutput>> {
     check_segment_canceled(cancel)?;
-    with_sam3_weights(model_path, device, |weights| {
-        PersonConceptSession::build(weights, tokenizer_path, device, cancel)?
-            .propagate(frames, cancel, progress)
+    let (precision, explicit_quant) = configured_precision(device);
+    with_sam3_weights(model_path, device, precision, |weights| {
+        PersonConceptSession::build(
+            weights,
+            tokenizer_path,
+            device,
+            precision,
+            explicit_quant,
+            cancel,
+        )?
+        .propagate(frames, cancel, progress)
     })
 }
 
@@ -207,11 +316,21 @@ where
     let cancel = cancel.as_ref();
     check_segment_canceled(cancel)?;
     let device = default_device().map_err(|e| crate::generation_error("sam3 device", e))?;
-    with_sam3_weights(&model_path, &device, |weights| {
+    let (precision, explicit_quant) = configured_precision(&device);
+    with_sam3_weights(&model_path, &device, precision, |weights| {
         segment_images_in_one_session(
             count,
             cancel,
-            || PersonConceptSession::build(weights, &tokenizer_path, &device, cancel),
+            || {
+                PersonConceptSession::build(
+                    weights,
+                    &tokenizer_path,
+                    &device,
+                    precision,
+                    explicit_quant,
+                    cancel,
+                )
+            },
             load,
             |session, image| {
                 let (width, height) = image.dimensions();
@@ -273,10 +392,28 @@ pub(crate) fn segment_box_blocking(
         ));
     }
     let device = default_device().map_err(|e| crate::generation_error("sam3 device", e))?;
-    let weights = Weights::from_file(&model_path, &device)
-        .map_err(|e| crate::generation_error("sam3 weights load", e))?;
-    let segmenter = Sam3ImageSegmenter::from_weights(&weights)
-        .map_err(|e| crate::generation_error("sam3 image model build", e))?;
+    let (precision, explicit_quant) = configured_precision(&device);
+    let estimate =
+        estimate_sam3_memory_for_precision(precision, &device, Sam3Workload::ImageSegment);
+    tracing::info!(
+        precision = estimate.precision.label(),
+        compute_dtype = ?estimate.compute_dtype,
+        selective_q8_heads = estimate.selective_q8_heads,
+        resident_weight_bytes = estimate.resident_weight_bytes,
+        working_set_bytes = estimate.working_set_bytes,
+        estimated_peak_bytes = estimate.estimated_peak_bytes,
+        "sam3 candle image segmenter configured (OPT-24)"
+    );
+    let segmenter = with_sam3_weights(&model_path, &device, precision, |weights| {
+        let mut segmenter = Sam3ImageSegmenter::from_weights_with_precision(weights, precision)
+            .map_err(|e| crate::generation_error("sam3 image model build", e))?;
+        if let Some(quant) = explicit_quant.filter(|_| precision.heads_quant().is_none()) {
+            segmenter
+                .quantize(quant)
+                .map_err(|e| crate::generation_error("sam3 image quantize", e))?;
+        }
+        Ok(segmenter)
+    })?;
     let tokenizer = Sam3Tokenizer::from_file(&tokenizer_path, &Sam3TextConfig::sam3())
         .map_err(|e| crate::generation_error("sam3 tokenizer load", e))?;
     let (input_ids, text_mask) = tokenizer
@@ -522,6 +659,82 @@ mod tests {
         assert_eq!(parse_quant("F32"), None);
         assert_eq!(parse_quant("none"), None);
         assert_eq!(parse_quant("garbage"), None, "unrecognized → dense");
+    }
+
+    #[test]
+    fn precision_defaults_to_recommended_and_honors_env_overrides() {
+        let cpu = Device::Cpu;
+        // Default on CPU falls back cleanly to F32 (recommended_for_device(&Cpu) == F32).
+        assert_eq!(
+            resolve_precision_config(None, None, &cpu),
+            (Sam3Precision::F32, None)
+        );
+        // BF16 requested on CPU resolves cleanly via effective_for_device(&Cpu) -> F32.
+        assert_eq!(
+            resolve_precision_config(Some("bf16"), None, &cpu),
+            (Sam3Precision::F32, None)
+        );
+        // Selective Q8 on CPU resolves cleanly to F32SelectiveQ8 (never quantizes PE ViT backbone).
+        assert_eq!(
+            resolve_precision_config(Some("bf16_selective_q8"), None, &cpu),
+            (Sam3Precision::F32SelectiveQ8, None)
+        );
+        assert_eq!(
+            resolve_precision_config(Some("f32_selective_q8"), None, &cpu),
+            (Sam3Precision::F32SelectiveQ8, None)
+        );
+        // Selective Q8 ignores full-model quant overrides so the sc-6361 backbone stays dense.
+        assert_eq!(
+            resolve_precision_config(Some("selective_q8"), Some("q8"), &cpu),
+            (Sam3Precision::F32SelectiveQ8, None)
+        );
+        // Explicit SCENEWORKS_SAM3_PRECISION always overrides stale SCENEWORKS_SAM3_QUANT so
+        // operators never fall through into full-model sc-6361 PE ViT backbone quantization.
+        assert_eq!(
+            resolve_precision_config(Some("f32"), Some("q8"), &cpu),
+            (Sam3Precision::F32, None)
+        );
+        assert_eq!(
+            resolve_precision_config(Some("bf16"), Some("q8"), &cpu),
+            (Sam3Precision::F32, None)
+        );
+        // Explicit F32 override via SCENEWORKS_SAM3_PRECISION or SCENEWORKS_SAM3_QUANT.
+        assert_eq!(
+            resolve_precision_config(Some("f32"), None, &cpu),
+            (Sam3Precision::F32, None)
+        );
+        assert_eq!(
+            resolve_precision_config(None, Some("f32"), &cpu),
+            (Sam3Precision::F32, None)
+        );
+        // Legacy SCENEWORKS_SAM3_QUANT opt-ins preserved.
+        assert_eq!(
+            resolve_precision_config(None, Some("q8"), &cpu),
+            (Sam3Precision::F32, Some(Quant::Q8))
+        );
+        assert_eq!(
+            resolve_precision_config(None, Some("q4"), &cpu),
+            (Sam3Precision::F32, Some(Quant::Q4))
+        );
+        assert_eq!(
+            resolve_precision_config(None, Some("selective_q8"), &cpu),
+            (Sam3Precision::F32SelectiveQ8, None)
+        );
+
+        // Single-source memory estimation helper delegates to estimate_sam3_memory_for_device.
+        let img_est = estimate_sam3_memory_for_precision(
+            Sam3Precision::Bf16,
+            &cpu,
+            Sam3Workload::ImageSegment,
+        );
+        let vid_est = estimate_sam3_memory_for_precision(
+            Sam3Precision::Bf16,
+            &cpu,
+            Sam3Workload::video_default(),
+        );
+        assert_eq!(img_est.precision, Sam3Precision::F32);
+        assert_eq!(img_est.compute_dtype, DType::F32);
+        assert!(vid_est.estimated_peak_bytes > img_est.estimated_peak_bytes);
     }
 
     #[test]

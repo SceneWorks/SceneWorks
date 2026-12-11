@@ -1,0 +1,253 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "SceneWorks/realvisxl-mlx",
+        "resolvedRevision": "e40202d63baef826c7df95a639a811698c1178d2",
+        "variant": "q8"
+      },
+      "backend": "mlx",
+      "calibrationFingerprint": "sdxl-mlx-unet-shared-ladder-v5",
+      "capturedAt": "2026-12-10T03:57:57Z",
+      "diagnostics": {
+        "adapter": "memory-mlx-adapter:realvisxl-shared-ladder",
+        "blockers": [
+          "the pinned mlx-gen-sdxl provider does not implement calibration error injection, so exhaustive warm/cancel/error lifecycle scenarios remain not_run here; synchronized phase telemetry, selected-versus-unselected parity, and the internal negative discriminator are attested separately"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "preRungActiveAfterClear",
+            "unit": "bytes",
+            "value": 0
+          },
+          {
+            "name": "preRungCacheAfterClear",
+            "unit": "bytes",
+            "value": 0
+          },
+          {
+            "name": "conditioningActivePeak",
+            "unit": "bytes",
+            "value": 5772549520
+          },
+          {
+            "name": "denoiseActivePeak",
+            "unit": "bytes",
+            "value": 5772680592
+          },
+          {
+            "name": "decodeActivePeak",
+            "unit": "bytes",
+            "value": 4395496484
+          },
+          {
+            "name": "overallAllocatorEnvelope",
+            "unit": "bytes",
+            "value": 9840548950
+          },
+          {
+            "name": "negativeMutationMaximumErrorPer255",
+            "unit": "count",
+            "value": 197
+          },
+          {
+            "name": "negativeMutationMeanErrorPer255",
+            "unit": "count",
+            "value": 179
+          },
+          {
+            "name": "negativeMutationRootMeanSquareErrorPer255",
+            "unit": "count",
+            "value": 183
+          },
+          {
+            "name": "loadShapeDeferred",
+            "unit": "count",
+            "value": 1
+          }
+        ]
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "realvisxl-mlx-q8-1024-seed18379-step2-optimized",
+      "hardware": {
+        "chip": "Apple M5 Max",
+        "memoryBytes": 137438953472,
+        "metalDevice": "Apple M5 Max",
+        "mlxMemoryLimitBytes": 130567005798,
+        "model": "Mac17,6",
+        "osVersion": "27.2.1",
+        "probe": "sysctl + sw_vers + system_profiler + mlx_rs::memory::get_memory_limit; wired=mlx_default_memory_limit/1.5",
+        "wiredLimitBytes": 87044670532
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-d7b03d5d518ede161f96",
+      "loadShape": "deferred_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "SceneWorks/realvisxl-mlx@e40202d63baef826c7df95a639a811698c1178d2:q8",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-0e928d358c242abc7a07",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 5772549520,
+          "allocatorBytes": 9840417878,
+          "reclaimableBytes": 4067868358
+        },
+        "decode": {
+          "activeBytes": 4395496484,
+          "allocatorBytes": 4395496484,
+          "reclaimableBytes": 0
+        },
+        "denoise": {
+          "activeBytes": 5772680592,
+          "allocatorBytes": 5772680592,
+          "reclaimableBytes": 0
+        },
+        "overall": {
+          "activeBytes": 5772680592,
+          "allocatorBytes": 9840548950,
+          "reclaimableBytes": 4067868358
+        }
+      },
+      "predictedPeakBytes": {
+        "conditioning": 10334765056,
+        "decode": 4630511616,
+        "denoise": 6106906624,
+        "overall": 10334765056
+      },
+      "quality": {
+        "contract": "identical artifact, prompt, negative prompt, guidance, seed, geometry, steps and tier; selected SDXL rung versus unselected request",
+        "identicalInputs": true,
+        "maximumError": 0.050980392156862744,
+        "maximumErrorThreshold": 0.12549019607843137,
+        "meanError": 0.00033402287102964626,
+        "meanErrorThreshold": 0.003,
+        "result": "passed",
+        "rootMeanSquareError": 0.0012021747749328987,
+        "rootMeanSquareErrorThreshold": 0.03
+      },
+      "repositories": {
+        "inference": {
+          "closureDigest": "dcf4cf0a158c6a72105a6944f46a4fbd0728bb202264dec96bf6b8d7b920623d",
+          "dirty": false,
+          "revision": "1e49f2be61536a84ba6ed9b57c32284b5a4329b8"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:307d36f3d216500f84e54ea91679974d7d5ca09db79c10a812a7a5e0e34cba33",
+          "revision": "b9557b70a0be20af20bbdff16e4ce16520ccce76"
+        }
+      },
+      "scenarios": [
+        {
+          "effectiveBudgetBytes": 10334765056,
+          "name": "exact_fit",
+          "predictedBytes": 10334765056,
+          "result": "passed"
+        },
+        {
+          "name": "unknown_budget",
+          "result": "passed"
+        },
+        {
+          "name": "stale_evidence",
+          "result": "passed"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "the pinned mlx-gen-sdxl provider does not implement calibration error injection, so exhaustive warm/cancel/error lifecycle scenarios remain not_run here; synchronized phase telemetry, selected-versus-unselected parity, and the internal negative discriminator are attested separately",
+          "result": "not_run"
+        },
+        {
+          "name": "cancel",
+          "reason": "the pinned mlx-gen-sdxl provider does not implement calibration error injection, so exhaustive warm/cancel/error lifecycle scenarios remain not_run here; synchronized phase telemetry, selected-versus-unselected parity, and the internal negative discriminator are attested separately",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "the pinned mlx-gen-sdxl provider does not implement calibration error injection, so exhaustive warm/cancel/error lifecycle scenarios remain not_run here; synchronized phase telemetry, selected-versus-unselected parity, and the internal negative discriminator are attested separately",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "result": "passed"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; the MLX RealVisXL base-only text-to-image path executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "runtime_complete",
+      "strategy": {
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "decodeOverlap": 64,
+          "decodeTileEdge": 256,
+          "stageResidency": true,
+          "transformerWindowComponent": "dit",
+          "transformerWindowSize": 1
+        },
+        "rung": "bounded_transformer_residency"
+      },
+      "sweep": {
+        "axes": [
+          {
+            "parameter": "decodeOverlap",
+            "testedValues": [
+              64
+            ]
+          },
+          {
+            "parameter": "decodeTileEdge",
+            "testedValues": [
+              256
+            ]
+          },
+          {
+            "parameter": "transformerWindowSize",
+            "testedValues": [
+              1
+            ]
+          }
+        ],
+        "cases": [
+          {
+            "parameters": {
+              "decodeOverlap": 64,
+              "decodeTileEdge": 256,
+              "stageResidency": true,
+              "transformerWindowComponent": "dit",
+              "transformerWindowSize": 1
+            },
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": true
+      },
+      "target": {
+        "anchorRegime": "optimized",
+        "geometry": {
+          "batch": 1,
+          "frames": 1,
+          "height": 1024,
+          "width": 1024
+        },
+        "mode": "text_to_image",
+        "modelId": "realvisxl",
+        "overlay": "none",
+        "provider": "sdxl",
+        "tier": "q8"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}

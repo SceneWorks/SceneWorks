@@ -207,6 +207,18 @@ pub(crate) struct MlxRequestPlan {
     load_shape_declaration_result: LoadShapeDeclarationResult,
 }
 
+impl MlxRequestPlan {
+    /// Stable tier key (`"q4"` / `"q8"` / `"bf16"`) for minimum-memory lookups (`SW-7419`).
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(crate) fn tier_label(&self) -> &'static str {
+        match self.tier.quant {
+            Some(gen_core::Quant::Q4) => "q4",
+            Some(gen_core::Quant::Q8) => "q8",
+            _ => "bf16",
+        }
+    }
+}
+
 #[cfg(test)]
 impl MlxRequestPlan {
     pub(crate) fn new_for_test(

@@ -1823,6 +1823,7 @@ fn the_qwen38_load_names_its_block_draft_and_the_result_carries_the_decode_recor
         lm_head_precision: None,
         decided_for: "Mlx q4".to_owned(),
         auto_keeps_mtp: None,
+        verify: gen_core::core_llm::SpeculativeVerify::Linear,
     };
     let (spec, _) = vision_describer_load(Path::new("/hub/q4-full"), Some(&draft));
     assert_eq!(spec.source, "/hub/q4-full");
@@ -5759,6 +5760,713 @@ fn an_unfit_describer_tier_is_refused_before_the_source_guard_runs() {
     }
 }
 
+/// SW-7421 (MMA-5 / AC2, D4, E5, E6): a Qwen3.8-27B describe job with the live budget at its
+/// minimum is admitted with the optimized composition stamped (`memoryStrategy.rung ==
+/// "bounded_attention"`, `selectedFeatureId == "llm_optimized_composition"`, `allow_block_draft ==
+/// false`, `kv_compression == Qualified`), with zero model weights required.
+#[test]
+fn ac2_qwen38_describe_at_minimum_is_admitted_with_optimized_composition_stamped() {
+    use sceneworks_core::admission::{EvidenceBasis, MEMORY_STRATEGY_KEY};
+    use sceneworks_core::memory_anchor::{
+        AnchorBackend, AnchorRole, LlmVlmAnchor, LlmVlmAnchorGeometry, LlmVlmArchitectureFacts,
+    };
+
+    const GIB: u64 = 1024 * 1024 * 1024;
+    let store = sceneworks_core::memory_anchor::packaged_memory_anchors();
+
+    for (backend, floor_gb) in [("mlx", 27.0f64), ("candle", 21.0f64)] {
+        let payload = json!({
+            "model": QWEN38_27B_DESCRIBER_REPO,
+            "variant": "q4",
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+
+        // 1. Budget EXACTLY at minimum -> admitted with optimized composition stamped (AC2).
+        let admitted = admit_tiered_describer_plan(
+            &JobType::DatasetBatchDescribe,
+            &payload,
+            backend,
+            &QWEN38_27B_DESCRIBER,
+            "q4",
+            Some(floor_gb),
+            Some(floor_gb),
+            store,
+        )
+        .expect("Qwen3.8-27B at its exact minimum must be admitted");
+        assert!(admitted.warning.is_none());
+        assert!(admitted.composition.optimized);
+        assert!(
+            !admitted.composition.allow_block_draft,
+            "optimized composition must drop optional speculative block draft at minimum (E11)"
+        );
+        assert_eq!(
+            admitted.composition.kv_compression,
+            gen_core::core_llm::KvCompressionPolicy::Qualified
+        );
+        assert_eq!(admitted.plan.rung_key(), "bounded_attention");
+        assert_eq!(
+            admitted.plan.selected_feature_id.as_deref(),
+            Some(crate::admission::utility::LLM_OPTIMIZED_COMPOSITION_FEATURE_ID)
+        );
+        assert_eq!(admitted.plan.minimum_bytes, Some((floor_gb as u64) * GIB));
+        assert_eq!(admitted.plan.minimum_basis, Some(EvidenceBasis::Floor));
+
+        // Stamp via the single canonical writer (`with_decode_record` -> `stamp_memory_decision`).
+        let describer = VisionCaptionerDescriber::new(
+            DescribeModel::Tiered(&QWEN38_27B_DESCRIBER),
+            PathBuf::from("q4-full"),
+            "job-ac2".to_owned(),
+        )
+        .with_kv_compression(admitted.composition.kv_compression)
+        .with_admitted_plan(Some(admitted.plan.clone()));
+        let mut stamped = JsonObject::new();
+        stamped = with_decode_record(stamped, &describer);
+        let strategy = stamped
+            .get(MEMORY_STRATEGY_KEY)
+            .and_then(Value::as_object)
+            .expect("memoryStrategy must be stamped on describe result");
+        assert_eq!(strategy["rung"], json!("bounded_attention"));
+        assert_eq!(
+            strategy["selectedFeatureId"],
+            json!(crate::admission::utility::LLM_OPTIMIZED_COMPOSITION_FEATURE_ID)
+        );
+        assert_eq!(strategy["minimumBytes"], json!((floor_gb as u64) * GIB));
+        assert_eq!(strategy["minimumBasis"], json!("floor"));
+
+        // 2. Ample headroom above minimum -> resident composition keeps speculative block draft.
+        let ample = admit_tiered_describer_plan(
+            &JobType::DatasetBatchDescribe,
+            &payload,
+            backend,
+            &QWEN38_27B_DESCRIBER,
+            "q4",
+            Some(floor_gb),
+            Some(floor_gb + 4.0),
+            store,
+        )
+        .expect("Qwen3.8-27B with ample headroom must be admitted");
+        assert!(!ample.composition.optimized);
+        assert!(ample.composition.allow_block_draft);
+        assert_eq!(ample.plan.rung_key(), "resident");
+        assert_eq!(
+            ample.plan.selected_feature_id.as_deref(),
+            Some(crate::admission::utility::LLM_RESIDENT_COMPOSITION_FEATURE_ID)
+        );
+
+        // 3. D4 + reserve-rule alignment: when a measured optimized anchor (`BackendDefault`
+        //    reserve) has a lower minimum than the legacy floor:
+        //    - `measured_gib + reserve_gb` yields `live_budget_bytes == measured_gib * GIB` and is
+        //      NEVER refused by the higher legacy floor, selecting `llm_optimized_composition`.
+        //    - below `measured_gib + reserve_gb` (e.g. raw `measured_gib` without reserve),
+        //      subtracting the backend reserve puts `live_budget_bytes < measured_gib * GIB`,
+        //      aligning with API submit & worker pre-guard and refusing via the legacy floor rule.
+        let mut anchored_store = store.expect("packaged store").clone();
+        let measured_gib = (floor_gb as u64) - 3;
+        let reserve_gb = if backend == "mlx" {
+            crate::admission::budget::bytes_to_gib(
+                crate::admission::budget::mlx_unified_reserve_bytes(floor_gb),
+            )
+        } else {
+            crate::admission::budget::bytes_to_gib(
+                crate::admission::budget::candle_vram_reserve_bytes(),
+            )
+        };
+        anchored_store.llm_vlm_anchors.push(LlmVlmAnchor {
+            id: format!("vision_describe_qwen3_8_27b:{backend}:q4:optimized"),
+            model_quant_id: Some(format!("vision_describe_qwen3_8_27b:{backend}:q4")),
+            model_id: QWEN38_27B_DESCRIBER.model_id.to_owned(),
+            backend: if backend == "mlx" {
+                AnchorBackend::Mlx
+            } else {
+                AnchorBackend::Candle
+            },
+            tier: "q4".to_owned(),
+            anchor_role: AnchorRole::Optimized,
+            geometry: LlmVlmAnchorGeometry::new(512, 1024, 576, 1),
+            architecture_facts: LlmVlmArchitectureFacts {
+                num_layers: 64,
+                num_kv_layers: Some(16),
+                num_kv_heads: 4,
+                head_dim: 128,
+                kv_dtype_bytes: 2,
+                hidden_size: Some(5120),
+                vision_activation_bytes_per_token: None,
+            },
+            peak_bytes: measured_gib * GIB,
+            weights_bytes: Some((measured_gib - 2) * GIB),
+            kv_compression_engaged: true,
+            speculative_draft_engaged: false,
+            source_capture: None,
+        });
+        let d4_admitted = admit_tiered_describer_plan(
+            &JobType::DatasetBatchDescribe,
+            &payload,
+            backend,
+            &QWEN38_27B_DESCRIBER,
+            "q4",
+            Some(floor_gb),
+            Some(measured_gib as f64 + reserve_gb),
+            Some(&anchored_store),
+        )
+        .expect(
+            "D4: measured_gib + reserve covers measured minimum and must admit even below legacy floor",
+        );
+        assert!(d4_admitted.warning.is_none());
+        assert!(d4_admitted.composition.optimized);
+        assert!(!d4_admitted.composition.allow_block_draft);
+        assert_eq!(
+            d4_admitted.plan.selected_feature_id.as_deref(),
+            Some(crate::admission::utility::LLM_OPTIMIZED_COMPOSITION_FEATURE_ID)
+        );
+        assert_eq!(d4_admitted.plan.minimum_bytes, Some(measured_gib * GIB));
+        assert_eq!(
+            d4_admitted.plan.minimum_basis,
+            Some(EvidenceBasis::Measured)
+        );
+
+        let below_reserve = admit_tiered_describer_plan(
+            &JobType::DatasetBatchDescribe,
+            &payload,
+            backend,
+            &QWEN38_27B_DESCRIBER,
+            "q4",
+            Some(floor_gb),
+            Some(measured_gib as f64 + reserve_gb - 0.5),
+            Some(&anchored_store),
+        )
+        .expect_err(
+            "below measured_gib + reserve must fail reserve-adjusted minimum and refuse via legacy rule",
+        );
+        assert!(
+            below_reserve
+                .to_string()
+                .contains(&QWEN38_27B_DESCRIBER.display_name()),
+            "{below_reserve}"
+        );
+    }
+}
+
+/// SW-7428 (OPT-1) & SW-7432 (OPT-5): when a model quant has both resident and optimized anchors,
+/// a budget between them selects the optimized composition (`LayerResidency::Sequential`,
+/// `batch_chunk_size == 1`, block draft & shadow LM head dropped), while a budget covering the
+/// resident anchor keeps `LayerResidency::Resident`, block draft + shadow LM head, and
+/// `batch_chunk_size == BATCH_SPECULATIVE_CHUNK_SIZE`.
+#[test]
+fn opt1_and_opt5_select_layer_residency_and_batch_size_from_resident_vs_optimized_anchors() {
+    use crate::block_draft::BlockDraftChoice;
+    use gen_core::core_llm::{LayerResidency, Quantize, SpeculativeVerify};
+    use sceneworks_core::memory_anchor::{
+        AnchorBackend, AnchorRole, LlmVlmAnchor, LlmVlmAnchorGeometry, LlmVlmArchitectureFacts,
+    };
+
+    const GIB: u64 = 1024 * 1024 * 1024;
+    let base_store =
+        sceneworks_core::memory_anchor::packaged_memory_anchors().expect("packaged memory anchors");
+
+    let bf16_draft = BlockDraftChoice {
+        repo: "SceneWorks/qwen3.8-27b-dflash2".to_owned(),
+        revision: "9030fabfb5e3ca0c5c180f84927af86aa9f9a2e9".to_owned(),
+        dir: PathBuf::from("/hub/dflash2"),
+        precision: "q8",
+        lm_head_precision: Some("q8"),
+        decided_for: "Mlx bf16".to_owned(),
+        auto_keeps_mtp: None,
+        verify: SpeculativeVerify::Linear,
+    };
+
+    for backend in ["mlx", "candle"] {
+        let mut store = base_store.clone();
+        let anchor_backend = if backend == "mlx" {
+            AnchorBackend::Mlx
+        } else {
+            AnchorBackend::Candle
+        };
+        let facts = LlmVlmArchitectureFacts {
+            num_layers: 64,
+            num_kv_layers: Some(16),
+            num_kv_heads: 4,
+            head_dim: 128,
+            kv_dtype_bytes: 2,
+            hidden_size: Some(5120),
+            vision_activation_bytes_per_token: None,
+        };
+        // Optimized anchor at 10 GiB (layer streaming + draft-free), resident anchor at 30 GiB.
+        store.llm_vlm_anchors.push(LlmVlmAnchor {
+            id: format!("vision_describe_qwen3_8_27b:{backend}:bf16:optimized"),
+            model_quant_id: Some(format!("vision_describe_qwen3_8_27b:{backend}:bf16")),
+            model_id: QWEN38_27B_DESCRIBER.model_id.to_owned(),
+            backend: anchor_backend,
+            tier: "bf16".to_owned(),
+            anchor_role: AnchorRole::Optimized,
+            geometry: LlmVlmAnchorGeometry::new(512, 1024, 576, 1),
+            architecture_facts: facts,
+            peak_bytes: 10 * GIB,
+            weights_bytes: Some(8 * GIB),
+            kv_compression_engaged: true,
+            speculative_draft_engaged: false,
+            source_capture: None,
+        });
+        store.llm_vlm_anchors.push(LlmVlmAnchor {
+            id: format!("vision_describe_qwen3_8_27b:{backend}:bf16:resident"),
+            model_quant_id: Some(format!("vision_describe_qwen3_8_27b:{backend}:bf16")),
+            model_id: QWEN38_27B_DESCRIBER.model_id.to_owned(),
+            backend: anchor_backend,
+            tier: "bf16".to_owned(),
+            anchor_role: AnchorRole::Resident,
+            geometry: LlmVlmAnchorGeometry::new(512, 1024, 576, 1),
+            architecture_facts: facts,
+            peak_bytes: 30 * GIB,
+            weights_bytes: Some(27 * GIB),
+            kv_compression_engaged: false,
+            speculative_draft_engaged: true,
+            source_capture: None,
+        });
+
+        let payload = json!({
+            "model": QWEN38_27B_DESCRIBER_REPO,
+            "variant": "bf16",
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+
+        let reserve_for = |avail_gb: f64| {
+            if backend == "mlx" {
+                crate::admission::budget::bytes_to_gib(
+                    crate::admission::budget::mlx_unified_reserve_bytes(avail_gb),
+                )
+            } else {
+                crate::admission::budget::bytes_to_gib(
+                    crate::admission::budget::candle_vram_reserve_bytes(),
+                )
+            }
+        };
+
+        // 1. Tight budget between optimized (10 GiB) and resident (30 GiB) anchors ->
+        //    optimized composition: Sequential layer residency, B = 1, draft & shadow head dropped.
+        let between_avail = 20.0 + reserve_for(20.0);
+        let tight = admit_tiered_describer_plan(
+            &JobType::DatasetBatchDescribe,
+            &payload,
+            backend,
+            &QWEN38_27B_DESCRIBER,
+            "bf16",
+            Some(56.0),
+            Some(between_avail),
+            Some(&store),
+        )
+        .expect(
+            "budget between optimized and resident anchors must admit in optimized composition",
+        );
+        assert!(tight.composition.optimized);
+        assert_eq!(
+            tight.composition.layer_residency,
+            LayerResidency::Sequential
+        );
+        assert!(!tight.composition.allow_block_draft);
+        assert!(!tight.composition.allow_batched_speculation);
+
+        let tight_describer = VisionCaptionerDescriber::new(
+            DescribeModel::Tiered(&QWEN38_27B_DESCRIBER),
+            PathBuf::from("/hub/qwen38-bf16"),
+            "job-tight".to_owned(),
+        )
+        .with_block_draft(Some(bf16_draft.clone()))
+        .with_composition(&tight.composition);
+        assert_eq!(tight_describer.batch_chunk_size(), 1);
+        let (tight_spec, _) = tight_describer.load_key();
+        assert_eq!(tight_spec.layer_residency, LayerResidency::Sequential);
+        assert_eq!(tight_spec.draft_source, None);
+        assert_eq!(tight_spec.draft_quantize, None);
+        assert_eq!(tight_spec.draft_lm_head_quantize, None);
+
+        // 2. Budget covering the resident anchor (30 GiB) -> resident composition:
+        //    Resident layer residency, B > 1 batched speculation, block draft & shadow LM head kept.
+        let ample_avail = 36.0 + reserve_for(48.0);
+        let resident = admit_tiered_describer_plan(
+            &JobType::DatasetBatchDescribe,
+            &payload,
+            backend,
+            &QWEN38_27B_DESCRIBER,
+            "bf16",
+            Some(56.0),
+            Some(ample_avail),
+            Some(&store),
+        )
+        .expect("budget covering resident anchor must admit in resident composition");
+        assert!(!resident.composition.optimized);
+        assert_eq!(
+            resident.composition.layer_residency,
+            LayerResidency::Resident
+        );
+        assert!(resident.composition.allow_block_draft);
+        assert!(resident.composition.allow_batched_speculation);
+
+        let resident_describer = VisionCaptionerDescriber::new(
+            DescribeModel::Tiered(&QWEN38_27B_DESCRIBER),
+            PathBuf::from("/hub/qwen38-bf16"),
+            "job-resident".to_owned(),
+        )
+        .with_block_draft(Some(bf16_draft.clone()))
+        .with_composition(&resident.composition);
+        assert_eq!(
+            resident_describer.batch_chunk_size(),
+            BATCH_SPECULATIVE_CHUNK_SIZE
+        );
+        let (res_spec, _) = resident_describer.load_key();
+        assert_eq!(res_spec.layer_residency, LayerResidency::Resident);
+        assert_eq!(res_spec.draft_source.as_deref(), Some("/hub/dflash2"));
+        assert_eq!(res_spec.draft_quantize, Some(Quantize::Q8));
+        assert_eq!(res_spec.draft_lm_head_quantize, Some(Quantize::Q8));
+
+        // Non-tiered describers stay sequential (`batch_chunk_size == 1`) even in resident mode.
+        for non_tiered in [DescribeModel::VisionCaptioner, DescribeModel::Loop] {
+            let desc = VisionCaptionerDescriber::new(
+                non_tiered,
+                PathBuf::from("/hub/other"),
+                "job-other".to_owned(),
+            )
+            .with_composition(&resident.composition);
+            assert_eq!(desc.batch_chunk_size(), 1, "{non_tiered:?} stays B=1");
+        }
+    }
+}
+
+/// SW-7432 (OPT-5): batched describe forwards `speculative` & `speculative_verify` options to
+/// `generate_batch`, aggregates proposer counters in `DecodeTally` (`proposer`, `proposedTokens`,
+/// `acceptedTokens`, `targetPasses`, `acceptedTokensPerPass`), and surfaces
+/// `BATCH_SPECULATIVE_NOT_ADMITTED` fallbacks when the engine drops batched speculation for memory.
+#[test]
+fn opt5_batched_describe_forwards_speculation_aggregates_proposer_counters_and_surfaces_fallback() {
+    use crate::block_draft::BlockDraftChoice;
+    use gen_core::core_llm::{
+        DecodeDraft, DecodeReport, DraftReport, FinishReason, LoadReport, ProposerKind,
+        Speculative, SpeculativeVerify, StreamEvent, TextLlm, TextLlmCapabilities,
+        TextLlmDescriptor, TextLlmOutput, TextLlmRequest, Usage, BATCH_SPECULATIVE_NOT_ADMITTED,
+    };
+    use std::sync::OnceLock;
+
+    struct CapturingBatchTextLlm {
+        seen_speculative: Mutex<Vec<(Option<Speculative>, SpeculativeVerify)>>,
+        load_report: LoadReport,
+        batch_outcomes: Mutex<VecDeque<Vec<gen_core::core_llm::Result<TextLlmOutput>>>>,
+    }
+
+    impl TextLlm for CapturingBatchTextLlm {
+        fn descriptor(&self) -> &TextLlmDescriptor {
+            static DESC: OnceLock<TextLlmDescriptor> = OnceLock::new();
+            DESC.get_or_init(|| TextLlmDescriptor {
+                id: "stub-batched-spec".to_owned(),
+                family: "qwen3_5".to_owned(),
+                backend: "stub".to_owned(),
+                capabilities: TextLlmCapabilities::default(),
+            })
+        }
+
+        fn load_report(&self) -> Option<LoadReport> {
+            Some(self.load_report.clone())
+        }
+
+        fn validate(&self, _req: &TextLlmRequest) -> gen_core::core_llm::Result<()> {
+            Ok(())
+        }
+
+        fn generate(
+            &self,
+            _req: &TextLlmRequest,
+            _on_event: &mut dyn FnMut(StreamEvent),
+        ) -> gen_core::core_llm::Result<TextLlmOutput> {
+            unreachable!("batched describe path should call generate_batch")
+        }
+
+        fn generate_batch(
+            &self,
+            reqs: &[TextLlmRequest],
+            _on_event: &mut dyn FnMut(usize, StreamEvent),
+        ) -> Vec<gen_core::core_llm::Result<TextLlmOutput>> {
+            let mut seen = self.seen_speculative.lock().unwrap();
+            for req in reqs {
+                seen.push((req.speculative, req.speculative_verify));
+            }
+            self.batch_outcomes
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("queued batch outcomes")
+        }
+    }
+
+    let draft = BlockDraftChoice {
+        repo: "SceneWorks/qwen3.8-27b-dflash2".to_owned(),
+        revision: "9030fabfb5e3ca0c5c180f84927af86aa9f9a2e9".to_owned(),
+        dir: PathBuf::from("/hub/dflash2"),
+        precision: "q8",
+        lm_head_precision: Some("q8"),
+        decided_for: "Mlx bf16".to_owned(),
+        auto_keeps_mtp: None,
+        verify: SpeculativeVerify::Linear,
+    };
+
+    let spec_output = |desc: &str, verify_steps: u64, proposed: u64, accepted: u64| {
+        Ok(TextLlmOutput {
+            text: reply(&[("description", json!(desc))]),
+            usage: Usage {
+                prompt_tokens: 64,
+                generated_tokens: accepted as u32,
+            },
+            finish_reason: Some(FinishReason::Stop),
+            decode: Some(DecodeReport {
+                path: "continuous".to_owned(),
+                proposer: ProposerKind::BlockDraft,
+                draft_tokens: Some(4),
+                draft: Some(DecodeDraft {
+                    source: "/hub/dflash2".to_owned(),
+                    format: "dflash2".to_owned(),
+                    precision: "q8".to_owned(),
+                }),
+                verify_steps,
+                proposed_tokens: proposed,
+                accepted_tokens: accepted,
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+    };
+
+    let fallback_output = |desc: &str, tokens: u64| {
+        Ok(TextLlmOutput {
+            text: reply(&[("description", json!(desc))]),
+            usage: Usage {
+                prompt_tokens: 64,
+                generated_tokens: tokens as u32,
+            },
+            finish_reason: Some(FinishReason::Stop),
+            decode: Some(DecodeReport {
+                path: "continuous".to_owned(),
+                proposer: ProposerKind::None,
+                verify_steps: tokens,
+                proposed_tokens: 0,
+                accepted_tokens: tokens,
+                fallbacks: vec![BATCH_SPECULATIVE_NOT_ADMITTED.to_owned()],
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+    };
+
+    let model = CapturingBatchTextLlm {
+        seen_speculative: Mutex::new(Vec::new()),
+        load_report: LoadReport {
+            draft: Some(DraftReport::resident("/hub/dflash2")),
+            ..Default::default()
+        },
+        batch_outcomes: Mutex::new(VecDeque::from([
+            // Batch 1: speculative block_draft succeeds across B=2 images.
+            vec![
+                spec_output("coastal cliff at dawn", 6, 24, 18),
+                spec_output("forest trail in fog", 4, 16, 12),
+            ],
+            // Batch 2: live memory pressure fires BATCH_SPECULATIVE_NOT_ADMITTED.
+            vec![
+                fallback_output("city skyline at dusk", 10),
+                fallback_output("snowy ridge", 10),
+            ],
+        ])),
+    };
+
+    let image = gen_core::core_llm::ImageRef {
+        width: 2,
+        height: 2,
+        pixels: vec![0; 2 * 2 * 3],
+    };
+    let make_batch_reqs = |allow_block_draft: bool| -> Vec<_> {
+        (0..2)
+            .map(|i| {
+                describe_request_with_draft(
+                    Some(Speculative::Auto),
+                    Some(&draft),
+                    allow_block_draft,
+                    "sys".to_owned(),
+                    format!("usr {i}"),
+                    image.clone(),
+                    &describer_capabilities(true),
+                    DescribeReviewMode::Fast,
+                    CancelFlag::new(),
+                    Default::default(),
+                )
+            })
+            .collect()
+    };
+
+    // 1. Batched speculative describe forwards Auto + measured verify layout and aggregates counters.
+    let tally = crate::block_draft::SharedDecodeTally::default();
+    let mut batch1 = make_batch_reqs(true);
+    let results1 = run_vision_describe_batch_on_model(
+        &model,
+        "Qwen3.8 27B describer",
+        "job-opt5",
+        &mut batch1,
+        &[],
+        false,
+        &tally,
+        Some(&draft),
+    )
+    .expect("batched speculative describe succeeds");
+    assert_eq!(results1.len(), 2);
+    assert!(results1.iter().all(Result::is_ok));
+    assert_eq!(
+        *model.seen_speculative.lock().unwrap(),
+        vec![
+            (Some(Speculative::Auto), SpeculativeVerify::Linear),
+            (Some(Speculative::Auto), SpeculativeVerify::Linear),
+        ]
+    );
+    let rec1 = &tally.lock().unwrap().record()["describe"];
+    assert_eq!(rec1["generations"], 2);
+    assert_eq!(rec1["proposer"], "block_draft");
+    assert_eq!(rec1["targetPasses"], 10);
+    assert_eq!(rec1["proposedTokens"], 40);
+    assert_eq!(rec1["acceptedTokens"], 30);
+    assert_eq!(rec1["acceptedTokensPerPass"], 3.0);
+    assert_eq!(rec1["draft"]["format"], "dflash2");
+    assert_eq!(rec1["batchSpeculativeFallbacks"], 0);
+    assert_eq!(rec1["draftFallback"], Value::Null);
+
+    // 2. When BATCH_SPECULATIVE_NOT_ADMITTED fires, the tally surfaces it cleanly.
+    let fallback_tally = crate::block_draft::SharedDecodeTally::default();
+    let mut batch2 = make_batch_reqs(true);
+    let results2 = run_vision_describe_batch_on_model(
+        &model,
+        "Qwen3.8 27B describer",
+        "job-opt5-fallback",
+        &mut batch2,
+        &[],
+        false,
+        &fallback_tally,
+        Some(&draft),
+    )
+    .expect("batch fallback to plain continuous decoding succeeds");
+    assert_eq!(results2.len(), 2);
+    let rec2 = &fallback_tally.lock().unwrap().record()["describe"];
+    assert_eq!(rec2["proposer"], "none");
+    assert_eq!(rec2["batchSpeculativeFallbacks"], 2);
+    assert_eq!(rec2["draftFallback"], BATCH_SPECULATIVE_NOT_ADMITTED);
+    assert_eq!(rec2["fallbacks"], json!([BATCH_SPECULATIVE_NOT_ADMITTED]));
+
+    // 3. Optimized composition request drops speculation to Off + Linear.
+    let opt_reqs = make_batch_reqs(false);
+    for req in opt_reqs {
+        assert_eq!(req.speculative, Some(Speculative::Off));
+        assert_eq!(req.speculative_verify, SpeculativeVerify::Linear);
+    }
+}
+
+/// SW-7428 (OPT-1): `JoyCaptionDescriber` propagates `admitted.composition.layer_residency` onto
+/// `gen_core::LoadSpec::offload_policy` (`Sequential` under optimized composition, `Resident`
+/// under resident composition).
+#[tokio::test]
+async fn joycaption_describer_propagates_layer_residency_to_load_spec_offload_policy() {
+    use crate::admission::utility::LlmVlmComposition;
+    use gen_core::core_llm::KvCompressionPolicy;
+    use gen_core::OffloadPolicy;
+
+    let (prompt, _) = DescribePrompt::for_instruction(DescribeModel::JoyCaption, None);
+    let image = image::DynamicImage::ImageRgb8(image::RgbImage::new(8, 8));
+
+    for (composition, expected_policy) in [
+        (
+            LlmVlmComposition::optimized(false),
+            OffloadPolicy::Sequential,
+        ),
+        (
+            LlmVlmComposition::resident(KvCompressionPolicy::Off),
+            OffloadPolicy::Resident,
+        ),
+    ] {
+        let seen_policy = Arc::new(Mutex::new(None));
+        let loader_seen = seen_policy.clone();
+        let describer = JoyCaptionDescriber::spawn_with_layer_residency(
+            PathBuf::from("/models/joycaption"),
+            "describe-joy-opt1".to_owned(),
+            "mlx".to_owned(),
+            composition.layer_residency,
+            Box::new(move |id, spec| {
+                assert_eq!(id, JOYCAPTION_REPO);
+                *loader_seen.lock().unwrap() = Some(spec.offload_policy);
+                Ok(Box::new(StubCaptioner {
+                    descriptor: CaptionerDescriptor {
+                        id: JOYCAPTION_REPO,
+                        family: "joycaption",
+                        backend: "stub",
+                        capabilities: CaptionCapabilities::default(),
+                    },
+                    log: Arc::new(Mutex::new(CaptionLog::default())),
+                    replies: Mutex::new(vec![full_reply("ok")].into()),
+                    trip: None,
+                }) as Box<dyn Captioner>)
+            }),
+        );
+        let reply = describer
+            .describe(image.clone(), &prompt, CancelFlag::new())
+            .await
+            .expect("worker call succeeds")
+            .expect("stub caption succeeds");
+        assert!(reply.contains("ok"));
+        assert_eq!(
+            *seen_policy.lock().unwrap(),
+            Some(expected_policy),
+            "JoyCaption LoadSpec must carry {expected_policy:?} for composition {composition:?}"
+        );
+    }
+}
+
+/// SW-7428 / NB6: `VisionCaptionerDescriber::with_composition` clears `mtp_head_source` when
+/// `!composition.allow_mtp_head`, and `load_key` guards it regardless of builder call order.
+#[test]
+fn vision_captioner_with_composition_clears_and_guards_mtp_head_source() {
+    use crate::admission::utility::LlmVlmComposition;
+    use gen_core::core_llm::KvCompressionPolicy;
+
+    let optimized = LlmVlmComposition::optimized(false);
+    let resident = LlmVlmComposition::resident(KvCompressionPolicy::Off);
+
+    // Chaining `with_mtp_head_source` before `with_composition(&optimized)` clears the MTP head.
+    let cleared = VisionCaptionerDescriber::new(
+        DescribeModel::Loop,
+        PathBuf::from("/hub/loop-q4"),
+        "job-loop-opt-a".to_owned(),
+    )
+    .with_mtp_head_source(Some("/hub/loop-mtp".to_owned()))
+    .with_composition(&optimized);
+    assert_eq!(cleared.load_key().0.mtp_head_source, None);
+
+    // Chaining `with_mtp_head_source` after `with_composition(&optimized)` is still guarded in
+    // `load_key`.
+    let guarded = VisionCaptionerDescriber::new(
+        DescribeModel::Loop,
+        PathBuf::from("/hub/loop-q4"),
+        "job-loop-opt-b".to_owned(),
+    )
+    .with_composition(&optimized)
+    .with_mtp_head_source(Some("/hub/loop-mtp".to_owned()));
+    assert_eq!(guarded.load_key().0.mtp_head_source, None);
+
+    // Resident composition preserves the MTP head.
+    let kept = VisionCaptionerDescriber::new(
+        DescribeModel::Loop,
+        PathBuf::from("/hub/loop-q4"),
+        "job-loop-res".to_owned(),
+    )
+    .with_mtp_head_source(Some("/hub/loop-mtp".to_owned()))
+    .with_composition(&resident);
+    assert_eq!(
+        kept.load_key().0.mtp_head_source.as_deref(),
+        Some("/hub/loop-mtp")
+    );
+}
+
 /// SW-7415 (E11, D2): Gemma 4 31B and 26B-A4B vision requests set `image_soft_token_budget` to
 /// `560`, Fast sends thinking off, Thorough sends thinking on, and neither text-only condense nor
 /// Qwen3.8/Qwen4/VisionCaptioner/Loop set `image_soft_token_budget`.
@@ -5860,15 +6568,11 @@ fn gemma4_describe_requests_carry_560_soft_token_budget_and_review_modes() {
 #[tokio::test]
 async fn vision_captioner_describer_retries_an_all_empty_json_reply() {
     use sceneworks_core::dataset_batch_describe::GEMMA4_26B_A4B_DESCRIBER;
-    let real_describer = VisionCaptionerDescriber {
-        model: DescribeModel::Tiered(&GEMMA4_26B_A4B_DESCRIBER),
-        weights_dir: PathBuf::from("/tmp/unused"),
-        job_id: "job-empty-retry".to_owned(),
-        block_draft: None,
-        mtp_head_source: None,
-        tensor_parallel: None,
-        decode: Default::default(),
-    };
+    let real_describer = VisionCaptionerDescriber::new(
+        DescribeModel::Tiered(&GEMMA4_26B_A4B_DESCRIBER),
+        PathBuf::from("/tmp/unused"),
+        "job-empty-retry".to_owned(),
+    );
     assert_eq!(
         real_describer.parse_retries(),
         VISION_CAPTIONER_PARSE_RETRIES

@@ -110,6 +110,7 @@ fn completed_job(store: &JobsStore, completed_at: &str) -> String {
             duplicate_of_job_id: None,
             attempts: 1,
             initial_status: None,
+            memory_warning: None,
         })
         .expect("job creates");
     let mut guard = store.lock.lock();

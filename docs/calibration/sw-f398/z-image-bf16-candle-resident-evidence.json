@@ -1,0 +1,206 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "SceneWorks/z-image-mlx",
+        "resolvedRevision": "c74f74c2ad193294fc9ff3f8a5be71daa00d22ab",
+        "variant": "bf16"
+      },
+      "backend": "candle",
+      "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
+      "capturedAt": "2026-12-07T15:38:00Z",
+      "coTenantCensus": {
+        "admission": "fits",
+        "coTenants": [
+          {
+            "active": false,
+            "mem": "-",
+            "name": "C:\\Users\\Michael\\AppData\\Local\\Programs\\SceneWorks\\sceneworks-api-candle.exe",
+            "pid": 51832,
+            "sm": "-",
+            "type": "C",
+            "usedBytes": 0
+          }
+        ],
+        "freeBytes": 91711602688,
+        "gpu": "1",
+        "observedAt": "2026-12-07T15:37:30.855Z",
+        "requirementBytes": 13680771072,
+        "requirementSource": "packaged z_image:bf16:candle:resident anchor envelope",
+        "reserveBytes": 2147483648,
+        "schemaVersion": 1,
+        "totalBytes": 102641958912,
+        "usedBytes": 10460594176,
+        "utilizationPercent": 0
+      },
+      "diagnostics": {
+        "adapter": "memory-candle-adapter:z_image-five-rung-reference",
+        "blockers": [
+          "sc-22724 anchor capture measures exact per-phase memory and strategy identity for the Candle Z-Image base lane; it intentionally remains gated because this run does not repeat the full promotion-quality, negative-mutation, and lifecycle scenario suite"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "conditioningDevicePeakDelta",
+            "unit": "bytes",
+            "value": 20993540096
+          },
+          {
+            "name": "denoiseDevicePeakDelta",
+            "unit": "bytes",
+            "value": 21700280320
+          },
+          {
+            "name": "decodeDevicePeakDelta",
+            "unit": "bytes",
+            "value": 29216473088
+          },
+          {
+            "name": "overallDevicePeakDelta",
+            "unit": "bytes",
+            "value": 29216473088
+          },
+          {
+            "name": "referenceImages",
+            "unit": "count",
+            "value": 0
+          }
+        ]
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "sc-16170-z-image-bf16-1024-text_to_image-none-seed16170-resident",
+      "hardware": {
+        "computeCapability": "12.0",
+        "deviceId": "1",
+        "driverVersion": "621.47",
+        "memoryBytes": 102641958912,
+        "name": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+        "probe": "C:\\WINDOWS\\System32\\nvidia-smi.exe selected through CUDA_VISIBLE_DEVICES",
+        "runtimeVersion": "12.9"
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-ab2ad865911d61831494",
+      "loadShape": "deferred_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "SceneWorks/z-image-mlx@c74f74c2ad193294fc9ff3f8a5be71daa00d22ab:bf16",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-8fd0e15ef034edb6b95e",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 20993540096,
+          "allocatorBytes": 20993540096,
+          "reclaimableBytes": 0
+        },
+        "decode": {
+          "activeBytes": 29216473088,
+          "allocatorBytes": 29216473088,
+          "reclaimableBytes": 0
+        },
+        "denoise": {
+          "activeBytes": 21700280320,
+          "allocatorBytes": 21700280320,
+          "reclaimableBytes": 0
+        },
+        "overall": {
+          "activeBytes": 29216473088,
+          "allocatorBytes": 29216473088,
+          "reclaimableBytes": 0
+        }
+      },
+      "predictedPeakBytes": null,
+      "quality": {
+        "result": "not_run"
+      },
+      "repositories": {
+        "inference": {
+          "closureDigest": "54804f183ae5b2a01161c51c139014ffdfb690b994b09587fe9991b1c5d11ef1",
+          "dirty": false,
+          "revision": "1e49f2be61536a84ba6ed9b57c32284b5a4329b8"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:3aade3558d010b9f064d3d8dc95e82ea52af18cfe524bfd404202154d6853701",
+          "revision": "fd974ac88655ac764b0c84167ee1cdb601b84174"
+        }
+      },
+      "scenarios": [
+        {
+          "name": "exact_fit",
+          "reason": "sc-22724 anchor capture measures exact per-phase memory and strategy identity for the Candle Z-Image base lane; it intentionally remains gated because this run does not repeat the full promotion-quality, negative-mutation, and lifecycle scenario suite",
+          "result": "not_run"
+        },
+        {
+          "name": "unknown_budget",
+          "reason": "sc-22724 anchor capture measures exact per-phase memory and strategy identity for the Candle Z-Image base lane; it intentionally remains gated because this run does not repeat the full promotion-quality, negative-mutation, and lifecycle scenario suite",
+          "result": "not_run"
+        },
+        {
+          "name": "stale_evidence",
+          "reason": "sc-22724 anchor capture measures exact per-phase memory and strategy identity for the Candle Z-Image base lane; it intentionally remains gated because this run does not repeat the full promotion-quality, negative-mutation, and lifecycle scenario suite",
+          "result": "not_run"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "sc-22724 anchor capture measures exact per-phase memory and strategy identity for the Candle Z-Image base lane; it intentionally remains gated because this run does not repeat the full promotion-quality, negative-mutation, and lifecycle scenario suite",
+          "result": "not_run"
+        },
+        {
+          "name": "cancel",
+          "reason": "sc-22724 anchor capture measures exact per-phase memory and strategy identity for the Candle Z-Image base lane; it intentionally remains gated because this run does not repeat the full promotion-quality, negative-mutation, and lifecycle scenario suite",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "sc-22724 anchor capture measures exact per-phase memory and strategy identity for the Candle Z-Image base lane; it intentionally remains gated because this run does not repeat the full promotion-quality, negative-mutation, and lifecycle scenario suite",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "reason": "sc-22724 anchor capture measures exact per-phase memory and strategy identity for the Candle Z-Image base lane; it intentionally remains gated because this run does not repeat the full promotion-quality, negative-mutation, and lifecycle scenario suite",
+          "result": "not_run"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; the Candle Z-Image base-model text-to-image path executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "gated",
+      "strategy": {
+        "engagedRungs": [
+          "resident"
+        ],
+        "parameters": {},
+        "rung": "resident"
+      },
+      "sweep": {
+        "axes": [],
+        "cases": [
+          {
+            "parameters": {},
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": false
+      },
+      "target": {
+        "anchorRegime": "resident",
+        "geometry": {
+          "batch": 1,
+          "frames": 1,
+          "height": 1024,
+          "width": 1024
+        },
+        "mode": "text_to_image",
+        "modelId": "z_image",
+        "overlay": "none",
+        "provider": "z_image",
+        "tier": "bf16"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}

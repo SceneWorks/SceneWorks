@@ -259,18 +259,25 @@ pub fn exact_tuple_sweep(request: &Value, result: &str) -> Result<Value, String>
 
 pub fn reference_sweep(request: &Value, result: &str) -> Result<Value, String> {
     let parameters = strategy_parameters(request)?;
-    let numeric = parameters
-        .iter()
-        .map(|(name, value)| {
-            value
-                .as_u64()
-                .ok_or_else(|| {
-                    format!("fresh-reference strategy parameter {name} must be an unsigned integer")
-                })
-                .map(|value| (name, value))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let (axes, cases) = if numeric.is_empty() {
+    let mut numeric = Vec::new();
+    for (name, value) in parameters {
+        if name == "transformerWindowComponent" {
+            match value.as_str() {
+                Some("dit" | "text_encoder" | "both") => continue,
+                _ => {
+                    return Err(
+                        "fresh-reference strategy parameter transformerWindowComponent must be dit|text_encoder|both"
+                            .to_owned(),
+                    );
+                }
+            }
+        }
+        let int_value = value.as_u64().ok_or_else(|| {
+            format!("fresh-reference strategy parameter {name} must be an unsigned integer")
+        })?;
+        numeric.push((name, int_value));
+    }
+    let (axes, cases) = if numeric.is_empty() && parameters.is_empty() {
         (
             Vec::<Value>::new(),
             vec![json!({ "parameters": {}, "result": result })],

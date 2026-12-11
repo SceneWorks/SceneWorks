@@ -289,16 +289,17 @@ mod tests {
         let store = VerifiedSourceCache::new(dir.path().join("verified"));
         let file = dir.path().join(IRIS_REPA_TEACHER_FILE);
         std::fs::write(&file, b"teacher weights").unwrap();
-        let settled = std::time::SystemTime::now() - std::time::Duration::from_secs(10);
-        let settle = || {
+        let settle = |ago_secs: u64| {
             std::fs::OpenOptions::new()
                 .write(true)
                 .open(&file)
                 .unwrap()
-                .set_modified(settled)
+                .set_modified(
+                    std::time::SystemTime::now() - std::time::Duration::from_secs(ago_secs),
+                )
                 .unwrap();
         };
-        settle();
+        settle(20);
         assert_eq!(
             verify_repa_teacher_file(&store, &file),
             Ok(SourceVerification::Hashed)
@@ -312,7 +313,7 @@ mod tests {
         #[cfg(windows)]
         std::thread::sleep(std::time::Duration::from_millis(20));
         std::fs::write(&file, b"TEACHER WEIGHTS").unwrap();
-        settle();
+        settle(5);
         let error = verify_repa_teacher_file(&store, &file).expect_err("rewritten teacher");
         assert!(error.contains("sha256"), "{error}");
     }

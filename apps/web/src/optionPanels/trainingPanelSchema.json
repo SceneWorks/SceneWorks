@@ -25,7 +25,8 @@
     "lossyAttention",
     "lowResStart",
     "nag",
-    "pag"
+    "pag",
+    "stepCache"
   ],
   "training": [
     {
@@ -354,12 +355,109 @@
           },
           {
             "trainingKernel": "minimax_h3_image_edit_lora"
+          },
+          {
+            "any": [
+              {
+                "trainingKernel": "qwen_image_2_1_lora"
+              },
+              {
+                "trainingKernel": "qwen_image_2_1_edit_lora"
+              },
+              {
+                "trainingKernel": "wan_lora"
+              },
+              {
+                "trainingKernel": "wan_moe_lora"
+              },
+              {
+                "trainingKernel": "ltx_mlx_lora"
+              },
+              {
+                "trainingKernel": "sd3_lora"
+              },
+              {
+                "trainingKernel": "krea_lora"
+              },
+              {
+                "trainingKernel": "z_image_lora"
+              },
+              {
+                "trainingKernel": "flux3_klein_lora"
+              },
+              {
+                "trainingKernel": "flux3_klein_edit_lora"
+              }
+            ]
           }
         ]
       },
       "intent": "machineBudget",
       "ui": {
         "label": "baseTier",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.qloraQuantizedBase",
+      "location": "training.config.advanced",
+      "key": "qloraQuantizedBase",
+      "shape": "bool",
+      "default": {
+        "literal": "false"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingKernel": "qwen_image_2_1_lora"
+          },
+          {
+            "trainingKernel": "qwen_image_2_1_edit_lora"
+          },
+          {
+            "trainingKernel": "wan_lora"
+          },
+          {
+            "trainingKernel": "wan_moe_lora"
+          },
+          {
+            "trainingKernel": "ltx_mlx_lora"
+          },
+          {
+            "trainingKernel": "sd3_lora"
+          },
+          {
+            "trainingKernel": "krea_lora"
+          },
+          {
+            "trainingKernel": "z_image_lora"
+          },
+          {
+            "trainingKernel": "flux3_klein_lora"
+          },
+          {
+            "trainingKernel": "flux3_klein_edit_lora"
+          }
+        ]
+      },
+      "ui": {
+        "label": "QLoRA quantized base",
+        "renderer": "checkbox"
+      }
+    },
+    {
+      "id": "training.advanced.optimizerPrecision",
+      "location": "training.config.advanced",
+      "key": "optimizerPrecision",
+      "shape": "text",
+      "default": {
+        "literal": "\"fp32\""
+      },
+      "appliesWhen": {
+        "trainingTarget": "id"
+      },
+      "ui": {
+        "label": "Optimizer precision",
         "renderer": "text"
       }
     },
@@ -3418,6 +3516,70 @@
       }
     },
     {
+      "id": "training.advanced.iris.repa_conditioning",
+      "location": "training.config.advanced.iris",
+      "key": "repa_conditioning",
+      "shape": "text",
+      "default": {
+        "literal": "\"on_the_fly\""
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "REPA conditioning",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris.optimizer_offload",
+      "location": "training.config.advanced.iris",
+      "key": "optimizer_offload",
+      "shape": "text",
+      "default": {
+        "literal": "\"none\""
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingId": "iris_3b_generation"
+          },
+          {
+            "trainingId": "iris_3b_depth"
+          }
+        ]
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "Optimizer offload",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris.optimizer_precision",
+      "location": "training.config.advanced.iris",
+      "key": "optimizer_precision",
+      "shape": "text",
+      "default": {
+        "literal": "\"fp32\""
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingId": "iris_3b_generation"
+          },
+          {
+            "trainingId": "iris_3b_depth"
+          }
+        ]
+      },
+      "ui": {
+        "label": "Optimizer precision",
+        "renderer": "text"
+      }
+    },
+    {
       "id": "training.advanced.iris.keep_last_checkpoints",
       "location": "training.config.advanced.iris",
       "key": "keep_last_checkpoints",
@@ -4621,6 +4783,39 @@
       },
       "ui": {
         "label": "Adapter init",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.optimizer_offload",
+      "location": "training.config.advanced.iris_restore",
+      "key": "optimizer_offload",
+      "shape": "text",
+      "default": {
+        "literal": "\"none\""
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "Optimizer offload",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.optimizer_precision",
+      "location": "training.config.advanced.iris_restore",
+      "key": "optimizer_precision",
+      "shape": "text",
+      "default": {
+        "literal": "\"fp32\""
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "Optimizer precision",
         "renderer": "text"
       }
     },

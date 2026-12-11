@@ -54,17 +54,36 @@ use crate::inference_runtime::memory_helpers::moss_image::memory_strategy as mos
 fn moss_live_budget(settings: &Settings) -> WorkerResult<gen_core::MemoryBudget> {
     crate::admission::budget::probe_moss_live_budget(&settings.gpu_id)
 }
+#[cfg_attr(not(test), allow(dead_code))]
 fn moss_admit(peak: u64, owned: u64, budget: gen_core::MemoryBudget) -> WorkerResult<()> {
+    moss_admit_with_minimum(peak, owned, budget, None, None).map(|_| ())
+}
+
+fn moss_admit_with_minimum(
+    peak: u64,
+    owned: u64,
+    budget: gen_core::MemoryBudget,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+    exact_replay: Option<&sceneworks_core::admission::ExactReplayPin>,
+) -> WorkerResult<Option<sceneworks_core::admission::MemoryWarning>> {
     let backend = if cfg!(target_os = "macos") {
         "mlx"
     } else {
         "candle"
     };
-    match crate::admission::image::admit_moss_image(backend, peak, owned, budget) {
+    let resolved = crate::admission::image::admit_moss_image_with_minimum(
+        backend,
+        peak,
+        owned,
+        budget,
+        minimum,
+        exact_replay,
+    );
+    match resolved.decision {
         crate::admission::AdmissionDecision::Refuse(refusal) => {
             Err(crate::admission::refusal_to_worker_error(refusal))
         }
-        _ => Ok(()),
+        _ => Ok(resolved.warning),
     }
 }
 
@@ -93,28 +112,65 @@ fn moss_text_chunk(native: &GenerationRequest, start: usize, len: usize) -> Gene
     chunk
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn moss_fitting_batch(
     peaks: &[u64],
     remaining: usize,
     owned: u64,
     budget: gen_core::MemoryBudget,
 ) -> WorkerResult<usize> {
+    moss_fitting_batch_with_minimum(peaks, remaining, owned, budget, None, None).map(|(n, _)| n)
+}
+
+fn moss_fitting_batch_with_minimum(
+    peaks: &[u64],
+    remaining: usize,
+    owned: u64,
+    budget: gen_core::MemoryBudget,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+    exact_replay: Option<&sceneworks_core::admission::ExactReplayPin>,
+) -> WorkerResult<(usize, Option<sceneworks_core::admission::MemoryWarning>)> {
     let backend = if cfg!(target_os = "macos") {
         "mlx"
     } else {
         "candle"
     };
-    crate::admission::image::select_moss_fitting_batch(backend, peaks, remaining, owned, budget)
-        .map_err(|refusal| crate::admission::refusal_to_worker_error(*refusal))
+    crate::admission::image::select_moss_fitting_batch_with_minimum(
+        backend,
+        peaks,
+        remaining,
+        owned,
+        budget,
+        minimum,
+        exact_replay,
+    )
+    .map_err(|refusal| crate::admission::refusal_to_worker_error(*refusal))
 }
 /// The actual worker factory boundary: a cold estimate receives no residency credit and must
 /// pass before the provider is allowed to construct or materialize any weights.
+#[cfg_attr(not(test), allow(dead_code))]
 fn moss_load_admitted<T>(
     peak: u64,
     budget: gen_core::MemoryBudget,
     load: impl FnOnce() -> gen_core::Result<T>,
 ) -> gen_core::Result<T> {
     moss_admit(peak, 0, budget).map_err(crate::loader_error)?;
+    load()
+}
+
+fn moss_load_admitted_with_minimum<T>(
+    peak: u64,
+    budget: gen_core::MemoryBudget,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+    exact_replay: Option<&sceneworks_core::admission::ExactReplayPin>,
+    on_warning: impl FnOnce(sceneworks_core::admission::MemoryWarning),
+    load: impl FnOnce() -> gen_core::Result<T>,
+) -> gen_core::Result<T> {
+    if let Some(warning) = moss_admit_with_minimum(peak, 0, budget, minimum, exact_replay)
+        .map_err(|e| gen_core::Error::Unsupported(e.to_string()))?
+    {
+        on_warning(warning);
+    }
     load()
 }
 fn moss_execution_asset_selected(
@@ -1359,20 +1415,68 @@ pub(super) async fn generate_moss_stream_with_runtime(
     let output_raw = raw.clone();
     let output_stager = crate::progress::current_attempt_stager();
     let adapter_count = spec.adapters.len();
+    let moss_backend = if cfg!(target_os = "macos") {
+        "mlx"
+    } else {
+        "candle"
+    };
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let overlay_bytes =
+        crate::admission::image::request_overlay_bytes_for_minimum(&request.loras, Some(&spec))
+            .saturating_add(moss_pag_workspace_bytes);
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        moss_backend,
+        "bf16",
+        native.width,
+        native.height,
+        request.image_count().max(1),
+        references.len() as u32,
+        overlay_bytes,
+        &request.mode,
+        exact_replay_pin.is_some(),
+    );
+    let cold_minimum = cell_minimum.clone();
+    let cold_exact_replay = exact_replay_pin.clone();
+    let warning_runtime = tokio::runtime::Handle::current();
+    let cold_warning_runtime = warning_runtime.clone();
+    let cold_warning_api = api.clone();
+    let cold_warning_settings = settings.clone();
+    let cold_warning_job_id = job.id.clone();
+    let run_warning_api = api.clone();
+    let run_warning_settings = settings.clone();
+    let run_warning_job_id = job.id.clone();
+    #[cfg(target_os = "macos")]
+    let request_load =
+        crate::generator_cache::GeneratorRequestLoad::from(spec).with_minimum(cell_minimum.clone());
+    #[cfg(not(target_os = "macos"))]
+    let request_load = crate::generator_cache::GeneratorRequestLoad::from(spec);
     let (cancel, rx, blocking) = start_cached_gen_stream_with_request_state_using_owned(
         job.id.clone(),
         engine_id,
         adapter_count,
-        spec,
+        request_load,
         "MOSS exact native load".into(),
         CachedGeneratorFactory {
             cache,
             load: move |id: &str, spec: &LoadSpec| {
-                moss_load_admitted(
+                moss_load_admitted_with_minimum(
                     peak,
                     cold_runtime
                         .budget(&cold_settings)
                         .map_err(crate::loader_error)?,
+                    cold_minimum.as_ref(),
+                    cold_exact_replay.as_ref(),
+                    |warning| {
+                        crate::progress::spawn_report_memory_warning(
+                            &cold_warning_runtime,
+                            cold_warning_api,
+                            cold_warning_settings,
+                            cold_warning_job_id,
+                            warning,
+                        );
+                    },
                     || load_generator(id, spec),
                 )
             },
@@ -1394,11 +1498,21 @@ pub(super) async fn generate_moss_stream_with_runtime(
                 .ok_or_else(|| {
                     WorkerError::InvalidPayload("MOSS host tensor admission overflow".into())
                 })?;
-                moss_admit(
+                if let Some(warning) = moss_admit_with_minimum(
                     peak,
                     moss_owned_weight_bytes(generator, owned),
                     runtime.budget(&settings_owned)?,
-                )?;
+                    cell_minimum.as_ref(),
+                    exact_replay_pin.as_ref(),
+                )? {
+                    crate::progress::spawn_report_memory_warning(
+                        &warning_runtime,
+                        run_warning_api.clone(),
+                        run_warning_settings.clone(),
+                        run_warning_job_id.clone(),
+                        warning,
+                    );
+                }
                 native.seed = if advanced.noise.is_some() {
                     None
                 } else {
@@ -1432,11 +1546,21 @@ pub(super) async fn generate_moss_stream_with_runtime(
                     if cancel.is_cancelled() {
                         return Err(WorkerError::Canceled("MOSS generation canceled".into()));
                     }
-                    moss_admit(
+                    if let Some(warning) = moss_admit_with_minimum(
                         peaks[0],
                         moss_owned_weight_bytes(generator, owned),
                         runtime.budget(&settings_owned)?,
-                    )?;
+                        cell_minimum.as_ref(),
+                        exact_replay_pin.as_ref(),
+                    )? {
+                        crate::progress::spawn_report_memory_warning(
+                            &warning_runtime,
+                            run_warning_api.clone(),
+                            run_warning_settings.clone(),
+                            run_warning_job_id.clone(),
+                            warning,
+                        );
+                    }
                     let seed = resolve_seed(&job_request, index);
                     native.seed = Some(seed as u64);
                     let mut progress = |p| send_gen_progress(&tx, index, p);
@@ -1467,7 +1591,23 @@ pub(super) async fn generate_moss_stream_with_runtime(
                     }
                     let budget = runtime.budget(&settings_owned)?;
                     let resident = moss_owned_weight_bytes(generator, owned);
-                    let len = moss_fitting_batch(&peaks, count - start, resident, budget)?;
+                    let (len, warning) = moss_fitting_batch_with_minimum(
+                        &peaks,
+                        count - start,
+                        resident,
+                        budget,
+                        cell_minimum.as_ref(),
+                        exact_replay_pin.as_ref(),
+                    )?;
+                    if let Some(warning) = warning {
+                        crate::progress::spawn_report_memory_warning(
+                            &warning_runtime,
+                            run_warning_api.clone(),
+                            run_warning_settings.clone(),
+                            run_warning_job_id.clone(),
+                            warning,
+                        );
+                    }
                     tracing::info!(
                         event = "moss_native_batch_chunk",
                         start,

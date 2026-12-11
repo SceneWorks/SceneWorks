@@ -934,6 +934,13 @@ export const ADVANCED_PREFILL = {
     prefill: PREFILL_NONE,
     detail: "Recorded provenance belongs to the exported image. A new generation computes its own receipt.",
   },
+  // SW-7444 — Explicit user opt-in diffusion step caching and provider execution receipt.
+  stepCache: { label: "Diffusion step caching", prefill: PREFILL_CONTROL },
+  stepCacheExecutionReport: {
+    label: "Step-cache execution receipt",
+    prefill: PREFILL_NONE,
+    detail: "Recorded provenance belongs to the exported media. A new generation computes its own receipt.",
+  },
   steps: { label: "Steps", prefill: PREFILL_CONTROL },
   guidanceScale: { label: "Guidance", prefill: PREFILL_CONTROL },
   guidanceMethod: { label: "Guidance method", prefill: PREFILL_CONTROL },

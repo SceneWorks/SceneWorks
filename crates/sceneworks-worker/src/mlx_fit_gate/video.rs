@@ -195,6 +195,26 @@ pub(crate) fn mochi_fit_error(
     }
 }
 
+/// D4-aware MLX Mochi admission (`SW-7420` / `MMA-4`, `D4`, `E10`): when an anchor-backed
+/// minimum exists and the live unified-memory budget covers it, never refuse; otherwise delegate
+/// to today's Mochi refusal rule (`mochi_fit_error`, where the on-disk weight read stays strictly
+/// as an input of today's rule only).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn mochi_fit_error_with_minimum(
+    model_label: &str,
+    weight_bytes: u64,
+    frames: u32,
+    width: u32,
+    height: u32,
+    budget: Option<MlxMemoryBudget>,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+) -> Option<WorkerError> {
+    if crate::admission::video::video_minimum_covers_mlx_budget(minimum, budget) {
+        return None;
+    }
+    mochi_fit_error(model_label, weight_bytes, frames, width, height, budget)
+}
+
 /// Build Mochi's actionable over-budget rejection. Follows the [`too_big_error`] convention — name
 /// the model, explain the constraint ("unified memory"), state what it needs and what the machine
 /// has — and adds the lever that is UNIQUE to Mochi: the clip length. The generic message's advice
@@ -234,7 +254,7 @@ pub(super) fn mochi_too_big_error(
 ///
 /// `Ok(())` admits (including whenever there is no signal); `Err` is the actionable pre-crash
 /// rejection.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[allow(dead_code)]
 pub(crate) fn mochi_fit_check(
     model_label: &str,
     tier_dir: &Path,
@@ -242,16 +262,32 @@ pub(crate) fn mochi_fit_check(
     width: u32,
     height: u32,
 ) -> WorkerResult<()> {
+    mochi_fit_check_with_minimum(model_label, tier_dir, frames, width, height, None)
+}
+
+/// Live pre-flight Mochi admission check honoring `D4` (`SW-7420` / `MMA-4`): admits whenever
+/// `minimum` is anchor-backed and covered by unified memory, delegating to today's on-disk Mochi
+/// refusal rule otherwise.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn mochi_fit_check_with_minimum(
+    model_label: &str,
+    tier_dir: &Path,
+    frames: u32,
+    width: u32,
+    height: u32,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+) -> WorkerResult<()> {
     let budget = crate::admission::budget::probe_mlx_total_unified_gib()
         .ok()
         .map(|total_gb| MlxMemoryBudget { total_gb });
-    match mochi_fit_error(
+    match mochi_fit_error_with_minimum(
         model_label,
         mochi_resident_bytes(tier_dir),
         frames,
         width,
         height,
         budget,
+        minimum,
     ) {
         Some(error) => Err(error),
         None => Ok(()),

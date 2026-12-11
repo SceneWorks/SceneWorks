@@ -150,6 +150,10 @@ pub enum WorkerError {
     /// The owner executor caught a panic or an explicitly typed fatal fault. Its backend state
     /// cannot be touched again in this process; terminal accounting keeps this original detail.
     ProcessPoisoned(String),
+    /// Runtime out-of-memory failure tripped by the MLX memory guard on critical pressure
+    /// (SW-7426 / E12). Unlike [`Self::ProcessPoisoned`], the worker stays healthy after dropping
+    /// its cached models and runs the next job.
+    OutOfMemory(sceneworks_core::memory_guard::OutOfMemoryFailure),
     Canceled(String),
 }
 
@@ -189,6 +193,7 @@ impl fmt::Display for WorkerError {
             ),
             Self::Engine(detail) => formatter.write_str(detail),
             Self::ProcessPoisoned(detail) => formatter.write_str(detail),
+            Self::OutOfMemory(failure) => failure.fmt(formatter),
             Self::Canceled(detail) => formatter.write_str(detail),
         }
     }

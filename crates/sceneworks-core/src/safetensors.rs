@@ -338,6 +338,48 @@ pub fn gemma_text_encoder_dir_is_complete(dir: &Path) -> bool {
     }
 }
 
+/// Total byte size of a single file or all `.safetensors` files under a directory tree (bounded
+/// to depth 4), returning `None` when the path does not exist or sums to 0 bytes.
+///
+/// Shared by API LoRA listing/import and worker LoRA/checkpoint import so both record identical
+/// `sizeBytes` metadata (`SW-7418`, `E2`).
+pub fn safetensors_dir_size_bytes(path: &Path) -> Option<u64> {
+    if path.is_file() {
+        return std::fs::metadata(path)
+            .ok()
+            .map(|meta| meta.len())
+            .filter(|len| *len > 0);
+    }
+    if !path.is_dir() {
+        return None;
+    }
+    fn walk(dir: &Path, depth: usize, total: &mut u64) {
+        if depth > 4 {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let entry_path = entry.path();
+            if entry_path.is_dir() {
+                walk(&entry_path, depth + 1, total);
+            } else if entry_path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("safetensors"))
+            {
+                if let Ok(meta) = std::fs::metadata(&entry_path) {
+                    *total = total.saturating_add(meta.len());
+                }
+            }
+        }
+    }
+    let mut total = 0u64;
+    walk(path, 0, &mut total);
+    (total > 0).then_some(total)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

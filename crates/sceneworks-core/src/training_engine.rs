@@ -192,9 +192,6 @@ pub fn map_training_config_resolved(
         vae_anchor: Default::default(),
         latent_lpips: Default::default(),
         training_adapter: None,
-        block_residency: Default::default(),
-        qlora_quantized_base: false,
-        optimizer_precision: optimizer_precision_for(&config.optimizer),
         weight_decay: resolved.weight_decay,
         lr_warmup_steps: resolved.lr_warmup_steps,
         decompose_factor: resolved.decompose_factor,
@@ -216,9 +213,31 @@ pub fn map_training_config_resolved(
         cache_text_embeddings: resolved.cache_text_embeddings,
         memory_limit_bytes: resolved.memory_limit_bytes,
         memory_limit_fraction: resolved.memory_limit_fraction,
+        block_residency: Default::default(),
+        qlora_quantized_base: resolved.qlora_quantized_base,
+        optimizer_precision: match map_optimizer_precision(&resolved.optimizer_precision)? {
+            OptimizerPrecision::Int8 => OptimizerPrecision::Int8,
+            OptimizerPrecision::Fp32 => optimizer_precision_for(&config.optimizer),
+        },
         control_type: resolved.control_type.clone(),
         sample_prompts: resolved.sample_prompts.clone(),
     })
+}
+
+/// Map the validated `optimizerPrecision` string (`"fp32"` default | `"int8"`) onto the engine's
+/// typed [`gen_core::OptimizerPrecision`] (`SW-7436` / `OPT-9`, explicit user opt-in only).
+fn map_optimizer_precision(value: &str) -> Result<gen_core::OptimizerPrecision, String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case(crate::training::OPTIMIZER_PRECISION_FP32)
+    {
+        Ok(gen_core::OptimizerPrecision::Fp32)
+    } else if trimmed.eq_ignore_ascii_case(crate::training::OPTIMIZER_PRECISION_INT8) {
+        Ok(gen_core::OptimizerPrecision::Int8)
+    } else {
+        Err(format!(
+            "optimizerPrecision {trimmed:?} is unsupported (use \"fp32\" or \"int8\")."
+        ))
+    }
 }
 
 fn map_resolution_buckets(

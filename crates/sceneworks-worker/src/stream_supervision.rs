@@ -54,6 +54,7 @@ impl StreamControl for ApiStreamControl<'_> {
         Box::pin(async move {
             crate::progress::shutdown_requested()
                 || crate::shutdown_requested()
+                || crate::memory_guard::oom_cancel_requested()
                 || cancel_requested_peek(self.api, self.job_id).await
         })
     }
@@ -77,6 +78,9 @@ pub(crate) struct StreamSupervisor<C: CancelHandle, F: Future> {
 
 impl<C: CancelHandle, F: Future> StreamSupervisor<C, F> {
     pub(crate) fn new(cancel: C, task: F, heartbeat: Duration, progress: Option<Duration>) -> Self {
+        if let Some(flag) = cancel.as_cancel_flag() {
+            crate::memory_guard::register_active_cancel_flag(flag);
+        }
         let interval = |period| {
             let mut interval = tokio::time::interval(period);
             interval.set_missed_tick_behavior(MissedTickBehavior::Delay);

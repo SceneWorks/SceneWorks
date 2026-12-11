@@ -501,6 +501,32 @@ pub fn native_count_batch(model_manifest_entry: &JsonObject) -> bool {
     declares(model_manifest_entry, "nativeCountBatch")
 }
 
+/// Effective simultaneously resident execution batch for an image job (shared between pre-guard /
+/// submit minimum pricing and the execution lane's native-batch resolver):
+/// - Native prompt batch (`prompt_count > 0`): `prompt_count * count` (matching
+///   `NativePromptBatch::images()`).
+/// - Native count batch (`prompt_count == 0` and `image.nativeCountBatch: true`, e.g. Supra2-IMG):
+///   `count`.
+/// - Every other single-prompt job: `1` (the worker renders `count` images sequentially, one
+///   engine call per image).
+pub fn effective_execution_batch(
+    prompt_count: usize,
+    count: u32,
+    model_manifest_entry: Option<&JsonObject>,
+) -> u32 {
+    let count = count.max(1);
+    if prompt_count > 0 {
+        u32::try_from(prompt_count)
+            .unwrap_or(u32::MAX)
+            .saturating_mul(count)
+            .max(1)
+    } else if model_manifest_entry.is_some_and(native_count_batch) {
+        count
+    } else {
+        1
+    }
+}
+
 /// The enqueue-time refusal of a native prompt batch, or `None` when `prompts` is empty (an
 /// ordinary request) or honourable. `prompt` is the request's single prompt AFTER every server-side
 /// fold (preset / style); it must equal `prompts[0]`, so a fold that rewrote it — and would not

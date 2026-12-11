@@ -5592,7 +5592,19 @@ fn the_packaged_flux2_anchors_are_refused_and_the_ladder_keeps_its_floor() {
     let components = crate::video_admission::anchor_component_bytes(
         generator.contract.as_ref().expect("contract").asset_facts,
     );
-    let store = flux2_live_anchor_store();
+    let mut store = flux2_live_anchor_store();
+    // SW-F398 recaptured `flux2_dev:mlx:q4` cleanly in-domain (`conditioning >= components.total()`),
+    // so construct the out-of-domain cold-load shape explicitly (`conditioning = 1.26 MB`) to keep
+    // exercising the differential control: an out-of-domain anchor is refused by the core law and
+    // leaves the ladder on `EstimateFloor`.
+    for anchor in &mut store.anchors {
+        if anchor.model_id == "flux2_dev"
+            && anchor.backend == sceneworks_core::memory_anchor::AnchorBackend::Mlx
+        {
+            anchor.phase_active_peak_bytes.conditioning = 1_260_000;
+        }
+    }
+    store.regime_anchors.clear();
     let anchor = store
         .image_anchor_for(
             "flux2_dev",
@@ -15713,5 +15725,97 @@ fn pag_workspace_bytes_preserves_inert_admission_and_charges_active_pag_across_e
         legacy_pag.context.predicted_peak_bytes,
         legacy_base.context.predicted_peak_bytes + pag_surcharge,
         "active PAG workspace bytes must add onto legacy estimate predicted peak"
+    );
+}
+
+/// Codex PR #3665 P2 regression: MLX minimum-override admission must carry `request_workspace_bytes`
+/// (including `inputs.pag_workspace_bytes`) so a budget between the base minimum and the
+/// PAG-surcharged minimum cannot bypass the memory refusal.
+#[test]
+fn mlx_minimum_override_carries_pag_request_workspace_bytes() {
+    let generator = fixture_generator();
+    let plan = fixture_plan();
+    let base_minimum_bytes = gib_to_bytes(8.0);
+    let pag_surcharge = gib_to_bytes(2.0);
+    let surcharged_minimum_bytes = base_minimum_bytes + pag_surcharge;
+    let total_peak = gib_to_bytes(24.0);
+
+    let mut pag_inputs = fixture_inputs(1024, 1024);
+    pag_inputs.pag_workspace_bytes = pag_surcharge;
+
+    let minimum = crate::admission::ComputedMinimum {
+        job_kind: crate::admission::MinimumJobKind::Image,
+        model_id: "fixture_model".to_owned(),
+        tier: "q4".to_owned(),
+        backend: "mlx".to_owned(),
+        domain: crate::admission::BudgetDomain::UnifiedMemory,
+        minimum_bytes: base_minimum_bytes,
+        basis: crate::admission::EvidenceBasis::Measured,
+        source_anchor_id: Some("fixture:mlx:q4:optimized".to_owned()),
+        optimized_strategy: MemoryStrategy::BoundedDecode,
+        optimized_parameters: gen_core::MemoryStrategyParameters::default(),
+        reserve_rule: crate::admission::MinimumReserveRule::BackendDefault,
+        exact_replay_pinned: false,
+        unpriced_overlay: false,
+    };
+
+    // Budget = 9 GiB effective (11 GiB total - 2 GiB reserve): strictly above base minimum (8 GiB)
+    // but below PAG-surcharged minimum (10 GiB). Must REFUSE.
+    let between_budget = MemoryBudget {
+        total_bytes: gib_to_bytes(11.0),
+        committed_bytes: 0,
+        reclaimable_bytes: 0,
+        reserved_headroom_bytes: gib_to_bytes(2.0),
+    };
+    let refused = evaluate_request_with_budget_using_bundle_and_minimum(
+        &generator,
+        &plan,
+        &pag_inputs,
+        MemoryCacheState::Cold,
+        OffloadPolicy::Resident,
+        crate::execution_planner::WarmPolicyProposal::inert(plan.engine_id),
+        between_budget,
+        total_peak,
+        0,
+        &[],
+        None,
+        None,
+        Some(&minimum),
+        None,
+    );
+    assert!(
+        refused.is_err(),
+        "budget between base minimum (8 GiB) and PAG-surcharged minimum (10 GiB) must refuse"
+    );
+
+    // Budget = 10 GiB + 1 B effective (12 GiB + 1 B total - 2 GiB reserve): covers base + PAG.
+    // Must ADMIT via minimum override with admitted/predicted peak equal to base + PAG.
+    let covering_budget = MemoryBudget {
+        total_bytes: gib_to_bytes(12.0) + 1,
+        committed_bytes: 0,
+        reclaimable_bytes: 0,
+        reserved_headroom_bytes: gib_to_bytes(2.0),
+    };
+    let admitted = evaluate_request_with_budget_using_bundle_and_minimum(
+        &generator,
+        &plan,
+        &pag_inputs,
+        MemoryCacheState::Cold,
+        OffloadPolicy::Resident,
+        crate::execution_planner::WarmPolicyProposal::inert(plan.engine_id),
+        covering_budget,
+        total_peak,
+        0,
+        &[],
+        None,
+        None,
+        Some(&minimum),
+        None,
+    )
+    .expect("budget covering base minimum + PAG workspace must admit");
+    assert_eq!(admitted.admitted_peak_bytes, surcharged_minimum_bytes);
+    assert_eq!(
+        admitted.context.predicted_peak_bytes,
+        surcharged_minimum_bytes
     );
 }

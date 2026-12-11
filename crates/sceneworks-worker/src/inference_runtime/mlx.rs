@@ -68,7 +68,6 @@ pub(crate) fn set_wired_limit_bytes(limit: usize) -> usize {
     mlx_rs::memory::set_wired_limit(limit)
 }
 
-#[cfg(test)]
 pub(crate) fn set_cache_limit_bytes(limit: usize) -> usize {
     mlx_rs::memory::set_cache_limit(limit)
 }

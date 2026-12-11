@@ -75,6 +75,12 @@ pub(crate) async fn create_generation_job_with_binding(
     if let Some(binding) = download_binding.as_mut().and_then(Value::as_object_mut) {
         binding.insert("payload".to_owned(), json!(payload));
     }
+    // SW-7417 (MMA-1 / E4): compute the catalog-only minimum against host capacity BEFORE
+    // `capture_portable_model_binding` touches any installed model file. Never refuses; attaches
+    // any below-capacity warning to the created job record and submit response.
+    let memory_warning =
+        crate::jobs::evaluate_submit_memory_warning(&state, &job_type, &payload, &requested_gpu)
+            .await?;
     let portable_binding =
         if let Some((_, parent_binding)) = vector_replay_raster_source(&state, &payload).await? {
             let frozen = serde_json::from_value(parent_binding).map_err(|error| {
@@ -117,6 +123,7 @@ pub(crate) async fn create_generation_job_with_binding(
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status,
+                memory_warning,
             },
             model_provenance.as_ref(),
             download_binding.as_ref(),
@@ -1316,6 +1323,13 @@ async fn enqueue_replayed_vector_raster_child(
         serde_json::from_value(source.binding.clone()).map_err(|error| {
             ApiError::bad_request(format!("Invalid recorded raster source binding: {error}"))
         })?;
+    let memory_warning = crate::jobs::evaluate_submit_memory_warning(
+        state,
+        &source.job.job_type,
+        &payload,
+        requested_gpu,
+    )
+    .await?;
     crate::portable_admission::validate_frozen_replay_binding(
         state,
         &source.job.job_type,
@@ -1345,6 +1359,7 @@ async fn enqueue_replayed_vector_raster_child(
                     duplicate_of_job_id: None,
                     attempts: 1,
                     initial_status: None,
+                    memory_warning,
                 },
                 provenance.as_ref(),
                 download_binding.as_ref(),
@@ -1713,6 +1728,13 @@ async fn create_vector_prompt_workflow_internal(
             duplicate_of_job_id,
         } => (None, Some(duplicate_of_job_id.to_owned()), 1),
     };
+    let memory_warning = crate::jobs::evaluate_submit_memory_warning(
+        &state,
+        &JobType::VectorGenerate,
+        &parent_payload,
+        &payload.requested_gpu,
+    )
+    .await?;
     let portable_binding = if let Some(source) = &replay_source {
         let frozen: sceneworks_core::model_artifacts::portable_binding::PortableJobBinding =
             serde_json::from_value(source.binding.clone()).map_err(|error| {
@@ -1767,6 +1789,7 @@ async fn create_vector_prompt_workflow_internal(
                     duplicate_of_job_id,
                     attempts,
                     initial_status: Some(JobStatus::PendingWorkflow),
+                    memory_warning,
                 },
                 portable_binding.as_ref(),
             )

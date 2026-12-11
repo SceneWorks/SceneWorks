@@ -41,6 +41,8 @@ pub(super) struct RefineRequest {
         &'static sceneworks_core::dataset_batch_describe::TieredDescriber,
         &'static str,
     )>,
+    /// Admitted plan produced when Loop resolved its weights inside `AdmissionPipeline` (`SW-7421`).
+    pub(super) loop_admitted: Option<crate::admission::utility::LlmVlmAdmitted>,
     /// Any tiered describer and resolved tier loaded by this refine job (`SW-7363`), so BF16
     /// Candle/CUDA TP=2 upgrade and warm TP=2 cache reuse apply to all Qwen3.8/Qwen4 refine tasks
     /// (including `ImageDescribe`, `ImageCaption`, `VideoMotionDescribe`, `FilmPlan`, and `Rewrite`).
@@ -391,6 +393,7 @@ pub(super) async fn parse_refine_request(
     let mut floor_check = None;
     let mut describer_tier = None;
     let mut describer_load = None;
+    let mut loop_admitted = None;
     // Image and clip description can run any tiered describer. The film planner and the refiner
     // use only the Qwen3.8 27B checkpoint among the tiered describers.
     let describer = sceneworks_core::dataset_batch_describe::tiered_describer(Some(&model)).filter(
@@ -447,7 +450,11 @@ pub(super) async fn parse_refine_request(
         (None, None) if model == sceneworks_core::loop_utility::MODEL_REPO => {
             thinking_mode = gen_core::core_llm::ThinkingMode::Disabled;
             describer_load = Some(crate::batch_describe_jobs::DescribeModel::Loop);
-            crate::loop_utility::weights_dir(settings, payload).await?
+            let (dir, admitted) =
+                crate::loop_utility::weights_dir_with_admission(settings, &job.job_type, payload)
+                    .await?;
+            loop_admitted = Some(admitted);
+            dir
         }
         (None, None) => {
             if model == sceneworks_core::dataset_batch_describe::VISION_CAPTIONER_REPO {
@@ -635,6 +642,7 @@ pub(super) async fn parse_refine_request(
         describer_block_draft,
         describer_load,
         floor_check,
+        loop_admitted,
         describer_tier,
     })
 }

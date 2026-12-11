@@ -445,21 +445,42 @@ impl From<sceneworks_core::admission::AdmissionRefusal> for ApiError {
                 }),
             );
         }
+        let mut context = json!({
+            "reasonCode": refusal.reason_code,
+            "admissionPhase": refusal.admission_phase,
+            "bindingPhase": refusal.binding_phase,
+            "domain": refusal.domain,
+            "neededBytes": refusal.needed_bytes,
+            "availableBytes": refusal.available_bytes,
+            "reserveBytes": refusal.reserve_bytes,
+            "triedTiers": refusal.tried_tiers,
+            "suggestions": refusal.suggestions,
+        });
+        if let Some(obj) = context.as_object_mut() {
+            if let Some(model) = refusal.model {
+                obj.insert("model".to_owned(), json!(model));
+            }
+            if let Some(tier) = refusal.tier {
+                obj.insert("tier".to_owned(), json!(tier));
+            }
+            if let Some(backend) = refusal.backend {
+                obj.insert("backend".to_owned(), json!(backend));
+            }
+            if let Some(minimum_bytes) = refusal.minimum_bytes {
+                obj.insert("minimumBytes".to_owned(), json!(minimum_bytes));
+            }
+            if let Some(budget_bytes) = refusal.budget_bytes {
+                obj.insert("budgetBytes".to_owned(), json!(budget_bytes));
+            }
+            if let Some(basis) = refusal.basis {
+                obj.insert("basis".to_owned(), json!(basis));
+            }
+        }
         Self::typed(
             StatusCode::BAD_REQUEST,
             refusal.message,
             "admission_refused",
-            json!({
-                "reasonCode": refusal.reason_code,
-                "admissionPhase": refusal.admission_phase,
-                "bindingPhase": refusal.binding_phase,
-                "domain": refusal.domain,
-                "neededBytes": refusal.needed_bytes,
-                "availableBytes": refusal.available_bytes,
-                "reserveBytes": refusal.reserve_bytes,
-                "triedTiers": refusal.tried_tiers,
-                "suggestions": refusal.suggestions,
-            }),
+            context,
         )
     }
 }

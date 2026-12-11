@@ -1,25 +1,28 @@
 //! Hash-once-per-host verification of source files read in place.
 //!
 //! A job that binds a file verifies its SHA-256 (against a frozen ledger, or records the digest it
-//! hashed to when no ledger names it in advance), records the verdict keyed by the file's real path
-//! and the filesystem stamp the checkpoint-plan store trusts ([`SourceStampV1`]: size, mtime and,
-//! on Unix, device, inode and ctime; on Windows, creation and last-write time, volume serial number,
-//! file index and the NTFS change time), and later checks on the same host — API admission and the
-//! worker share the store — reuse that verdict while the stamp is unchanged.
+//! hashed to when no ledger names it in advance), records the verdict keyed by the file's stable
+//! volume identity (`(device, inode)` on Unix; `(volume_serial_number, file_index)` on Windows;
+//! falling back to its real path where the filesystem reports no stable identity) and its
+//! [`SourceStampV1`], and later checks on the same host — API admission and the worker share the
+//! store — reuse that verdict while the file's size, identity and modification time are unchanged.
 //!
-//! Any stamp change, a racy stamp (the file was modified within one timestamp tick of the stamp
-//! taken BEFORE it was hashed), a different expected digest or an unreadable record re-hashes the
-//! file. A mismatch is never recorded. Recording is best-effort: a store that cannot be written is
-//! logged once and the next check simply hashes again; it never refuses correct bytes.
-//!
-//! Where the guarantee holds: on APFS, ext4 and other native Unix filesystems, and on NTFS, a
-//! same-size replacement that restores the modified time still moves the change key (`ctime`, or
-//! the NTFS change time) and is re-hashed. On filesystems that synthesize inode numbers or `ctime`
-//! (exFAT, FAT, some SMB mounts) such a replacement is NOT detected on Unix. On Windows a zero
-//! change time marks those volumes; their files are never recorded and are hashed on every check.
-//! A file whose modified time is in the future stays racy and is hashed on every check (logged once
-//! per file at info level).
-use crate::checkpoint_plan_store::{hash_stationary_source, SourceStampV1, StoreClockV1};
+//! Per SW-F398 D6/D7/E8:
+//! - `VerifiedSourceCache` drops change time (`ctime` on Unix, NTFS `ChangeTime` on Windows) from
+//!   every stamp comparison it makes, so `chmod` and new hard links do not force a re-hash. The
+//!   stamp still records change time so other [`SourceStampV1`] users (`resolved_cache/produced.rs`,
+//!   `model_artifacts/provenance.rs`, `checkpoint_plan_store.rs`) keep their stricter match.
+//! - Windows volumes with a zero change time (FAT, exFAT, some SMB mounts) are recorded and reused
+//!   by size, last-write time, volume serial and file index (D6).
+//! - Files with a future modification time (beyond one timestamp tick ahead of the observation) are
+//!   recorded and reused; a later write updates the modification time to the current time and
+//!   triggers a single re-hash.
+//! - Records are written to a fallback store under the worker's data directory when the primary
+//!   store cannot be written, logged once; only if both stores fail does a check fall back to
+//!   re-hashing on the next run (never refusing correct bytes).
+use crate::checkpoint_plan_store::{
+    hash_stationary_source_without_change_time, SourceFileIdentity, SourceStampV1, StoreClockV1,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -27,9 +30,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-/// Windows records are at v2: their stamps gained the NTFS change time, volume serial number and
-/// file index, so a v1 Windows record (which could not see a same-length rewrite that restores the
-/// last-write time) is never trusted and its file is hashed once more. Unix records stay at v1.
+/// Windows records are at v2: their stamps carry volume serial number and file index in addition to
+/// size and timestamps, so a v1 Windows record (without volume identity) is never trusted and its
+/// file is hashed once more. Unix records stay at v1.
 const RECORD_SCHEMA_VERSION: u32 = if cfg!(windows) { 2 } else { 1 };
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,12 +57,17 @@ pub enum SourceVerification {
 #[derive(Clone, Debug)]
 pub struct VerifiedSourceCache {
     root: PathBuf,
+    fallback_root: Option<PathBuf>,
 }
 
 /// Where a host keeps its verdicts, relative to its data directory. The API (job admission) and
 /// the worker (job preparation) both open the store here, so whichever checks a file first on a
 /// host records the verdict the other reuses.
 pub const VERIFIED_SOURCES_RELATIVE_DIR: &str = "models/portable-attempts/.verified-sources";
+
+/// Fallback verdict store under the worker's data directory when [`VERIFIED_SOURCES_RELATIVE_DIR`]
+/// cannot be written (for example, when `models/` is mounted read-only).
+pub const VERIFIED_SOURCES_FALLBACK_RELATIVE_DIR: &str = "cache/verified-sources";
 
 /// Per-path read counts, so tests can prove that a check read no bytes no matter which thread or
 /// blocking task ran it.
@@ -103,6 +111,13 @@ fn clock() -> StoreClockV1 {
     }
 }
 
+fn stamp_of(path: &Path) -> io::Result<SourceStampV1> {
+    let stamp = SourceStampV1::of(path, clock())?;
+    #[cfg(test)]
+    let stamp = tests::transform_stamp(stamp);
+    Ok(stamp)
+}
+
 fn note_read(path: &Path) {
     #[cfg(any(test, feature = "test-support"))]
     read_counts::note(path);
@@ -119,82 +134,213 @@ fn first_time(seen: &'static OnceLock<Mutex<BTreeSet<PathBuf>>>, key: &Path) -> 
 }
 
 static UNWRITABLE_RECORDS: OnceLock<Mutex<BTreeSet<PathBuf>>> = OnceLock::new();
-static FUTURE_DATED: OnceLock<Mutex<BTreeSet<PathBuf>>> = OnceLock::new();
+static FALLBACK_STORES: OnceLock<Mutex<BTreeSet<PathBuf>>> = OnceLock::new();
 
-/// Whether `stamp` (taken before `path` was hashed) may later stand in for that hash.
-fn trustworthy(path: &Path, stamp: &SourceStampV1) -> bool {
-    if stamp.is_weak() {
-        return false;
-    }
-    if stamp.is_racy() {
-        if stamp.is_future_dated() && first_time(&FUTURE_DATED, path) {
-            tracing::info!(
-                path = %path.display(),
-                "source file's modified time is in the future; it is hashed on every check until that time passes"
-            );
-        }
-        return false;
-    }
-    true
+/// Whether `stamp` (taken before `path` was hashed) may later stand in for that hash inside
+/// [`VerifiedSourceCache`]. Accepts Windows zero-change-time volumes (D6) and future-dated
+/// modification times beyond one timestamp tick (E8), while still rejecting stamps captured inside
+/// the active write-granularity window.
+fn trustworthy(stamp: &SourceStampV1) -> bool {
+    !stamp.is_racy_for_verified_cache()
 }
 
-/// Write `body` to `record_path`, best-effort: a failure is logged once per record and the next
-/// check hashes again.
-fn write_record(root: &Path, record_path: &Path, body: io::Result<Vec<u8>>) -> bool {
-    let written = body.and_then(|body| {
-        std::fs::create_dir_all(root)?;
-        crate::fsutil::write_atomic(record_path, &body)
-    });
-    match written {
-        Ok(()) => true,
-        Err(error) => {
-            if first_time(&UNWRITABLE_RECORDS, record_path) {
-                tracing::warn!(
-                    record = %record_path.display(),
-                    %error,
-                    "verified-source record could not be written; the file will be hashed again on its next check"
-                );
-            }
-            false
-        }
-    }
+fn try_write_file(root: &Path, record_path: &Path, body: &[u8]) -> io::Result<()> {
+    std::fs::create_dir_all(root)?;
+    crate::fsutil::write_atomic(record_path, body)
 }
 
 impl VerifiedSourceCache {
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self {
+            root: root.into(),
+            fallback_root: None,
+        }
     }
 
-    /// This host's store under `data_dir` ([`VERIFIED_SOURCES_RELATIVE_DIR`]).
+    /// A verdict store that falls back to `fallback_root` whenever `root` cannot be written.
+    pub fn with_fallback(root: impl Into<PathBuf>, fallback_root: impl Into<PathBuf>) -> Self {
+        Self {
+            root: root.into(),
+            fallback_root: Some(fallback_root.into()),
+        }
+    }
+
+    /// This host's store under `data_dir` ([`VERIFIED_SOURCES_RELATIVE_DIR`]), with a fallback
+    /// under [`VERIFIED_SOURCES_FALLBACK_RELATIVE_DIR`] when the primary location is unwritable.
     pub fn for_data_dir(data_dir: &Path) -> Self {
-        Self::new(data_dir.join(VERIFIED_SOURCES_RELATIVE_DIR))
+        Self::with_fallback(
+            data_dir.join(VERIFIED_SOURCES_RELATIVE_DIR),
+            data_dir.join(VERIFIED_SOURCES_FALLBACK_RELATIVE_DIR),
+        )
     }
 
-    fn record_path(&self, real_path: &Path) -> PathBuf {
+    fn store_roots(&self) -> impl Iterator<Item = &Path> {
+        std::iter::once(self.root.as_path()).chain(self.fallback_root.as_deref())
+    }
+
+    fn identity_record_file_name(identity: SourceFileIdentity) -> String {
+        format!("id-{:016x}-{:016x}.json", identity.volume, identity.file_id)
+    }
+
+    fn path_record_file_name(real_path: &Path) -> String {
         let digest = Sha256::digest(real_path.as_os_str().as_encoded_bytes());
-        self.root.join(format!("{digest:x}.json"))
+        format!("{digest:x}.json")
     }
 
-    fn read_record(&self, real_path: &Path) -> Option<VerifiedSourceRecordV1> {
-        let body = std::fs::read(self.record_path(real_path)).ok()?;
-        let record = serde_json::from_slice::<VerifiedSourceRecordV1>(&body).ok()?;
-        (record.schema_version == RECORD_SCHEMA_VERSION
-            && record.real_path == real_path
-            && !record.stamp.is_racy()
-            && !record.stamp.is_weak())
-        .then_some(record)
+    fn tree_identity_record_file_name(identity: SourceFileIdentity) -> String {
+        format!(
+            "tree-id-{:016x}-{:016x}.json",
+            identity.volume, identity.file_id
+        )
     }
 
-    /// The digest recorded for `real_path` while its stamp is still `current`.
+    fn tree_path_record_file_name(real_root: &Path) -> String {
+        let digest = Sha256::digest(real_root.as_os_str().as_encoded_bytes());
+        format!("tree-{digest:x}.json")
+    }
+
+    /// Write `body` to `file_name` in the primary store, falling back to `fallback_root` when the
+    /// primary cannot be written (logged once per primary store). Best-effort.
+    fn write_store_file(&self, file_name: &str, body: io::Result<Vec<u8>>) -> bool {
+        let body = match body {
+            Ok(body) => body,
+            Err(error) => {
+                let primary_path = self.root.join(file_name);
+                if first_time(&UNWRITABLE_RECORDS, &primary_path) {
+                    tracing::warn!(
+                        record = %primary_path.display(),
+                        %error,
+                        "verified-source record could not be serialized; the file will be hashed again on its next check"
+                    );
+                }
+                return false;
+            }
+        };
+        let primary_path = self.root.join(file_name);
+        match try_write_file(&self.root, &primary_path, &body) {
+            Ok(()) => true,
+            Err(primary_error) => {
+                if let Some(fallback_root) = self.fallback_root.as_deref() {
+                    let fallback_path = fallback_root.join(file_name);
+                    match try_write_file(fallback_root, &fallback_path, &body) {
+                        Ok(()) => {
+                            if first_time(&FALLBACK_STORES, &self.root) {
+                                tracing::warn!(
+                                    primary = %self.root.display(),
+                                    fallback = %fallback_root.display(),
+                                    error = %primary_error,
+                                    "verified-source store could not be written; using fallback store under worker data directory"
+                                );
+                            }
+                            return true;
+                        }
+                        Err(fallback_error) => {
+                            if first_time(&UNWRITABLE_RECORDS, &fallback_path) {
+                                tracing::warn!(
+                                    primary = %primary_path.display(),
+                                    fallback = %fallback_path.display(),
+                                    %primary_error,
+                                    %fallback_error,
+                                    "verified-source record could not be written to primary or fallback store; the file will be hashed again on its next check"
+                                );
+                            }
+                            return false;
+                        }
+                    }
+                }
+                if first_time(&UNWRITABLE_RECORDS, &primary_path) {
+                    tracing::warn!(
+                        record = %primary_path.display(),
+                        error = %primary_error,
+                        "verified-source record could not be written; the file will be hashed again on its next check"
+                    );
+                }
+                false
+            }
+        }
+    }
+
+    fn remove_store_file(&self, file_name: &str) {
+        for root in self.store_roots() {
+            let _ = std::fs::remove_file(root.join(file_name));
+        }
+    }
+
+    fn remove_records_for(&self, real_path: &Path, stamp: Option<&SourceStampV1>) {
+        if let Some(identity) = stamp.and_then(SourceStampV1::file_identity) {
+            self.remove_store_file(&Self::identity_record_file_name(identity));
+        }
+        self.remove_store_file(&Self::path_record_file_name(real_path));
+    }
+
+    /// Remove any recorded verdict for `real_path` (both identity-keyed and path-keyed records,
+    /// from both primary and fallback stores), e.g. after a caller detects a digest mismatch.
+    pub fn invalidate(&self, real_path: &Path) {
+        let stamp = stamp_of(real_path).ok();
+        self.remove_records_for(real_path, stamp.as_ref());
+    }
+
+    fn read_matching_record(
+        &self,
+        file_name: &str,
+        expected_path: Option<&Path>,
+        expected_identity: Option<SourceFileIdentity>,
+        current: &SourceStampV1,
+    ) -> Option<VerifiedSourceRecordV1> {
+        for root in self.store_roots() {
+            let Ok(body) = std::fs::read(root.join(file_name)) else {
+                continue;
+            };
+            let Ok(record) = serde_json::from_slice::<VerifiedSourceRecordV1>(&body) else {
+                continue;
+            };
+            let path_ok = expected_path.is_none_or(|path| record.real_path == path);
+            let identity_ok = record.stamp.file_identity() == expected_identity;
+            if record.schema_version == RECORD_SCHEMA_VERSION
+                && path_ok
+                && identity_ok
+                && trustworthy(&record.stamp)
+                && record.stamp.matches_without_change_time(current)
+            {
+                return Some(record);
+            }
+        }
+        None
+    }
+
+    /// The digest recorded for `real_path` while its stamp still matches `current` (ignoring
+    /// change time per D7). Checks the file-identity key first so moves within the same volume and
+    /// hard links reuse the record, and falls back to realpath when no stable identity exists (or
+    /// to read a legacy path-keyed record).
     fn recorded_sha256(&self, real_path: &Path, current: &SourceStampV1) -> Option<String> {
-        self.read_record(real_path)
-            .filter(|record| record.stamp.identifies_same_entry(current))
-            .map(|record| record.sha256)
+        let record = match current.file_identity() {
+            Some(identity) => self
+                .read_matching_record(
+                    &Self::identity_record_file_name(identity),
+                    None,
+                    Some(identity),
+                    current,
+                )
+                .or_else(|| {
+                    self.read_matching_record(
+                        &Self::path_record_file_name(real_path),
+                        Some(real_path),
+                        Some(identity),
+                        current,
+                    )
+                }),
+            None => self.read_matching_record(
+                &Self::path_record_file_name(real_path),
+                Some(real_path),
+                None,
+                current,
+            ),
+        };
+        record.map(|record| record.sha256)
     }
 
-    /// Hash `real_path` (`sha256:<hex>`), returning the stamp that held throughout that read:
-    /// `before`, or a later one when only the file's change time moved and it was read again. A
-    /// file that changed in any other way is an error.
+    /// Hash `real_path` (`sha256:<hex>`), returning the stamp that held throughout that read
+    /// (ignoring change time per D7). A file that changed in any other way is an error.
     fn hash(
         real_path: &Path,
         before: SourceStampV1,
@@ -202,15 +348,17 @@ impl VerifiedSourceCache {
     ) -> io::Result<(String, SourceStampV1)> {
         check()?;
         note_read(real_path);
-        let stamp = || SourceStampV1::of(real_path, clock());
-        let (digest, held) = hash_stationary_source(real_path, before, &stamp, check)?;
+        let stamp = || stamp_of(real_path);
+        let (digest, held) =
+            hash_stationary_source_without_change_time(real_path, before, &stamp, check)?;
         Ok((format!("sha256:{digest}"), held))
     }
 
     /// Record `sha256` for `real_path` under `stamp`, the stamp taken BEFORE the hash, so the
-    /// racy-stamp rule is measured from the moment verification began. Best-effort.
+    /// racy-stamp rule is measured from the moment verification began. Keyed on the file's stable
+    /// identity when available, falling back to `real_path`. Best-effort.
     fn record(&self, real_path: &Path, sha256: &str, stamp: &SourceStampV1) -> bool {
-        if !trustworthy(real_path, stamp) {
+        if !trustworthy(stamp) {
             return false;
         }
         let record = VerifiedSourceRecordV1 {
@@ -219,10 +367,12 @@ impl VerifiedSourceCache {
             sha256: sha256.to_owned(),
             stamp: stamp.clone(),
         };
-        let record_path = self.record_path(real_path);
-        write_record(
-            &self.root,
-            &record_path,
+        let file_name = match stamp.file_identity() {
+            Some(identity) => Self::identity_record_file_name(identity),
+            None => Self::path_record_file_name(real_path),
+        };
+        self.write_store_file(
+            &file_name,
             serde_json::to_vec(&record).map_err(io::Error::other),
         )
     }
@@ -247,7 +397,7 @@ impl VerifiedSourceCache {
         expected_sha256: &str,
         check: &dyn Fn() -> io::Result<()>,
     ) -> io::Result<SourceVerification> {
-        let before = SourceStampV1::of(real_path, clock())?;
+        let before = stamp_of(real_path)?;
         match self.recorded_sha256(real_path, &before) {
             Some(recorded) if recorded == expected_sha256 => return Ok(SourceVerification::Reused),
             Some(_) => return Err(Self::mismatch(real_path)),
@@ -255,7 +405,7 @@ impl VerifiedSourceCache {
         }
         let (digest, held) = Self::hash(real_path, before, check)?;
         if digest != expected_sha256 {
-            let _ = std::fs::remove_file(self.record_path(real_path));
+            self.remove_records_for(real_path, Some(&held));
             return Err(Self::mismatch(real_path));
         }
         self.record(real_path, expected_sha256, &held);
@@ -270,7 +420,7 @@ impl VerifiedSourceCache {
         real_path: &Path,
         check: &dyn Fn() -> io::Result<()>,
     ) -> io::Result<(String, SourceVerification)> {
-        let before = SourceStampV1::of(real_path, clock())?;
+        let before = stamp_of(real_path)?;
         if let Some(sha256) = self.recorded_sha256(real_path, &before) {
             return Ok((sha256, SourceVerification::Reused));
         }
@@ -283,28 +433,43 @@ impl VerifiedSourceCache {
     /// caller that hashes on its own (an async, heartbeating hash) can skip that hash. `None` when
     /// there is no trustworthy record.
     pub fn recorded(&self, real_path: &Path) -> Option<String> {
-        let current = SourceStampV1::of(real_path, clock()).ok()?;
+        let current = stamp_of(real_path).ok()?;
         self.recorded_sha256(real_path, &current)
     }
 
     /// Stamp `real_path` (already canonical) before a caller's own hash of it, so the verdict of
-    /// that hash can be recorded afterwards with [`Self::record_hashed`].
+    /// that hash can be recorded afterwards with [`Self::record_hashed`] or
+    /// [`Self::record_hashed_at`].
     pub fn observe(&self, real_path: &Path) -> io::Result<ObservedSource> {
         Ok(ObservedSource {
             real_path: real_path.to_path_buf(),
-            before: SourceStampV1::of(real_path, clock())?,
+            before: stamp_of(real_path)?,
         })
     }
 
     /// Record that the file `observed` before a caller's hash of that same path holds `sha256`
-    /// (`sha256:<hex>`), under the observed stamp, only when the stamp is unchanged since. Returns
-    /// whether it was recorded (best-effort).
+    /// (`sha256:<hex>`), under the observed stamp, only when the stamp still matches (ignoring
+    /// change time per D7). Returns whether it was recorded (best-effort).
     pub fn record_hashed(&self, observed: ObservedSource, sha256: &str) -> io::Result<bool> {
-        let after = SourceStampV1::of(&observed.real_path, clock())?;
-        if !observed.before.identifies_same_entry(&after) {
+        let final_path = observed.real_path.clone();
+        self.record_hashed_at(observed, &final_path, sha256)
+    }
+
+    /// Record that the file `observed` before a caller's hash now resides at `final_path` (already
+    /// canonical, e.g. after renaming a `.partial` staging file into place) and holds `sha256`
+    /// (`sha256:<hex>`), under the observed stamp, only when the stamp still matches (ignoring
+    /// change time per D7, which rename moves). Returns whether it was recorded (best-effort).
+    pub fn record_hashed_at(
+        &self,
+        observed: ObservedSource,
+        final_path: &Path,
+        sha256: &str,
+    ) -> io::Result<bool> {
+        let after = stamp_of(final_path)?;
+        if !observed.before.matches_without_change_time(&after) {
             return Ok(false);
         }
-        Ok(self.record(&observed.real_path, sha256, &observed.before))
+        Ok(self.record(final_path, sha256, &observed.before))
     }
 
     /// Carry a recorded content proof to a loader seal for the same file. Capture the
@@ -316,28 +481,28 @@ impl VerifiedSourceCache {
     ) -> Option<gen_core::ArtifactDigestAttestation> {
         let digest =
             crate::hashing::sha256_digest_from_hex(expected_sha256.strip_prefix("sha256:")?)?;
-        let before = SourceStampV1::of(real_path, clock()).ok()?;
+        let before = stamp_of(real_path).ok()?;
         let attestation = gen_core::ArtifactDigestAttestation::capture(real_path, digest).ok()?;
-        let after = SourceStampV1::of(real_path, clock()).ok()?;
-        (before.identifies_same_entry(&after)
+        let after = stamp_of(real_path).ok()?;
+        (before.matches_without_change_time(&after)
             && self.recorded_sha256(real_path, &after).as_deref() == Some(expected_sha256))
         .then_some(attestation)
     }
 
     /// Publish a proof already established by the checkpoint plan store. The stamp belongs
-    /// to the content check, and must still identify the canonical file.
+    /// to the content check, and must still match the canonical file (ignoring change time per D7).
     pub(crate) fn record_verified_stamp(
         &self,
         path: &Path,
         sha256: &str,
         stamp: &SourceStampV1,
     ) -> io::Result<bool> {
-        if stamp.is_weak() || stamp.is_racy() {
+        if !trustworthy(stamp) {
             return Ok(false);
         }
         let real_path = std::fs::canonicalize(path)?;
-        let current = SourceStampV1::of(&real_path, clock())?;
-        if !stamp.identifies_same_entry(&current) {
+        let current = stamp_of(&real_path)?;
+        if !stamp.matches_without_change_time(&current) {
             return Ok(false);
         }
         Ok(
@@ -346,18 +511,53 @@ impl VerifiedSourceCache {
         )
     }
 
-    fn tree_record_path(&self, real_root: &Path) -> PathBuf {
-        let digest = Sha256::digest(real_root.as_os_str().as_encoded_bytes());
-        self.root.join(format!("tree-{digest:x}.json"))
+    fn read_tree_fingerprint(
+        &self,
+        real_root: &Path,
+        root_identity: Option<SourceFileIdentity>,
+        stamp_sha256: &str,
+    ) -> Option<String> {
+        let check_file = |file_name: &str, expected_root: Option<&Path>| -> Option<String> {
+            for root in self.store_roots() {
+                let Ok(body) = std::fs::read(root.join(file_name)) else {
+                    continue;
+                };
+                let Ok(record) = serde_json::from_slice::<VerifiedTreeRecordV1>(&body) else {
+                    continue;
+                };
+                let root_ok = expected_root.is_none_or(|expected| record.real_root == expected);
+                if record.schema_version == RECORD_SCHEMA_VERSION
+                    && root_ok
+                    && record.stamp_sha256 == stamp_sha256
+                {
+                    return Some(record.fingerprint);
+                }
+            }
+            None
+        };
+        match root_identity {
+            Some(identity) => check_file(&Self::tree_identity_record_file_name(identity), None)
+                .or_else(|| {
+                    check_file(
+                        &Self::tree_path_record_file_name(real_root),
+                        Some(real_root),
+                    )
+                }),
+            None => check_file(
+                &Self::tree_path_record_file_name(real_root),
+                Some(real_root),
+            ),
+        }
     }
 
     /// A whole-tree content fingerprint of `root`, computed by `fingerprint` at most once per host
-    /// while the tree keeps its stamps. The record is keyed by the root's real path and a digest
-    /// of every listed file's relative path, link target and stamp plus the stamp of the root and
-    /// every directory above a listed file, so a file added, removed, renamed or changed anywhere
-    /// re-runs `fingerprint`. A fingerprint is recorded only when the tree's stamps are the same
-    /// after it as before, no file stamp is racy, and `accept` approves it (the caller's expected
-    /// value), so a fingerprint taken while a transient file came and went is never reused.
+    /// while the tree keeps its stamps. The record is keyed by the root directory's stable volume
+    /// identity (falling back to its real path when absent) and a digest of every listed file's
+    /// relative path, link target and stamp plus the stamp of the root and every directory above a
+    /// listed file, so a file added, removed, renamed or changed anywhere re-runs `fingerprint`. A
+    /// fingerprint is recorded only when the tree's stamps are the same after it as before, no
+    /// file stamp is racy, and `accept` approves it (the caller's expected value), so a
+    /// fingerprint taken while a transient file came and went is never reused.
     pub fn tree_fingerprint<E: From<io::Error>>(
         &self,
         root: &Path,
@@ -366,32 +566,27 @@ impl VerifiedSourceCache {
         accept: impl FnOnce(&str) -> bool,
     ) -> Result<(String, SourceVerification), E> {
         let real_root = std::fs::canonicalize(root)?;
-        let record_path = self.tree_record_path(&real_root);
+        let root_identity = stamp_of(&real_root)?.file_identity();
         let (before, racy) = tree_stamp(root, &list_files()?)?;
-        if let Some(record) = std::fs::read(&record_path)
-            .ok()
-            .and_then(|body| serde_json::from_slice::<VerifiedTreeRecordV1>(&body).ok())
-        {
-            if record.schema_version == RECORD_SCHEMA_VERSION
-                && record.real_root == real_root
-                && record.stamp_sha256 == before
-            {
-                return Ok((record.fingerprint, SourceVerification::Reused));
-            }
+        if let Some(recorded) = self.read_tree_fingerprint(&real_root, root_identity, &before) {
+            return Ok((recorded, SourceVerification::Reused));
         }
         note_read(&real_root);
         let fingerprint = fingerprint()?;
         let (after, _) = tree_stamp(root, &list_files()?)?;
         if after == before && !racy && accept(&fingerprint) {
+            let file_name = match root_identity {
+                Some(identity) => Self::tree_identity_record_file_name(identity),
+                None => Self::tree_path_record_file_name(&real_root),
+            };
             let record = VerifiedTreeRecordV1 {
                 schema_version: RECORD_SCHEMA_VERSION,
                 real_root,
                 stamp_sha256: before,
                 fingerprint: fingerprint.clone(),
             };
-            write_record(
-                &self.root,
-                &record_path,
+            self.write_store_file(
+                &file_name,
                 serde_json::to_vec(&record).map_err(io::Error::other),
             );
         }
@@ -437,9 +632,9 @@ fn tree_stamp(root: &Path, files: &[PathBuf]) -> io::Result<(String, bool)> {
                 .is_symlink()
                 .then(|| std::fs::read_link(path))
                 .transpose()?;
-            let mut stamp = SourceStampV1::of(path, clock())?;
-            untrusted |= !trustworthy(path, &stamp);
-            stamp.observed_nanos = None;
+            let stamp = stamp_of(path)?;
+            untrusted |= !trustworthy(&stamp);
+            let stamp = stamp.without_observation_or_change_time();
             Ok((relative, link, stamp))
         })
         .collect::<io::Result<Vec<_>>>()?;
@@ -465,8 +660,7 @@ fn tree_stamp(root: &Path, files: &[PathBuf]) -> io::Result<(String, bool)> {
         digest.update([0xff]);
     }
     for directory in directories {
-        let mut stamp = SourceStampV1::of(&root.join(&directory), clock())?;
-        stamp.observed_nanos = None;
+        let stamp = stamp_of(&root.join(&directory))?.without_observation_or_change_time();
         digest.update([2]);
         digest.update(directory.as_os_str().as_encoded_bytes());
         digest.update([0]);
@@ -480,18 +674,91 @@ fn tree_stamp(root: &Path, files: &[PathBuf]) -> io::Result<(String, bool)> {
 mod tests {
     use super::*;
 
+    #[derive(Clone, Copy, Default)]
+    struct StampFixtureMode {
+        zero_change_time: bool,
+        no_file_identity: bool,
+    }
+
     thread_local! {
         /// How far this test thread's store clock runs from the system clock ([`clock`]).
         pub(super) static CLOCK_SKEW_NANOS: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+        static STAMP_FIXTURE: std::cell::Cell<StampFixtureMode> = const {
+            std::cell::Cell::new(StampFixtureMode {
+                zero_change_time: false,
+                no_file_identity: false,
+            })
+        };
+    }
+
+    pub(super) fn transform_stamp(mut stamp: SourceStampV1) -> SourceStampV1 {
+        let mode = STAMP_FIXTURE.with(std::cell::Cell::get);
+        if mode.zero_change_time {
+            #[cfg(unix)]
+            {
+                stamp.changed_nanos = 0;
+            }
+            #[cfg(windows)]
+            {
+                stamp.change_time = 0;
+            }
+        }
+        if mode.no_file_identity {
+            #[cfg(unix)]
+            {
+                stamp.device = 0;
+                stamp.inode = 0;
+            }
+            #[cfg(windows)]
+            {
+                stamp.volume_serial_number = 0;
+                stamp.file_index = 0;
+            }
+        }
+        stamp
+    }
+
+    /// Run this test thread with a portable filesystem stamp fixture until dropped.
+    struct StampFixtureGuard(StampFixtureMode);
+
+    impl StampFixtureGuard {
+        fn zero_change_time() -> Self {
+            let previous = STAMP_FIXTURE.with(|mode| {
+                let prev = mode.get();
+                mode.set(StampFixtureMode {
+                    zero_change_time: true,
+                    ..prev
+                });
+                prev
+            });
+            Self(previous)
+        }
+
+        fn no_file_identity() -> Self {
+            let previous = STAMP_FIXTURE.with(|mode| {
+                let prev = mode.get();
+                mode.set(StampFixtureMode {
+                    no_file_identity: true,
+                    ..prev
+                });
+                prev
+            });
+            Self(previous)
+        }
+    }
+
+    impl Drop for StampFixtureGuard {
+        fn drop(&mut self) {
+            STAMP_FIXTURE.with(|mode| mode.set(self.0));
+        }
     }
 
     /// Run the store on a clock `skew` from the system clock until dropped.
     struct SkewedClock;
 
     impl SkewedClock {
-        fn set(skew: std::time::Duration, behind: bool) -> Self {
-            let nanos = i64::try_from(skew.as_nanos()).unwrap();
-            CLOCK_SKEW_NANOS.with(|clock| clock.set(if behind { -nanos } else { nanos }));
+        fn set_nanos(nanos: i64) -> Self {
+            CLOCK_SKEW_NANOS.with(|clock| clock.set(nanos));
             Self
         }
     }
@@ -502,14 +769,26 @@ mod tests {
         }
     }
 
+    /// Skew the test clock so `clock()` lands right on `path`'s modified time (inside
+    /// `SOURCE_STAMP_GRANULARITY_NANOS`) without racing wall-clock ticks.
+    fn racy_clock_for(path: &Path) -> SkewedClock {
+        let stamp = SourceStampV1::of(path, StoreClockV1::SYSTEM).unwrap();
+        let delta = stamp.modified_nanos.unwrap() - stamp.observed_nanos.unwrap();
+        SkewedClock::set_nanos(delta)
+    }
+
     fn sha(bytes: &[u8]) -> String {
         format!("sha256:{}", crate::hashing::sha256_bytes(bytes))
     }
 
     /// Older than the stamp's racy window, so the recorded verdict may stand in for a hash.
     fn settle(path: &Path) {
+        settle_at(path, std::time::Duration::from_secs(10));
+    }
+
+    fn settle_at(path: &Path, ago: std::time::Duration) {
         let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
-        file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(10))
+        file.set_modified(std::time::SystemTime::now() - ago)
             .unwrap();
     }
 
@@ -587,12 +866,11 @@ mod tests {
         let cache = VerifiedSourceCache::new(temp.path().join("verified"));
         let path = temp.path().join("blob");
         std::fs::write(&path, b"weights").unwrap();
+        settle(&path);
         let path = std::fs::canonicalize(&path).unwrap();
         let ok = || Ok(());
-        // Freshly written: the recorded observation is within the racy window of the mtime.
-        let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
-        file.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60))
-            .unwrap();
+        // Observation inside the active write-granularity window of mtime is racy and never cached.
+        let _racy = racy_clock_for(&path);
         assert_eq!(
             cache.verify(&path, &sha(b"weights"), &ok).unwrap(),
             SourceVerification::Hashed
@@ -609,7 +887,7 @@ mod tests {
         let cache = VerifiedSourceCache::for_data_dir(temp.path());
         let path = temp.path().join("blob");
         std::fs::write(&path, b"weights").unwrap();
-        settle(&path);
+        settle_at(&path, std::time::Duration::from_secs(20));
         let path = std::fs::canonicalize(&path).unwrap();
         let ok = || Ok(());
         assert_eq!(
@@ -625,17 +903,9 @@ mod tests {
             cache.verify(&path, &sha(b"weights"), &ok).unwrap(),
             SourceVerification::Reused
         );
-        // A same-size rewrite that restores the old mtime still moves the stamp (ctime on Unix, the
-        // NTFS change time on Windows): re-hashed by both `sha256` and `verify`.
-        let mtime = std::fs::metadata(&path).unwrap().modified().unwrap();
+        // A same-size rewrite with a new modification time re-hashes in both `verify` and `sha256`.
         std::fs::write(&path, b"WEIGHTS").unwrap();
-        std::fs::OpenOptions::new()
-            .write(true)
-            .open(&path)
-            .unwrap()
-            .set_modified(mtime)
-            .unwrap();
-        // The record still names the old bytes; a stamp blind to the rewrite would reuse it.
+        settle_at(&path, std::time::Duration::from_secs(5));
         assert_eq!(
             cache
                 .verify(&path, &sha(b"weights"), &ok)
@@ -720,28 +990,18 @@ mod tests {
         assert_eq!(run().unwrap().1, SourceVerification::Hashed, "removed");
         assert_eq!(run().unwrap().1, SourceVerification::Reused);
 
-        // Same size, the old mtime restored: ctime (Unix) or the NTFS change time (Windows) moves.
+        // Same size with a new mtime is re-fingerprinted.
         let path = root.join("a.safetensors");
-        let mtime = std::fs::metadata(&path).unwrap().modified().unwrap();
         std::fs::write(&path, b"WEIGHTS").unwrap();
-        std::fs::OpenOptions::new()
-            .write(true)
-            .open(&path)
-            .unwrap()
-            .set_modified(mtime)
-            .unwrap();
+        settle_at(&path, std::time::Duration::from_secs(5));
         assert_eq!(run().unwrap().1, SourceVerification::Hashed, "substituted");
+        assert_eq!(run().unwrap().1, SourceVerification::Reused);
 
-        // A racy file is fingerprinted, never recorded. This one is dated ahead of the clock, so it
-        // stays racy however long this host takes to reach the stamp (a just-written file is racy
-        // only for its first 20 ms).
-        std::fs::write(root.join("c.json"), b"{}").unwrap();
-        std::fs::OpenOptions::new()
-            .write(true)
-            .open(root.join("c.json"))
-            .unwrap()
-            .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60))
-            .unwrap();
+        // A file whose observation falls within the racy window is fingerprinted, never recorded.
+        let c_path = root.join("c.json");
+        std::fs::write(&c_path, b"{}").unwrap();
+        settle_at(&c_path, std::time::Duration::from_secs(15));
+        let _racy = racy_clock_for(&c_path);
         assert_eq!(run().unwrap().1, SourceVerification::Hashed);
         assert_eq!(run().unwrap().1, SourceVerification::Hashed);
     }
@@ -794,12 +1054,10 @@ mod tests {
         std::fs::write(&path, b"weights").unwrap();
         settle(&path);
         let path = std::fs::canonicalize(&path).unwrap();
-        // The file settled ten seconds ago by the system clock. A store clock running a minute
-        // behind dates every stamp before that modified time, so a stamp taken on it is racy
-        // however slowly this host runs; the hash's `check` puts the clock right, so every stamp
-        // after it is settled.
-        let behind = || SkewedClock::set(std::time::Duration::from_secs(60), true);
-        let skew = std::cell::RefCell::new(Some(behind()));
+        // The file settled ten seconds ago by the system clock. A store clock aligned to its
+        // modified time dates the before-stamp inside the racy window; the hash's `check` puts the
+        // clock right, so every stamp after it is settled.
+        let skew = std::cell::RefCell::new(Some(racy_clock_for(&path)));
         let settle_clock = || {
             skew.borrow_mut().take();
             Ok(())
@@ -823,10 +1081,12 @@ mod tests {
         settle(&path);
         let path = std::fs::canonicalize(&path).unwrap();
         let observed = {
-            let _behind = behind();
+            let _racy = racy_clock_for(&path);
             cache.observe(&path).unwrap()
         };
-        assert!(!SourceStampV1::of(&path, clock()).unwrap().is_racy());
+        assert!(!SourceStampV1::of(&path, clock())
+            .unwrap()
+            .is_racy_for_verified_cache());
         assert!(
             !cache.record_hashed(observed, &sha(b"other")).unwrap(),
             "a verdict whose before-stamp was racy is never recorded"
@@ -904,6 +1164,547 @@ mod tests {
         assert_eq!(
             run("unused", true),
             ("good".to_owned(), SourceVerification::Reused)
+        );
+    }
+
+    /// Identity-keyed records survive a folder move within the same volume and are shared across
+    /// hard links; when the filesystem reports no stable identity, the realpath key stays.
+    #[test]
+    fn identity_keyed_records_survive_folder_move_and_hard_link_and_fall_back_without_identity() {
+        let temp = tempfile::tempdir().unwrap();
+        let cache = VerifiedSourceCache::for_data_dir(temp.path());
+        let ok = || Ok(());
+
+        // Folder move within the same volume: zero re-hash for both file verify and tree fingerprint.
+        let folder_a = temp.path().join("models-a");
+        std::fs::create_dir_all(&folder_a).unwrap();
+        let file_a = folder_a.join("model.safetensors");
+        std::fs::write(&file_a, b"weights-move").unwrap();
+        settle(&file_a);
+        let real_a = std::fs::canonicalize(&file_a).unwrap();
+        let digest = sha(b"weights-move");
+        assert_eq!(
+            cache.verify(&real_a, &digest, &ok).unwrap(),
+            SourceVerification::Hashed
+        );
+        assert_eq!(read_counts::of(&real_a), 1);
+
+        let tree_calls = std::cell::Cell::new(0);
+        assert_eq!(
+            cache
+                .tree_fingerprint(
+                    &folder_a,
+                    || list(&folder_a),
+                    || {
+                        tree_calls.set(tree_calls.get() + 1);
+                        Ok::<_, io::Error>("tree-fp".to_owned())
+                    },
+                    |_| true,
+                )
+                .unwrap(),
+            ("tree-fp".to_owned(), SourceVerification::Hashed)
+        );
+
+        let folder_b = temp.path().join("models-b");
+        std::fs::rename(&folder_a, &folder_b).unwrap();
+        let real_b = std::fs::canonicalize(folder_b.join("model.safetensors")).unwrap();
+        assert_ne!(real_a, real_b);
+        assert_eq!(
+            cache.verify(&real_b, &digest, &ok).unwrap(),
+            SourceVerification::Reused,
+            "folder move within the same volume reuses identity-keyed record"
+        );
+        assert_eq!(
+            read_counts::of(&real_b),
+            0,
+            "moved file was never read again"
+        );
+        assert_eq!(
+            cache
+                .tree_fingerprint(
+                    &folder_b,
+                    || list(&folder_b),
+                    || {
+                        tree_calls.set(tree_calls.get() + 1);
+                        Ok::<_, io::Error>("unexpected".to_owned())
+                    },
+                    |_| true,
+                )
+                .unwrap(),
+            ("tree-fp".to_owned(), SourceVerification::Reused),
+            "folder move within the same volume reuses tree fingerprint"
+        );
+        assert_eq!(tree_calls.get(), 1);
+
+        // Hard link shares its target's identity-keyed record.
+        let hard_link = temp.path().join("hard-link.safetensors");
+        std::fs::hard_link(&real_b, &hard_link).unwrap();
+        let real_link = std::fs::canonicalize(&hard_link).unwrap();
+        assert_eq!(
+            cache.verify(&real_link, &digest, &ok).unwrap(),
+            SourceVerification::Reused,
+            "hard link reuses target's identity-keyed record"
+        );
+        assert_eq!(read_counts::of(&real_link), 0);
+
+        // Filesystem reporting no stable identity falls back to realpath keying.
+        let _no_id = StampFixtureGuard::no_file_identity();
+        let no_id_dir_a = temp.path().join("no-id-a");
+        std::fs::create_dir_all(&no_id_dir_a).unwrap();
+        let no_id_file_a = no_id_dir_a.join("blob.safetensors");
+        std::fs::write(&no_id_file_a, b"no-id-weights").unwrap();
+        settle(&no_id_file_a);
+        let real_no_id_a = std::fs::canonicalize(&no_id_file_a).unwrap();
+        let no_id_digest = sha(b"no-id-weights");
+        assert_eq!(
+            cache.verify(&real_no_id_a, &no_id_digest, &ok).unwrap(),
+            SourceVerification::Hashed
+        );
+        assert_eq!(
+            cache.verify(&real_no_id_a, &no_id_digest, &ok).unwrap(),
+            SourceVerification::Reused,
+            "realpath fallback reuses record while path is unchanged"
+        );
+        let no_id_dir_b = temp.path().join("no-id-b");
+        std::fs::rename(&no_id_dir_a, &no_id_dir_b).unwrap();
+        let real_no_id_b = std::fs::canonicalize(no_id_dir_b.join("blob.safetensors")).unwrap();
+        assert_eq!(
+            cache.verify(&real_no_id_b, &no_id_digest, &ok).unwrap(),
+            SourceVerification::Hashed,
+            "without stable identity, moving the folder re-hashes under the new realpath"
+        );
+    }
+
+    /// Per D7, ctime / change-time moves (e.g. chmod or a new hard link) do not force a re-hash
+    /// in lookup, `record_hashed`, `attest_recorded`, `record_verified_stamp`, or
+    /// `tree_fingerprint`.
+    #[test]
+    fn chmod_causes_no_rehash_across_verified_source_cache_operations() {
+        let temp = tempfile::tempdir().unwrap();
+        let cache = VerifiedSourceCache::for_data_dir(temp.path());
+        let dir = temp.path().join("model");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("weights.safetensors");
+        std::fs::write(&path, b"weights-chmod").unwrap();
+        settle(&path);
+        let real = std::fs::canonicalize(&path).unwrap();
+        let digest = sha(b"weights-chmod");
+        let ok = || Ok(());
+
+        let touch_ctime = |target: &Path| {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                let mut perms = std::fs::metadata(target).unwrap().permissions();
+                let toggled = if perms.mode() & 0o004 != 0 {
+                    perms.mode() & !0o004
+                } else {
+                    perms.mode() | 0o004
+                };
+                perms.set_mode(toggled);
+                std::fs::set_permissions(target, perms).unwrap();
+            }
+            #[cfg(windows)]
+            {
+                let mut perms = std::fs::metadata(target).unwrap().permissions();
+                perms.set_readonly(true);
+                std::fs::set_permissions(target, perms.clone()).unwrap();
+                perms.set_readonly(false);
+                std::fs::set_permissions(target, perms).unwrap();
+            }
+        };
+
+        // 1. Lookup (`verify` / `sha256` / `recorded`) + `attest_recorded` survive chmod.
+        assert_eq!(
+            cache.verify(&real, &digest, &ok).unwrap(),
+            SourceVerification::Hashed
+        );
+        let reads_after_first = read_counts::of(&real);
+        let before_chmod = SourceStampV1::of(&real, StoreClockV1::SYSTEM).unwrap();
+        touch_ctime(&real);
+        let after_chmod = SourceStampV1::of(&real, StoreClockV1::SYSTEM).unwrap();
+        assert!(
+            !before_chmod.identifies_same_entry(&after_chmod),
+            "chmod moved change time (other SourceStampV1 users still see it)"
+        );
+        assert_eq!(
+            cache.verify(&real, &digest, &ok).unwrap(),
+            SourceVerification::Reused
+        );
+        assert_eq!(
+            cache.sha256(&real, &ok).unwrap(),
+            (digest.clone(), SourceVerification::Reused)
+        );
+        assert_eq!(cache.recorded(&real).as_deref(), Some(digest.as_str()));
+        assert!(
+            cache.attest_recorded(&real, &digest).is_some(),
+            "attest_recorded reuses digest after chmod"
+        );
+        assert_eq!(
+            read_counts::of(&real),
+            reads_after_first,
+            "chmod caused zero re-reads"
+        );
+
+        // 2. `record_hashed` succeeds when chmod lands between `observe` and `record_hashed`.
+        let path2 = temp.path().join("observed.safetensors");
+        std::fs::write(&path2, b"observed-bytes").unwrap();
+        settle(&path2);
+        let real2 = std::fs::canonicalize(&path2).unwrap();
+        let digest2 = sha(b"observed-bytes");
+        let observed = cache.observe(&real2).unwrap();
+        touch_ctime(&real2);
+        assert!(
+            cache.record_hashed(observed, &digest2).unwrap(),
+            "record_hashed ignores ctime move between observe and record"
+        );
+        assert_eq!(
+            cache.verify(&real2, &digest2, &ok).unwrap(),
+            SourceVerification::Reused
+        );
+
+        // 3. `record_verified_stamp` succeeds when chmod happened after stamp capture.
+        let path3 = temp.path().join("plan.safetensors");
+        std::fs::write(&path3, b"plan-bytes").unwrap();
+        settle(&path3);
+        let real3 = std::fs::canonicalize(&path3).unwrap();
+        let digest3 = sha(b"plan-bytes");
+        let plan_stamp = SourceStampV1::of(&real3, StoreClockV1::SYSTEM).unwrap();
+        touch_ctime(&real3);
+        assert!(
+            cache
+                .record_verified_stamp(&real3, &digest3, &plan_stamp)
+                .unwrap(),
+            "record_verified_stamp ignores ctime move"
+        );
+        assert_eq!(
+            cache.verify(&real3, &digest3, &ok).unwrap(),
+            SourceVerification::Reused
+        );
+
+        // 4. `tree_fingerprint` survives chmod on a file in the tree.
+        let tree_calls = std::cell::Cell::new(0);
+        let run_tree = || {
+            cache
+                .tree_fingerprint(
+                    &dir,
+                    || list(&dir),
+                    || {
+                        tree_calls.set(tree_calls.get() + 1);
+                        Ok::<_, io::Error>(format!("fp-{}", tree_calls.get()))
+                    },
+                    |_| true,
+                )
+                .unwrap()
+        };
+        assert_eq!(run_tree(), ("fp-1".to_owned(), SourceVerification::Hashed));
+        touch_ctime(&real);
+        assert_eq!(run_tree(), ("fp-1".to_owned(), SourceVerification::Reused));
+        assert_eq!(tree_calls.get(), 1);
+    }
+
+    /// Per D6, a Windows FAT/exFAT/SMB volume reporting a zero change time is recorded and reused
+    /// without re-hashing.
+    #[test]
+    fn windows_fat_exfat_zero_change_time_fixture_is_recorded_and_reused() {
+        let _zero_ctime = StampFixtureGuard::zero_change_time();
+        let temp = tempfile::tempdir().unwrap();
+        let cache = VerifiedSourceCache::for_data_dir(temp.path());
+        let dir = temp.path().join("fat-model");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("weights.safetensors");
+        std::fs::write(&path, b"fat-weights").unwrap();
+        settle(&path);
+        let real = std::fs::canonicalize(&path).unwrap();
+        let digest = sha(b"fat-weights");
+        let ok = || Ok(());
+
+        let stamp = stamp_of(&real).unwrap();
+        #[cfg(unix)]
+        assert_eq!(stamp.changed_nanos, 0);
+        #[cfg(windows)]
+        {
+            assert_eq!(stamp.change_time, 0);
+            assert!(
+                stamp.is_weak(),
+                "SourceStampV1::is_weak stays true for other users"
+            );
+        }
+
+        assert_eq!(
+            cache.verify(&real, &digest, &ok).unwrap(),
+            SourceVerification::Hashed
+        );
+        let reads = read_counts::of(&real);
+        assert_eq!(
+            cache.verify(&real, &digest, &ok).unwrap(),
+            SourceVerification::Reused,
+            "zero-change-time fixture is recorded and reused"
+        );
+        assert_eq!(
+            cache.sha256(&real, &ok).unwrap(),
+            (digest.clone(), SourceVerification::Reused)
+        );
+        assert_eq!(read_counts::of(&real), reads);
+
+        // `record_verified_stamp` and `tree_fingerprint` also record and reuse under zero ctime.
+        let path2 = dir.join("extra.safetensors");
+        std::fs::write(&path2, b"fat-extra").unwrap();
+        settle(&path2);
+        let real2 = std::fs::canonicalize(&path2).unwrap();
+        let digest2 = sha(b"fat-extra");
+        let zero_stamp = stamp_of(&real2).unwrap();
+        assert!(cache
+            .record_verified_stamp(&real2, &digest2, &zero_stamp)
+            .unwrap());
+        assert_eq!(
+            cache.verify(&real2, &digest2, &ok).unwrap(),
+            SourceVerification::Reused
+        );
+
+        let tree_calls = std::cell::Cell::new(0);
+        let run_tree = || {
+            cache
+                .tree_fingerprint(
+                    &dir,
+                    || list(&dir),
+                    || {
+                        tree_calls.set(tree_calls.get() + 1);
+                        Ok::<_, io::Error>(format!("fat-fp-{}", tree_calls.get()))
+                    },
+                    |_| true,
+                )
+                .unwrap()
+        };
+        assert_eq!(
+            run_tree(),
+            ("fat-fp-1".to_owned(), SourceVerification::Hashed)
+        );
+        assert_eq!(
+            run_tree(),
+            ("fat-fp-1".to_owned(), SourceVerification::Reused)
+        );
+        assert_eq!(tree_calls.get(), 1);
+    }
+
+    /// Future-dated files (mtime ahead of the current clock by more than one timestamp tick) are
+    /// recorded and reused, and a subsequent write with the current mtime triggers one re-hash.
+    #[test]
+    fn future_dated_mtime_is_recorded_and_reused_until_modified() {
+        let temp = tempfile::tempdir().unwrap();
+        let cache = VerifiedSourceCache::for_data_dir(temp.path());
+        let path = temp.path().join("future.safetensors");
+        std::fs::write(&path, b"future-weights").unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(3600))
+            .unwrap();
+        let real = std::fs::canonicalize(&path).unwrap();
+        let digest = sha(b"future-weights");
+        let ok = || Ok(());
+
+        // Other SourceStampV1 users still treat future-dated stamps as racy.
+        let live_stamp = SourceStampV1::of(&real, StoreClockV1::SYSTEM).unwrap();
+        assert!(live_stamp.is_future_dated());
+        assert!(live_stamp.is_racy());
+        assert!(!live_stamp.is_racy_for_verified_cache());
+
+        assert_eq!(
+            cache.verify(&real, &digest, &ok).unwrap(),
+            SourceVerification::Hashed
+        );
+        let reads = read_counts::of(&real);
+        assert_eq!(
+            cache.verify(&real, &digest, &ok).unwrap(),
+            SourceVerification::Reused,
+            "future-dated file is recorded and reused"
+        );
+        assert_eq!(read_counts::of(&real), reads);
+
+        // An ordinary write sets mtime back to the current time (differs from future mtime):
+        // re-hashed once.
+        std::fs::write(&real, b"future-weightS").unwrap();
+        settle(&real);
+        let new_digest = sha(b"future-weightS");
+        assert_eq!(
+            cache.verify(&real, &new_digest, &ok).unwrap(),
+            SourceVerification::Hashed
+        );
+        assert_eq!(read_counts::of(&real), reads + 1);
+        assert_eq!(
+            cache.verify(&real, &new_digest, &ok).unwrap(),
+            SourceVerification::Reused
+        );
+        assert_eq!(read_counts::of(&real), reads + 1);
+    }
+
+    /// When the main store under `models/portable-attempts/.verified-sources` cannot be written,
+    /// `VerifiedSourceCache::for_data_dir` falls back to `cache/verified-sources` under the
+    /// worker's data directory so subsequent checks reuse the verdict without re-hashing.
+    #[test]
+    fn unwritable_main_store_falls_back_to_worker_data_dir() {
+        let temp = tempfile::tempdir().unwrap();
+        let data_dir = temp.path().join("data");
+        std::fs::create_dir_all(data_dir.join("models")).unwrap();
+        // Block the main store path with a regular file so creating `.verified-sources` fails.
+        std::fs::write(data_dir.join("models/portable-attempts"), b"blocked").unwrap();
+
+        let cache = VerifiedSourceCache::for_data_dir(&data_dir);
+        let dir = temp.path().join("model");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("weights.safetensors");
+        std::fs::write(&path, b"fallback-weights").unwrap();
+        settle(&path);
+        let real = std::fs::canonicalize(&path).unwrap();
+        let digest = sha(b"fallback-weights");
+        let ok = || Ok(());
+
+        assert_eq!(
+            cache.verify(&real, &digest, &ok).unwrap(),
+            SourceVerification::Hashed
+        );
+        let reads = read_counts::of(&real);
+        assert_eq!(
+            cache.verify(&real, &digest, &ok).unwrap(),
+            SourceVerification::Reused,
+            "second check reuses record from fallback store"
+        );
+        assert_eq!(read_counts::of(&real), reads);
+        assert!(
+            data_dir
+                .join(VERIFIED_SOURCES_FALLBACK_RELATIVE_DIR)
+                .is_dir(),
+            "fallback directory was created under data_dir"
+        );
+
+        // Tree fingerprints also fall back cleanly.
+        let calls = std::cell::Cell::new(0);
+        let run_tree = || {
+            cache
+                .tree_fingerprint(
+                    &dir,
+                    || list(&dir),
+                    || {
+                        calls.set(calls.get() + 1);
+                        Ok::<_, io::Error>(format!("fallback-fp-{}", calls.get()))
+                    },
+                    |_| true,
+                )
+                .unwrap()
+        };
+        assert_eq!(
+            run_tree(),
+            ("fallback-fp-1".to_owned(), SourceVerification::Hashed)
+        );
+        assert_eq!(
+            run_tree(),
+            ("fallback-fp-1".to_owned(), SourceVerification::Reused)
+        );
+        assert_eq!(calls.get(), 1);
+
+        // Mismatch invalidates the fallback record as well.
+        std::fs::write(&real, b"fallback-weightX").unwrap();
+        settle_at(&real, std::time::Duration::from_secs(5));
+        assert_eq!(
+            cache.verify(&real, &digest, &ok).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert_eq!(cache.recorded(&real), None);
+    }
+
+    /// AC2: changing one byte of a file with a new modification time causes exactly one re-hash.
+    #[test]
+    fn changing_one_byte_with_new_mtime_causes_exactly_one_rehash() {
+        let temp = tempfile::tempdir().unwrap();
+        let cache = VerifiedSourceCache::for_data_dir(temp.path());
+        let path = temp.path().join("model.safetensors");
+        std::fs::write(&path, b"abcdef0123456789").unwrap();
+        settle_at(&path, std::time::Duration::from_secs(20));
+        let real = std::fs::canonicalize(&path).unwrap();
+        let ok = || Ok(());
+
+        let (first_sha, first_ver) = cache.sha256(&real, &ok).unwrap();
+        assert_eq!(first_ver, SourceVerification::Hashed);
+        assert_eq!(read_counts::of(&real), 1);
+
+        let (second_sha, second_ver) = cache.sha256(&real, &ok).unwrap();
+        assert_eq!(second_sha, first_sha);
+        assert_eq!(second_ver, SourceVerification::Reused);
+        assert_eq!(read_counts::of(&real), 1);
+
+        // Flip exactly one byte and advance mtime.
+        std::fs::write(&real, b"abcdef0123456788").unwrap();
+        settle_at(&real, std::time::Duration::from_secs(5));
+
+        let (third_sha, third_ver) = cache.sha256(&real, &ok).unwrap();
+        assert_ne!(third_sha, first_sha);
+        assert_eq!(third_ver, SourceVerification::Hashed);
+        assert_eq!(
+            read_counts::of(&real),
+            2,
+            "one-byte change with new mtime caused exactly one re-hash"
+        );
+
+        let (fourth_sha, fourth_ver) = cache.sha256(&real, &ok).unwrap();
+        assert_eq!(fourth_sha, third_sha);
+        assert_eq!(fourth_ver, SourceVerification::Reused);
+        assert_eq!(
+            read_counts::of(&real),
+            2,
+            "subsequent check reuses the newly recorded hash"
+        );
+    }
+
+    /// `resolved_cache/produced.rs`, `model_artifacts/provenance.rs` and `checkpoint_plan_store.rs`
+    /// rely on `SourceStampV1::identifies_same_entry` and `SourceStampV1::is_racy` keeping their
+    /// strict change-time and future-date checks.
+    #[test]
+    fn other_source_stamp_users_keep_strict_change_time_and_racy_match() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("produced.safetensors");
+        std::fs::write(&path, b"weights").unwrap();
+        settle(&path);
+        let original = SourceStampV1::of(&path, StoreClockV1::SYSTEM).unwrap();
+
+        // Same-size rewrite restoring mtime still fails `identifies_same_entry` (ctime moved),
+        // even though `VerifiedSourceCache`'s `matches_without_change_time` drops ctime.
+        let mtime = std::fs::metadata(&path).unwrap().modified().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        std::fs::write(&path, b"WEIGHTS").unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(mtime)
+            .unwrap();
+        let rewritten = SourceStampV1::of(&path, StoreClockV1::SYSTEM).unwrap();
+        assert!(
+            !original.identifies_same_entry(&rewritten),
+            "other SourceStampV1 users still catch ctime moves"
+        );
+        assert!(
+            original.matches_without_change_time(&rewritten),
+            "VerifiedSourceCache helper drops ctime per D7"
+        );
+
+        // Future-dated mtime is still rejected by `is_racy()` for other users.
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60))
+            .unwrap();
+        let future = SourceStampV1::of(&path, StoreClockV1::SYSTEM).unwrap();
+        assert!(
+            future.is_racy(),
+            "other users still treat future mtime as racy"
+        );
+        assert!(
+            !future.is_racy_for_verified_cache(),
+            "VerifiedSourceCache records future-dated files"
         );
     }
 }

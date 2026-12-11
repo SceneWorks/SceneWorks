@@ -991,6 +991,11 @@ pub struct WorkerTerminationRequest {
     /// Bounded panic text written by the generator owner before aborting, when available.
     #[serde(default)]
     pub panic_message: Option<String>,
+    /// Typed out-of-memory failure reported when the desktop supervisor terminates and restarts an
+    /// MLX worker whose critical memory pressure outlasted the cooperative-cancel grace period
+    /// (SW-7426 / E12 / D13).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub out_of_memory: Option<crate::memory_guard::OutOfMemoryFailure>,
     #[serde(flatten)]
     pub extra: ExtraFields,
 }
@@ -1032,6 +1037,9 @@ pub struct ProgressRequest {
     /// older callers receive that ownership 409 rather than a deserialization error.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worker_id: Option<String>,
+    /// Below-minimum memory warning reported by the worker at claim or Run (`SW-7417`, `E5`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_warning: Option<crate::admission::MemoryWarning>,
     #[serde(flatten)]
     pub extra: ExtraFields,
 }
@@ -1087,6 +1095,12 @@ pub struct JobSnapshot {
     /// always show something more meaningful than the bare job id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    /// Below-minimum memory warning written at submit (against host capacity) or updated by
+    /// the worker at claim / Run (against live budget) when today's admission still runs the
+    /// job (`SW-7417`, `D8`, `E4`, `E5`). Stored outside `payload` so it is never a request
+    /// input and never stripped by page-job retention.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_warning: Option<crate::admission::MemoryWarning>,
     #[serde(flatten)]
     pub extra: ExtraFields,
 }

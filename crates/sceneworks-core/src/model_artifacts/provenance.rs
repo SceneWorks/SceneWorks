@@ -1091,6 +1091,7 @@ mod tests {
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning: None,
             })
             .unwrap();
         let persisted = store.get_job(&created.id).unwrap();
@@ -1700,6 +1701,7 @@ mod tests {
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning: None,
             })
             .unwrap();
         drop(store);
@@ -1728,6 +1730,7 @@ mod tests {
                     duplicate_of_job_id: None,
                     attempts: 1,
                     initial_status: None,
+                    memory_warning: None,
                 },
                 Some(&provenance),
             )

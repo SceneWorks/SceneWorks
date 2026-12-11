@@ -42,6 +42,7 @@ pub const CUSTOM_RENDERERS: &[&str] = &[
     "lowResStart",
     "nag",
     "pag",
+    "stepCache",
 ];
 
 fn is_always(predicate: &Predicate) -> bool {

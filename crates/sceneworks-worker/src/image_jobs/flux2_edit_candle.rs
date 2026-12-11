@@ -298,6 +298,7 @@ pub(super) async fn generate_candle_flux2_edit_stream(
         .reject_chained_denoise_passes("FLUX.2 edit")
         .map_err(WorkerError::InvalidPayload)?;
     let _ = super::sampling::resolve_bespoke_pag(request)?;
+    super::sampling::reject_bespoke_step_cache(request, "Candle FLUX.2-dev edit")?;
     let flux2_base = resolve_flux2_edit_candle_base(request, settings)?
         .ok_or_else(|| WorkerError::InvalidPayload("FLUX.2 base not found".to_owned()))?;
     if !flux2_edit_candle_mode(request) {
@@ -345,7 +346,7 @@ pub(super) async fn generate_candle_flux2_edit_stream(
             ),
             _ => CandleBaseEvidence::Catalog,
         };
-        admit_candle_base(
+        let (_, warning) = admit_candle_base(
             request,
             settings,
             &flux2_base,
@@ -355,6 +356,9 @@ pub(super) async fn generate_candle_flux2_edit_stream(
             false,
         )
         .await?;
+        if let Some(warning) = warning {
+            crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+        }
     }
     let references = load_flux2_edit_references(request, project_path, settings, width, height)?;
 
@@ -403,8 +407,31 @@ pub(super) async fn generate_candle_flux2_edit_stream(
         tier,
         adapter_source_bytes,
     );
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        "candle",
+        tier,
+        width,
+        height,
+        1,
+        references.len() as u32,
+        adapter_source_bytes.saturating_add(pag_workspace_bytes),
+        &request.mode,
+        exact_replay_pin.is_some(),
+    );
+    let reserve_gb = raw_budget.map_or(0.0, crate::vram_gate::ladder_reserve_gb);
+    let live_budget_bytes = raw_budget.map(|b| {
+        let free_b = crate::admission::budget::gib_to_bytes_rounded(b.free_gb);
+        let default_res = crate::admission::budget::gib_to_bytes_rounded(reserve_gb);
+        let res = cell_minimum.as_ref().map_or(default_res, |m| {
+            m.reserve_rule.resolve_reserve_bytes(default_res)
+        });
+        free_b.saturating_sub(res)
+    });
     let memory_evaluation =
-        crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag(
+        crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag_and_minimum(
             memory_provider,
             &request.model,
             &strategy_spec,
@@ -431,7 +458,7 @@ pub(super) async fn generate_candle_flux2_edit_stream(
             false,
             false,
             raw_budget,
-            raw_budget.map_or(0.0, crate::vram_gate::ladder_reserve_gb),
+            reserve_gb,
             predicted_peak,
             adapter_source_bytes,
             gen_core::MemoryCacheState::Cold,
@@ -439,12 +466,20 @@ pub(super) async fn generate_candle_flux2_edit_stream(
             None,
             pag_workspace_bytes,
             None,
-            None,
+            cell_minimum.as_ref(),
         )?;
     if request.model == "flux2_klein_9b" && memory_evaluation.is_none() {
         return Err(WorkerError::InvalidPayload(
             "no exact verified memory strategy fits this FLUX.2 Klein reference request".to_owned(),
         ));
+    }
+    if let Some(warning) = crate::admission::image::below_minimum_warning_for_candle_budget(
+        live_budget_bytes,
+        cell_minimum.as_ref(),
+        exact_replay_pin.as_ref(),
+        sceneworks_core::admission::MemoryWarningPhase::Claim,
+    ) {
+        crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
     }
     if let Some(evaluation) = &memory_evaluation {
         generation_memory = evaluation.memory.unwrap_or_default();

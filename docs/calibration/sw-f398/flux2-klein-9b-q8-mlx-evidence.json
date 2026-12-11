@@ -1,0 +1,250 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "SceneWorks/flux2-klein-9b-mlx",
+        "resolvedRevision": "1902693279fcfb828919370dfac2b8922d99499a",
+        "variant": "q8"
+      },
+      "backend": "mlx",
+      "calibrationFingerprint": "flux2-klein-9b-q8-mlx-shared-ladder-rehost-t2i-v1",
+      "capturedAt": "2026-12-07T18:26:37Z",
+      "diagnostics": {
+        "adapter": "memory-mlx-adapter:flux2-klein-9b-resident",
+        "blockers": [
+          "this FLUX.2 capture opens no memory-strategy request scope and has no calibration fault-injection site, so the scoped lifecycle scenario cannot execute; unscoped repeat determinism and allocator cleanup bounds are attested in quality and diagnostics instead"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "preRungActiveAfterClear",
+            "unit": "bytes",
+            "value": 21478321226
+          },
+          {
+            "name": "preRungCacheAfterClear",
+            "unit": "bytes",
+            "value": 0
+          },
+          {
+            "name": "conditioningActivePeak",
+            "unit": "bytes",
+            "value": 22474996810
+          },
+          {
+            "name": "denoiseActivePeak",
+            "unit": "bytes",
+            "value": 24236733726
+          },
+          {
+            "name": "decodeActivePeak",
+            "unit": "bytes",
+            "value": 31913834662
+          },
+          {
+            "name": "overallAllocatorEnvelope",
+            "unit": "bytes",
+            "value": 57179284008
+          },
+          {
+            "name": "lifecycleCleanWarmPeak",
+            "unit": "bytes",
+            "value": 31913022380
+          },
+          {
+            "name": "lifecycleCleanPostCleanupActive",
+            "unit": "bytes",
+            "value": 21577560976
+          },
+          {
+            "name": "lifecycleCleanPostCleanupCache",
+            "unit": "bytes",
+            "value": 0
+          },
+          {
+            "name": "lifecycleCleanupTolerance",
+            "unit": "bytes",
+            "value": 638260447
+          },
+          {
+            "name": "lifecycleWarmRepeatPeak",
+            "unit": "bytes",
+            "value": 31913022380
+          },
+          {
+            "name": "lifecycleWarmRepeatPostCleanupActive",
+            "unit": "bytes",
+            "value": 21577560976
+          },
+          {
+            "name": "lifecycleWarmRepeatPostCleanupCache",
+            "unit": "bytes",
+            "value": 0
+          },
+          {
+            "name": "negativeMutationMaximumErrorPer255",
+            "unit": "count",
+            "value": 192
+          },
+          {
+            "name": "negativeMutationMeanErrorPer255",
+            "unit": "count",
+            "value": 86
+          },
+          {
+            "name": "loadShapeDeferred",
+            "unit": "count",
+            "value": 0
+          }
+        ]
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "flux2-klein-9b-mlx-q8-768-seed22727-step2",
+      "hardware": {
+        "chip": "Apple M5 Max",
+        "memoryBytes": 137438953472,
+        "metalDevice": "Apple M5 Max",
+        "mlxMemoryLimitBytes": 130567005798,
+        "model": "Mac17,6",
+        "osVersion": "27.2.1",
+        "probe": "sysctl + sw_vers + system_profiler + mlx_rs::memory::get_memory_limit; wired=mlx_default_memory_limit/1.5",
+        "wiredLimitBytes": 87044670532
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-aa6226d2763133078fcc",
+      "loadShape": "eager_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "SceneWorks/flux2-klein-9b-mlx@1902693279fcfb828919370dfac2b8922d99499a:q8",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-732c14c94232d10a0b3f",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 22474996810,
+          "allocatorBytes": 23450965066,
+          "reclaimableBytes": 975968256
+        },
+        "decode": {
+          "activeBytes": 31913834662,
+          "allocatorBytes": 57179284008,
+          "reclaimableBytes": 25265449346
+        },
+        "denoise": {
+          "activeBytes": 24236733726,
+          "allocatorBytes": 24236733726,
+          "reclaimableBytes": 0
+        },
+        "overall": {
+          "activeBytes": 31913834662,
+          "allocatorBytes": 57179284008,
+          "reclaimableBytes": 25265449346
+        }
+      },
+      "predictedPeakBytes": {
+        "conditioning": 24628953088,
+        "decode": 60062433280,
+        "denoise": 25501368320,
+        "overall": 60062433280
+      },
+      "quality": {
+        "contract": "identical artifact, prompt, seed, geometry, steps, tier, and loaded provider; cold measured render versus warm unscoped repeats",
+        "identicalInputs": true,
+        "maximumError": 0,
+        "maximumErrorThreshold": 0.011764705882352941,
+        "meanError": 0,
+        "meanErrorThreshold": 0.00392156862745098,
+        "result": "passed",
+        "rootMeanSquareError": 0,
+        "rootMeanSquareErrorThreshold": 0.0058823529411764705
+      },
+      "repositories": {
+        "inference": {
+          "closureDigest": "e94e31f5cbde13c9f18f502bbe26e3d455dfa2f47af17272463283d0f2f3c0f7",
+          "dirty": false,
+          "revision": "1e49f2be61536a84ba6ed9b57c32284b5a4329b8"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:f8969890b8d8be2490956c62e0387de45300c60bdee86fb1104c94da225681fd",
+          "revision": "d965b7bf6c723bfad27709bc1b556e2164ae736e"
+        }
+      },
+      "scenarios": [
+        {
+          "effectiveBudgetBytes": 60062433280,
+          "name": "exact_fit",
+          "predictedBytes": 60062433280,
+          "result": "passed"
+        },
+        {
+          "name": "unknown_budget",
+          "reason": "the registered flux2_klein_9b admission check rejected a zero/unknown budget",
+          "result": "passed"
+        },
+        {
+          "name": "stale_evidence",
+          "reason": "the registered flux2_klein_9b admission check rejected a mutated calibration fingerprint",
+          "result": "passed"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "this FLUX.2 capture opens no memory-strategy request scope and has no calibration fault-injection site, so the scoped lifecycle scenario cannot execute; unscoped repeat determinism and allocator cleanup bounds are attested in quality and diagnostics instead",
+          "result": "not_run"
+        },
+        {
+          "name": "cancel",
+          "reason": "this FLUX.2 capture opens no memory-strategy request scope and has no calibration fault-injection site, so the scoped lifecycle scenario cannot execute; unscoped repeat determinism and allocator cleanup bounds are attested in quality and diagnostics instead",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "this FLUX.2 capture opens no memory-strategy request scope and has no calibration fault-injection site, so the scoped lifecycle scenario cannot execute; unscoped repeat determinism and allocator cleanup bounds are attested in quality and diagnostics instead",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "result": "passed"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; the MLX FLUX.2-klein-9B base-only text-to-image path executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "runtime_complete",
+      "strategy": {
+        "engagedRungs": [
+          "resident"
+        ],
+        "parameters": {},
+        "rung": "resident"
+      },
+      "sweep": {
+        "axes": [],
+        "cases": [
+          {
+            "parameters": {},
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": true
+      },
+      "target": {
+        "geometry": {
+          "batch": 1,
+          "frames": 1,
+          "height": 768,
+          "width": 768
+        },
+        "mode": "text_to_image",
+        "modelId": "flux2_klein_9b",
+        "overlay": "none",
+        "provider": "flux2_klein_9b",
+        "tier": "q8"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}

@@ -25,6 +25,7 @@ import BatchPromptPanel from "../../components/BatchPromptPanel.jsx";
 const LazyFlux3LayoutEditor = trackedLazy(() => import("../../components/Flux3LayoutEditor.jsx"), "Flux3LayoutEditor");
 // Only mounted when a pose-control drawer is opened; lazy-loaded to keep Image Studio under its route budget.
 const LazyPoseLibraryPicker = trackedLazy(() => import("../../components/PoseLibraryPicker.jsx"), "PoseLibraryPicker");
+import { StepCacheControl } from "../../components/StepCacheControl.jsx";
 import { StyleAxisRow } from "../../components/generationStudio.jsx";
 import { InfoTip } from "../../components/InfoTip.jsx";
 import {
@@ -55,6 +56,18 @@ function LossyAttentionRenderer({ binding, ctx }) {
       error={binding.error}
       model={ctx?.model}
       onChange={binding.onChange}
+      value={binding.value}
+    />
+  );
+}
+
+function StepCacheRenderer({ label, tooltip, binding }) {
+  return (
+    <StepCacheControl
+      error={binding.error}
+      label={label}
+      onChange={binding.onChange}
+      tooltip={tooltip}
       value={binding.value}
     />
   );
@@ -538,6 +551,7 @@ const StructuredPromptRenderer = createStructuredPromptRenderer(StructuredPrompt
 export const IMAGE_CUSTOM_RENDERERS = createStructuredRendererRegistry({
   aspectResolution: AspectResolutionRenderer,
   lossyAttention: LossyAttentionRenderer,
+  stepCache: StepCacheRenderer,
   numberPair: createNumberPairRenderer(InfoTip),
   lowResStart: LowResStartRenderer,
   chainedDenoisePasses: ChainedDenoisePassesRenderer,

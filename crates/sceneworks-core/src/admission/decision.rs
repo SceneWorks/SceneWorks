@@ -110,6 +110,113 @@ impl AdmissionRequest {
     }
 }
 
+/// Phase at which a below-minimum memory warning was produced (`SW-7417`, `E4`, `E5`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryWarningPhase {
+    Submit,
+    Claim,
+    Run,
+}
+
+impl MemoryWarningPhase {
+    pub const fn as_key(self) -> &'static str {
+        match self {
+            Self::Submit => "submit",
+            Self::Claim => "claim",
+            Self::Run => "run",
+        }
+    }
+}
+
+/// Below-minimum memory warning persisted on the job record outside `payload` (`SW-7417`, `D8`,
+/// `E4`, `E5`).
+///
+/// Emitted when a request's computed minimum exceeds host capacity (at `submit`) or live budget
+/// (at `claim` / `run`) on a request that today's admission still runs. Never strips with
+/// `payload`, and never changes request identity.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryWarning {
+    pub minimum_bytes: u64,
+    pub basis: EvidenceBasis,
+    /// Host capacity (at `submit`) or live budget (at `claim` / `run`) compared against
+    /// `minimum_bytes`.
+    pub budget_bytes: u64,
+    pub domain: BudgetDomainDto,
+    pub phase: MemoryWarningPhase,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier: Option<String>,
+    pub message: String,
+}
+
+impl MemoryWarning {
+    /// Construct a formatted below-minimum memory warning (`E5`).
+    ///
+    /// States that the job may run out of memory; on unified-memory / MLX hosts, also notes that
+    /// it may slow the machine before the memory guard stops it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn below_minimum(
+        model: Option<String>,
+        tier: Option<String>,
+        backend: Option<String>,
+        domain: BudgetDomain,
+        minimum_bytes: u64,
+        basis: EvidenceBasis,
+        budget_bytes: u64,
+        phase: MemoryWarningPhase,
+    ) -> Self {
+        let min_gib = minimum_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+        let budget_gib = budget_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+        let budget_label = match phase {
+            MemoryWarningPhase::Submit => "capacity",
+            MemoryWarningPhase::Claim | MemoryWarningPhase::Run => "available memory",
+        };
+        let subject = match (model.as_deref(), tier.as_deref()) {
+            (Some(m), Some(t)) if !m.is_empty() && !t.is_empty() => format!("{m} ({t})"),
+            (Some(m), _) if !m.is_empty() => m.to_owned(),
+            _ => "This job".to_owned(),
+        };
+        let is_mac_unified = domain == BudgetDomain::UnifiedMemory
+            || backend
+                .as_deref()
+                .is_some_and(|b| b.eq_ignore_ascii_case("mlx"));
+        let message = if is_mac_unified {
+            format!(
+                "{subject} needs at least {min_gib:.1} GiB ({}), above this Mac's {budget_label} \
+                 of {budget_gib:.1} GiB. It may run out of memory and slow the machine before the \
+                 memory guard stops it.",
+                basis.as_key(),
+            )
+        } else {
+            format!(
+                "{subject} needs at least {min_gib:.1} GiB ({}), above the {budget_label} of \
+                 {budget_gib:.1} GiB. It may run out of memory.",
+                basis.as_key(),
+            )
+        };
+        Self {
+            minimum_bytes,
+            basis,
+            budget_bytes,
+            domain: domain.into(),
+            phase,
+            backend,
+            model,
+            tier,
+            message,
+        }
+    }
+
+    pub fn domain_kind(&self) -> BudgetDomain {
+        self.domain.into()
+    }
+}
+
 /// Typed admission refusal (`ADM-4`).
 ///
 /// The human-readable `message` is formatted **once** at construction and carried verbatim through
@@ -129,6 +236,19 @@ pub struct AdmissionRefusal {
     pub message: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replay_unavailable: Option<ReplayUnavailable>,
+    /// Optional structured minimum-memory refusal identity (`SW-7417`, `E3`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub minimum_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub basis: Option<EvidenceBasis>,
 }
 
 impl AdmissionRefusal {
@@ -215,6 +335,12 @@ impl AdmissionRefusal {
             reason_code: "insufficient_memory".to_owned(),
             message,
             replay_unavailable: None,
+            model: None,
+            tier: None,
+            backend: None,
+            minimum_bytes: None,
+            budget_bytes: None,
+            basis: None,
         }
     }
 
@@ -244,6 +370,12 @@ impl AdmissionRefusal {
             reason_code: "unpriced_recipe".to_owned(),
             message: message.into(),
             replay_unavailable: None,
+            model: None,
+            tier: None,
+            backend: None,
+            minimum_bytes: None,
+            budget_bytes: None,
+            basis: None,
         }
     }
 
@@ -281,6 +413,12 @@ impl AdmissionRefusal {
             reason_code: "budget_probe_unavailable".to_owned(),
             message,
             replay_unavailable: None,
+            model: None,
+            tier: None,
+            backend: None,
+            minimum_bytes: None,
+            budget_bytes: None,
+            basis: None,
         }
     }
 
@@ -316,6 +454,12 @@ impl AdmissionRefusal {
             reason_code: "replay_unavailable".to_owned(),
             message,
             replay_unavailable: Some(replay),
+            model: None,
+            tier: None,
+            backend: None,
+            minimum_bytes: None,
+            budget_bytes: None,
+            basis: None,
         }
     }
 
@@ -342,6 +486,12 @@ impl AdmissionRefusal {
             reason_code: "invalid_pricing_plan".to_owned(),
             message,
             replay_unavailable: None,
+            model: None,
+            tier: None,
+            backend: None,
+            minimum_bytes: None,
+            budget_bytes: None,
+            basis: None,
         }
     }
 
@@ -364,6 +514,12 @@ impl AdmissionRefusal {
             reason_code: "geometry_envelope_exceeded".to_owned(),
             message: message.into(),
             replay_unavailable: None,
+            model: None,
+            tier: None,
+            backend: None,
+            minimum_bytes: None,
+            budget_bytes: None,
+            basis: None,
         }
     }
 
@@ -377,6 +533,26 @@ impl AdmissionRefusal {
     /// Preserve a route-specific typed reason code on a pipeline-produced [`AdmissionRefusal`].
     pub fn with_reason_code(mut self, reason_code: impl Into<String>) -> Self {
         self.reason_code = reason_code.into();
+        self
+    }
+
+    /// Attach structured minimum-memory identity (`SW-7417`, `E3`) naming model, tier, backend,
+    /// minimum, budget and basis.
+    pub fn with_minimum_context(
+        mut self,
+        model: impl Into<String>,
+        tier: impl Into<String>,
+        backend: impl Into<String>,
+        minimum_bytes: u64,
+        budget_bytes: u64,
+        basis: EvidenceBasis,
+    ) -> Self {
+        self.model = Some(model.into());
+        self.tier = Some(tier.into());
+        self.backend = Some(backend.into());
+        self.minimum_bytes = Some(minimum_bytes);
+        self.budget_bytes = Some(budget_bytes);
+        self.basis = Some(basis);
         self
     }
 
@@ -434,6 +610,9 @@ pub struct AdmittedPlan {
     pub reselected_at_run: bool,
     pub skipped_non_equivalent: Vec<String>,
     pub plan_digest: String,
+    /// Optional computed cell minimum and basis stamped alongside the selected composition (`E5`).
+    pub minimum_bytes: Option<u64>,
+    pub minimum_basis: Option<EvidenceBasis>,
 }
 
 impl AdmittedPlan {
@@ -580,6 +759,15 @@ pub fn stamp_memory_decision(advanced: &mut JsonObject, admitted: &AdmittedPlan)
     if admitted.unpriced_legacy_admitted {
         obj.insert("unpricedLegacyAdmitted".to_owned(), Value::Bool(true));
     }
+    if let Some(minimum_bytes) = admitted.minimum_bytes {
+        obj.insert("minimumBytes".to_owned(), json!(minimum_bytes));
+    }
+    if let Some(minimum_basis) = admitted.minimum_basis {
+        obj.insert(
+            "minimumBasis".to_owned(),
+            Value::String(minimum_basis.as_key().to_owned()),
+        );
+    }
     write_memory_strategy_value(advanced, Value::Object(obj));
 }
 
@@ -597,6 +785,29 @@ pub fn stamp_memory_strategy_rung(
     tier: Option<&str>,
     predicted_peak_bytes: Option<u64>,
 ) {
+    stamp_memory_strategy_rung_with_minimum(
+        target,
+        strategy,
+        backend,
+        tier,
+        predicted_peak_bytes,
+        None,
+        None,
+    );
+}
+
+/// Stamp a route-selected [`MemoryStrategy`] rung together with the computed minimum and evidence
+/// basis into `advanced.memoryStrategy` (or `rawAdapterSettings.memoryStrategy`) through the
+/// single canonical stamp writer (`ADM-5`, `OPT-8`, `E5`, `SW-7420`).
+pub fn stamp_memory_strategy_rung_with_minimum(
+    target: &mut JsonObject,
+    strategy: MemoryStrategy,
+    backend: &str,
+    tier: Option<&str>,
+    predicted_peak_bytes: Option<u64>,
+    minimum_bytes: Option<u64>,
+    minimum_basis: Option<EvidenceBasis>,
+) {
     let mut obj = JsonObject::new();
     obj.insert(
         "rung".to_owned(),
@@ -608,6 +819,15 @@ pub fn stamp_memory_strategy_rung(
     }
     if let Some(peak) = predicted_peak_bytes {
         obj.insert("pricedPeakBytes".to_owned(), json!(peak));
+    }
+    if let Some(minimum_bytes) = minimum_bytes {
+        obj.insert("minimumBytes".to_owned(), json!(minimum_bytes));
+    }
+    if let Some(minimum_basis) = minimum_basis {
+        obj.insert(
+            "minimumBasis".to_owned(),
+            Value::String(minimum_basis.as_key().to_owned()),
+        );
     }
     write_memory_strategy_value(target, Value::Object(obj));
 }

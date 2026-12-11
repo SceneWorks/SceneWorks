@@ -1996,30 +1996,36 @@ export async function prepareLtx25CaptureArtifacts(
   }
 
   const enhancer = path.join(resolved, "enhancer");
-  let enhancerEntries;
+  const enhancerRequired = plannedCases.some((planned) => planned.backend !== "candle");
+  let enhancerArtifact = null;
+  let enhancerEntries = null;
   try {
     enhancerEntries = await readdir(enhancer);
   } catch (error) {
-    fail(`LTX-2.5 enhancer directory is missing at ${enhancer}: ${error.message}`);
+    if (enhancerRequired || error?.code !== "ENOENT") {
+      fail(`LTX-2.5 enhancer directory is missing at ${enhancer}: ${error.message}`);
+    }
   }
-  if (enhancerEntries.length === 0) fail(`LTX-2.5 enhancer directory is empty at ${enhancer}`);
-  const canonicalEnhancer = await realpath(enhancer);
-  if (canonicalEnhancer !== enhancer) fail(`LTX-2.5 enhancer root must be canonical: ${enhancer}`);
-  let enhancerInventory;
-  try {
-    enhancerInventory = await inventoryFor(enhancer, { trustedRoot: repositoryDirectory });
-  } catch (error) {
-    fail(`hash LTX-2.5 enhancer artifact inventory: ${error.message}`);
+  if (enhancerEntries !== null) {
+    if (enhancerEntries.length === 0) fail(`LTX-2.5 enhancer directory is empty at ${enhancer}`);
+    const canonicalEnhancer = await realpath(enhancer);
+    if (canonicalEnhancer !== enhancer) fail(`LTX-2.5 enhancer root must be canonical: ${enhancer}`);
+    let enhancerInventory;
+    try {
+      enhancerInventory = await inventoryFor(enhancer, { trustedRoot: repositoryDirectory });
+    } catch (error) {
+      fail(`hash LTX-2.5 enhancer artifact inventory: ${error.message}`);
+    }
+    if (!Number.isSafeInteger(enhancerInventory.bytes) || enhancerInventory.bytes <= 0 ||
+        !/^[0-9a-f]{64}$/.test(enhancerInventory.sha256)) {
+      fail("LTX-2.5 enhancer artifact inventory is malformed");
+    }
+    enhancerArtifact = {
+      root: enhancer,
+      bytes: enhancerInventory.bytes,
+      sha256: enhancerInventory.sha256,
+    };
   }
-  if (!Number.isSafeInteger(enhancerInventory.bytes) || enhancerInventory.bytes <= 0 ||
-      !/^[0-9a-f]{64}$/.test(enhancerInventory.sha256)) {
-    fail("LTX-2.5 enhancer artifact inventory is malformed");
-  }
-  const enhancerArtifact = {
-    root: enhancer,
-    bytes: enhancerInventory.bytes,
-    sha256: enhancerInventory.sha256,
-  };
   const needsDevAdapter = plannedCases.some(
     (planned) => planned.target.transformerVariant === "dev",
   );
@@ -2168,10 +2174,12 @@ export function ltx25ProviderEnvironment(prepared, planned, baseEnvironment = pr
     environment.SCENEWORKS_ADAPTER_WEIGHTS_ROOT = artifact.root;
     environment.SCENEWORKS_MEMORY_MODEL_BYTES = String(artifact.bytes);
     environment.SCENEWORKS_MEMORY_MODEL_INVENTORY_SHA256 = artifact.sha256;
-    environment.SCENEWORKS_LTX25_ENHANCER_BYTES = String(prepared.enhancer.bytes);
-    environment.SCENEWORKS_LTX25_ENHANCER_INVENTORY_SHA256 = prepared.enhancer.sha256;
-    if (prepared.enhancer?.root) {
-      environment.SCENEWORKS_ADAPTER_COMPONENT_ENHANCER = prepared.enhancer.root;
+    if (prepared.enhancer) {
+      environment.SCENEWORKS_LTX25_ENHANCER_BYTES = String(prepared.enhancer.bytes);
+      environment.SCENEWORKS_LTX25_ENHANCER_INVENTORY_SHA256 = prepared.enhancer.sha256;
+      if (prepared.enhancer.root) {
+        environment.SCENEWORKS_ADAPTER_COMPONENT_ENHANCER = prepared.enhancer.root;
+      }
     }
     const extraSourceInputs = ltx25ExpectedSourceInputs(prepared, planned).filter((input) => input.role !== "base");
     if (extraSourceInputs.length > 0) {
@@ -2221,15 +2229,18 @@ function ltx25ExpectedSourceInputs(prepared, planned) {
     repository: prepared.repository,
     resolvedRevision: prepared.revision,
     variant: planned.target.tier,
-  }, {
-    role: "enhancer",
-    path: prepared.enhancer.root,
-    bytes: prepared.enhancer.bytes,
-    sha256: prepared.enhancer.sha256,
-    repository: prepared.repository,
-    resolvedRevision: prepared.revision,
-    variant: "enhancer",
   }];
+  if (prepared.enhancer) {
+    inputs.push({
+      role: "enhancer",
+      path: prepared.enhancer.root,
+      bytes: prepared.enhancer.bytes,
+      sha256: prepared.enhancer.sha256,
+      repository: prepared.repository,
+      resolvedRevision: prepared.revision,
+      variant: "enhancer",
+    });
+  }
   if (planned.target.transformerVariant === "dev") {
     if (!prepared.devAdapter) fail("LTX-2.5 prepared snapshot has no dev adapter inventory");
     inputs.push({

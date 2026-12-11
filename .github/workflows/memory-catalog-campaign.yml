@@ -233,14 +233,13 @@ on:
         default: feature/sc-22723-memory-anchor-measurability
       runner_label:
         description: >-
-          MLX provisioning role (ignored for candle). The legacy rw-krea choice selects rw-krea;
-          the nax choice selects rw-starvector. Choose cv-validation to require that runner label.
+          MLX runner target (ignored for candle). The rw-krea choice requires cv-validation so it
+          targets nax-macos-2 exclusively; the nax choice selects rw-starvector.
         required: true
         type: choice
         options:
           - "rw-krea (nax-macos-2, the second Mac)"
           - "nax (nax-macos, the dev Mac)"
-          - "cv-validation"
         default: "rw-krea (nax-macos-2, the second Mac)"
       push_every:
         description: "Push after this many anchor commits (default 1), or enter artifact-only to upload receipts without branch or PR publication."
@@ -664,8 +663,9 @@ jobs:
     if: ${{ needs.moss-selector-preflight.outputs.enabled != 'true' && (inputs.profile == '' || inputs.profile == 'catalog') && inputs.backend == 'mlx' }}
     needs: moss-selector-preflight
     name: mlx catalog campaign
-    # Legacy input labels identify provisioning roles shared by both real-weight Macs.
-    runs-on: ${{ inputs.runner_label == 'cv-validation' && fromJSON('["self-hosted","macOS","ARM64","cv-validation"]') || startsWith(inputs.runner_label, 'nax') && fromJSON('["self-hosted","macOS","ARM64","rw-starvector"]') || fromJSON('["self-hosted","macOS","ARM64","rw-krea"]') }}
+    # `cv-validation` is advertised only by `nax-macos-2`, so the secondary-Mac choice cannot
+    # spill onto the developer Mac (`nax-macos`) even though both provisioned Macs carry `rw-krea`.
+    runs-on: ${{ startsWith(inputs.runner_label, 'nax') && fromJSON('["self-hosted","macOS","ARM64","rw-starvector"]') || fromJSON('["self-hosted","macOS","ARM64","rw-krea","cv-validation"]') }}
     concurrency:
       group: memory-catalog-campaign-mlx-${{ github.run_id }}-${{ github.run_attempt }}
       cancel-in-progress: false

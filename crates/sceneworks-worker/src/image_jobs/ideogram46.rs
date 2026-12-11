@@ -103,13 +103,14 @@ pub(super) fn weights_dir(request: &ImageRequest, settings: &Settings) -> Worker
 }
 
 fn affine_root(settings: &Settings, tier: &str) -> WorkerResult<PathBuf> {
-    crate::local_derivation::verified_tier_dir(
+    sceneworks_core::produced_artifacts::verified_derived_tier_dir(
         &settings.data_dir,
         downloads(),
         ID,
         tier,
         std::env::consts::OS,
     )
+    .map_err(WorkerError::InvalidPayload)
 }
 
 pub(super) fn attach_tier(

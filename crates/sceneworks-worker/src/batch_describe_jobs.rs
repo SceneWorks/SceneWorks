@@ -94,6 +94,12 @@ const JOYCAPTION_MAX_NEW_TOKENS: u32 = 1024;
 #[cfg(native_lane)]
 pub(crate) const JOYCAPTION_PARSE_RETRIES: usize = 2;
 
+/// Chunk size for tiered dataset describe when live budget covers batched speculative decoding
+/// (`SW-7432` / `OPT-5`, `equiv-speed-droppable`): engaged in the resident composition and
+/// dropped cleanly to `1` in optimized composition / tight memory budgets.
+#[cfg(native_lane)]
+pub(crate) const BATCH_SPECULATIVE_CHUNK_SIZE: usize = 4;
+
 /// Error returned by [`parse_described_fields`] when every field in the parsed JSON object is
 /// empty. Matched by [`describe_with_retries_from`] so a retry can explicitly ask the model to
 /// populate the visible non-empty fields rather than repeating an all-empty template.
@@ -355,6 +361,7 @@ fn describer_catalog_entry<'a>(
 /// Refuse a tier whose memory floor exceeds what this worker has, with the two numbers. A missing
 /// floor or budget refuses nothing, like every other fit gate.
 #[cfg(native_lane)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn describer_fit_refusal(
     describer: &TieredDescriber,
     tier: &str,
@@ -706,10 +713,7 @@ pub(crate) fn explicit_candle_tp2_requested(gpu_id: &str) -> bool {
 /// any other cached refiner's weights credited, since the load drops it first). Pure, so it runs
 /// without a GPU.
 #[cfg(native_lane)]
-#[cfg_attr(
-    not(all(not(target_os = "macos"), feature = "backend-candle")),
-    allow(dead_code)
-)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn describer_cached_fit_refusal(
     access: crate::cache_thread::CacheAccess,
     describer: &TieredDescriber,
@@ -725,40 +729,196 @@ pub(crate) fn describer_cached_fit_refusal(
     }
 }
 
-/// Whether this worker can hold the job's tier, checked before any image.
+/// Pure, weights-free minimum-aware admission and composition selection for a tiered describer
+/// (`SW-7421` / `MMA-5`, `D4`, `D8`, `E5`, `E6`, `E10`, `AC2`).
 ///
-/// MLX: the tier's floor against TOTAL unified memory (the catalog's MLX floors are whole-machine
-/// sizes). A model held in the refine cache or the generator cache does not lower that total, so
-/// nothing is evicted here: eviction could not change the decision.
-///
-/// Candle: the CUDA fit gate's own floor reader against FREE VRAM, which a cached model does lower.
-/// So the refine cache is asked first, without evicting: the same tier resident there is reused
-/// (admitted with no check); a different cached refiner stays resident and its weights are
-/// credited, because the load's own evict-before-load drops it. A cold load evicts the cached
-/// image/video generator before free VRAM is read fresh ([`crate::refine_model_cache::refiner_cold_load_free_gb`]);
-/// a describer that is [refused before unloading](TieredDescriber::refused_before_unloading) is
-/// first checked against the card's total.
-///
-/// `spec` and `requirements` are the ones the job loads with: together they are the refine cache's
-/// key. "Prompt from image" makes the same check for a describer whose
-/// [floor it checks](TieredDescriber::floor_checked_from_image).
+/// Routes through [`AdmissionPipeline`] via [`crate::admission::utility::select_llm_vlm_admission`]:
+/// - At or above minimum (`D4`): never refuses; selects resident (with speculative block draft)
+///   when live budget has headroom above minimum, and selects the optimized composition
+///   (`BoundedAttention` / `llm_optimized_composition`, dropping block draft and enabling
+///   `KvCompressionPolicy::Qualified` unless explicitly off) when live budget covers only the
+///   minimum (`AC2`).
+/// - Below minimum (`D8`): refuses only where today's `admit_tiered_describer` rule refuses,
+///   preserving Qwen3.8's `floor` basis until measured (`E10`).
 #[cfg(native_lane)]
-pub(crate) async fn tiered_describer_memory_admission(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn admit_tiered_describer_plan(
+    job_type: &JobType,
+    payload: &JsonObject,
+    backend: &'static str,
+    describer: &TieredDescriber,
+    tier: &str,
+    needed_gb: Option<f64>,
+    available_gb: Option<f64>,
+    store: Option<&sceneworks_core::memory_anchor::MemoryAnchorStore>,
+) -> WorkerResult<crate::admission::utility::LlmVlmAdmitted> {
+    let labels = crate::admission::utility::describer_admission_labels(describer);
+    let registry = crate::admission::MinimumRegistry::default_providers();
+    let ctx = crate::admission::MinimumLookupContext::new(job_type, payload, backend, store);
+    let minimum = registry.compute(&ctx).resolved().cloned();
+    let explicit_kv_off = payload
+        .get(crate::llm_kv_cache::KV_COMPRESSION_PAYLOAD_KEY)
+        .and_then(Value::as_str)
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("off"));
+    let default_kv = crate::llm_kv_cache::job_policy(payload)
+        .unwrap_or_else(|_| crate::llm_kv_cache::worker_default_policy());
+    let live_budget_bytes = match (minimum.as_ref(), available_gb) {
+        (Some(min), Some(avail)) => {
+            let avail_bytes = crate::admission::budget::gib_to_bytes_rounded(avail);
+            let default_reserve = if backend == "mlx" {
+                crate::admission::budget::mlx_unified_reserve_bytes(avail)
+            } else {
+                crate::admission::budget::candle_vram_reserve_bytes()
+            };
+            let reserve = min.reserve_rule.resolve_reserve_bytes(default_reserve);
+            Some(avail_bytes.saturating_sub(reserve))
+        }
+        (None, Some(avail)) => Some(crate::admission::budget::gib_to_bytes_rounded(avail)),
+        _ => None,
+    };
+    let legacy_refusal = match crate::admission::with_refusal_message(
+        crate::admission::utility::admit_tiered_describer(
+            backend,
+            describer,
+            tier,
+            needed_gb,
+            available_gb,
+        ),
+        |_| {
+            crate::admission::utility::format_tiered_describer_refusal(
+                describer,
+                tier,
+                needed_gb.unwrap_or(0.0),
+                available_gb.unwrap_or(0.0),
+            )
+        },
+    ) {
+        crate::admission::AdmissionDecision::Refuse(refusal) => Some(refusal),
+        _ => None,
+    };
+    let resident_peak_bytes =
+        crate::admission::utility::llm_vlm_resident_peak_bytes(minimum.as_ref(), store);
+    crate::admission::utility::select_llm_vlm_admission(
+        crate::admission::utility::LlmVlmAdmissionInputs {
+            route_id: labels.route_id,
+            stage_id: labels.stage_id,
+            backend,
+            tier,
+            minimum: minimum.as_ref(),
+            resident_peak_bytes,
+            live_budget_bytes,
+            implements_optimization: true,
+            default_kv_compression: default_kv,
+            explicit_kv_off,
+            legacy_refusal,
+            warning_phase: crate::admission::MemoryWarningPhase::Run,
+        },
+    )
+    .map_err(crate::admission::refusal_to_worker_error)
+}
+
+/// Non-refusing minimum-aware admission helper for LLM/VLM lanes that have no memory refusal today
+/// (`VisionCaptioner`, `JoyCaption`, `Rewrite`, `FilmPlan`, `H3 expander`, `Anubis`, etc. — `D8`,
+/// `E5`, `E6`).
+#[cfg(native_lane)]
+pub(crate) async fn admit_non_refusing_llm_vlm_job(
     settings: &Settings,
+    job_type: &JobType,
+    payload: &JsonObject,
+    route_id: &str,
+    stage_id: &str,
+    implements_optimization: bool,
+) -> crate::admission::utility::LlmVlmAdmitted {
+    let backend: &'static str = if cfg!(target_os = "macos") {
+        "mlx"
+    } else {
+        "candle"
+    };
+    let store = sceneworks_core::memory_anchor::packaged_memory_anchors();
+    let registry = crate::admission::MinimumRegistry::default_providers();
+    let ctx = crate::admission::MinimumLookupContext::new(job_type, payload, backend, store);
+    let minimum = registry.compute(&ctx).resolved().cloned();
+    let tier = minimum
+        .as_ref()
+        .map_or("default", |m| m.tier.as_str())
+        .to_owned();
+    let live_budget_bytes = if let Some(min) = minimum.as_ref() {
+        let snapshot = if backend == "mlx" {
+            crate::admission::budget::probe_mlx_pre_guard_live_snapshot().await
+        } else {
+            crate::admission::budget::probe_candle_pre_guard_snapshot(&settings.gpu_id).await
+        };
+        snapshot.ok().and_then(|snap| {
+            let domain = snap.domain(min.domain)?;
+            let reserve = min.reserve_rule.resolve_reserve_bytes(domain.reserve_bytes);
+            Some(
+                crate::admission::DomainBudget::new(
+                    min.domain,
+                    domain.total_bytes,
+                    domain.committed_bytes,
+                    domain.reclaimable_bytes,
+                    reserve,
+                )
+                .effective_bytes(),
+            )
+        })
+    } else {
+        None
+    };
+    let explicit_kv_off = payload
+        .get(crate::llm_kv_cache::KV_COMPRESSION_PAYLOAD_KEY)
+        .and_then(Value::as_str)
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("off"));
+    let default_kv = crate::llm_kv_cache::job_policy(payload)
+        .unwrap_or_else(|_| crate::llm_kv_cache::worker_default_policy());
+    let resident_peak_bytes =
+        crate::admission::utility::llm_vlm_resident_peak_bytes(minimum.as_ref(), store);
+    crate::admission::utility::select_llm_vlm_admission(
+        crate::admission::utility::LlmVlmAdmissionInputs {
+            route_id,
+            stage_id,
+            backend,
+            tier: &tier,
+            minimum: minimum.as_ref(),
+            resident_peak_bytes,
+            live_budget_bytes,
+            implements_optimization,
+            default_kv_compression: default_kv,
+            explicit_kv_off,
+            legacy_refusal: None,
+            warning_phase: crate::admission::MemoryWarningPhase::Run,
+        },
+    )
+    .expect("non-refusing LLM/VLM lane never refuses (D8)")
+}
+
+/// Whether this worker can hold the job's tier, checked before any image, returning the admitted
+/// plan and selected composition (`SW-7421` / `MMA-5`, `D4`, `E5`, `E6`).
+///
+/// Keeps SW-F394's pre-unload refusal as the Run-phase step on Candle (`refused_before_unloading`).
+#[cfg(native_lane)]
+pub(crate) async fn tiered_describer_memory_admission_plan(
+    settings: &Settings,
+    job_type: &JobType,
     payload: &JsonObject,
     describer: &TieredDescriber,
     tier: &str,
     spec: &mut gen_core::core_llm::LoadSpec,
     requirements: &gen_core::core_llm::ModelRequirements,
-) -> WorkerResult<()> {
+) -> WorkerResult<crate::admission::utility::LlmVlmAdmitted> {
+    let store = sceneworks_core::memory_anchor::packaged_memory_anchors();
     #[cfg(target_os = "macos")]
     {
         let _ = (settings, spec, requirements);
-        describer_fit_refusal(
+        admit_tiered_describer_plan(
+            job_type,
+            payload,
+            "mlx",
             describer,
             tier,
             describer_tier_floor_gb(payload, describer, "mlx", tier),
             crate::admission::budget::probe_mlx_total_unified_gib().ok(),
+            store,
         )
     }
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
@@ -776,7 +936,9 @@ pub(crate) async fn tiered_describer_memory_admission(
         .await?
         {
             Tp2AdmissionOutcome::WarmSingleGpu | Tp2AdmissionOutcome::AdmittedTp2 => {
-                return Ok(());
+                return admit_tiered_describer_plan(
+                    job_type, payload, "candle", describer, tier, None, None, store,
+                );
             }
             Tp2AdmissionOutcome::FallThroughSingleGpu => {}
         }
@@ -787,8 +949,46 @@ pub(crate) async fn tiered_describer_memory_admission(
             needed_gb.filter(|_| describer.refused_before_unloading),
         )
         .await?;
-        describer_cached_fit_refusal(access, describer, tier, needed_gb, available_gb)
+        if access == crate::cache_thread::CacheAccess::Warm {
+            return admit_tiered_describer_plan(
+                job_type, payload, "candle", describer, tier, None, None, store,
+            );
+        }
+        admit_tiered_describer_plan(
+            job_type,
+            payload,
+            "candle",
+            describer,
+            tier,
+            needed_gb,
+            available_gb,
+            store,
+        )
     }
+}
+
+/// Whether this worker can hold the job's tier, checked before any image.
+#[cfg(native_lane)]
+#[allow(dead_code)]
+pub(crate) async fn tiered_describer_memory_admission(
+    settings: &Settings,
+    payload: &JsonObject,
+    describer: &TieredDescriber,
+    tier: &str,
+    spec: &mut gen_core::core_llm::LoadSpec,
+    requirements: &gen_core::core_llm::ModelRequirements,
+) -> WorkerResult<()> {
+    tiered_describer_memory_admission_plan(
+        settings,
+        &JobType::DatasetBatchDescribe,
+        payload,
+        describer,
+        tier,
+        spec,
+        requirements,
+    )
+    .await
+    .map(|_| ())
 }
 
 /// Optional Candle/CUDA BF16 TP=2 upgrade for Qwen3.8-27B / Qwen4 prompt-refine and prompt-expand
@@ -839,6 +1039,7 @@ pub(crate) async fn maybe_enable_candle_bf16_tp2(
 
 /// The describer tier a job's handler checks against this worker's memory before its load.
 #[cfg(native_lane)]
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum EarlyFitCheck {
     /// A tiered describer, checked by [`tiered_describer_memory_admission`].
@@ -853,6 +1054,7 @@ pub(crate) enum EarlyFitCheck {
 /// checks, a prompt refinement on Loop, and a training caption on Loop. `None` for every other job,
 /// and for a payload the handler would refuse anyway (its own parse reports why).
 #[cfg(native_lane)]
+#[allow(dead_code)]
 pub(crate) fn early_fit_check(job_type: &JobType, payload: &JsonObject) -> Option<EarlyFitCheck> {
     match job_type {
         JobType::DatasetBatchDescribe => {
@@ -890,10 +1092,7 @@ pub(crate) fn early_fit_check(job_type: &JobType, payload: &JsonObject) -> Optio
 /// The folder the handler would load `check`'s tier from, when it is installed. The refine cache
 /// keys on it.
 #[cfg(native_lane)]
-#[cfg_attr(
-    not(all(not(target_os = "macos"), feature = "backend-candle")),
-    allow(dead_code)
-)]
+#[allow(dead_code)]
 fn early_fit_source(
     settings: &Settings,
     payload: &JsonObject,
@@ -922,6 +1121,7 @@ fn early_fit_source(
 /// Free VRAM and evicting the generator stay with the handler after the guard, so a tier that fits
 /// the card is admitted exactly as before.
 #[cfg(native_lane)]
+#[allow(dead_code)]
 pub(crate) async fn refuse_unfit_describer_before_verification(
     settings: &Settings,
     job: &JobSnapshot,
@@ -1002,6 +1202,7 @@ pub(crate) async fn refuse_unfit_describer_before_verification(
 
 /// Without a native lane no describer runs, so there is nothing to refuse.
 #[cfg(not(native_lane))]
+#[allow(dead_code)]
 pub(crate) async fn refuse_unfit_describer_before_verification(
     _settings: &Settings,
     _job: &JobSnapshot,
@@ -1803,6 +2004,32 @@ pub(crate) trait BatchDescriber: Send + Sync {
     fn execution_identity(&self) -> Option<Value> {
         None
     }
+
+    /// The admitted memory plan stamped into `memoryStrategy` via [`stamp_memory_decision`]
+    /// (`SW-7421` / `MMA-5`, `ADM-5`, `AC2`).
+    fn admitted_memory_plan(&self) -> Option<&crate::admission::AdmittedPlan> {
+        None
+    }
+}
+
+/// Select the batch chunk size for `model` under `composition` (`SW-7432` / `OPT-5`, `E11`):
+/// - Tiered describers (`Qwen3.8-27B`, `Qwen4-35B-A3B`) engage batched speculative decoding
+///   ([`BATCH_SPECULATIVE_CHUNK_SIZE`]) as a droppable speed rung when live budget covers the
+///   resident composition (`composition.allow_batched_speculation`).
+/// - In optimized composition or when live budget is near the minimum, drops batch size cleanly to
+///   `1` so the job completes within minimum memory without OOM.
+/// - Non-tiered describers stay sequential (`1`).
+#[cfg(native_lane)]
+pub(crate) fn select_describe_batch_chunk_size(
+    model: DescribeModel,
+    composition: &crate::admission::utility::LlmVlmComposition,
+) -> usize {
+    match model {
+        DescribeModel::Tiered(_) if composition.allow_batched_speculation => {
+            BATCH_SPECULATIVE_CHUNK_SIZE
+        }
+        _ => 1,
+    }
 }
 
 /// The Vision Captioner (Qwen3-VL) describer: a JSON-constrained decode on the resident refine-model
@@ -1819,6 +2046,19 @@ pub(crate) struct VisionCaptionerDescriber {
     pub(crate) block_draft: Option<crate::block_draft::BlockDraftChoice>,
     /// The companion declared by this Loop job's frozen manifest; engine admission is optional.
     mtp_head_source: Option<String>,
+    /// Optional KV compression policy selected by minimum-aware admission (`E6`).
+    kv_compression: Option<gen_core::core_llm::KvCompressionPolicy>,
+    /// Decoder-layer residency selected by admission (`SW-7428` / `OPT-1`).
+    layer_residency: gen_core::core_llm::LayerResidency,
+    /// Whether block-draft / speculative verification is allowed for this run (`SW-7430` / `E11`).
+    allow_block_draft: bool,
+    /// Whether an optional companion MTP head may ride the load (`false` in optimized composition).
+    allow_mtp_head: bool,
+    /// Batch chunk size (`1` by default and in optimized composition; `BATCH_SPECULATIVE_CHUNK_SIZE`
+    /// for tiered describers in resident composition, `SW-7432` / `OPT-5`).
+    batch_chunk_size: usize,
+    /// Optional admitted memory plan stamped onto the job result via `stamp_memory_decision`.
+    admitted_plan: Option<crate::admission::AdmittedPlan>,
     /// Optional tensor-parallel world size (`Some(2)` for Candle/CUDA BF16 TP=2, `SW-7362`/`SW-7363`).
     tensor_parallel: Option<usize>,
     /// What this job's generations decoded with, for the job record's `decode` block.
@@ -1835,6 +2075,12 @@ impl VisionCaptionerDescriber {
             job_id,
             block_draft: None,
             mtp_head_source: None,
+            kv_compression: None,
+            layer_residency: gen_core::core_llm::LayerResidency::Resident,
+            allow_block_draft: true,
+            allow_mtp_head: true,
+            batch_chunk_size: 1,
+            admitted_plan: None,
             tensor_parallel: None,
             decode: match model {
                 DescribeModel::Tiered(describer) => {
@@ -1860,6 +2106,46 @@ impl VisionCaptionerDescriber {
         self
     }
 
+    /// The same describer requesting `policy` for KV cache compression (`SW-7421`, `E6`).
+    #[cfg(test)]
+    pub(crate) fn with_kv_compression(
+        mut self,
+        policy: gen_core::core_llm::KvCompressionPolicy,
+    ) -> Self {
+        self.kv_compression = Some(policy);
+        self
+    }
+
+    /// Apply every admitted LLM/VLM composition knob (`SW-7421`, `SW-7428`, `SW-7430`, `SW-7432`)
+    /// consistently: KV compression, decoder-layer residency, block-draft enablement, and batched
+    /// speculative chunk sizing.
+    pub(crate) fn with_composition(
+        mut self,
+        composition: &crate::admission::utility::LlmVlmComposition,
+    ) -> Self {
+        self.kv_compression = Some(composition.kv_compression);
+        self.layer_residency = composition.layer_residency;
+        self.allow_block_draft = composition.allow_block_draft;
+        if !composition.allow_block_draft {
+            self.block_draft = None;
+        }
+        self.allow_mtp_head = composition.allow_mtp_head;
+        if !composition.allow_mtp_head {
+            self.mtp_head_source = None;
+        }
+        self.batch_chunk_size = select_describe_batch_chunk_size(self.model, composition);
+        self
+    }
+
+    /// The same describer stamping `plan` via `stamp_memory_decision` (`SW-7421`, `AC2`).
+    pub(crate) fn with_admitted_plan(
+        mut self,
+        plan: Option<crate::admission::AdmittedPlan>,
+    ) -> Self {
+        self.admitted_plan = plan;
+        self
+    }
+
     /// The same describer requesting tensor parallelism (`Some(2)` for Candle/CUDA BF16 TP=2).
     pub(crate) fn with_tensor_parallel(mut self, tensor_parallel: Option<usize>) -> Self {
         self.tensor_parallel = tensor_parallel;
@@ -1876,6 +2162,11 @@ fn emit_generation_stats(job_id: &str, phase: &str, output: &gen_core::core_llm:
     let decode_seconds = timings.map(|t| t.decode.as_secs_f64());
     let generated = output.usage.generated_tokens;
     let decode = output.decode.as_ref();
+    let batch_speculative_fallback = decode.is_some_and(|d| {
+        d.fallbacks
+            .iter()
+            .any(|reason| reason.contains(gen_core::core_llm::BATCH_SPECULATIVE_NOT_ADMITTED))
+    });
     crate::emit_event(
         "describe_generation_stats",
         json!({
@@ -1902,6 +2193,7 @@ fn emit_generation_stats(job_id: &str, phase: &str, output: &gen_core::core_llm:
             "sampler": decode.map(|d| d.sampler.clone()),
             "cudaGraphsReplayed": decode.map(|d| d.cuda_graphs.replayed),
             "cudaGraphsEager": decode.map(|d| d.cuda_graphs.eager),
+            "batchSpeculativeFallback": batch_speculative_fallback,
             "fallbacks": decode.map(|d| d.fallbacks.clone()).unwrap_or_default(),
         }),
     );
@@ -1999,12 +2291,25 @@ impl VisionCaptionerDescriber {
         gen_core::core_llm::LoadSpec,
         gen_core::core_llm::ModelRequirements,
     ) {
-        let (mut spec, requirements) = describer_load(
+        let effective_draft = self.block_draft.as_ref().filter(|_| self.allow_block_draft);
+        let effective_mtp_head = self
+            .mtp_head_source
+            .as_ref()
+            .filter(|_| self.allow_mtp_head)
+            .cloned();
+        let (spec, requirements) = describer_load(
             self.model,
             &self.weights_dir,
-            self.block_draft.as_ref(),
-            self.mtp_head_source.clone(),
+            effective_draft,
+            effective_mtp_head,
         );
+        let spec = crate::block_draft::with_block_draft_for_composition(
+            spec,
+            effective_draft,
+            self.allow_block_draft,
+        );
+        let mut spec =
+            crate::admission::utility::apply_llm_layer_residency(spec, self.layer_residency);
         spec.tensor_parallel = self.tensor_parallel;
         (spec, requirements)
     }
@@ -2012,12 +2317,15 @@ impl VisionCaptionerDescriber {
 
 /// One image describe request: the system and user prompts with the image, the reply schema,
 /// reasoning only in thorough mode, and the describer's speculative option (`product`; `auto` on
-/// the tiered describers and Loop), checked linearly (SW-7204). The engine selects an admitted
-/// proposer and can demote it to plain decoding.
+/// the tiered describers and Loop) with the engine's measured verify layout from `block_draft`
+/// (`SW-7430` / `OPT-3`), or dropped cleanly in optimized composition (`allow_block_draft ==
+/// false`).
 #[cfg(native_lane)]
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn describe_request(
+pub(crate) fn describe_request_with_draft(
     product: Option<gen_core::core_llm::Speculative>,
+    block_draft: Option<&crate::block_draft::BlockDraftChoice>,
+    allow_block_draft: bool,
     system: String,
     user: String,
     image: gen_core::core_llm::ImageRef,
@@ -2041,7 +2349,8 @@ pub(crate) fn describe_request(
         capabilities,
         thinking,
     );
-    let (speculative, speculative_verify) = crate::block_draft::request_speculation(product);
+    let (speculative, speculative_verify) =
+        crate::block_draft::request_speculation(product, block_draft, allow_block_draft);
     TextLlmRequest {
         progress: Some(crate::load_progress::text_observer()),
         messages: vec![
@@ -2073,12 +2382,12 @@ pub(crate) fn describe_request(
     }
 }
 
-/// [`describe_request`] with `model`'s own speculative option and per-image soft-token budget
-/// (`Some(560)` for Gemma 4 31B and 26B-A4B; `None` for every other describer).
-#[cfg(native_lane)]
+/// Convenience wrapper over [`describe_request_with_draft`] with default resident speculation
+/// (`allow_block_draft = true`, no custom draft verify override).
+#[cfg(all(test, native_lane))]
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn describe_request_for_model(
-    model: DescribeModel,
+pub(crate) fn describe_request(
+    product: Option<gen_core::core_llm::Speculative>,
     system: String,
     user: String,
     image: gen_core::core_llm::ImageRef,
@@ -2087,8 +2396,40 @@ pub(crate) fn describe_request_for_model(
     cancel: CancelFlag,
     kv_compression: gen_core::core_llm::KvCompressionPolicy,
 ) -> gen_core::core_llm::TextLlmRequest {
-    let mut request = describe_request(
+    describe_request_with_draft(
+        product,
+        None,
+        true,
+        system,
+        user,
+        image,
+        capabilities,
+        review_mode,
+        cancel,
+        kv_compression,
+    )
+}
+
+/// [`describe_request_with_draft`] with `model`'s own speculative option and per-image soft-token
+/// budget (`Some(560)` for Gemma 4 31B and 26B-A4B; `None` for every other describer).
+#[cfg(native_lane)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn describe_request_for_model_with_draft(
+    model: DescribeModel,
+    block_draft: Option<&crate::block_draft::BlockDraftChoice>,
+    allow_block_draft: bool,
+    system: String,
+    user: String,
+    image: gen_core::core_llm::ImageRef,
+    capabilities: &gen_core::core_llm::TextLlmCapabilities,
+    review_mode: DescribeReviewMode,
+    cancel: CancelFlag,
+    kv_compression: gen_core::core_llm::KvCompressionPolicy,
+) -> gen_core::core_llm::TextLlmRequest {
+    let mut request = describe_request_with_draft(
         model.speculative(),
+        block_draft,
+        allow_block_draft,
         system,
         user,
         image,
@@ -2101,18 +2442,51 @@ pub(crate) fn describe_request_for_model(
     request
 }
 
-/// One text-only condense request: plain text, thinking off, the describer's speculative option
-/// checked linearly (SW-7204).
+/// [`describe_request`] with `model`'s own speculative option and per-image soft-token budget
+/// (`Some(560)` for Gemma 4 31B and 26B-A4B; `None` for every other describer).
 #[cfg(native_lane)]
-pub(crate) fn condense_request(
+#[allow(dead_code, clippy::too_many_arguments)]
+pub(crate) fn describe_request_for_model(
+    model: DescribeModel,
+    system: String,
+    user: String,
+    image: gen_core::core_llm::ImageRef,
+    capabilities: &gen_core::core_llm::TextLlmCapabilities,
+    review_mode: DescribeReviewMode,
+    cancel: CancelFlag,
+    kv_compression: gen_core::core_llm::KvCompressionPolicy,
+) -> gen_core::core_llm::TextLlmRequest {
+    describe_request_for_model_with_draft(
+        model,
+        None,
+        true,
+        system,
+        user,
+        image,
+        capabilities,
+        review_mode,
+        cancel,
+        kv_compression,
+    )
+}
+
+/// One text-only condense request: plain text, thinking off, and the describer's speculative
+/// option with the engine's measured verify layout (`SW-7430` / `OPT-3`), or dropped cleanly in
+/// optimized composition (`allow_block_draft == false`).
+#[cfg(native_lane)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn condense_request_with_draft(
     product: Option<gen_core::core_llm::Speculative>,
+    block_draft: Option<&crate::block_draft::BlockDraftChoice>,
+    allow_block_draft: bool,
     system: String,
     user: String,
     cancel: CancelFlag,
     kv_compression: gen_core::core_llm::KvCompressionPolicy,
 ) -> gen_core::core_llm::TextLlmRequest {
     use gen_core::core_llm::{Message, Sampling, TextLlmRequest, ThinkingMode};
-    let (speculative, speculative_verify) = crate::block_draft::request_speculation(product);
+    let (speculative, speculative_verify) =
+        crate::block_draft::request_speculation(product, block_draft, allow_block_draft);
     TextLlmRequest {
         progress: Some(crate::load_progress::text_observer()),
         messages: vec![Message::system(system), Message::user(user)],
@@ -2130,6 +2504,18 @@ pub(crate) fn condense_request(
         kv_compression,
         ..Default::default()
     }
+}
+
+/// Convenience wrapper over [`condense_request_with_draft`] with default resident speculation.
+#[cfg(all(test, native_lane))]
+pub(crate) fn condense_request(
+    product: Option<gen_core::core_llm::Speculative>,
+    system: String,
+    user: String,
+    cancel: CancelFlag,
+    kv_compression: gen_core::core_llm::KvCompressionPolicy,
+) -> gen_core::core_llm::TextLlmRequest {
+    condense_request_with_draft(product, None, true, system, user, cancel, kv_compression)
 }
 
 #[cfg(native_lane)]
@@ -2455,10 +2841,13 @@ impl VisionCaptionerDescriber {
         let review_pose = prompt.reviews_pose();
         let review_mode = prompt.review_mode;
         let job_id = self.job_id.clone();
-        let kv_compression = crate::llm_kv_cache::worker_default_policy();
+        let kv_compression = self
+            .kv_compression
+            .unwrap_or_else(crate::llm_kv_cache::worker_default_policy);
         let name = self.model.display_name();
         let describe_model = self.model;
-        let block_draft = self.block_draft.clone();
+        let allow_block_draft = self.allow_block_draft;
+        let block_draft = self.block_draft.clone().filter(|_| allow_block_draft);
         let tally = self.decode.clone();
         Box::pin(crate::refine_model_cache::with_cached_refiner(
             spec,
@@ -2471,8 +2860,10 @@ impl VisionCaptionerDescriber {
                         return Ok(Err(format!("The image could not be prepared: {error}")))
                     }
                 };
-                let mut request = describe_request_for_model(
+                let mut request = describe_request_for_model_with_draft(
                     describe_model,
+                    block_draft.as_ref(),
+                    allow_block_draft,
                     system,
                     user,
                     image,
@@ -2515,6 +2906,10 @@ impl VisionCaptionerDescriber {
 
 #[cfg(native_lane)]
 impl BatchDescriber for VisionCaptionerDescriber {
+    fn batch_chunk_size(&self) -> usize {
+        self.batch_chunk_size.max(1)
+    }
+
     fn describe(
         &self,
         image: image::DynamicImage,
@@ -2541,10 +2936,13 @@ impl BatchDescriber for VisionCaptionerDescriber {
         let review_pose = prompt.reviews_pose();
         let review_mode = prompt.review_mode;
         let job_id = self.job_id.clone();
-        let kv_compression = crate::llm_kv_cache::worker_default_policy();
+        let kv_compression = self
+            .kv_compression
+            .unwrap_or_else(crate::llm_kv_cache::worker_default_policy);
         let name = self.model.display_name();
         let describe_model = self.model;
-        let block_draft = self.block_draft.clone();
+        let allow_block_draft = self.allow_block_draft;
+        let block_draft = self.block_draft.clone().filter(|_| allow_block_draft);
         let tally = self.decode.clone();
         Box::pin(crate::refine_model_cache::with_cached_refiner(
             spec,
@@ -2559,8 +2957,10 @@ impl BatchDescriber for VisionCaptionerDescriber {
                     match crate::prompt_refine_jobs::vision_image_ref(image) {
                         Ok(image_ref) => {
                             request_slots.push(slot);
-                            requests.push(describe_request_for_model(
+                            requests.push(describe_request_for_model_with_draft(
                                 describe_model,
+                                block_draft.as_ref(),
+                                allow_block_draft,
                                 system.clone(),
                                 user.clone(),
                                 image_ref,
@@ -2625,6 +3025,10 @@ impl BatchDescriber for VisionCaptionerDescriber {
             .then(|| json!({"weightsDir": self.weights_dir.to_string_lossy()}))
     }
 
+    fn admitted_memory_plan(&self) -> Option<&crate::admission::AdmittedPlan> {
+        self.admitted_plan.as_ref()
+    }
+
     /// The text-only rewrite on the model the describe call left resident (same cache key, so no
     /// second load and no new memory admission): plain text, thinking disabled.
     fn condense(
@@ -2638,18 +3042,28 @@ impl BatchDescriber for VisionCaptionerDescriber {
         let (mut spec, requirements) = self.load_key();
         spec.cancel = Some(cancel.clone());
         let job_id = self.job_id.clone();
-        let kv_compression = crate::llm_kv_cache::worker_default_policy();
+        let kv_compression = self
+            .kv_compression
+            .unwrap_or_else(crate::llm_kv_cache::worker_default_policy);
         let name = self.model.display_name();
         let product_speculative = self.model.speculative();
-        let block_draft = self.block_draft.clone();
+        let allow_block_draft = self.allow_block_draft;
+        let block_draft = self.block_draft.clone().filter(|_| allow_block_draft);
         let tally = self.decode.clone();
         Box::pin(crate::refine_model_cache::with_cached_refiner(
             spec,
             requirements,
             format!("{name} load failed"),
             move |model| -> WorkerResult<Result<CondenseReply, String>> {
-                let mut request =
-                    condense_request(product_speculative, system, user, cancel, kv_compression);
+                let mut request = condense_request_with_draft(
+                    product_speculative,
+                    block_draft.as_ref(),
+                    allow_block_draft,
+                    system,
+                    user,
+                    cancel,
+                    kv_compression,
+                );
                 run_vision_condense_on_model(
                     model,
                     &name,
@@ -2675,10 +3089,13 @@ impl BatchDescriber for VisionCaptionerDescriber {
         let (mut spec, requirements) = self.load_key();
         spec.cancel = Some(cancel.clone());
         let job_id = self.job_id.clone();
-        let kv_compression = crate::llm_kv_cache::worker_default_policy();
+        let kv_compression = self
+            .kv_compression
+            .unwrap_or_else(crate::llm_kv_cache::worker_default_policy);
         let name = self.model.display_name();
         let product_speculative = self.model.speculative();
-        let block_draft = self.block_draft.clone();
+        let allow_block_draft = self.allow_block_draft;
+        let block_draft = self.block_draft.clone().filter(|_| allow_block_draft);
         let tally = self.decode.clone();
         Box::pin(crate::refine_model_cache::with_cached_refiner(
             spec,
@@ -2688,8 +3105,10 @@ impl BatchDescriber for VisionCaptionerDescriber {
                 let mut requests: Vec<gen_core::core_llm::TextLlmRequest> = items
                     .iter()
                     .map(|item| {
-                        condense_request(
+                        condense_request_with_draft(
                             product_speculative,
+                            block_draft.as_ref(),
+                            allow_block_draft,
                             item.system.clone(),
                             item.user.clone(),
                             cancel.clone(),
@@ -2735,22 +3154,81 @@ struct JoyCaptionCall {
 #[cfg(native_lane)]
 pub(crate) struct JoyCaptionDescriber {
     calls: std::sync::mpsc::Sender<JoyCaptionCall>,
+    admitted_plan: Option<crate::admission::AdmittedPlan>,
+}
+
+/// Map an admitted LLM/VLM decoder-layer residency (`SW-7428` / `OPT-1`) onto a `gen_core`
+/// [`OffloadPolicy`](gen_core::OffloadPolicy) for JoyCaption (`load_captioner`).
+#[cfg(native_lane)]
+pub(crate) fn joycaption_offload_policy(
+    layer_residency: gen_core::core_llm::LayerResidency,
+) -> gen_core::OffloadPolicy {
+    match layer_residency {
+        gen_core::core_llm::LayerResidency::Sequential => gen_core::OffloadPolicy::Sequential,
+        gen_core::core_llm::LayerResidency::Resident => gen_core::OffloadPolicy::Resident,
+    }
+}
+
+/// Build the JoyCaption `gen_core::LoadSpec` honoring the admitted decoder-layer residency
+/// (`SW-7428` / `OPT-1`).
+#[cfg(native_lane)]
+pub(crate) fn joycaption_load_spec(
+    weights_dir: PathBuf,
+    layer_residency: gen_core::core_llm::LayerResidency,
+) -> gen_core::LoadSpec {
+    gen_core::LoadSpec::new(gen_core::WeightsSource::Dir(weights_dir))
+        .with_offload_policy(joycaption_offload_policy(layer_residency))
 }
 
 #[cfg(native_lane)]
 impl JoyCaptionDescriber {
+    #[cfg(test)]
     pub(crate) fn spawn(
         weights_dir: PathBuf,
         job_id: String,
         backend: String,
         load: CaptionerLoader,
     ) -> Self {
+        Self::spawn_with_layer_residency(
+            weights_dir,
+            job_id,
+            backend,
+            gen_core::core_llm::LayerResidency::Resident,
+            load,
+        )
+    }
+
+    pub(crate) fn spawn_with_layer_residency(
+        weights_dir: PathBuf,
+        job_id: String,
+        backend: String,
+        layer_residency: gen_core::core_llm::LayerResidency,
+        load: CaptionerLoader,
+    ) -> Self {
         let (calls, receiver) = std::sync::mpsc::channel::<JoyCaptionCall>();
         // Detached: the thread ends when `calls` is dropped (the job finished with this describer).
         drop(crate::load_progress::spawn_blocking(move || {
-            joycaption_thread(receiver, weights_dir, job_id, backend, load)
+            joycaption_thread(
+                receiver,
+                weights_dir,
+                job_id,
+                backend,
+                layer_residency,
+                load,
+            )
         }));
-        Self { calls }
+        Self {
+            calls,
+            admitted_plan: None,
+        }
+    }
+
+    pub(crate) fn with_admitted_plan(
+        mut self,
+        plan: Option<crate::admission::AdmittedPlan>,
+    ) -> Self {
+        self.admitted_plan = plan;
+        self
     }
 }
 
@@ -2760,11 +3238,10 @@ fn joycaption_thread(
     weights_dir: PathBuf,
     job_id: String,
     backend: String,
+    layer_residency: gen_core::core_llm::LayerResidency,
     load: CaptionerLoader,
 ) {
-    use gen_core::{
-        CaptionOptions, CaptionRequest, CaptionSampling, Image, LoadSpec, Progress, WeightsSource,
-    };
+    use gen_core::{CaptionOptions, CaptionRequest, CaptionSampling, Image, Progress};
     let backend = backend.to_uppercase();
     let mut load = Some(load);
     let mut captioner: Option<Box<dyn gen_core::Captioner>> = None;
@@ -2776,7 +3253,7 @@ fn joycaption_thread(
             );
             match loader(
                 JOYCAPTION_REPO,
-                &LoadSpec::new(WeightsSource::Dir(weights_dir.clone())),
+                &joycaption_load_spec(weights_dir.clone(), layer_residency),
             ) {
                 Ok(model) => {
                     emit_event(
@@ -2866,6 +3343,10 @@ impl BatchDescriber for JoyCaptionDescriber {
 
     fn parse_retries(&self) -> usize {
         JOYCAPTION_PARSE_RETRIES
+    }
+
+    fn admitted_memory_plan(&self) -> Option<&crate::admission::AdmittedPlan> {
+        self.admitted_plan.as_ref()
     }
 }
 
@@ -3288,8 +3769,8 @@ fn batch_describe_result(
     result
 }
 
-/// `result` with the describer's `decode` block (SW-7204) and `executionIdentity` (SW-F394), when
-/// it records them.
+/// `result` with the describer's `decode` block (SW-7204), `executionIdentity` (SW-F394), and
+/// canonical `memoryStrategy` stamp (SW-7421), when it records them.
 #[cfg(native_lane)]
 fn with_decode_record(mut result: JsonObject, describer: &dyn BatchDescriber) -> JsonObject {
     if let Some(decode) = describer.decode_record() {
@@ -3297,6 +3778,9 @@ fn with_decode_record(mut result: JsonObject, describer: &dyn BatchDescriber) ->
     }
     if let Some(identity) = describer.execution_identity() {
         result.insert("executionIdentity".to_owned(), identity);
+    }
+    if let Some(admitted) = describer.admitted_memory_plan() {
+        sceneworks_core::admission::stamp_memory_decision(&mut result, admitted);
     }
     result
 }
@@ -3328,21 +3812,42 @@ pub(crate) async fn run_dataset_batch_describe_job(
         return run_batch_describe(api, settings, job, request, &NoDescriber).await;
     }
     let describer: Box<dyn BatchDescriber> = match request.model {
-        DescribeModel::VisionCaptioner => Box::new(VisionCaptionerDescriber::new(
-            DescribeModel::VisionCaptioner,
-            resolve_app_managed_model_dir(
+        DescribeModel::VisionCaptioner => {
+            let admitted = admit_non_refusing_llm_vlm_job(
                 settings,
-                VISION_CAPTIONER_REPO,
-                "Vision Captioner model path",
-            )?,
-            job.id.clone(),
-        )),
+                &job.job_type,
+                &job.payload,
+                "vision_caption_qwen3vl_8b",
+                "vision_captioner_load",
+                true,
+            )
+            .await;
+            if let Some(warning) = admitted.warning.as_ref() {
+                crate::progress::report_memory_warning(api, settings, &job.id, warning).await;
+            }
+            Box::new(
+                VisionCaptionerDescriber::new(
+                    DescribeModel::VisionCaptioner,
+                    resolve_app_managed_model_dir(
+                        settings,
+                        VISION_CAPTIONER_REPO,
+                        "Vision Captioner model path",
+                    )?,
+                    job.id.clone(),
+                )
+                .with_composition(&admitted.composition)
+                .with_admitted_plan(Some(admitted.plan)),
+            )
+        }
         DescribeModel::Tiered(tiered) => {
             // Both refusals come before any image: the tier must be installed and fit here.
             let tier = request.tier.unwrap_or(tiered.default_tier);
             let weights_dir = tiered_describer_weights_dir(settings, tiered, tier)?;
-            // SW-7204: the installed block draft rides the load where `auto` prefers it; the
-            // engine prices it beside the target and drops it (never the tier) when it does not fit.
+            // SW-7204: the installed block draft rides the load where `auto` prefers it; under
+            // SW-7421 (E6, E11), SW-7430 (OPT-3), and SW-7432 (OPT-5), the optimized composition
+            // drops the optional block draft, shadow LM head, and batched speculation (`B = 1`)
+            // and enables sequential layer residency (`OPT-1`) when the live budget covers only
+            // the minimum.
             let block_draft = crate::block_draft::installed_block_draft(
                 &settings.data_dir,
                 tiered.model_id,
@@ -3350,8 +3855,9 @@ pub(crate) async fn run_dataset_batch_describe_job(
             );
             let (mut spec, requirements) =
                 vision_describer_load(&weights_dir, block_draft.as_ref());
-            tiered_describer_memory_admission(
+            let admitted = tiered_describer_memory_admission_plan(
                 settings,
+                &job.job_type,
                 &job.payload,
                 tiered,
                 tier,
@@ -3359,29 +3865,72 @@ pub(crate) async fn run_dataset_batch_describe_job(
                 &requirements,
             )
             .await?;
+            if let Some(warning) = admitted.warning.as_ref() {
+                crate::progress::report_memory_warning(api, settings, &job.id, warning).await;
+            }
+            let effective_block_draft =
+                block_draft.filter(|_| admitted.composition.allow_block_draft);
             Box::new(
                 VisionCaptionerDescriber::new(request.model, weights_dir, job.id.clone())
-                    .with_block_draft(block_draft)
+                    .with_block_draft(effective_block_draft)
+                    .with_composition(&admitted.composition)
+                    .with_admitted_plan(Some(admitted.plan))
                     .with_tensor_parallel(spec.tensor_parallel),
             )
         }
-        DescribeModel::Loop => Box::new(
-            VisionCaptionerDescriber::new(
-                DescribeModel::Loop,
-                crate::loop_utility::weights_dir(settings, &job.payload).await?,
-                job.id.clone(),
+        DescribeModel::Loop => {
+            let (weights_dir, admitted) = crate::loop_utility::weights_dir_with_admission(
+                settings,
+                &job.job_type,
+                &job.payload,
             )
-            .with_mtp_head_source(
-                crate::loop_utility::installed_mtp_head(&settings.data_dir, &job.payload)
-                    .map(|dir| dir.to_string_lossy().into_owned()),
-            ),
-        ),
-        DescribeModel::JoyCaption => Box::new(JoyCaptionDescriber::spawn(
-            resolve_app_managed_model_dir(settings, JOYCAPTION_REPO, "JoyCaption model path")?,
-            job.id.clone(),
-            backend_label(&settings.gpu_id).to_owned(),
-            Box::new(crate::inference_runtime::load_captioner),
-        )),
+            .await?;
+            if let Some(warning) = admitted.warning.as_ref() {
+                crate::progress::report_memory_warning(api, settings, &job.id, warning).await;
+            }
+            let mtp_head_source = admitted
+                .composition
+                .allow_mtp_head
+                .then(|| {
+                    crate::loop_utility::installed_mtp_head(&settings.data_dir, &job.payload)
+                        .map(|dir| dir.to_string_lossy().into_owned())
+                })
+                .flatten();
+            Box::new(
+                VisionCaptionerDescriber::new(DescribeModel::Loop, weights_dir, job.id.clone())
+                    .with_mtp_head_source(mtp_head_source)
+                    .with_composition(&admitted.composition)
+                    .with_admitted_plan(Some(admitted.plan)),
+            )
+        }
+        DescribeModel::JoyCaption => {
+            let admitted = admit_non_refusing_llm_vlm_job(
+                settings,
+                &job.job_type,
+                &job.payload,
+                "joycaption_beta_one",
+                "joycaption_load",
+                true,
+            )
+            .await;
+            if let Some(warning) = admitted.warning.as_ref() {
+                crate::progress::report_memory_warning(api, settings, &job.id, warning).await;
+            }
+            Box::new(
+                JoyCaptionDescriber::spawn_with_layer_residency(
+                    resolve_app_managed_model_dir(
+                        settings,
+                        JOYCAPTION_REPO,
+                        "JoyCaption model path",
+                    )?,
+                    job.id.clone(),
+                    backend_label(&settings.gpu_id).to_owned(),
+                    admitted.composition.layer_residency,
+                    Box::new(crate::inference_runtime::load_captioner),
+                )
+                .with_admitted_plan(Some(admitted.plan)),
+            )
+        }
     };
     run_batch_describe(api, settings, job, request, describer.as_ref()).await
 }

@@ -34,7 +34,8 @@ mod imp {
     use crate::control_preprocess::{control_kind_label, PreprocessResources};
     use crate::paths::resolve_dataset_item_path;
     use crate::training_jobs::{
-        parse_plan, run_training_execution, training_progress, validate_training_plan,
+        parse_plan, run_training_execution_with_admission, training_progress,
+        validate_training_plan,
     };
 
     /// YOLO person-gate confidence floor when `advanced.personGate` is on — drop a target with no
@@ -88,6 +89,7 @@ mod imp {
         api: &ApiClient,
         settings: &Settings,
         job: &JobSnapshot,
+        admission: crate::admission::training::TrainingExecutionAdmission,
     ) -> WorkerResult<()> {
         let backend = backend_label(&settings.gpu_id);
         let mut plan = parse_plan(&job.payload)?;
@@ -382,7 +384,7 @@ mod imp {
 
         // Hand off to the shared native-training executor (progress streaming, cancellation, overlay
         // write + result post-back). It maps `krea_control` → the `krea_2_control` engine trainer.
-        run_training_execution(api, settings, job, &plan).await
+        run_training_execution_with_admission(api, settings, job, &plan, admission).await
     }
 
     /// Map a `controlType` label onto a [`ControlKind`]. Absent/blank defaults to pose (the studio
@@ -571,9 +573,14 @@ mod imp {
             .expect("job snapshot");
             let api = ApiClient::new(&settings);
 
-            let error = run_control_training_job(&api, &settings, &job)
-                .await
-                .expect_err("out-of-root output is rejected");
+            let error = run_control_training_job(
+                &api,
+                &settings,
+                &job,
+                crate::admission::training::TrainingExecutionAdmission::default(),
+            )
+            .await
+            .expect_err("out-of-root output is rejected");
             assert!(
                 error.to_string().contains("Training outputDir"),
                 "confinement validation must win before network/GPU setup: {error:?}"
@@ -593,6 +600,7 @@ pub(crate) async fn run_control_training_job(
     _api: &crate::ApiClient,
     _settings: &crate::Settings,
     job: &sceneworks_core::contracts::JobSnapshot,
+    _admission: crate::admission::training::TrainingExecutionAdmission,
 ) -> crate::WorkerResult<()> {
     Err(crate::WorkerError::InvalidPayload(format!(
         "control_training job {} requires a native control trainer (macOS mlx or off-Mac \

@@ -873,9 +873,10 @@ pub fn requested_runtime_variant_typed(
 /// and the worker's portable guard re-derives the closure it verifies from the SAME function, so
 /// the two can never select different tiers:
 ///
-/// * a training job's base model: the plan's base tier (LTX-2.5 / the MLX LTX kernel train the
-///   packed q4; MiniMax-H3-Image trains its plan's `advanced.baseTier`, bf16 when absent; every
-///   other base trains bf16);
+/// * a training job's base model: the plan's base tier (an explicitly opted-in QLoRA target trains
+///   its frozen `advanced.baseTier`, defaulting to `q4` on LTX and `bf16` elsewhere; LTX-2.5 / the
+///   MLX LTX kernel train the packed `q4`; MiniMax-H3-Image trains its plan's `advanced.baseTier`,
+///   `bf16` when absent; every other base trains `bf16`);
 /// * a MiniMax-H3-Image prompt expansion's expander (`modelManifestEntry`): its frozen `peTier`;
 /// * anything else: the request's explicit tier ([`requested_runtime_variant`]).
 ///
@@ -903,15 +904,25 @@ pub fn admitted_runtime_variant(
                 .get("kernel")
                 .and_then(Value::as_str)
                 .ok_or("training plan has no native kernel")?;
-            let tier = if base == "ltx_2_5" || kernel == "ltx_mlx_lora" {
+            let advanced = payload
+                .get("plan")
+                .and_then(|plan| plan.pointer("/config/advanced"))
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            let tier = if crate::training::supports_qlora_quantized_base(kernel, base)
+                && crate::training::qlora_quantized_base_opt_in(&advanced)
+                    .map_err(|error| error.detail)?
+            {
+                let default_tier = if base == "ltx_2_5" || kernel == "ltx_mlx_lora" {
+                    "q4"
+                } else {
+                    "bf16"
+                };
+                crate::training::qlora_base_tier(&advanced)?.unwrap_or(default_tier)
+            } else if base == "ltx_2_5" || kernel == "ltx_mlx_lora" {
                 "q4"
             } else if crate::training::is_minimax_h3_image_training_kernel(kernel) {
-                let advanced = payload
-                    .get("plan")
-                    .and_then(|plan| plan.pointer("/config/advanced"))
-                    .and_then(Value::as_object)
-                    .cloned()
-                    .unwrap_or_default();
                 crate::training::minimax_h3_image_base_tier(&advanced)?.unwrap_or("bf16")
             } else {
                 "bf16"
@@ -2485,6 +2496,124 @@ mod tests {
                 None
             );
         }
+    }
+
+    /// SW-7436 (OPT-9): an explicitly opted-in QLoRA training plan selects its frozen `baseTier`
+    /// (`q4`/`q8`/`bf16`) in `admitted_runtime_variant`, matching the exact OS-specific row in the
+    /// portable artifact closure. Without `qloraQuantizedBase = true`, every non-LTX target stays
+    /// on `bf16` and LTX stays on `q4`.
+    #[test]
+    fn sw7436_qlora_admitted_runtime_variant_matches_frozen_tier_only_on_explicit_opt_in() {
+        use crate::contracts::JobType;
+        let entry = |id: &str| {
+            Value::Object(
+                crate::builtin_manifests::builtin_model_entry(id)
+                    .unwrap_or_else(|| panic!("{id} ships"))
+                    .clone(),
+            )
+        };
+        for (kernel, base_model, default_tier) in [
+            ("qwen_image_2_1_lora", "qwen_image_2_1", "bf16"),
+            ("krea_lora", "krea_2_raw", "bf16"),
+            ("wan_lora", "wan_2_2", "bf16"),
+            ("ltx_mlx_lora", "ltx_2_3", "q4"),
+            ("flux3_klein_lora", "flux3_klein_base", "bf16"),
+        ] {
+            let model_entry = entry(base_model);
+            // Default (qloraQuantizedBase absent/false): ignores baseTier and keeps default tier.
+            let default_payload = json!({
+                "plan": {
+                    "target": { "baseModel": base_model, "kernel": kernel },
+                    "config": { "advanced": { "baseTier": "q4" } }
+                }
+            });
+            assert_eq!(
+                admitted_runtime_variant(
+                    &JobType::LoraTrain,
+                    default_payload.as_object().unwrap(),
+                    "",
+                    base_model,
+                )
+                .unwrap()
+                .as_deref(),
+                Some(default_tier),
+                "{base_model} default"
+            );
+
+            // Explicit opt-in: honors frozen q4 / q8 / bf16 and builds matching OS closure rows.
+            for tier in ["q4", "q8", "bf16"] {
+                let opt_in = json!({
+                    "plan": {
+                        "target": { "baseModel": base_model, "kernel": kernel },
+                        "config": { "advanced": { "qloraQuantizedBase": true, "baseTier": tier } }
+                    }
+                });
+                let opt_in_obj = opt_in.as_object().unwrap();
+                assert_eq!(
+                    admitted_runtime_variant(&JobType::LoraTrain, opt_in_obj, "", base_model)
+                        .unwrap()
+                        .as_deref(),
+                    Some(tier),
+                    "{base_model} opt-in {tier}"
+                );
+                // LTX-2.3 only ships bf16 on macOS; packed q4/q8 exist on all three OSes.
+                for (os, backend) in [("macos", "mlx"), ("windows", "candle"), ("linux", "candle")]
+                {
+                    if base_model == "ltx_2_3" && tier == "bf16" && os != "macos" {
+                        continue;
+                    }
+                    let closure = selected_portable_model_artifact_closure(
+                        &model_entry,
+                        backend,
+                        os,
+                        Some(tier),
+                        opt_in_obj,
+                    )
+                    .unwrap_or_else(|error| panic!("{base_model} {os} {tier}: {error}"));
+                    let primary = closure["downloads"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|row| !is_co_requisite_download(row))
+                        .unwrap_or_else(|| panic!("{base_model} {os} {tier}: primary row"));
+                    assert_eq!(primary["variant"], tier, "{base_model} {os} {tier}");
+                }
+            }
+
+            // Explicit opt-in with `auto` / absent `baseTier` falls back to the target's default tier.
+            let auto_opt_in = json!({
+                "plan": {
+                    "target": { "baseModel": base_model, "kernel": kernel },
+                    "config": { "advanced": { "qloraQuantizedBase": true, "baseTier": "auto" } }
+                }
+            });
+            assert_eq!(
+                admitted_runtime_variant(
+                    &JobType::LoraTrain,
+                    auto_opt_in.as_object().unwrap(),
+                    "",
+                    base_model,
+                )
+                .unwrap()
+                .as_deref(),
+                Some(default_tier),
+                "{base_model} opt-in auto"
+            );
+        }
+
+        // Unsupported target (SDXL): always stays on bf16 even if raw payload sets qloraQuantizedBase.
+        let sdxl = json!({
+            "plan": {
+                "target": { "baseModel": "sdxl", "kernel": "sdxl_lora" },
+                "config": { "advanced": { "qloraQuantizedBase": true, "baseTier": "q4" } }
+            }
+        });
+        assert_eq!(
+            admitted_runtime_variant(&JobType::LoraTrain, sdxl.as_object().unwrap(), "", "sdxl")
+                .unwrap()
+                .as_deref(),
+            Some("bf16")
+        );
     }
 
     const REV_A: &str = "0123456789abcdef0123456789abcdef01234567";

@@ -51,25 +51,30 @@ use crate::WorkerResult;
 pub(super) async fn admit_conditioning_overlay(
     settings: &Settings,
     footprint: &ConditioningFootprint,
-) -> WorkerResult<()> {
+    minimum: Option<&crate::admission::ComputedMinimum>,
+    exact_replay: Option<&sceneworks_core::admission::ExactReplayPin>,
+) -> WorkerResult<Option<sceneworks_core::admission::MemoryWarning>> {
     let raw_budget = crate::admission::budget::probe_candle_vram_budget(&settings.gpu_id)
         .await
         .ok();
-    let (fit, _budget) = crate::admission::budget::probe_candle_vram_with_evict_reclaim(
+    let ((fit, warning), _budget) = crate::admission::budget::probe_candle_vram_with_evict_reclaim(
         &settings.gpu_id,
         raw_budget,
-        |budget| crate::conditioning_fit::decide(footprint, budget),
+        |budget| {
+            crate::conditioning_fit::decide_with_minimum(footprint, budget, minimum, exact_replay)
+        },
         // Evict the warm txt2img cache ONLY when reclaiming its pool turns a refusal into an admit.
         // Two refusals that differ only in their reported free number are the same non-outcome, and an
         // already-admitting gate has nothing to gain — so neither triggers a pointless evict.
-        |raw, reclaimed| {
+        |(raw, _), (reclaimed, _)| {
             matches!(raw, ConditioningFit::TooBig { .. })
                 && !matches!(reclaimed, ConditioningFit::TooBig { .. })
         },
         crate::generator_cache::evict_cached_generator,
     )
     .await?;
-    crate::conditioning_fit::admit(&fit, footprint, &settings.gpu_id)
+    crate::conditioning_fit::admit(&fit, footprint, &settings.gpu_id)?;
+    Ok(warning)
 }
 
 /// Build a footprint from a lane's already-resolved base dir + overlay path(s) and admit it. The shape
@@ -80,8 +85,10 @@ pub(super) async fn admit_conditioning_paths(
     overlay_label: &'static str,
     base_dir: &Path,
     overlays: &[&Path],
-) -> WorkerResult<()> {
+    minimum: Option<&crate::admission::ComputedMinimum>,
+    exact_replay: Option<&sceneworks_core::admission::ExactReplayPin>,
+) -> WorkerResult<Option<sceneworks_core::admission::MemoryWarning>> {
     let footprint =
         ConditioningFootprint::from_paths(model_label, overlay_label, base_dir, overlays);
-    admit_conditioning_overlay(settings, &footprint).await
+    admit_conditioning_overlay(settings, &footprint, minimum, exact_replay).await
 }

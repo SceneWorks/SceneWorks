@@ -929,6 +929,13 @@ pub(crate) async fn create_training_dataset_caption_job(
         )
         .await?;
     }
+    let memory_warning = crate::jobs::evaluate_submit_memory_warning(
+        &state,
+        &JobType::TrainingCaption,
+        &job_payload,
+        &requested_gpu,
+    )
+    .await?;
     let portable_binding = portable_training_binding(
         &state,
         &JobType::TrainingCaption,
@@ -948,6 +955,7 @@ pub(crate) async fn create_training_dataset_caption_job(
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning,
             },
             None,
             None,
@@ -1141,6 +1149,7 @@ pub(crate) async fn create_training_dataset_parquet_import_job(
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning: None,
             },
             None,
             None,
@@ -1351,6 +1360,7 @@ pub(crate) async fn create_training_dataset_analysis_job(
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning: None,
             },
             None,
             None,
@@ -1465,6 +1475,7 @@ pub(crate) async fn create_training_dataset_face_analysis_job(
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning: None,
             },
             None,
             None,
@@ -1646,6 +1657,13 @@ pub(crate) async fn create_training_dataset_subject_mask_job(
         &mut job_payload,
     )
     .await?;
+    let memory_warning = crate::jobs::evaluate_submit_memory_warning(
+        &state,
+        &JobType::DatasetSubjectMask,
+        &job_payload,
+        &requested_gpu,
+    )
+    .await?;
     let portable_binding = portable_training_binding(
         &state,
         &JobType::DatasetSubjectMask,
@@ -1665,6 +1683,7 @@ pub(crate) async fn create_training_dataset_subject_mask_job(
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning,
             },
             None,
             None,
@@ -1818,6 +1837,13 @@ pub(crate) async fn create_training_dataset_batch_describe_job(
         }
     }
     let requested_gpu = payload.requested_gpu;
+    let memory_warning = crate::jobs::evaluate_submit_memory_warning(
+        &state,
+        &JobType::DatasetBatchDescribe,
+        &job_payload,
+        &requested_gpu,
+    )
+    .await?;
     // Freeze the exact source each worker route loads (for a tiered describer, that tier's row on
     // that platform) now, like the other dataset jobs, so a claim runs only what was admitted.
     let portable_binding = portable_training_binding(
@@ -1839,6 +1865,7 @@ pub(crate) async fn create_training_dataset_batch_describe_job(
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning,
             },
             None,
             None,
@@ -2355,6 +2382,13 @@ pub(crate) async fn create_training_dataset_upscale_job(
         &mut job_payload,
     )
     .await?;
+    let memory_warning = crate::jobs::evaluate_submit_memory_warning(
+        &state,
+        &JobType::DatasetUpscale,
+        &job_payload,
+        &requested_gpu,
+    )
+    .await?;
     let portable_binding = portable_training_binding(
         &state,
         &JobType::DatasetUpscale,
@@ -2374,6 +2408,7 @@ pub(crate) async fn create_training_dataset_upscale_job(
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning,
             },
             None,
             None,
@@ -2716,6 +2751,8 @@ struct ValidatedTrainingSubmission {
     subject_mask_consumer: Option<&'static str>,
     is_control: bool,
     is_base_checkpoint: bool,
+    qlora_quantized_base: bool,
+    qlora_base_tier: Option<String>,
     preset_metadata: Option<TrainingPresetProvenance>,
     output_name: String,
 }
@@ -2819,6 +2856,8 @@ fn validate_training_submission(
     let controls = execution.iris;
     let training_adapter = execution.training_adapter;
     let subject_mask_consumer = execution.subject_mask_consumer;
+    let qlora_quantized_base = execution.common.qlora_quantized_base;
+    let qlora_base_tier = execution.common.qlora_base_tier;
     // ControlNet training (epic 10159) reuses this submit path — same target registry, dataset
     // resolution, plan build, and output/guardrail plumbing — but produces a control branch, not a
     // LoRA. A `ControlBranch` target enqueues the orchestrated `control_training` job (render the
@@ -2883,6 +2922,8 @@ fn validate_training_submission(
         subject_mask_consumer,
         is_control,
         is_base_checkpoint,
+        qlora_quantized_base,
+        qlora_base_tier,
         preset_metadata,
         output_name,
     })
@@ -2911,6 +2952,8 @@ async fn prepare_training_submission(
         subject_mask_consumer,
         is_control,
         is_base_checkpoint,
+        qlora_quantized_base,
+        qlora_base_tier,
         preset_metadata,
         output_name,
     } = validated;
@@ -2955,6 +2998,28 @@ async fn prepare_training_submission(
     // is pre-allocated so the plan can embed its own `jobId`/`sourceJobId`.
     let data_dir = state.settings.data_dir.clone();
     let mut base_model_path = resolve_base_model_path(target, &data_dir);
+    // Explicit user opt-in QLoRA (SW-7436 / OPT-9): when `qloraQuantizedBase = true` on a
+    // supported large DiT trainer, allow selecting an installed packed Q8/Q4 tier directory
+    // instead of requiring the dense `bf16/` tier. Freeze the resolved tier into
+    // `advanced.baseTier` (mirroring MiniMax-H3-Image below) so portable admission and the
+    // worker's source guard bind and verify the exact packed tier the trainer loads. Never runs
+    // when `qloraQuantizedBase = false`.
+    let qlora_supported = sceneworks_core::training::supports_qlora_quantized_base(
+        &target.kernel,
+        &target.base_model,
+    );
+    let qlora_packed_base = if qlora_quantized_base && qlora_supported {
+        resolve_qlora_packed_base_dir(&data_dir, target, qlora_base_tier.as_deref())
+    } else {
+        None
+    };
+    if let Some((tier, ref packed_dir)) = qlora_packed_base {
+        payload.config.advanced.insert(
+            sceneworks_core::training::MINIMAX_H3_IMAGE_BASE_TIER_KEY.to_owned(),
+            Value::String(tier.to_owned()),
+        );
+        base_model_path = packed_dir.display().to_string();
+    }
     // MiniMax-H3-Image (SW-7103) trains over an installed tier, which may be a packed q8/q4
     // directory of the re-host rather than the bf16 snapshot `resolve_base_model_path` names.
     // Freeze the tier the trainer will load (`advanced.baseTier`) and its directory into the plan,
@@ -3121,9 +3186,13 @@ async fn prepare_training_submission(
             {
                 return Err(ApiError::bad_request(message));
             }
-        } else if let Some(message) = training_base_unavailable_message(
+        } else if qlora_packed_base.is_some() {
+            // Explicit user opt-in QLoRA resolved a complete packed Q4/Q8 tier on disk (SW-7436).
+        } else if let Some(message) = training_base_unavailable_message_with_qlora(
             training_base_model_status(&data_dir, target),
             &target.base_model,
+            qlora_quantized_base && qlora_supported,
+            qlora_base_tier.as_deref(),
         ) {
             return Err(ApiError::bad_request(message));
         }
@@ -3149,16 +3218,13 @@ async fn prepare_training_submission(
                 ));
             }
         }
-        // A FULL base fine-tune (sc-14056) trains every DiT weight, so it holds the full-precision
-        // master weights + optimizer state + (without gradient checkpointing, sc-14989) the whole
-        // retained backward graph — an envelope far larger than a frozen-base LoRA run, and one that at
-        // production resolution exceeds any consumer Mac. Refuse a full-tune this machine can't hold,
-        // platform-aware, with an actionable message. Only the full path needs this; a LoRA/LoKr run
-        // rides the base-installed check above. Inert for non-full runs and for non-MLX platforms
-        // (the worker probe returns no budget), and a no-op when the base isn't installed.
-        // Iris-3B (sc-25685/sc-25686): a routed training lane is never admitted unbounded. On the
-        // co-located macOS API the declared unified-memory floor refuses an undersized Mac here,
-        // before a job exists; the worker repeats the gate on every lane (VRAM on Candle).
+        // Iris-3B (sc-25685/sc-25686, SW-7422 / E10): today's catalog-only Iris refusal rule
+        // (`IRIS_MEMORY_FLOORS_GIB`) refuses an undersized co-located Mac before a job exists, and
+        // the worker repeats the exact same rule before the source guard on every lane (VRAM on
+        // Candle). Measuring a model never changes what this rule refuses. Non-Iris LoRA, full
+        // fine-tune, and ControlNet runs are never refused here (`D8`); all training lanes receive
+        // their catalog-only submit capacity warning in `enqueue_training_submission` before
+        // binding capture (`E4`).
         if sceneworks_core::training::iris::is_iris_training_kernel(&target.kernel) {
             if let Some(refusal) = sceneworks_core::iris_training::admit_iris_training_api(
                 &target.base_model,
@@ -3445,6 +3511,13 @@ async fn enqueue_training_submission(
         training_job_type,
         source_job_id,
     } = prepared;
+    let memory_warning = crate::jobs::evaluate_submit_memory_warning(
+        &state,
+        &training_job_type,
+        &job_payload,
+        &requested_gpu,
+    )
+    .await?;
     let portable_binding =
         portable_training_binding(&state, &training_job_type, &job_payload, &requested_gpu).await?;
     let job = store_call(state.clone(), move |store, _timeout| {
@@ -3461,6 +3534,7 @@ async fn enqueue_training_submission(
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning,
             },
             portable_binding.as_ref(),
         )
@@ -3826,10 +3900,11 @@ fn bf16_component_tree_present(bf16: &FsPath) -> bool {
 }
 
 /// LTX is the packed-training exception to the dense-tier rule: both native trainers run QLoRA
-/// directly against the SceneWorks turnkey's `q4/` tier and its sibling Gemma encoder. Pin the exact
-/// LTX files so a partial, generation-only download cannot pass the run gate.
-fn ltx_q4_tier_files_present(snapshot: &FsPath) -> bool {
-    let q4 = snapshot.join("q4");
+/// directly against the SceneWorks turnkey's packed tier (`q4/` by default, or `q8/` under
+/// explicit QLoRA opt-in) and its sibling Gemma encoder. Pin the exact LTX files so a partial,
+/// generation-only download cannot pass the run gate.
+fn ltx_packed_tier_files_present(snapshot: &FsPath, tier: &str) -> bool {
+    let dir = snapshot.join(tier);
     [
         "quantize_config.json",
         "transformer.safetensors",
@@ -3838,7 +3913,11 @@ fn ltx_q4_tier_files_present(snapshot: &FsPath) -> bool {
         "vae_encoder.safetensors",
     ]
     .iter()
-    .all(|file| q4.join(file).is_file())
+    .all(|file| dir.join(file).is_file())
+}
+
+fn ltx_q4_tier_files_present(snapshot: &FsPath) -> bool {
+    ltx_packed_tier_files_present(snapshot, "q4")
 }
 
 /// Whether this target runs QLoRA against the FLAT packed `q4/` LTX-2.3 turnkey tier — as opposed to
@@ -3956,11 +4035,17 @@ fn ltx23_packed_training_status(snapshots: &[PathBuf]) -> TrainingBaseStatus {
     }
 }
 
-/// LTX-2.5 is also packed-Q4 training, but its undistilled training identity is nested under
-/// `dev/q4/` and self-contains its Gemma-4 text encoder. Pin the same complete component set
-/// the generation worker requires so a partial nested install cannot pass the training gate.
-fn ltx25_q4_training_tier_present(snapshot: &FsPath) -> bool {
-    let q4 = snapshot.join(sceneworks_core::training_paths::ltx25_training_tier_subdirectory());
+/// LTX-2.5 is also packed-tier training, but its undistilled training identity is nested under
+/// `dev/{tier}/` (`dev/q4/` by default, or `dev/q8/` under explicit QLoRA opt-in) and self-contains
+/// its Gemma-4 text encoder. Pin the same complete component set the generation worker requires so
+/// a partial nested install cannot pass the training gate.
+fn ltx25_packed_tier_files_present(snapshot: &FsPath, tier: &str) -> bool {
+    let Some(subdirectory) =
+        sceneworks_core::training_paths::ltx25_training_tier_subdirectory_for(tier)
+    else {
+        return false;
+    };
+    let dir = snapshot.join(subdirectory);
     [
         "split_model.json",
         "transformer.safetensors",
@@ -3977,7 +4062,11 @@ fn ltx25_q4_training_tier_present(snapshot: &FsPath) -> bool {
         "duration_head.safetensors",
     ]
     .iter()
-    .all(|file| q4.join(file).is_file())
+    .all(|file| dir.join(file).is_file())
+}
+
+fn ltx25_q4_training_tier_present(snapshot: &FsPath) -> bool {
+    ltx25_packed_tier_files_present(snapshot, "q4")
 }
 
 /// The tier subdirectory training reads, as path segments so the caller joins them with the
@@ -4424,6 +4513,185 @@ pub(crate) fn quantized_generation_repos(base_model: &str) -> &'static [&'static
     }
 }
 
+/// Resolve an installed packed `q8`/`q4` base tier and directory for an explicitly opted-in QLoRA
+/// DiT training run (`SW-7436` / `OPT-9`).
+///
+/// Only called when the user explicitly set `qloraQuantizedBase = true` on a supported large DiT
+/// trainer (`qwen_image_2_1`, `wan`, `ltx`, `sd3_5`, `krea`, `z_image`, `flux3`). Never called
+/// when `qloraQuantizedBase = false` (the default), preserving exact dense `bf16` resolution and
+/// `TrainingTierMissing` behavior.
+pub(crate) fn resolve_qlora_packed_base_dir(
+    data_dir: &FsPath,
+    target: &TrainingTarget,
+    preferred_tier: Option<&str>,
+) -> Option<(&'static str, PathBuf)> {
+    resolve_qlora_packed_base_dir_for_os(data_dir, target, preferred_tier, std::env::consts::OS)
+}
+
+/// Platform-strict implementation of [`resolve_qlora_packed_base_dir`], parameterized by `os`
+/// (`"macos"`, `"windows"`, `"linux"`) so unit tests can prove both MLX and Candle GGML twin
+/// lookup on any host.
+///
+/// Resolves each candidate tier (`q8`/`q4`) strictly through the catalog's OS-visible source
+/// (`builtin_platform_tier_source` / `tier_download_for_os`) so Candle/CUDA on Windows/Linux
+/// matches `-candle` / `-candle-ggml` twin repos and macOS MLX matches `-mlx` repos only — never
+/// crossing `-mlx` <-> `-candle` — and verifies full family tier completeness before admitting.
+pub(crate) fn resolve_qlora_packed_base_dir_for_os(
+    data_dir: &FsPath,
+    target: &TrainingTarget,
+    preferred_tier: Option<&str>,
+    os: &str,
+) -> Option<(&'static str, PathBuf)> {
+    use sceneworks_core::model_artifacts::platform_tiers::{
+        builtin_platform_tier_source, tier_download_for_os,
+    };
+
+    if !sceneworks_core::training::supports_qlora_quantized_base(&target.kernel, &target.base_model)
+    {
+        return None;
+    }
+    if preferred_tier.is_some_and(|tier| tier.eq_ignore_ascii_case("bf16")) {
+        return None;
+    }
+    let candidates: &[&'static str] = match preferred_tier {
+        Some(tier) if tier.eq_ignore_ascii_case("q8") => &["q8"],
+        Some(tier) if tier.eq_ignore_ascii_case("q4") => &["q4"],
+        None => &["q8", "q4"],
+        Some(_) => return None,
+    };
+
+    // FLUX.3 (`flux3_klein_base`): packed `q8`/`q4` tiers are catalog-pinned local derivations
+    // paired with the verified pinned publisher snapshot's text encoder and autoencoder.
+    if target.base_model == sceneworks_core::training::flux3::BASE_ID {
+        for &tier in candidates {
+            if let Some(dir) = sceneworks_core::produced_artifacts::flux3_training_derived_tier_dir(
+                data_dir, tier, os,
+            ) {
+                return Some((tier, dir));
+            }
+        }
+        return None;
+    }
+
+    let base_repo = target
+        .base_model_repo
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or_default();
+
+    for &tier in candidates {
+        // Resolve the single platform-strict repo (plus optional pinned revision/files) for
+        // `(target.base_model, tier, os)`. Never cross `-mlx` <-> `-candle` repos.
+        let (repo, pinned): (String, Option<(String, Vec<String>)>) = if let Some(source) =
+            builtin_platform_tier_source(&target.base_model, tier, os, base_repo)
+        {
+            (source.repo, Some((source.revision, source.files)))
+        } else if let Some(spec) = sceneworks_core::registry::builtin_model_spec(&target.base_model)
+        {
+            let Some(downloads) = spec.product.fields.get("downloads") else {
+                continue;
+            };
+            let entry = serde_json::json!({ "downloads": downloads });
+            let Some(row) = tier_download_for_os(&entry, tier, os) else {
+                continue;
+            };
+            let Some(repo) = row
+                .get("repo")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|repo| !repo.is_empty())
+            else {
+                continue;
+            };
+            let revision = row
+                .get("revision")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|rev| !rev.is_empty())
+                .map(str::to_owned);
+            let files = row
+                .get("files")
+                .and_then(Value::as_array)
+                .map(|files| {
+                    files
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default();
+            (repo.to_owned(), revision.map(|rev| (rev, files)))
+        } else if !base_repo.is_empty() {
+            (base_repo.to_owned(), None)
+        } else {
+            continue;
+        };
+
+        let mut snapshots = Vec::new();
+        if let Some((ref revision, ref files)) = pinned {
+            if let Some(pinned_snapshot) =
+                sceneworks_core::hf_snapshot::huggingface_pinned_tier_snapshot_dir(
+                    data_dir, &repo, revision, files,
+                )
+            {
+                snapshots.push(pinned_snapshot);
+            }
+        }
+        if let Some(cache_path) = huggingface_repo_cache_path(data_dir, &repo) {
+            for snapshot in huggingface_snapshot_dirs(&cache_path) {
+                if !snapshots.contains(&snapshot) {
+                    snapshots.push(snapshot);
+                }
+            }
+        }
+
+        for snapshot in &snapshots {
+            if target.base_model == "ltx_2_5" {
+                if let Some(subdirectory) =
+                    sceneworks_core::training_paths::ltx25_training_tier_subdirectory_for(tier)
+                {
+                    if ltx25_packed_tier_files_present(snapshot, tier) {
+                        return Some((tier, snapshot.join(subdirectory)));
+                    }
+                }
+            } else if target.kernel == "ltx_mlx_lora" {
+                let gemma_ready = ltx_gemma_co_requisite_present(&snapshots, snapshot)
+                    || sceneworks_core::text_encoder_selection::ltx_catalog_gemma_dir(data_dir)
+                        .is_some();
+                if ltx_packed_tier_files_present(snapshot, tier) && gemma_ready {
+                    return Some((tier, snapshot.join(tier)));
+                }
+            } else if matches!(
+                target.base_model.as_str(),
+                "wan_2_2" | "wan_2_2_t2v_14b" | "wan_2_2_i2v_14b"
+            ) {
+                let dir = snapshot.join(tier);
+                let complete = if os == "macos" {
+                    sceneworks_core::mlx_tier_completeness::wan_tier_complete(&dir)
+                } else {
+                    let is_a14b = matches!(
+                        target.base_model.as_str(),
+                        "wan_2_2_t2v_14b" | "wan_2_2_i2v_14b"
+                    );
+                    bf16_component_tree_present(&dir)
+                        && dir.join("tokenizer").is_dir()
+                        && (!is_a14b || dir.join("transformer_2").is_dir())
+                };
+                if complete {
+                    return Some((tier, dir));
+                }
+            } else if snapshot_is_tiered_turnkey(snapshot) {
+                let dir = snapshot.join(tier);
+                if bf16_component_tree_present(&dir) {
+                    return Some((tier, dir));
+                }
+            }
+        }
+    }
+
+    None
+}
+
 /// Thin boolean wrapper over [`training_base_model_status`]: `true` only when the dense training
 /// weights are ready. Test-only — production wants the richer status for its actionable messages
 /// (sc-13860); the readiness tests only care ready-or-not.
@@ -4623,15 +4891,44 @@ pub(crate) fn trained_adapter_license_fields(target: &TrainingTarget) -> JsonObj
 /// generally, packed q4 for LTX QLoRA; and `TrainingCoRequisiteMissing` says the tier is there and
 /// names the co-requisite that isn't, so the reader is not sent to re-install weights they already
 /// hold (#2953). Split out as a pure fn so the wording is unit-testable without the API.
+#[cfg(test)]
 pub(crate) fn training_base_unavailable_message(
     status: TrainingBaseStatus,
     base_model: &str,
 ) -> Option<String> {
+    training_base_unavailable_message_with_qlora(status, base_model, false, None)
+}
+
+/// QLoRA-aware sibling of [`training_base_unavailable_message`] (`SW-7436` / `OPT-9`):
+/// when `qlora_quantized_base = true` and `qlora_base_tier` explicitly names `"q4"` or `"q8"`
+/// (and that packed tier was not resolved on disk), refuse explicitly naming the missing packed
+/// tier — never silently falling back to dense `bf16` even if `bf16` is installed (`Ready`).
+pub(crate) fn training_base_unavailable_message_with_qlora(
+    status: TrainingBaseStatus,
+    base_model: &str,
+    qlora_quantized_base: bool,
+    qlora_base_tier: Option<&str>,
+) -> Option<String> {
+    if qlora_quantized_base {
+        if let Some(tier @ ("q4" | "q8")) = qlora_base_tier {
+            return Some(format!(
+                "The requested packed '{tier}' QLoRA tier for base model '{base_model}' is not \
+                 installed or is incomplete. Install the {tier} tier from the model catalog \
+                 before starting a real QLoRA training run (dry runs work without it)."
+            ));
+        }
+    }
     match status {
         TrainingBaseStatus::Ready => None,
         TrainingBaseStatus::TrainingTierMissing => {
             let tier = if matches!(base_model, "ltx_2_3" | "ltx_2_5") {
-                "packed q4"
+                if qlora_quantized_base {
+                    "packed q8 or q4"
+                } else {
+                    "packed q4"
+                }
+            } else if qlora_quantized_base {
+                "packed (q8/q4) or full-precision (bf16)"
             } else {
                 "full-precision (bf16)"
             };

@@ -2793,6 +2793,14 @@
             "persistenceKey": "sceneworks-studio-image-baseline-project"
           },
           {
+            "role": "checkbox",
+            "label": "Diffusion step caching",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "disabledReason": "Optional TeaCache / First-Block Cache acceleration for multi-step DiTs. Off by default; skips DiT block evaluations on low-change steps for faster renders with slight output differences."
+          },
+          {
             "role": "textbox",
             "label": "Negative prompt",
             "value": "",

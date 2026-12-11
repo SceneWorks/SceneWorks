@@ -91,6 +91,7 @@ fn enqueue(store: &JobsStore, tier: &str, gpu: &str) -> JobSnapshot {
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning: None,
             },
             None,
             None,

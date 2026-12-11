@@ -187,6 +187,7 @@ pub(crate) fn evaluate_shared_image_priced_and_pag(
         pag_workspace_bytes,
         None,
         sdxl_endpoints,
+        None,
     )
 }
 
@@ -239,6 +240,7 @@ pub(crate) fn evaluate_shared_image_priced_with_resources(
         0,
         None,
         sdxl_endpoints,
+        None,
     )
 }
 
@@ -269,6 +271,7 @@ pub(crate) fn evaluate_shared_image_priced_with_resources_and_pag(
     pag_workspace_bytes: u64,
     ideogram_demand: Option<&crate::memory_strategy::ideogram46::Demand>,
     sdxl_endpoints: Option<&SdxlCudaMemoryEndpoints>,
+    minimum: Option<&crate::admission::ComputedMinimum>,
 ) -> WorkerResult<Option<CandleMemoryEvaluation>> {
     let dev_contract = if ideogram_demand.is_some()
         && matches!(overlay, None | Some("lora"))
@@ -327,10 +330,68 @@ pub(crate) fn evaluate_shared_image_priced_with_resources_and_pag(
         pag_workspace_bytes,
         dev_pricing.as_ref().zip(dev_contract.as_ref()),
         sdxl_endpoints,
+        minimum,
+    )
+}
+
+/// Minimum-aware sibling of [`evaluate_shared_image_priced_with_resources_and_pag`]
+/// (`SW-7419` / `MMA-3`, `D4`, `E5`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn evaluate_shared_image_priced_with_resources_and_pag_and_minimum(
+    engine_id: &'static str,
+    model_id: &str,
+    spec: &LoadSpec,
+    artifact_is_certified: bool,
+    manifest: &JsonObject<String, Value>,
+    tier_key: &str,
+    request_mode_value: &str,
+    overlay: Option<&str>,
+    geometry: MemoryGeometry,
+    has_reference: bool,
+    use_pid: bool,
+    has_phases: bool,
+    request_has_phases: bool,
+    budget: Option<VramBudget>,
+    reserve_gb: f64,
+    predicted_peak_gb: Option<f64>,
+    runtime_overlay_bytes: u64,
+    cache_state: MemoryCacheState,
+    prefix_kv_cache_surcharge: Option<u64>,
+    reference_resources: Option<&gen_core::MemoryReferenceResourceFacts>,
+    pag_workspace_bytes: u64,
+    sdxl_endpoints: Option<&SdxlCudaMemoryEndpoints>,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+) -> WorkerResult<Option<CandleMemoryEvaluation>> {
+    evaluate_shared_image_priced_with_resources_and_pag(
+        engine_id,
+        model_id,
+        spec,
+        artifact_is_certified,
+        manifest,
+        tier_key,
+        request_mode_value,
+        overlay,
+        geometry,
+        has_reference,
+        use_pid,
+        has_phases,
+        request_has_phases,
+        budget,
+        reserve_gb,
+        predicted_peak_gb,
+        runtime_overlay_bytes,
+        cache_state,
+        prefix_kv_cache_surcharge,
+        reference_resources,
+        pag_workspace_bytes,
+        None,
+        sdxl_endpoints,
+        minimum,
     )
 }
 
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn evaluate_shared_image(
     engine_id: &'static str,
     model_id: &str,
@@ -376,6 +437,7 @@ pub(crate) fn evaluate_shared_image(
         0,
         None,
         None,
+        None,
     )
 }
 
@@ -408,6 +470,7 @@ pub(crate) fn evaluate_shared_image_dispatch(
         &gen_core::MemoryProviderContract,
     )>,
     sdxl_endpoints: Option<&SdxlCudaMemoryEndpoints>,
+    minimum: Option<&crate::admission::ComputedMinimum>,
 ) -> WorkerResult<Option<CandleMemoryEvaluation>> {
     let (contract_override, provider_overlay_override, provider_mode_override) =
         if spec.load_shape_declaration_result == gen_core::LoadShapeDeclarationResult::Eligible {
@@ -475,7 +538,7 @@ pub(crate) fn evaluate_shared_image_dispatch(
         Some((pricing, contract)) if !pricing.has_anchors() => Some(contract.clone()),
         dev => contract_override.or_else(|| dev.map(|(_, contract)| contract.clone())),
     };
-    evaluate_shared_image_inner_priced_with_resources(
+    evaluate_shared_image_inner_priced_with_resources_and_minimum(
         engine_id,
         model_id,
         spec,
@@ -505,6 +568,7 @@ pub(crate) fn evaluate_shared_image_dispatch(
         pag_workspace_bytes,
         dev_pricing.map(|(pricing, _)| pricing),
         sdxl_endpoints,
+        minimum,
     )
 }
 
@@ -621,6 +685,56 @@ pub(crate) fn evaluate_shared_bespoke_image(
     )
 }
 
+/// Minimum-aware sibling of [`evaluate_shared_bespoke_image`] (`SW-7419` / `MMA-3`, `D4`, `E5`).
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(any(test, feature = "backend-candle")), allow(dead_code))]
+pub(crate) fn evaluate_shared_bespoke_image_with_minimum(
+    engine_id: &'static str,
+    model_id: &str,
+    spec: &LoadSpec,
+    artifact_is_certified: bool,
+    manifest: &JsonObject<String, Value>,
+    tier_key: &str,
+    request_mode_value: &str,
+    overlay: Option<&str>,
+    geometry: MemoryGeometry,
+    has_reference: bool,
+    use_pid: bool,
+    has_phases: bool,
+    budget: Option<VramBudget>,
+    reserve_gb: f64,
+    predicted_peak_gb: Option<f64>,
+    runtime_overlay_bytes: u64,
+    cache_state: MemoryCacheState,
+    contract: gen_core::MemoryProviderContract,
+    request_evidence_revision: &'static str,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+) -> WorkerResult<Option<CandleMemoryEvaluation>> {
+    evaluate_shared_bespoke_image_with_pag_and_minimum(
+        engine_id,
+        model_id,
+        spec,
+        artifact_is_certified,
+        manifest,
+        tier_key,
+        request_mode_value,
+        overlay,
+        geometry,
+        has_reference,
+        use_pid,
+        has_phases,
+        budget,
+        reserve_gb,
+        predicted_peak_gb,
+        runtime_overlay_bytes,
+        cache_state,
+        contract,
+        request_evidence_revision,
+        0,
+        minimum,
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn evaluate_shared_bespoke_image_with_pag(
     engine_id: &'static str,
@@ -643,6 +757,55 @@ pub(crate) fn evaluate_shared_bespoke_image_with_pag(
     contract: gen_core::MemoryProviderContract,
     request_evidence_revision: &'static str,
     pag_workspace_bytes: u64,
+) -> WorkerResult<Option<CandleMemoryEvaluation>> {
+    evaluate_shared_bespoke_image_with_pag_and_minimum(
+        engine_id,
+        model_id,
+        spec,
+        artifact_is_certified,
+        manifest,
+        tier_key,
+        request_mode_value,
+        overlay,
+        geometry,
+        has_reference,
+        use_pid,
+        has_phases,
+        budget,
+        reserve_gb,
+        predicted_peak_gb,
+        runtime_overlay_bytes,
+        cache_state,
+        contract,
+        request_evidence_revision,
+        pag_workspace_bytes,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn evaluate_shared_bespoke_image_with_pag_and_minimum(
+    engine_id: &'static str,
+    model_id: &str,
+    spec: &LoadSpec,
+    artifact_is_certified: bool,
+    manifest: &JsonObject<String, Value>,
+    tier_key: &str,
+    request_mode_value: &str,
+    overlay: Option<&str>,
+    geometry: MemoryGeometry,
+    has_reference: bool,
+    use_pid: bool,
+    has_phases: bool,
+    budget: Option<VramBudget>,
+    reserve_gb: f64,
+    predicted_peak_gb: Option<f64>,
+    runtime_overlay_bytes: u64,
+    cache_state: MemoryCacheState,
+    contract: gen_core::MemoryProviderContract,
+    request_evidence_revision: &'static str,
+    pag_workspace_bytes: u64,
+    minimum: Option<&crate::admission::ComputedMinimum>,
 ) -> WorkerResult<Option<CandleMemoryEvaluation>> {
     let expected_revision = match engine_id {
         "pulid_flux" => crate::memory_route_registry::PULID_FLUX_REQUEST_EVIDENCE_REVISION,
@@ -687,7 +850,7 @@ pub(crate) fn evaluate_shared_bespoke_image_with_pag(
     } else {
         overlay.map(str::to_owned)
     };
-    evaluate_shared_image_inner_priced_with_resources(
+    evaluate_shared_image_inner_priced_with_resources_and_minimum(
         engine_id,
         model_id,
         spec,
@@ -717,6 +880,7 @@ pub(crate) fn evaluate_shared_bespoke_image_with_pag(
         pag_workspace_bytes,
         None,
         None,
+        minimum,
     )
 }
 
@@ -869,6 +1033,73 @@ pub(crate) fn evaluate_shared_image_inner_priced_with_resources(
     pag_workspace_bytes: u64,
     dev_pricing: Option<&crate::memory_strategy::ideogram46::Pricing<'_>>,
     sdxl_endpoints: Option<&SdxlCudaMemoryEndpoints>,
+) -> WorkerResult<Option<CandleMemoryEvaluation>> {
+    evaluate_shared_image_inner_priced_with_resources_and_minimum(
+        engine_id,
+        model_id,
+        spec,
+        artifact_is_certified,
+        manifest,
+        tier_key,
+        request_mode_value,
+        overlay,
+        provider_overlay,
+        geometry,
+        has_reference,
+        use_pid,
+        worker_multipass,
+        request_has_phases,
+        budget,
+        reserve_gb,
+        predicted_peak_gb,
+        runtime_overlay_bytes,
+        cache_state,
+        provider_mode_override,
+        contract_override,
+        request_evidence_revision_override,
+        ladder_anchors_override,
+        prefix_kv_cache_surcharge,
+        reference_resources,
+        reference_workspace_bytes,
+        pag_workspace_bytes,
+        dev_pricing,
+        sdxl_endpoints,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn evaluate_shared_image_inner_priced_with_resources_and_minimum(
+    engine_id: &'static str,
+    model_id: &str,
+    spec: &LoadSpec,
+    artifact_is_certified: bool,
+    manifest: &JsonObject<String, Value>,
+    tier_key: &str,
+    request_mode_value: &str,
+    overlay: Option<&str>,
+    provider_overlay: Option<&str>,
+    geometry: MemoryGeometry,
+    has_reference: bool,
+    use_pid: bool,
+    worker_multipass: bool,
+    request_has_phases: bool,
+    budget: Option<VramBudget>,
+    reserve_gb: f64,
+    predicted_peak_gb: Option<f64>,
+    runtime_overlay_bytes: u64,
+    cache_state: MemoryCacheState,
+    provider_mode_override: Option<&str>,
+    contract_override: Option<gen_core::MemoryProviderContract>,
+    request_evidence_revision_override: Option<&'static str>,
+    ladder_anchors_override: Option<CandleLadderAnchors<'_>>,
+    prefix_kv_cache_surcharge: Option<u64>,
+    reference_resources: Option<&gen_core::MemoryReferenceResourceFacts>,
+    reference_workspace_bytes: u64,
+    pag_workspace_bytes: u64,
+    dev_pricing: Option<&crate::memory_strategy::ideogram46::Pricing<'_>>,
+    sdxl_endpoints: Option<&SdxlCudaMemoryEndpoints>,
+    minimum: Option<&crate::admission::ComputedMinimum>,
 ) -> WorkerResult<Option<CandleMemoryEvaluation>> {
     let Some(registered_revision) =
         crate::memory_route_registry::candle_gate_evidence_revision(engine_id).or_else(|| {
@@ -1203,6 +1434,9 @@ pub(crate) fn evaluate_shared_image_inner_priced_with_resources(
             // observation; the ladder store carries no operating envelopes.
             regime_anchors: Vec::new(),
             observed_operating_envelopes: Vec::new(),
+            training_anchors: Vec::new(),
+            llm_vlm_anchors: Vec::new(),
+            audio_anchors: Vec::new(),
         });
     let endpoint_anchors = endpoint_anchor_store
         .as_ref()
@@ -1493,6 +1727,56 @@ pub(crate) fn evaluate_shared_image_inner_priced_with_resources(
                 available_gb,
                 format!("{model_id}/{tier_key} needs about {needed_gb:.1} GiB of VRAM with {available_gb:.1} GiB available."),
             ));
+        }
+        // SW-7419 / MMA-3 (D4, E5): when no candidate fits the selector's estimate (`Reject`, never
+        // structural `Unverified`), check whether the live VRAM budget covers the cell minimum. If
+        // so (and the request is not exact-replay pinned), admit the optimized composition instead
+        // of rejecting.
+        if dev_pricing.is_none() && matches!(selected, Selection::Reject { .. }) {
+            let allow_streamed_blocks =
+                !(engine_id == "krea_2_turbo" && provider_overlay.is_some());
+            let allowed_strategies =
+                crate::admission::image::AllowedMemoryStrategies::for_candle_image(
+                    true,
+                    allow_streamed_blocks,
+                );
+            if let Some(min) = minimum.filter(|min| {
+                !min.exact_replay_pinned
+                    && min.domain == crate::admission::BudgetDomain::DeviceVram
+                    && allowed_strategies.allows_minimum(min)
+            }) {
+                let default_reserve = crate::admission::budget::gib_to_bytes_rounded(reserve_gb);
+                let effective_reserve = min.reserve_rule.resolve_reserve_bytes(default_reserve);
+                let free_bytes = crate::admission::budget::gib_to_bytes_rounded(budget.free_gb);
+                let live_budget_bytes = free_bytes.saturating_sub(effective_reserve);
+                if live_budget_bytes >= min.minimum_bytes {
+                    tracing::info!(
+                        event = "candle_shared_ladder_minimum_override_admitted",
+                        route = engine_id,
+                        model = %model_id,
+                        tier = tier_key,
+                        minimum_bytes = min.minimum_bytes,
+                        live_budget_bytes,
+                        basis = min.basis.as_key(),
+                        "live Candle budget covers cell minimum; admitting optimized composition instead of shared-ladder reject (D4)"
+                    );
+                    return Ok(Some(minimum_override_candle_evaluation(
+                        &contract,
+                        tier_key,
+                        provider_mode_override.unwrap_or(request_mode_value),
+                        provider_overlay,
+                        geometry,
+                        has_reference,
+                        use_pid,
+                        request_has_phases,
+                        Some(budget),
+                        reserve_gb,
+                        cache_state,
+                        min,
+                        request_evidence_revision,
+                    )));
+                }
+            }
         }
         if receipt_priced {
             return Err(WorkerError::InvalidPayload(format!(

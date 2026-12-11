@@ -811,3 +811,214 @@ pub fn flux3_converted_bundle_check(root: &Path, package: &Path) -> Result<(), S
         .map_err(|e| e.to_string())?;
     Ok(())
 }
+
+/// Resolve and verify the catalog-pinned local derivation directory for one FLUX 3 tier on
+/// `platform` (`SW-7065` / `LANE-6`, `SW-7436` / `OPT-9`).
+pub fn flux3_derived_tier_dir(
+    data_dir: &Path,
+    manifest_entry: &crate::contracts::JsonObject,
+    tier: crate::image_request::Flux3Tier,
+    platform: &str,
+) -> Result<PathBuf, String> {
+    let model_id = manifest_entry
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or("flux3_klein");
+    verified_derived_tier_dir(
+        data_dir,
+        manifest_entry.get("downloads"),
+        model_id,
+        tier.key(),
+        platform,
+    )
+}
+
+/// Return a locally derived tier only if its installed identity matches the selected catalog row.
+pub fn verified_derived_tier_dir(
+    data_dir: &Path,
+    downloads: Option<&Value>,
+    model_id: &str,
+    tier: &str,
+    platform: &str,
+) -> Result<PathBuf, String> {
+    use crate::model_artifacts::artifact_selection::{
+        derived_snapshot_state, local_derivation, local_derivation_snapshot_dir,
+        DerivedSnapshotState,
+    };
+
+    let rows: Vec<&Value> = downloads
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|row| {
+            row.get("variant").and_then(Value::as_str) == Some(tier)
+                && row.get("localDerivation").is_some()
+                && row
+                    .get("platforms")
+                    .and_then(Value::as_array)
+                    .is_none_or(|platforms| platforms.iter().any(|p| p.as_str() == Some(platform)))
+        })
+        .collect();
+    let [row] = rows.as_slice() else {
+        if rows.is_empty() && model_id == "flux3_klein_base" {
+            return Err(format!(
+                "{model_id}: the {} package is unavailable without verified base conversion \
+                 output size and SHA-256 catalog pins. \
+                 Distilled pins and dense fallback are not accepted.",
+                tier
+            ));
+        }
+        return Err(format!(
+            "{model_id}: the catalog declares {} {} derivations for {platform}; exactly one \
+             is required",
+            rows.len(),
+            tier
+        ));
+    };
+    let derivation = local_derivation(row)
+        .ok_or_else(|| format!("{model_id}: the {} derivation row is malformed", tier))?;
+    let dir = local_derivation_snapshot_dir(data_dir, model_id, tier, &derivation)
+        .ok_or_else(|| format!("{model_id}: the {} derivation names no plain path", tier))?;
+    match derived_snapshot_state(&dir, &derivation) {
+        DerivedSnapshotState::Verified => Ok(dir),
+        DerivedSnapshotState::Absent => Err(format!(
+            "{model_id}: the {} package is not installed; install the {} tier (it is \
+             converted on this machine from the pinned original)",
+            tier, tier
+        )),
+        DerivedSnapshotState::Invalid(why) => Err(format!(
+            "{model_id}: the installed {} package does not match its pinned conversion \
+             ({why}); reinstall the {} tier",
+            tier, tier
+        )),
+    }
+}
+
+/// Existence- and containment-check one non-dense FLUX 3 package: `config.json` declares the
+/// tier's quantization marker, `model.safetensors` is present, and the encoder / autoencoder its
+/// config names resolve INSIDE the snapshot. Returns `(package, text encoder, autoencoder)`.
+pub fn resolve_flux3_package(
+    tier: crate::image_request::Flux3Tier,
+    snapshot_root: &Path,
+    package_dir: &Path,
+) -> Result<(PathBuf, PathBuf, PathBuf), String> {
+    let is_plain_relative = |path: &str| {
+        let path = Path::new(path);
+        !path.as_os_str().is_empty()
+            && path
+                .components()
+                .all(|component| matches!(component, std::path::Component::Normal(_)))
+    };
+    let incomplete = |what: &str, path: &Path| {
+        format!(
+            "flux3_klein: the {} package is incomplete — {what} {} is missing; reinstall the \
+             tier (it is never substituted by another)",
+            tier.key(),
+            path.display()
+        )
+    };
+    let canonical =
+        |path: &Path, what: &str| std::fs::canonicalize(path).map_err(|_| incomplete(what, path));
+    let root = canonical(snapshot_root, "the pinned snapshot")?;
+    let package = canonical(package_dir, "the package directory")?;
+    if tier.is_publisher_variant() && !package.starts_with(&root) {
+        return Err(format!(
+            "flux3_klein: the {} package {} resolves outside the pinned snapshot ({}); a \
+             linked package directory is refused",
+            tier.key(),
+            package_dir.display(),
+            package.display()
+        ));
+    }
+    for name in ["config.json", "model.safetensors"] {
+        let allowed_root = if tier.is_publisher_variant() {
+            snapshot_root
+        } else {
+            package_dir
+        };
+        flux3_snapshot_member(allowed_root, &package.join(name), false)?;
+    }
+    let config_path = package.join("config.json");
+    if !config_path.is_file() {
+        return Err(incomplete("the package config", &config_path));
+    }
+    let weights = package.join("model.safetensors");
+    if !weights.is_file() {
+        return Err(incomplete("the transformer", &weights));
+    }
+    let config: Value = std::fs::read(&config_path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .ok_or_else(|| {
+            format!(
+                "flux3_klein: the {} package config {} is not readable JSON",
+                tier.key(),
+                config_path.display()
+            )
+        })?;
+    let marker = config.get("quantization");
+    let marker_ok = if tier.is_publisher_variant() {
+        marker.and_then(Value::as_str) == Some(tier.key())
+    } else {
+        marker.is_some_and(Value::is_object)
+    };
+    if !marker_ok {
+        return Err(format!(
+            "flux3_klein: {} declares quantization {marker:?}, which is not the {} package",
+            config_path.display(),
+            tier.key()
+        ));
+    }
+    let relative = |section: &str| -> Result<PathBuf, String> {
+        config
+            .get(section)
+            .and_then(|section| section.get("path"))
+            .and_then(Value::as_str)
+            .filter(|path| is_plain_relative(path))
+            .map(|path| root.join(path))
+            .ok_or_else(|| {
+                format!(
+                    "flux3_klein: {} has no repository-relative {section}.path",
+                    config_path.display()
+                )
+            })
+    };
+    let text_encoder = relative("text_encoder")?;
+    if !text_encoder.is_dir() {
+        return Err(incomplete("the bundled text encoder", &text_encoder));
+    }
+    if !canonical(&text_encoder, "the bundled text encoder")?.starts_with(&root) {
+        return Err(format!(
+            "flux3_klein: the text encoder {} resolves outside the pinned snapshot",
+            text_encoder.display()
+        ));
+    }
+    let autoencoder = relative("vae")?;
+    if !autoencoder.is_file() {
+        return Err(incomplete("the autoencoder", &autoencoder));
+    }
+    flux3_snapshot_member(snapshot_root, &autoencoder, false)?;
+    Ok((package, text_encoder, autoencoder))
+}
+
+/// Resolve a verified locally-derived FLUX.3 Base packed (`q4`/`q8`) package for explicit user
+/// opt-in QLoRA training (`SW-7436` / `OPT-9`, `SW-7065` / `LANE-6`) on `os`.
+///
+/// Requires both the receipt-backed pinned publisher snapshot (which supplies the external
+/// `text_encoder` and `autoencoder` components) and the catalog-pinned derived package verified
+/// through [`flux3_derived_tier_dir`] + [`resolve_flux3_package`].
+pub fn flux3_training_derived_tier_dir(data_dir: &Path, tier: &str, os: &str) -> Option<PathBuf> {
+    use crate::image_request::Flux3Tier;
+    use crate::training::flux3::{BASE_ID, BASE_REPO, BASE_REVISION};
+    let flux3_tier = match tier {
+        "q4" => Flux3Tier::Q4,
+        "q8" => Flux3Tier::Q8,
+        _ => return None,
+    };
+    let publisher = flux3_receipted_snapshot(data_dir, BASE_REPO, BASE_REVISION, BASE_ID)?;
+    flux3_runtime_bundle_check(&publisher, BASE_ID).ok()?;
+    let entry = crate::builtin_manifests::builtin_model_entry(BASE_ID)?;
+    let derived_dir = flux3_derived_tier_dir(data_dir, entry, flux3_tier, os).ok()?;
+    let (package_dir, _, _) = resolve_flux3_package(flux3_tier, &publisher, &derived_dir).ok()?;
+    Some(package_dir)
+}

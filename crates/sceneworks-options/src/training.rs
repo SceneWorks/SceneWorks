@@ -18,6 +18,18 @@ const FLUX3: Predicate = Any(&[
     TrainingKernel("flux3_klein_lora"),
     TrainingKernel("flux3_klein_edit_lora"),
 ]);
+const QLORA_DIT: Predicate = Any(&[
+    TrainingKernel("qwen_image_2_1_lora"),
+    TrainingKernel("qwen_image_2_1_edit_lora"),
+    TrainingKernel("wan_lora"),
+    TrainingKernel("wan_moe_lora"),
+    TrainingKernel("ltx_mlx_lora"),
+    TrainingKernel("sd3_lora"),
+    TrainingKernel("krea_lora"),
+    TrainingKernel("z_image_lora"),
+    TrainingKernel("flux3_klein_lora"),
+    TrainingKernel("flux3_klein_edit_lora"),
+]);
 const MOSS: Predicate = TrainingKernel("moss_image_lora");
 const LTX25: Predicate = TrainingId("ltx_2_5_video_lora");
 
@@ -165,9 +177,18 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         .compat("Optional on the wire; may be populated from a preset")
         .effects(&[effect!("nonempty", "include trigger in captions and output metadata", "TrainingPlan.output.trigger_words")]),
     config!("advanced", Object("TrainingConfig.advanced"), WhatToMake, "model_options"),
-    advanced!("baseTier", Text, Provider("densest installed MiniMax-H3-Image tier"), MachineBudget, "MiniMax-H3-Image training base tier")
-        .applies(Any(&[TrainingKernel("minimax_h3_image_lora"), TrainingKernel("minimax_h3_image_edit_lora")]))
-        .limits(&["training::minimax_h3_image_base_tier: auto, bf16, q8 or q4"]),
+    advanced!("baseTier", Text, Provider("densest installed MiniMax-H3-Image tier"), MachineBudget, "MiniMax-H3-Image / QLoRA training base tier")
+        .applies(Any(&[TrainingKernel("minimax_h3_image_lora"), TrainingKernel("minimax_h3_image_edit_lora"), QLORA_DIT]))
+        .limits(&["training::minimax_h3_image_base_tier / training::qlora_base_tier: auto, bf16, q8 or q4 (non-H3 requires qloraQuantizedBase = true)"]),
+    advanced!("qloraQuantizedBase", Bool, Literal("false"), WhatToMake, "TrainingConfig.qlora_quantized_base")
+        .aliases(&["qlora_quantized_base"])
+        .applies(QLORA_DIT)
+        .limits(&["training::validate_training_config_for_target: explicit user opt-in for LoRA/LoKr over packed Q4/Q8 base; never combined with full_finetune; never auto-enabled"])
+        .ui("QLoRA quantized base", "checkbox"),
+    advanced!("optimizerPrecision", Text, Literal("\"fp32\""), WhatToMake, "TrainingConfig.optimizer_precision")
+        .aliases(&["optimizer_precision"])
+        .limits(&["training::optimizer_precision_setting: fp32 (default) or int8 (blockwise 8-bit AdamW); explicit user opt-in only"])
+        .ui("Optimizer precision", "text"),
     common!("weightDecay", Number, WhatToMake, "weight_decay", "0"),
     common!("lrScheduler", Text, WhatToMake, "lr_scheduler", "constant").limits(&["target.limits.lrSchedulers","training::SUPPORTED_LR_SCHEDULERS"]),
     common!("lrWarmupSteps", Integer, WhatToMake, "lr_warmup_steps", "0").limits(&[MICRO_STEPS]),
@@ -365,6 +386,9 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     nested!("iris", "caption_fields", Strings, Target("defaults.advanced.iris.caption_fields"), WhatToMake, GENERATION, IRIS_GENERATION_RULE).ui("Caption fields", "list"),
     nested!("iris", "on_caption_overflow", Text, Target("defaults.advanced.iris.on_caption_overflow"), WhatToMake, GENERATION, IRIS_GENERATION_RULE).ui("Caption overflow", "text"),
     nested!("iris", "text_conditioning", Text, Target("defaults.advanced.iris.text_conditioning"), MachineBudget, GENERATION, IRIS_GENERATION_RULE).ui("Text conditioning", "text"),
+    nested!("iris", "repa_conditioning", Text, Literal("\"on_the_fly\""), MachineBudget, GENERATION, IRIS_GENERATION_RULE).ui("REPA conditioning", "text"),
+    nested!("iris", "optimizer_offload", Text, Literal("\"none\""), MachineBudget, GENERATION_OR_DEPTH, "training::iris::validate_iris_training_config / depth::validate_depth_config").ui("Optimizer offload", "text"),
+    nested!("iris", "optimizer_precision", Text, Literal("\"fp32\""), WhatToMake, GENERATION_OR_DEPTH, "training::iris::validate_iris_training_config / depth::validate_depth_config").ui("Optimizer precision", "text"),
     nested!("iris", "keep_last_checkpoints", Integer, Target("defaults.advanced.iris.keep_last_checkpoints"), Context, GENERATION_OR_DEPTH, "training::iris::validate_iris_training_config / depth::validate_depth_config").ui("Keep last checkpoints", "number"),
     nested!("iris", "milestone_steps", Numbers, Target("defaults.advanced.iris.milestone_steps"), Context, GENERATION_OR_DEPTH, "training::iris::validate_iris_training_config / depth::validate_depth_config").ui("Milestone steps", "list"),
     nested!("iris", "resume_data_policy", Text, Literal("\"exact\""), Context, GENERATION_OR_DEPTH, "training::iris::validate_iris_training_config / depth::validate_depth_config").ui("Resume data policy", "text"),
@@ -436,6 +460,8 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     nested!("iris_restore", "export_dtype", Text, Target("defaults.advanced.iris_restore.export_dtype"), WhatToMake, RESTORE, IRIS_RESTORE_RULE).ui("Export precision", "text"),
     nested!("iris_restore", "preview_weights", Text, Provider("gen_core_iris::restoration_train::RestoreTrainPlan::resolve.preview_weights"), Context, RESTORE, IRIS_RESTORE_RULE).ui("Preview weights", "text"),
     nested!("iris_restore", "lora_init", Text, Provider("gen_core_iris::restoration_train::RestoreTrainPlan::resolve.lora_init"), WhatToMake, RESTORE, IRIS_RESTORE_RULE).limits(&[IRIS_RESTORE_RULE, "networkType lora only: the trainers apply it to LoRA factors"]).ui("Adapter init", "text"),
+    nested!("iris_restore", "optimizer_offload", Text, Literal("\"none\""), MachineBudget, RESTORE, IRIS_RESTORE_RULE).ui("Optimizer offload", "text"),
+    nested!("iris_restore", "optimizer_precision", Text, Literal("\"fp32\""), WhatToMake, RESTORE, IRIS_RESTORE_RULE).ui("Optimizer precision", "text"),
     // Iris nested controls. The worker owns paths and distributed process identity.
     nested!("iris.tracking", "project", Text, Absent, Context, GENERATION, "training::iris::curricula::validate_tracking").ui("Tracking project", "text"),
     nested!("iris.tracking", "tags", Strings, Absent, Context, GENERATION, "training::iris::curricula::validate_tracking").ui("Tracking tags", "list"),

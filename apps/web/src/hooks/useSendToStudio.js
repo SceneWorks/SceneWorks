@@ -7,6 +7,7 @@ import { ADVANCED_MODE, SIMPLE_MODE } from "../simple/uiMode.js";
 import { modelsApi } from "../api/modelsResources.js";
 import { assetsApi } from "../api/assetsResources.js";
 import { ensureFullAsset, isSummaryAsset } from "../assetCatalog.js";
+import { isMossImage } from "../mossImageIdentity.js";
 
 function guardAction(requestPageExit, action) {
   if (!requestPageExit) return action;
@@ -151,18 +152,23 @@ export function useSendToStudio({
       return;
     }
     const launchProjectId = activeProjectRef.current?.id;
-    const { mossSeededRecipeReplay } = await import("../mossImageReplay.js");
-    if (activeProjectRef.current?.id !== launchProjectId) return;
     // Keep-seed replays THIS image's own seed for a byte-for-byte rerun (e.g. to
     // reproduce and upscale with PiD). assetSeed prefers the per-asset recipe over the
     // set's shared base seed, so reuse honors the exact image the user is viewing.
     // Null → Image Studio leaves the seed random (a close variation), the default.
     const seed = assetSeed(asset);
     const replaySeed = options.keepSeed && seed != null && seed !== "" ? seed : null;
+    const selectedModel = imageModels.find((entry) => entry.id === recipe.model) ?? recipe.model;
+    let replay = { recipe, replaySeed };
+    if (isMossImage(selectedModel)) {
+      const { mossSeededRecipeReplay } = await import("../mossImageReplay.js");
+      if (activeProjectRef.current?.id !== launchProjectId) return;
+      replay = mossSeededRecipeReplay(asset, recipe, replaySeed, selectedModel);
+    }
     setSelectedAssetId(asset.id);
     closePreview();
     await launchImageRecipe({
-      ...mossSeededRecipeReplay(asset, recipe, replaySeed, imageModels.find((entry) => entry.id === recipe.model) ?? recipe.model),
+      ...replay,
       assetId: asset.id,
       sourceAssetId: asset.lineage?.sourceAssetId ?? null,
     });

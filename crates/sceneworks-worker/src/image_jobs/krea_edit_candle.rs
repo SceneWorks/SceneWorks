@@ -418,7 +418,7 @@ pub(super) async fn generate_candle_krea_edit_stream(
     let pag_workspace_bytes = crate::execution_planner::request_pag_workspace_bytes(
         request, width, height, 1, steps, None,
     );
-    let offload_policy = admit_candle_base(
+    let (offload_policy, warning) = admit_candle_base(
         request,
         settings,
         &weights_dir,
@@ -428,6 +428,9 @@ pub(super) async fn generate_candle_krea_edit_stream(
         true,
     )
     .await?;
+    if let Some(warning) = warning {
+        crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+    }
     strategy_spec = strategy_spec.with_offload_policy(offload_policy);
     // Telemetry `repo` — the manifest `repo` else the Krea 2 Raw default.
     let repo = crate::payload::trimmed_string(request.model_manifest_entry.get("repo"))
@@ -462,8 +465,23 @@ pub(super) async fn generate_candle_krea_edit_stream(
         resolved_tier,
         adapter_resident_bytes,
     );
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        "candle",
+        resolved_tier,
+        width,
+        height,
+        1,
+        references.len() as u32,
+        adapter_resident_bytes.saturating_add(pag_workspace_bytes),
+        "edit_image",
+        exact_replay_pin.is_some(),
+    );
+    let reserve_gb = raw_budget.map_or(0.0, crate::vram_gate::ladder_reserve_gb);
     let memory_evaluation =
-        crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag(
+        crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag_and_minimum(
             descriptor_id,
             &request.model,
             &strategy_spec,
@@ -490,7 +508,7 @@ pub(super) async fn generate_candle_krea_edit_stream(
             false,
             false,
             budget,
-            raw_budget.map_or(0.0, crate::vram_gate::ladder_reserve_gb),
+            reserve_gb,
             predicted_peak_gb,
             adapter_resident_bytes,
             if reclaimable_gb > 0.0 {
@@ -502,7 +520,7 @@ pub(super) async fn generate_candle_krea_edit_stream(
             None,
             pag_workspace_bytes,
             None,
-            None,
+            cell_minimum.as_ref(),
         )?;
     let generation_memory = memory_evaluation
         .as_ref()

@@ -245,8 +245,8 @@ fn dispatch_ast_ignores_comments_strings_nested_matches_and_guarded_arms() {
         BTreeSet::from(["First".into(), "Second".into()])
     );
     let missing = super::UTILITY_DISPATCH.replacen(
-        "JobType::PromptRefine =>",
-        "_removed_prompt_refine =>",
+        "JobType::PromptRefine => run_prompt_refine_job",
+        "_removed_prompt_refine => run_prompt_refine_job",
         1,
     );
     assert_ne!(missing, super::UTILITY_DISPATCH);

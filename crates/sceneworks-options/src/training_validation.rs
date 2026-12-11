@@ -97,6 +97,139 @@ pub const GRADIENT_NOISE_SUPPORT_LIMIT: &str = "supportsGradientNoise";
 /// latent-perceptual losses) means exactly what an absent key means — off, or the knob's default.
 /// Every technique parser (submit-time validation and the worker's preflight alike) reads its keys
 /// through this one accessor, so the policy cannot differ between keys or between API and worker.
+/// Explicit user opt-in key for QLoRA training over packed Q4/Q8 frozen base weights (SW-7436 / OPT-9).
+/// Always `false` by default and NEVER auto-enabled by admission.
+pub const QLORA_QUANTIZED_BASE_KEY: &str = "qloraQuantizedBase";
+/// Snake-case wire alias for [`QLORA_QUANTIZED_BASE_KEY`] matching `gen_core_train::qlora::MODEL_OPTION_QLORA_QUANTIZED_BASE`.
+pub const QLORA_QUANTIZED_BASE_ALIAS: &str = "qlora_quantized_base";
+/// Explicit user opt-in key for optimizer state precision (`"fp32"` default | `"int8"`, SW-7436 / OPT-9).
+/// Always `"fp32"` by default and NEVER auto-enabled by admission.
+pub const OPTIMIZER_PRECISION_KEY: &str = "optimizerPrecision";
+/// Snake-case wire alias for [`OPTIMIZER_PRECISION_KEY`] matching `gen_core_train::qlora::MODEL_OPTION_OPTIMIZER_PRECISION`.
+pub const OPTIMIZER_PRECISION_ALIAS: &str = "optimizer_precision";
+pub const OPTIMIZER_PRECISION_FP32: &str = "fp32";
+pub const OPTIMIZER_PRECISION_INT8: &str = "int8";
+
+/// Whether `(kernel, base_model)` is one of the large DiT trainers that supports explicit user
+/// opt-in QLoRA over packed Q4/Q8 frozen base weights (`SW-7436` / `OPT-9`):
+/// `qwen_image_2_1`, `wan`, `ltx`, `sd3_5`, `krea`, `z_image`, and `flux3`.
+pub fn supports_qlora_quantized_base(kernel: &str, base_model: &str) -> bool {
+    matches!(
+        (kernel, base_model),
+        (
+            "qwen_image_2_1_lora" | "qwen_image_2_1_edit_lora",
+            "qwen_image_2_1"
+        ) | ("wan_lora", "wan_2_2")
+            | ("wan_moe_lora", "wan_2_2_t2v_14b" | "wan_2_2_i2v_14b")
+            | ("ltx_mlx_lora", "ltx_2_3" | "ltx_2_3_eros" | "ltx_2_5")
+            | ("sd3_lora", "sd3_5_large" | "sd3_5_medium")
+            | ("krea_lora", "krea_2_raw")
+            | ("z_image_lora", "z_image_turbo")
+            | (
+                "flux3_klein_lora" | "flux3_klein_edit_lora",
+                "flux3_klein_base"
+            )
+    )
+}
+
+/// Resolve the explicit user opt-in QLoRA toggle (`qloraQuantizedBase` / `qlora_quantized_base`).
+/// Defaults to `false` when absent or `null`; refuses non-booleans and explicit contradictions.
+pub fn qlora_quantized_base_opt_in(advanced: &JsonObject) -> Result<bool, ValidationRefusal> {
+    let parse_opt = |key: &str| -> Result<Option<bool>, ValidationRefusal> {
+        let Some(value) = technique_value(advanced, key) else {
+            return Ok(None);
+        };
+        value
+            .as_bool()
+            .map(Some)
+            .ok_or_else(|| refusal(key, format!("{key} must be a boolean (true or false).")))
+    };
+    let camel = parse_opt(QLORA_QUANTIZED_BASE_KEY)?;
+    let snake = parse_opt(QLORA_QUANTIZED_BASE_ALIAS)?;
+    if let (Some(c), Some(s)) = (camel, snake) {
+        if c != s {
+            return Err(refusal(
+                QLORA_QUANTIZED_BASE_KEY,
+                format!(
+                    "{QLORA_QUANTIZED_BASE_KEY} ({c}) contradicts {QLORA_QUANTIZED_BASE_ALIAS} ({s})."
+                ),
+            ));
+        }
+    }
+    Ok(camel.or(snake).unwrap_or(false))
+}
+
+/// Resolve the explicit user opt-in optimizer precision (`optimizerPrecision` / `optimizer_precision`).
+/// Defaults to `"fp32"` when absent or `null`; accepts only `"fp32"` or `"int8"`.
+pub fn optimizer_precision_setting(advanced: &JsonObject) -> Result<String, ValidationRefusal> {
+    let parse_opt = |key: &str| -> Result<Option<&'static str>, ValidationRefusal> {
+        let Some(value) = technique_value(advanced, key) else {
+            return Ok(None);
+        };
+        let Some(raw) = value.as_str() else {
+            return Err(refusal(
+                key,
+                format!("{key} must be a string (\"fp32\" or \"int8\")."),
+            ));
+        };
+        let trimmed = raw.trim();
+        if trimmed.eq_ignore_ascii_case(OPTIMIZER_PRECISION_FP32) {
+            Ok(Some(OPTIMIZER_PRECISION_FP32))
+        } else if trimmed.eq_ignore_ascii_case(OPTIMIZER_PRECISION_INT8) {
+            Ok(Some(OPTIMIZER_PRECISION_INT8))
+        } else {
+            Err(refusal(
+                key,
+                format!("{key} {trimmed:?} is unsupported (use \"fp32\" or \"int8\")."),
+            ))
+        }
+    };
+    let camel = parse_opt(OPTIMIZER_PRECISION_KEY)?;
+    let snake = parse_opt(OPTIMIZER_PRECISION_ALIAS)?;
+    if let (Some(c), Some(s)) = (camel, snake) {
+        if c != s {
+            return Err(refusal(
+                OPTIMIZER_PRECISION_KEY,
+                format!(
+                    "{OPTIMIZER_PRECISION_KEY} ({c:?}) contradicts {OPTIMIZER_PRECISION_ALIAS} ({s:?})."
+                ),
+            ));
+        }
+    }
+    Ok(camel
+        .or(snake)
+        .unwrap_or(OPTIMIZER_PRECISION_FP32)
+        .to_owned())
+}
+
+/// Resolve the optional packed base tier (`baseTier`) for an explicitly opted-in QLoRA DiT run.
+/// Accepts `auto` (None = prefer installed packed `q8`/`q4`, falling back to `bf16`), `bf16`, `q8`, `q4`.
+pub fn qlora_base_tier(advanced: &JsonObject) -> Result<Option<&'static str>, String> {
+    const BASE_TIER_KEY: &str = "baseTier";
+    const TIERS: [&str; 3] = ["bf16", "q8", "q4"];
+    let Some(value) = technique_value(advanced, BASE_TIER_KEY) else {
+        return Ok(None);
+    };
+    let Some(text) = value.as_str() else {
+        return Err(format!(
+            "{BASE_TIER_KEY} must be a string (auto, bf16, q8 or q4)."
+        ));
+    };
+    let text = text.trim();
+    if text.is_empty() || text.eq_ignore_ascii_case("auto") {
+        return Ok(None);
+    }
+    TIERS
+        .into_iter()
+        .find(|tier| tier.eq_ignore_ascii_case(text))
+        .map(Some)
+        .ok_or_else(|| {
+            format!(
+                "{BASE_TIER_KEY} {text:?} is not a supported base tier (use auto, bf16, q8 or q4)."
+            )
+        })
+}
+
 /// Resolve the MiniMax-H3-Image training base tier before a native training plan is built.
 pub fn minimax_h3_image_base_tier(advanced: &JsonObject) -> Result<Option<&'static str>, String> {
     const H3_BASE_TIER_KEY: &str = "baseTier";
@@ -873,6 +1006,36 @@ pub fn validate_training_config_for_target(
     validate_advertised_optimizer_limit(target, config)?;
     validate_prodigy_d_coef(config)?;
     validate_training_config(config)?;
+    let qlora_opt_in = qlora_quantized_base_opt_in(&config.advanced).map_err(|error| {
+        TrainingPlanError::InvalidField {
+            field: error.field,
+            message: error.detail,
+        }
+    })?;
+    if qlora_opt_in && !supports_qlora_quantized_base(&target.kernel, &target.base_model) {
+        return Err(TrainingPlanError::InvalidField {
+            field: QLORA_QUANTIZED_BASE_KEY.to_owned(),
+            message: format!(
+                "qloraQuantizedBase is supported only on large DiT LoRA trainers (qwen_image_2_1, \
+                 wan, ltx, sd3_5, krea, z_image, flux3); '{}' does not support QLoRA quantized base training.",
+                target.id
+            ),
+        });
+    }
+    if qlora_opt_in && config_is_full_finetune(config) {
+        return Err(TrainingPlanError::InvalidField {
+            field: QLORA_QUANTIZED_BASE_KEY.to_owned(),
+            message: "qloraQuantizedBase cannot be combined with full fine-tuning; QLoRA trains \
+                      LoRA/LoKr adapters over a frozen packed Q4/Q8 base."
+                .to_owned(),
+        });
+    }
+    optimizer_precision_setting(&config.advanced).map_err(|error| {
+        TrainingPlanError::InvalidField {
+            field: error.field,
+            message: error.detail,
+        }
+    })?;
     if matches!(
         target.kernel.as_str(),
         "minimax_h3_image_lora" | "minimax_h3_image_edit_lora"
@@ -883,10 +1046,17 @@ pub fn validate_training_config_for_target(
                 message,
             }
         })?;
+    } else if qlora_opt_in && supports_qlora_quantized_base(&target.kernel, &target.base_model) {
+        qlora_base_tier(&config.advanced).map_err(|message| TrainingPlanError::InvalidField {
+            field: "baseTier".to_owned(),
+            message,
+        })?;
     } else if config.advanced.contains_key("baseTier") {
         return Err(TrainingPlanError::InvalidField {
             field: "baseTier".to_owned(),
-            message: "baseTier is supported only by MiniMax-H3-Image training targets.".to_owned(),
+            message: "baseTier is supported only by MiniMax-H3-Image training targets or QLoRA \
+                      runs with qloraQuantizedBase enabled."
+                .to_owned(),
         });
     }
     if target.kernel == "moss_image_lora" {
@@ -2031,6 +2201,10 @@ pub fn validate_config_shape(config: &JsonObject) -> Result<(), ValidationRefusa
                             spec.key,
                             "memoryLimitBytes"
                                 | "memoryLimitFraction"
+                                | "qloraQuantizedBase"
+                                | "qlora_quantized_base"
+                                | "optimizerPrecision"
+                                | "optimizer_precision"
                                 | "trainingAdapterRepo"
                                 | "trainingAdapterVersion"
                                 | "iris"
@@ -2122,6 +2296,8 @@ pub fn validate_config_shape(config: &JsonObject) -> Result<(), ValidationRefusa
             }
         }
         training_output_scope(advanced)?;
+        qlora_quantized_base_opt_in(advanced)?;
+        optimizer_precision_setting(advanced)?;
     }
     Ok(())
 }
@@ -2374,6 +2550,16 @@ pub struct ResolvedTrainingAdvanced {
     pub control_type: Option<String>,
     pub output_scope: String,
     pub requested_gpu: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub qlora_quantized_base: bool,
+    #[serde(skip_serializing)]
+    pub qlora_base_tier: Option<String>,
+    #[serde(skip_serializing_if = "is_default_optimizer_precision")]
+    pub optimizer_precision: String,
+}
+
+fn is_default_optimizer_precision(value: &str) -> bool {
+    value == OPTIMIZER_PRECISION_FP32
 }
 
 /// Preserve the existing generic bf16/f32 lowering.
@@ -2452,6 +2638,52 @@ pub fn resolve_advanced_for_model(
     let mut result = resolve_advanced_for_kernel(advanced, kernel)?;
     result.network_type = network_type_for_model(advanced, kernel, base_model)?;
     result.full_finetune = result.network_type == "full";
+    if iris::is_iris_training_kernel(kernel) {
+        let bag_key = if base_model == "iris_3b_restore" {
+            iris::restore::RESTORE_OPTIONS_KEY
+        } else {
+            iris::IRIS_OPTIONS_KEY
+        };
+        if let Some(nested) = advanced
+            .get(bag_key)
+            .and_then(Value::as_object)
+            .and_then(|bag| bag.get("optimizer_precision"))
+            .filter(|value| !value.is_null())
+        {
+            let raw = nested.as_str().ok_or_else(|| {
+                refusal(
+                    format!("{bag_key}.optimizer_precision"),
+                    format!("{bag_key}.optimizer_precision must be \"fp32\" or \"int8\"."),
+                )
+            })?;
+            let normalized = if raw.trim().eq_ignore_ascii_case(OPTIMIZER_PRECISION_FP32) {
+                OPTIMIZER_PRECISION_FP32
+            } else if raw.trim().eq_ignore_ascii_case(OPTIMIZER_PRECISION_INT8) {
+                OPTIMIZER_PRECISION_INT8
+            } else {
+                return Err(refusal(
+                    format!("{bag_key}.optimizer_precision"),
+                    format!(
+                        "{bag_key}.optimizer_precision {raw:?} is unsupported (use \"fp32\" or \"int8\")."
+                    ),
+                ));
+            };
+            let top_present = technique_value(advanced, OPTIMIZER_PRECISION_KEY).is_some()
+                || technique_value(advanced, OPTIMIZER_PRECISION_ALIAS).is_some();
+            if top_present && result.optimizer_precision != normalized {
+                return Err(refusal(
+                    OPTIMIZER_PRECISION_KEY,
+                    format!(
+                        "optimizerPrecision ({:?}) contradicts {bag_key}.optimizer_precision ({normalized:?}).",
+                        result.optimizer_precision
+                    ),
+                ));
+            }
+            if result.optimizer_precision == OPTIMIZER_PRECISION_FP32 {
+                result.optimizer_precision = normalized.to_owned();
+            }
+        }
+    }
     Ok(result)
 }
 
@@ -2563,6 +2795,15 @@ pub fn resolve_advanced(
         control_type,
         output_scope: training_output_scope(advanced)?,
         requested_gpu: preflight_string(advanced, "requestedGpu", "auto")?,
+        qlora_quantized_base: qlora_quantized_base_opt_in(advanced)?,
+        qlora_base_tier: if qlora_quantized_base_opt_in(advanced)? {
+            qlora_base_tier(advanced)
+                .map_err(|detail| refusal("baseTier", detail))?
+                .map(str::to_owned)
+        } else {
+            None
+        },
+        optimizer_precision: optimizer_precision_setting(advanced)?,
     })
 }
 
@@ -2685,4 +2926,83 @@ pub fn parse_training_bucket_config(
         return Err("aspectRatioBuckets requires width/height/repeats rows.".to_owned());
     }
     Ok(parsed)
+}
+
+/// Pure training geometry and mode facts extracted from a [`TrainingConfig`] for
+/// minimum-memory admission (`SW-7422` / `MMA-6`), owned by the portable training policy so
+/// admission consumers never read raw `config.advanced` maps directly.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrainingAdmissionGeometry {
+    pub width: u32,
+    pub height: u32,
+    pub batch_size: u32,
+    pub is_full: bool,
+    pub gradient_checkpointing: bool,
+    pub rank: Option<u32>,
+    pub base_tier: Option<String>,
+}
+
+/// Extract the max-area training canvas, network mode, gradient-checkpointing toggle, adapter
+/// rank, and optional base tier from a [`TrainingConfig`].
+pub fn training_admission_geometry(config: &TrainingConfig) -> TrainingAdmissionGeometry {
+    let side = config.resolution.max(1);
+    let mut best_w = side;
+    let mut best_h = side;
+    let mut best_area = u64::from(best_w).saturating_mul(u64::from(best_h));
+    if let Ok(Some(parsed)) = parse_training_bucket_config(&config.advanced) {
+        match parsed {
+            ResolutionBucketConfig::Legacy(buckets) => {
+                for bucket in buckets {
+                    let s = bucket.resolution.max(1);
+                    let area = u64::from(s).saturating_mul(u64::from(s));
+                    if area > best_area {
+                        best_w = s;
+                        best_h = s;
+                        best_area = area;
+                    }
+                }
+            }
+            ResolutionBucketConfig::AspectRatio(buckets) => {
+                for bucket in buckets {
+                    let w = bucket.width.max(1);
+                    let h = bucket.height.max(1);
+                    let area = u64::from(w).saturating_mul(u64::from(h));
+                    if area > best_area {
+                        best_w = w;
+                        best_h = h;
+                        best_area = area;
+                    }
+                }
+            }
+        }
+    }
+    let network_type = config
+        .advanced
+        .get("networkType")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("lora");
+    let is_full = network_type.eq_ignore_ascii_case("full");
+    let gradient_checkpointing = config
+        .advanced
+        .get("gradientCheckpointing")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let base_tier = config
+        .advanced
+        .get("baseTier")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    TrainingAdmissionGeometry {
+        width: best_w,
+        height: best_h,
+        batch_size: config.batch_size.max(1),
+        is_full,
+        gradient_checkpointing,
+        rank: (!is_full).then_some(config.rank.max(1)),
+        base_tier,
+    }
 }

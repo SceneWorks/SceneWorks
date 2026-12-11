@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { mossAdvancedWire, mossTensorRef, reacquireMossTensors } from "./mossImageAdvanced.js";
 import { mossAdvancedIssue } from "./mossImageAdvancedValidation.js";
-import { mossSeededRecipeReplay, buildMossEditJobAdvanced } from "./mossImage.js";
+import { buildMossEditJobAdvanced } from "./mossImage.js";
+import { mossSeededRecipeReplay } from "./mossImageReplay.js";
 import { recipeFromWorkflowShare } from "./workflowShare.js";
 const artifact = (id, shape, dtype = "float32", sha = "a".repeat(64)) => ({ id, type: "tensor", tensor: { dtype, shape, byteLength: shape.reduce((a, b) => a * b, 1) * (dtype === "float32" ? 4 : 1), sha256: sha } });
 describe("native edit artifact transport and replay", () => {

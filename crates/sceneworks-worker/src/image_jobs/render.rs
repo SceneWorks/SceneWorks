@@ -218,6 +218,10 @@ pub(crate) struct LaneRgbaSurface<'a> {
     /// trajectory receipt (`lowResStartExecutionReport`, SW-6942) — is collected for provenance.
     pub(crate) low_res_start_report:
         Option<&'a std::cell::RefCell<Option<gen_core::LowResStartExecutionReport>>>,
+    /// Where the render's `GenerationReport::step_cache` — observed diffusion step-cache skipped
+    /// vs evaluated step telemetry (`stepCacheExecutionReport`, SW-7444) — is collected.
+    pub(crate) step_cache_report:
+        Option<&'a std::cell::RefCell<Option<gen_core::StepCacheTelemetry>>>,
     /// Ordinary img2img input for providers that consume `GenerationRequest::source_image`.
     pub(crate) source_image: Option<&'a (Image, f32)>,
     /// Request-local completed provider report; a caller forwards it with the
@@ -428,6 +432,9 @@ fn render_request_on_surface(
     if let Some(sink) = surface.low_res_start_report {
         *sink.borrow_mut() = report.low_res_start;
     }
+    if let Some(sink) = surface.step_cache_report {
+        *sink.borrow_mut() = report.step_cache;
+    }
     let output = report
         .output
         .ok_or_else(|| WorkerError::Engine("generator produced no output".to_owned()))?;
@@ -524,6 +531,7 @@ pub(super) fn build_render_request(
         scheduler_shift,
         guidance_method: guidance_method.map(Into::into),
         memory,
+        step_cache: surface.controls.step_cache,
         conditioning,
         output_channels: surface.output_channels,
         cfg_interval: surface.controls.cfg_interval,
@@ -1135,8 +1143,8 @@ impl HiresRefinement {
             enhance_temperature: None,
             prompt_enhancement: gen_core::PromptEnhancementSink::default(),
             memory,
-            step_cache: None,
             approximation: base.approximation.clone(),
+            step_cache: base.step_cache,
             audio: None,
             features,
             extensions,
@@ -1299,6 +1307,9 @@ pub(super) fn render_hires_multi_pass_on_surface(
     if let Some(sink) = surface.low_res_start_report {
         sink.borrow_mut().take();
     }
+    if let Some(sink) = surface.step_cache_report {
+        sink.borrow_mut().take();
+    }
 
     // Defensive PLAN §6.6 invariants: pass 0 always decodes RGB and runs unenhanced.
     base_request.output_channels = gen_core::OutputChannels::Rgb;
@@ -1340,6 +1351,8 @@ pub(super) fn render_hires_multi_pass_on_surface(
     let base_nag_report = std::cell::RefCell::new(None);
     let refine_nag_report = std::cell::RefCell::new(None);
     let base_low_res_report = std::cell::RefCell::new(None);
+    let base_step_cache_report = std::cell::RefCell::new(None);
+    let refine_step_cache_report = std::cell::RefCell::new(None);
     let base_surface = LaneRgbaSurface {
         multi_reference_alpha: surface.multi_reference_alpha,
         flux3_references: surface.flux3_references,
@@ -1352,6 +1365,7 @@ pub(super) fn render_hires_multi_pass_on_surface(
         pag_report: None,
         nag_report: Some(&base_nag_report),
         low_res_start_report: Some(&base_low_res_report),
+        step_cache_report: Some(&base_step_cache_report),
         source_image: surface.source_image,
         execution_report: Some(&base_execution_report),
         ref_mods: surface.ref_mods,
@@ -1373,6 +1387,7 @@ pub(super) fn render_hires_multi_pass_on_surface(
         pag_report: surface.pag_report,
         nag_report: Some(&refine_nag_report),
         low_res_start_report: None,
+        step_cache_report: Some(&refine_step_cache_report),
         source_image: None,
         execution_report: Some(&refine_execution_report),
         ref_mods: surface.ref_mods,
@@ -1444,7 +1459,27 @@ pub(super) fn render_hires_multi_pass_on_surface(
         *sink.borrow_mut() =
             combine_nag_pass_reports(base_nag_report.take(), refine_nag_report.take());
     }
+    if let Some(sink) = surface.step_cache_report {
+        *sink.borrow_mut() = combine_step_cache_pass_reports(
+            base_step_cache_report.take(),
+            refine_step_cache_report.take(),
+        );
+    }
     Ok(final_image)
+}
+
+pub(super) fn combine_step_cache_pass_reports(
+    base: Option<gen_core::StepCacheTelemetry>,
+    refine: Option<gen_core::StepCacheTelemetry>,
+) -> Option<gen_core::StepCacheTelemetry> {
+    match (base, refine) {
+        (Some(mut base), Some(refine)) => {
+            base.merge(refine);
+            Some(base)
+        }
+        (Some(report), None) | (None, Some(report)) => Some(report),
+        (None, None) => None,
+    }
 }
 
 /// Attention-guidance facts returned by a completed provider image.
@@ -3888,5 +3923,164 @@ mod execute_single_image_tests {
         .expect("unscoped execution without MemoryRunContext should succeed");
         assert_eq!((image.width, image.height), (64, 64));
         assert_eq!(generator.generate_calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn sw_7444_image_render_forwards_step_cache_only_on_opt_in_and_surfaces_report() {
+        use std::sync::Mutex;
+
+        struct StepCacheProbeGenerator {
+            seen: Mutex<Vec<Option<gen_core::StepCacheConfig>>>,
+            reply: Option<gen_core::StepCacheTelemetry>,
+        }
+
+        impl Generator for StepCacheProbeGenerator {
+            fn descriptor(&self) -> &gen_core::ModelDescriptor {
+                static DESC: std::sync::OnceLock<gen_core::ModelDescriptor> =
+                    std::sync::OnceLock::new();
+                DESC.get_or_init(|| gen_core::ModelDescriptor {
+                    id: "flux2_dev",
+                    family: "flux2",
+                    backend: "mlx",
+                    modality: gen_core::Modality::Image,
+                    capabilities: gen_core::Capabilities {
+                        min_size: 256,
+                        max_size: 2048,
+                        max_count: 1,
+                        supports_guidance: true,
+                        ..Default::default()
+                    },
+                    encoder_contract: None,
+                    denoiser_output_latent_space: None,
+                    required_components: &[],
+                    control_kinds: None,
+                })
+            }
+
+            fn validate(&self, _req: &GenerationRequest) -> gen_core::Result<()> {
+                Ok(())
+            }
+
+            fn generate(
+                &self,
+                req: &GenerationRequest,
+                _on_progress: &mut dyn FnMut(Progress),
+            ) -> gen_core::Result<GenerationOutput> {
+                self.seen.lock().unwrap().push(req.step_cache);
+                Ok(GenerationOutput::Images(vec![Image {
+                    width: req.width,
+                    height: req.height,
+                    pixels: vec![0u8; (req.width * req.height * 3) as usize],
+                }]))
+            }
+
+            fn generate_with_report(
+                &self,
+                req: &GenerationRequest,
+                on_progress: &mut dyn FnMut(Progress),
+            ) -> gen_core::Result<gen_core::GenerationReport> {
+                let output = self.generate(req, on_progress)?;
+                let mut report = gen_core::GenerationReport::from_output(output);
+                report.step_cache = self.reply;
+                Ok(report)
+            }
+        }
+
+        let cancel = CancelFlag::new();
+        let mut noop = |_p: Progress| {};
+
+        // 1. Default request + full optimized memory composition MUST leave step_cache == None.
+        let optimized_memory = gen_core::GenerationMemory {
+            stage_residency: true,
+            tile_vae_decode: true,
+            chunk_attention: true,
+            stream_transformer_blocks: true,
+            ..Default::default()
+        };
+        let default_req = build_render_request(
+            "a mountain cabin",
+            512,
+            512,
+            42,
+            28,
+            Some(4.0),
+            None,
+            None,
+            &[],
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            false,
+            None,
+            Some(optimized_memory),
+            &PromptEnhance::default(),
+            gen_core::PromptEnhancementSink::default(),
+            gen_core::PreviewSink::default(),
+            &LaneRgbaSurface::default(),
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(
+            default_req.step_cache, None,
+            "optimized memory composition must never auto-enable step_cache"
+        );
+
+        // 2. Explicit opt-in forwards Some(StepCacheConfig) and collects GenerationReport::step_cache.
+        let cfg = gen_core::StepCacheConfig::tea_cache(0.15);
+        let expected_telemetry = gen_core::StepCacheTelemetry {
+            strategy: gen_core::StepCacheStrategy::TeaCache,
+            threshold: 0.15,
+            skipped_steps: 9,
+            evaluated_steps: 19,
+        };
+        let probe = StepCacheProbeGenerator {
+            seen: Mutex::new(Vec::new()),
+            reply: Some(expected_telemetry),
+        };
+        let sink = std::cell::RefCell::new(None);
+        let controls = lane_controls::LaneRequestControls {
+            step_cache: Some(cfg),
+            ..Default::default()
+        };
+        let surface = LaneRgbaSurface {
+            controls,
+            step_cache_report: Some(&sink),
+            ..Default::default()
+        };
+        let images = render_on_surface(
+            &probe,
+            "a mountain cabin",
+            512,
+            512,
+            42,
+            28,
+            Some(4.0),
+            None,
+            None,
+            &[],
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            false,
+            None,
+            Some(optimized_memory),
+            None,
+            &PromptEnhance::default(),
+            gen_core::PromptEnhancementSink::default(),
+            gen_core::PreviewSink::default(),
+            &surface,
+            &cancel,
+            &mut noop,
+        )
+        .unwrap();
+        assert_eq!(images.len(), 1);
+        assert_eq!(*probe.seen.lock().unwrap(), vec![Some(cfg)]);
+        assert_eq!(sink.take(), Some(expected_telemetry));
     }
 }

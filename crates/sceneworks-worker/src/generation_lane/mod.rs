@@ -329,6 +329,8 @@ pub(crate) const WORKER_OWNED_PROVENANCE_KEYS: &[&str] = &[
     sceneworks_core::options::pag::PAG_REPORT_SNAKE_KEY,
     sceneworks_core::options::nag::NAG_REPORT_KEY,
     sceneworks_core::options::nag::NAG_REPORT_SNAKE_KEY,
+    sceneworks_core::options::step_cache::STEP_CACHE_REPORT_KEY,
+    sceneworks_core::options::step_cache::STEP_CACHE_REPORT_SNAKE_KEY,
     "flux3ReferenceEditing",
     "flux3Layout",
 ];

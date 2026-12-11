@@ -316,6 +316,8 @@ pub struct ImageAdvanced {
     pub nag: Option<Bound<sceneworks_options::nag::NagWireConfig>>,
     /// SW-6132: the per-job lossy CUDA attention opt-in (`advanced.lossyAttention`).
     pub lossy_attention: Option<Bound<sceneworks_options::lossy_attention::LossyAttentionWire>>,
+    /// SW-7444: explicit user opt-in diffusion step caching (`advanced.stepCache`).
+    pub step_cache: Option<Bound<sceneworks_options::step_cache::StepCacheWire>>,
     pub low_res_start: Option<Bound<sceneworks_options::low_res_start::LowResStartWireConfig>>,
     pub chained_denoise_passes:
         Option<Bound<sceneworks_options::chained_denoise_passes::ChainedDenoisePassesWireConfig>>,
@@ -454,6 +456,7 @@ impl ImageAdvanced {
         put!(pag, "pag");
         put!(nag, "nag");
         put!(lossy_attention, "lossyAttention");
+        put!(step_cache, "stepCache");
         put!(low_res_start, "lowResStart");
         put!(chained_denoise_passes, "chainedDenoisePasses");
         put!(cfg_zero_star, "cfgZeroStar");
@@ -539,6 +542,7 @@ impl ImageAdvanced {
             pag: input.structured("advanced", "pag")?,
             nag: input.structured("advanced", "nag")?,
             lossy_attention: input.structured("advanced", "lossyAttention")?,
+            step_cache: input.structured("advanced", "stepCache")?,
             low_res_start: input.structured("advanced", "lowResStart")?,
             chained_denoise_passes: input.structured("advanced", "chainedDenoisePasses")?,
             memory_strategy: input.structured("advanced", "memoryStrategy")?,
@@ -912,6 +916,42 @@ impl ImageRequest {
             .lossy_attention
             .as_ref()
             .map(|bound| &bound.value)
+    }
+
+    /// The resolved `advanced.stepCache` opt-in (SW-7444); `None` when absent or null.
+    pub fn step_cache(&self) -> Option<&sceneworks_options::step_cache::StepCacheWire> {
+        self.resolved_advanced
+            .as_ref()
+            .expect("image options must be resolved")
+            .step_cache
+            .as_ref()
+            .map(|bound| &bound.value)
+    }
+
+    /// Resolve and validate `advanced.stepCache` into `Option<gen_core::StepCacheConfig>`
+    /// (SW-7444 / OPT-17). Default is `Ok(None)`; never auto-enabled.
+    pub fn resolved_step_cache(&self) -> Result<Option<gen_core::StepCacheConfig>, String> {
+        let options = self
+            .resolved_advanced
+            .as_ref()
+            .expect("image options must be resolved");
+        let Some(bound) = options.step_cache.as_ref() else {
+            return Ok(None);
+        };
+        let Some(config) = crate::step_cache::to_gen_core_config(&bound.value)? else {
+            return Ok(None);
+        };
+        let sampler = options.sampler.as_ref().map(|b| b.value.as_str());
+        sceneworks_options::step_cache::validate_step_cache_route(
+            &self.model,
+            None,
+            None,
+            None,
+            sampler,
+            &self.model_manifest_entry,
+        )
+        .map_err(|err| err.detail)?;
+        Ok(Some(config))
     }
 
     /// Validate NAG against the selected provider and the guidance actually sent to it.
@@ -3033,5 +3073,81 @@ mod request_validation_tests {
             json!({})
         )
         .is_err());
+    }
+
+    #[test]
+    fn step_cache_opt_in_resolves_only_when_explicitly_requested_on_supported_image_models() {
+        let empty = JsonObject::new();
+        let default_payload = json!({
+            "projectId": "p",
+            "model": "flux2_dev",
+            "mode": "text_to_image",
+            "prompt": "a lighthouse at dusk"
+        });
+        let default_resolved = crate::request_validation::resolve(
+            "image",
+            default_payload.as_object().unwrap(),
+            &empty,
+        )
+        .expect("default resolves");
+        let default_req =
+            ImageRequest::from_resolved(default_payload.as_object().unwrap(), &default_resolved)
+                .expect("default binds");
+        assert!(default_req.step_cache().is_none());
+        assert_eq!(default_req.resolved_step_cache().unwrap(), None);
+
+        let opt_in_payload = json!({
+            "projectId": "p",
+            "model": "flux2_dev",
+            "mode": "text_to_image",
+            "prompt": "a lighthouse at dusk",
+            "advanced": {
+                "step_cache": {
+                    "strategy": "tea_cache",
+                    "threshold": 0.15,
+                    "first_steps_to_keep": 2,
+                    "last_steps_to_keep": 1,
+                    "max_consecutive_skips": 3
+                }
+            }
+        });
+        let opt_in_resolved = crate::request_validation::resolve(
+            "image",
+            opt_in_payload.as_object().unwrap(),
+            &empty,
+        )
+        .expect("opt-in resolves");
+        let opt_in_req =
+            ImageRequest::from_resolved(opt_in_payload.as_object().unwrap(), &opt_in_resolved)
+                .expect("opt-in binds");
+        assert_eq!(
+            opt_in_req.resolved_step_cache().unwrap(),
+            Some(gen_core::StepCacheConfig {
+                threshold: 0.15,
+                strategy: gen_core::StepCacheStrategy::TeaCache,
+                first_steps_to_keep: 2,
+                last_steps_to_keep: 1,
+                max_consecutive_skips: 3,
+            })
+        );
+
+        let distilled_payload = json!({
+            "projectId": "p",
+            "model": "qwen_image_2_1_turbo",
+            "mode": "text_to_image",
+            "prompt": "a lighthouse at dusk",
+            "advanced": {
+                "stepCache": { "strategy": "first_block_cache", "threshold": 0.12 }
+            }
+        });
+        assert!(
+            crate::request_validation::resolve_request(
+                "image",
+                distilled_payload.as_object().unwrap(),
+                &empty
+            )
+            .is_err(),
+            "distilled turbo image route must reject stepCache"
+        );
     }
 }

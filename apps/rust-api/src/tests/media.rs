@@ -1161,6 +1161,7 @@ async fn sse_snapshot_reconciles_only_requested_rows_beyond_the_recent_history_w
         duplicate_of_job_id: None,
         attempts: 1,
         initial_status: None,
+        memory_warning: None,
     };
     let target = state
         .jobs_store
