@@ -34466,6 +34466,73 @@
       }
     },
     {
+      "id": "regime:sensenova_u1_8b:candle:q8:base:base:resident_large:sensenova-u1-quality-q8-candle-request-memory-ladder-v1:imc-b9bd7735821a5661388d",
+      "modelQuantId": "sensenova_u1_8b:candle:q8",
+      "modelId": "sensenova_u1_8b",
+      "modelFamily": "sensenova-u1",
+      "route": "sensenova_u1_8b",
+      "provider": "sensenova_u1_8b",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident_large",
+      "anchorRole": "interim",
+      "implementedMeasures": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-resident-large/sensenova-u1-8b-q8-candle-resident-large-evidence.json",
+        "sha256": "068845ce4de16fa44ec5a488bb9402e0d758d73a72e34933ae1e59e5a1fd7fe9",
+        "recordId": "imc-b9bd7735821a5661388d",
+        "calibrationFingerprint": "sensenova-u1-quality-q8-candle-request-memory-ladder-v1",
+        "loaderClosureDigest": "d007a3307d364accc89a4418977d34b64323126f8a802ded0e9466a89e1bf5f8"
+      },
+      "geometry": {
+        "width": 2048,
+        "height": 2048,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 28845277184,
+        "denoise": 28845277184,
+        "decode": 20958937088
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 28845277184,
+        "denoise": 28845277184,
+        "decode": 20958937088
+      },
+      "overallAllocatorEnvelopeBytes": 28845277184,
+      "componentBytes": {
+        "conditioning": 0,
+        "transformer": 19927712542,
+        "decoder": 0
+      },
+      "architectureFacts": {
+        "attentionHeads": 32,
+        "headDim": 128,
+        "transformerBlocks": 42,
+        "patchSize": 16,
+        "activationDtypeWidth": 2
+      },
+      "stagedResidencyStructurallyNotApplicable": true
+    },
+    {
       "id": "regime:supra2_img:candle:bf16:base:base:resident:supra2-img-candle-resident-v1:imc-720c45380d2ce4058aa0",
       "modelQuantId": "supra2_img:candle:bf16",
       "modelId": "supra2_img",
