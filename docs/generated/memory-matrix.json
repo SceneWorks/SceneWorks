@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:806ca4b719f128045a36fd8f5f9e929b4a6b1be32b8e53c795d7a722a7b5d31b",
+    "sceneWorksRevision": "source-tree:0b200875b262cfc43b9c0f71ca9eacb71ea07f0b615e962648c6a9c80618f099",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "bc7c033343bced3e00fc8ec34df8085e75f36d12488dd5746e368cc17857d211"
+        "sha256": "1182e5b4d5514bba928a1c733895815ca4c0e2ddf9d0157f7cc0748dff4b5359"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "a805e9fa743149edabf77a5607ccaebd2eb57e8914cbca107e7b3ef7424fbbeb"
+        "sha256": "d15e80a134877187be4691989bf71ff56dc1f26a9c74da2221b463dd6b53975f"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -193,7 +193,7 @@
     "anchors": 241,
     "analyticOnlyCells": 90,
     "anchoredCells": 4257,
-    "staleAnchors": 15,
+    "staleAnchors": 14,
     "attestedAnchors": 0,
     "fullModels": 0
   },
@@ -8356,7 +8356,7 @@
       "cells": 18
     },
     {
-      "id": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2",
+      "id": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3",
       "modelId": "sensenova_u1_8b_infographic_v3",
       "backend": "mlx",
       "tier": "q4",
@@ -8368,8 +8368,8 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-q4-mlx-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v3-q4-mlx-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 18
     },
@@ -232291,10 +232291,10 @@
       "strategyParameters": {},
       "implementation": "structurally-na",
       "anchor": {
-        "id": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2",
+        "id": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2",
-        "current": false,
+        "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -232316,7 +232316,7 @@
         ],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2"
+            "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3"
           }
         ]
       }
@@ -232346,10 +232346,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2",
+        "id": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2",
-        "current": false,
+        "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -232366,7 +232366,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2"
+            "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3"
           }
         ]
       }
@@ -232396,10 +232396,10 @@
       "strategyParameters": {},
       "implementation": "structurally-na",
       "anchor": {
-        "id": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2",
+        "id": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2",
-        "current": false,
+        "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -232421,7 +232421,7 @@
         ],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2"
+            "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3"
           }
         ]
       }
@@ -232451,10 +232451,10 @@
       "strategyParameters": {},
       "implementation": "structurally-na",
       "anchor": {
-        "id": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2",
+        "id": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2",
-        "current": false,
+        "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -232476,7 +232476,7 @@
         ],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2"
+            "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3"
           }
         ]
       }
@@ -232506,10 +232506,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2",
+        "id": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2",
-        "current": false,
+        "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -232526,7 +232526,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2"
+            "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3"
           }
         ]
       }
@@ -232556,10 +232556,10 @@
       "strategyParameters": {},
       "implementation": "structurally-na",
       "anchor": {
-        "id": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2",
+        "id": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2",
-        "current": false,
+        "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -232581,7 +232581,7 @@
         ],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2"
+            "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3"
           }
         ]
       }
@@ -232611,10 +232611,10 @@
       "strategyParameters": {},
       "implementation": "structurally-na",
       "anchor": {
-        "id": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2",
+        "id": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2",
-        "current": false,
+        "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -232636,7 +232636,7 @@
         ],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2"
+            "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3"
           }
         ]
       }
@@ -232666,10 +232666,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2",
+        "id": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2",
-        "current": false,
+        "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -232686,7 +232686,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2"
+            "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3"
           }
         ]
       }
@@ -232716,10 +232716,10 @@
       "strategyParameters": {},
       "implementation": "structurally-na",
       "anchor": {
-        "id": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2",
+        "id": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2",
-        "current": false,
+        "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -232741,7 +232741,7 @@
         ],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2"
+            "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3"
           }
         ]
       }
@@ -232771,10 +232771,10 @@
       "strategyParameters": {},
       "implementation": "structurally-na",
       "anchor": {
-        "id": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2",
+        "id": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2",
-        "current": false,
+        "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -232796,7 +232796,7 @@
         ],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2"
+            "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3"
           }
         ]
       }
@@ -232826,10 +232826,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2",
+        "id": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2",
-        "current": false,
+        "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -232846,7 +232846,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2"
+            "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3"
           }
         ]
       }
@@ -232876,10 +232876,10 @@
       "strategyParameters": {},
       "implementation": "structurally-na",
       "anchor": {
-        "id": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2",
+        "id": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2",
-        "current": false,
+        "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -232901,7 +232901,7 @@
         ],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2"
+            "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3"
           }
         ]
       }
@@ -232931,10 +232931,10 @@
       "strategyParameters": {},
       "implementation": "structurally-na",
       "anchor": {
-        "id": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2",
+        "id": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2",
-        "current": false,
+        "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -232956,7 +232956,7 @@
         ],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2"
+            "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3"
           }
         ]
       }
@@ -232986,10 +232986,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2",
+        "id": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2",
-        "current": false,
+        "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -233006,7 +233006,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2"
+            "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3"
           }
         ]
       }
@@ -233036,10 +233036,10 @@
       "strategyParameters": {},
       "implementation": "structurally-na",
       "anchor": {
-        "id": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2",
+        "id": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2",
-        "current": false,
+        "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -233061,7 +233061,7 @@
         ],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2"
+            "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3"
           }
         ]
       }
@@ -233091,10 +233091,10 @@
       "strategyParameters": {},
       "implementation": "structurally-na",
       "anchor": {
-        "id": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2",
+        "id": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2",
-        "current": false,
+        "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -233116,7 +233116,7 @@
         ],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2"
+            "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3"
           }
         ]
       }
@@ -233146,10 +233146,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2",
+        "id": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2",
-        "current": false,
+        "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -233166,7 +233166,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2"
+            "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3"
           }
         ]
       }
@@ -233196,10 +233196,10 @@
       "strategyParameters": {},
       "implementation": "structurally-na",
       "anchor": {
-        "id": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2",
+        "id": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3",
         "tier": "q4",
-        "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2",
-        "current": false,
+        "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -233221,7 +233221,7 @@
         ],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2"
+            "source": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3"
           }
         ]
       }
@@ -269882,13 +269882,13 @@
       "tier": "q4",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2",
-      "residentPeakBytes": 12139376752,
-      "optimizedAnchorId": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2",
-      "optimizedPeakBytes": 12139376752,
-      "minimumBytes": 12139376752,
+      "residentAnchorId": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3",
+      "residentPeakBytes": 13676830516,
+      "optimizedAnchorId": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3",
+      "optimizedPeakBytes": 13676830516,
+      "minimumBytes": 13676830516,
       "minimumBasis": "measured",
-      "minimumSource": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2",
+      "minimumSource": "config/memory-anchors.json#sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
