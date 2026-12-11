@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:2b7769df1a9c89f1e165df02561548f28b3317fe1fd34090f256709fd60fba0f",
+    "sceneWorksRevision": "source-tree:3e036a0967a8e6df836e44974ce39d86c93e9074742a986138002b098e14466b",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "aef786c4b162f3a0619d4f705d7de1190adfecefed1e8a5a06abd1eb4bab8928"
+        "sha256": "5e1c754caab266bb2434fa9e849ece7ab204cef7ca539ef463ae9a88f8878b42"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "bed68951198036acb6c8a757598b32eb1201ba138c0ac4c6bfe3370359cf9313"
+        "sha256": "1195574a140cff406cb8efc98913391c25b4d1adc52ee8a27821632b19008191"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -270332,13 +270332,13 @@
       "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": null,
-      "residentPeakBytes": null,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": null,
-      "minimumBasis": "none",
-      "minimumSource": null,
+      "residentAnchorId": "regime:wan_2_2:candle:bf16:base:base:resident:sc-19223-wan2-2-ti2v-5b-candle-sequential-load-v1:imc-e59003b29c4e184d3fe6",
+      "residentPeakBytes": 13309575168,
+      "optimizedAnchorId": "regime:wan_2_2:candle:bf16:base:base:resident:sc-19223-wan2-2-ti2v-5b-candle-sequential-load-v1:imc-e59003b29c4e184d3fe6",
+      "optimizedPeakBytes": 13309575168,
+      "minimumBytes": 13309575168,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:wan_2_2:candle:bf16:base:base:resident:sc-19223-wan2-2-ti2v-5b-candle-sequential-load-v1:imc-e59003b29c4e184d3fe6",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
