@@ -14451,7 +14451,7 @@
       "stagedResidencyStructurallyNotApplicable": true
     },
     {
-      "id": "sensenova_u1_8b_infographic_v2_fast:mlx:q4:base:base:sensenova-u1-infographic-v2-fast-q4-mlx-shared-ladder-v1:imc-6f70af50d9e576688bc6",
+      "id": "sensenova_u1_8b_infographic_v2_fast:mlx:q4:base:base:sensenova-u1-infographic2-fast-q4-mlx-shared-ladder-v1:imc-e26b519ae3f27be37c91",
       "modelQuantId": "sensenova_u1_8b_infographic_v2_fast:mlx:q4",
       "modelId": "sensenova_u1_8b_infographic_v2_fast",
       "modelFamily": "sensenova-u1",
@@ -14479,11 +14479,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-fast-q4-mlx-evidence.json",
-        "sha256": "9614e56f75d601e07a6909fee67b931c361236c172057a090f2577a2e853fef4",
-        "recordId": "imc-6f70af50d9e576688bc6",
-        "calibrationFingerprint": "sensenova-u1-infographic-v2-fast-q4-mlx-shared-ladder-v1",
-        "loaderClosureDigest": "73408aaecda389b53a2eff11f15b327f33775e73b0158d36d3e10f42d99209fc"
+        "path": "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-fast-q4-mlx-evidence.json",
+        "sha256": "10363d5101ec3bddb41b3149110a8f938412f500066cf75e25267585ebc4e607",
+        "recordId": "imc-e26b519ae3f27be37c91",
+        "calibrationFingerprint": "sensenova-u1-infographic2-fast-q4-mlx-shared-ladder-v1",
+        "loaderClosureDigest": "decd5cc9210303fd965ed979b9fdf8f7699499116ea80f4c0a2990fdf4951431"
       },
       "geometry": {
         "width": 1024,
@@ -14492,16 +14492,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 18847436,
-        "denoise": 12158292432,
-        "decode": 10491103016
+        "conditioning": 11825580142,
+        "denoise": 13567959760,
+        "decode": 11870335016
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 18847496,
-        "denoise": 14496998252,
-        "decode": 13015374036
+        "conditioning": 11825580202,
+        "denoise": 16318508310,
+        "decode": 14853519990
       },
-      "overallAllocatorEnvelopeBytes": 14682563452,
+      "overallAllocatorEnvelopeBytes": 16551144734,
       "componentBytes": {
         "conditioning": 0,
         "transformer": 11824526409,
