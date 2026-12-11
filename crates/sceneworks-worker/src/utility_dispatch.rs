@@ -183,14 +183,14 @@ pub(super) async fn run_utility_job(
         api,
         &job_id,
         sceneworks_core::jobs_store::llm_model_affinity_keys(&job.job_type, &job.payload),
-        run_utility_job_inner(
+        Box::pin(run_utility_job_inner(
             api,
             settings,
             http_client,
             job,
             portable_model_binding,
             shutdown,
-        ),
+        )),
     )
     .await;
 }
@@ -263,7 +263,9 @@ async fn run_utility_job_inner(
         .map(|session| session.handle());
     let mut result = crate::memory_guard::with_active_memory_guard(
         memory_guard_handle,
-        with_shutdown_flag(shutdown.clone(), async {
+        with_shutdown_flag(
+            shutdown.clone(),
+            Box::pin(async {
             job.payload = sceneworks_core::options::upgrade::upgrade_object(
                 &job.payload,
                 sceneworks_core::options::upgrade::request_carrier(
@@ -493,7 +495,8 @@ async fn run_utility_job_inner(
                     Err((message, source_guard.classify_failure(settings, error)))
                 }
             }
-        }),
+            }),
+        ),
     )
     .await;
     if let Some(session) = memory_guard_session {
@@ -582,7 +585,7 @@ async fn evaluate_worker_pre_guard_minimum(
     let visible_devices = crate::iris_dist::visible_training_devices(settings);
     let store = sceneworks_core::memory_anchor::packaged_memory_anchors();
     let gpu_id = settings.gpu_id.as_str();
-    let decision = evaluate_worker_pre_guard_minimum_with_domain_probe(
+    let decision = Box::pin(evaluate_worker_pre_guard_minimum_with_domain_probe(
         &job.job_type,
         &job.payload,
         backend,
@@ -601,7 +604,7 @@ async fn evaluate_worker_pre_guard_minimum(
                 }
             }
         },
-    )
+    ))
     .await;
     let resident_peak_bytes =
         if matches!(job.job_type, JobType::LoraTrain | JobType::ControlTraining) {
