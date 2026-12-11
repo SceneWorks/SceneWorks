@@ -938,7 +938,7 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
         let coordinates: Vec<&str> = key.split(':').collect();
         let (tier, backend, regime) = match coordinates.as_slice() {
             [_model_id, tier, backend] => (*tier, *backend, None),
-            [_model_id, tier, backend, regime @ ("resident" | "optimized" | "lora")] => {
+            [_model_id, tier, backend, regime @ ("resident" | "resident_large" | "optimized" | "lora")] => {
                 (*tier, *backend, Some(*regime))
             }
             _ => panic!("anchor key {key} must be <modelId>:<tier>:<backend>[:<regime>]"),
@@ -1177,7 +1177,8 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
         // (validated above); an `optimized` row must engage EVERY rung this contract implements
         // at the row's load shape — "fully optimized" is the contract's answer, not the plan's —
         // and attest exactly that set.
-        if let Some(regime @ ("resident" | "optimized")) = regime {
+        // A `resident_large` row is the resident composition measured at a larger size.
+        if let Some(regime @ ("resident" | "resident_large" | "optimized")) = regime {
             if regime == "optimized" {
                 let engaged = contract
                     .engaged_composition_for_selection(&selection_for(as_strategy(planned_rung)));
