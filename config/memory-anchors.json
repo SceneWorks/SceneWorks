@@ -13329,7 +13329,7 @@
       "stagedResidencyStructurallyNotApplicable": true
     },
     {
-      "id": "sensenova_u1_8b:mlx:q8:base:base:sensenova-u1-quality-q8-mlx-shared-ladder-2026-08-03-v1:imc-f566f917d492c14376d3",
+      "id": "sensenova_u1_8b:mlx:q8:base:base:sensenova-u1-quality-q8-mlx-shared-ladder-2026-08-03-v1:imc-cd0cde96b39703a6c87e",
       "modelQuantId": "sensenova_u1_8b:mlx:q8",
       "modelId": "sensenova_u1_8b",
       "modelFamily": "sensenova-u1",
@@ -13357,11 +13357,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/sensenova-u1-8b-q8-mlx-evidence.json",
-        "sha256": "0880c68d95f954ec7e2868cb091904009dd4dae94de015beacdaa88abcbf4b91",
-        "recordId": "imc-f566f917d492c14376d3",
+        "path": "docs/calibration/sw-f398/sensenova-u1-8b-q8-mlx-evidence.json",
+        "sha256": "8bd729a89769a0eede315721f6bb3e0ff742ff9318d61f8699d4f94ee4f01e81",
+        "recordId": "imc-cd0cde96b39703a6c87e",
         "calibrationFingerprint": "sensenova-u1-quality-q8-mlx-shared-ladder-2026-08-03-v1",
-        "loaderClosureDigest": "41d74b46cd3781e343a7a5925a7433079ad646a7ad4ea91f43d09275124dd044"
+        "loaderClosureDigest": "fe27a256455cd0df261e184b76edff9d6da707decd7b5671448507ff150fb021"
       },
       "geometry": {
         "width": 1024,
@@ -13370,16 +13370,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 23620312,
-        "denoise": 19988770928,
-        "decode": 18502362920
+        "conditioning": 19933233204,
+        "denoise": 21782290484,
+        "decode": 19973730344
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 23620372,
-        "denoise": 22421075776,
-        "decode": 21154901520
+        "conditioning": 19933233264,
+        "denoise": 25121378288,
+        "decode": 23638368236
       },
-      "overallAllocatorEnvelopeBytes": 22641309528,
+      "overallAllocatorEnvelopeBytes": 25446928376,
       "componentBytes": {
         "conditioning": 0,
         "transformer": 19927870461,
