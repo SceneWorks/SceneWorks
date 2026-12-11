@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:95c66ee1c8a4aab27eeab2a4afeaec0a03066e0c12e0084a5ae7e5ab738b3f0f",
+    "sceneWorksRevision": "source-tree:c4232a73dac4fa4a5e6077000a1dc9342d72f27758f5b17ffd0d660c9eed77f0",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "ccef958dc192a6e19f5d8194e1721eb9ebe70726645403d5bbf8e9c7ea4dc0d7"
+        "sha256": "a89f80594c34d7483ec8763ecb327235f74ba5789903112f90743006fe3df828"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "15083553d731558144f62c8ce26df9fa4fd2d7e2f368091b24315d06931a42c8"
+        "sha256": "7174312a43f8828adcb4183562df8c55ffcf5b4c2dcfa3f6408e48b80548e913"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -265780,13 +265780,13 @@
       "decoder": null,
       "residentAnchorId": "flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888",
       "residentPeakBytes": 71467105964,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": 41141294618,
-      "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888",
-      "residentDerivedOptimizedBytes": null,
-      "residentDerivedGapBytes": null
+      "optimizedAnchorId": "regime:flux2_dev:mlx:q8:base:base:optimized:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-e9fd9de2bc9adafd40e9",
+      "optimizedPeakBytes": 44912143020,
+      "minimumBytes": 44912143020,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:flux2_dev:mlx:q8:base:base:optimized:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-e9fd9de2bc9adafd40e9",
+      "residentDerivedOptimizedBytes": 41141294618,
+      "residentDerivedGapBytes": -3770848402
     },
     {
       "modelQuantId": "flux2_klein_9b_kv:candle:bf16",
