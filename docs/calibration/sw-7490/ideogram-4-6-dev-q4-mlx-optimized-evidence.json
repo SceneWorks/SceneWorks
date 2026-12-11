@@ -1,0 +1,342 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "ideogram-ai/Ideogram-4.6-dev",
+        "resolvedRevision": "3293483fef40536b15b2edbb9696ecb870432493",
+        "variant": "q4"
+      },
+      "backend": "mlx",
+      "calibrationFingerprint": "ideogram4-mlx-registry-behavior-v1-dev-bf16-q4-affine-g64",
+      "capturedAt": "2026-12-11T17:23:39Z",
+      "diagnostics": {
+        "adapter": "memory-mlx-adapter",
+        "blockers": [
+          "registered-route runtime capture measures live memory and replay without synthetic fault injection"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "conditioningActivePeak",
+            "unit": "bytes",
+            "value": 5160107800
+          },
+          {
+            "name": "denoiseActivePeak",
+            "unit": "bytes",
+            "value": 6733563738
+          },
+          {
+            "name": "decodeActivePeak",
+            "unit": "bytes",
+            "value": 6475492174
+          },
+          {
+            "name": "overallAllocatorEnvelope",
+            "unit": "bytes",
+            "value": 6733563738
+          },
+          {
+            "name": "registeredRouteExecuted",
+            "unit": "count",
+            "value": 1
+          },
+          {
+            "name": "ideogram46CanvasWidth",
+            "unit": "pixels",
+            "value": 1024
+          },
+          {
+            "name": "ideogram46CanvasHeight",
+            "unit": "pixels",
+            "value": 1024
+          },
+          {
+            "name": "ideogram46DeliveredWidth",
+            "unit": "pixels",
+            "value": 1024
+          },
+          {
+            "name": "ideogram46DeliveredHeight",
+            "unit": "pixels",
+            "value": 1024
+          },
+          {
+            "name": "ideogram46Reference0OriginalWidth",
+            "unit": "pixels",
+            "value": 1024
+          },
+          {
+            "name": "ideogram46Reference0OriginalHeight",
+            "unit": "pixels",
+            "value": 1024
+          },
+          {
+            "name": "ideogram46Reference0SnappedWidth",
+            "unit": "pixels",
+            "value": 1024
+          },
+          {
+            "name": "ideogram46Reference0SnappedHeight",
+            "unit": "pixels",
+            "value": 1024
+          },
+          {
+            "name": "ideogram46Images",
+            "unit": "count",
+            "value": 1
+          },
+          {
+            "name": "ideogram46Snapback",
+            "unit": "count",
+            "value": 1
+          },
+          {
+            "name": "ideogram46FramedTextTokens",
+            "unit": "count",
+            "value": 18
+          },
+          {
+            "name": "ideogram46NativeDigest0",
+            "unit": "count",
+            "value": 2078232944
+          },
+          {
+            "name": "ideogram46NativeDigest1",
+            "unit": "count",
+            "value": 1366724246
+          },
+          {
+            "name": "ideogram46NativeDigest2",
+            "unit": "count",
+            "value": 566772097
+          },
+          {
+            "name": "ideogram46NativeDigest3",
+            "unit": "count",
+            "value": 3562976748
+          },
+          {
+            "name": "ideogram46NativeDigest4",
+            "unit": "count",
+            "value": 2843629906
+          },
+          {
+            "name": "ideogram46NativeDigest5",
+            "unit": "count",
+            "value": 950351420
+          },
+          {
+            "name": "ideogram46NativeDigest6",
+            "unit": "count",
+            "value": 3679948531
+          },
+          {
+            "name": "ideogram46NativeDigest7",
+            "unit": "count",
+            "value": 2765302459
+          },
+          {
+            "name": "ideogram46LoadPeak",
+            "unit": "bytes",
+            "value": 0
+          }
+        ]
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "sw-7490-mlx-q4-1024-seed16402-step12",
+      "hardware": {
+        "chip": "Apple M5 Max",
+        "memoryBytes": 137438953472,
+        "metalDevice": "Apple M5 Max",
+        "mlxMemoryLimitBytes": 130567005798,
+        "model": "Mac17,6",
+        "osVersion": "27.2.1",
+        "probe": "sysctl + sw_vers + system_profiler + mlx_rs::memory::get_memory_limit; wired=mlx_default_memory_limit/1.5",
+        "wiredLimitBytes": 87044670532
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-38718b5f5f82e3bbfa71",
+      "loadShape": "deferred_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "ideogram-ai/Ideogram-4.6-dev@3293483fef40536b15b2edbb9696ecb870432493:q4",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-d0c0d1a49af7fe0bf9b8",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 5160107800,
+          "allocatorBytes": 5160107800,
+          "reclaimableBytes": 0
+        },
+        "decode": {
+          "activeBytes": 6475492174,
+          "allocatorBytes": 6475492174,
+          "reclaimableBytes": 0
+        },
+        "denoise": {
+          "activeBytes": 6733563738,
+          "allocatorBytes": 6733563738,
+          "reclaimableBytes": 0
+        },
+        "overall": {
+          "activeBytes": 6733563738,
+          "allocatorBytes": 6733563738,
+          "reclaimableBytes": 0
+        }
+      },
+      "predictedPeakBytes": {
+        "conditioning": 5435817984,
+        "decode": 6845104128,
+        "denoise": 7113539584,
+        "overall": 7113539584
+      },
+      "quality": {
+        "contract": "registered route deterministic RGB comparison against warm repeat",
+        "identicalInputs": true,
+        "maximumError": 0,
+        "maximumErrorThreshold": 0.011764705882352941,
+        "meanError": 0,
+        "meanErrorThreshold": 0.00392156862745098,
+        "result": "passed",
+        "rootMeanSquareError": 0,
+        "rootMeanSquareErrorThreshold": 0.0058823529411764705,
+        "warmPasses": 2
+      },
+      "repositories": {
+        "inference": {
+          "closureDigest": "e661b4aef48c75c81a4c20783d39acf8d531c7dda3c7ad95487a3643d2cdf75d",
+          "dirty": false,
+          "revision": "b0f0d336320c29e3ce5f4c83d495775c079ff5b1"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:3ab37d4c7426a8221b85f55d0b86cbc7e88e255d",
+          "revision": "b8f31262b3e370fe54b8f37fc7567762f1e4be9f"
+        }
+      },
+      "scenarios": [
+        {
+          "effectiveBudgetBytes": 7113539584,
+          "name": "exact_fit",
+          "predictedBytes": 7113539584,
+          "reason": "the loaded provider accepted exact-fit equality between predicted peak and effective budget",
+          "result": "passed"
+        },
+        {
+          "name": "unknown_budget",
+          "reason": "the loaded provider rejected a zero/unknown budget",
+          "result": "passed"
+        },
+        {
+          "name": "stale_evidence",
+          "reason": "the loaded provider rejected a mutated calibration fingerprint",
+          "result": "passed"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "identical-input warm repeat matched measured RGB output within determinism thresholds",
+          "result": "passed"
+        },
+        {
+          "name": "cancel",
+          "reason": "registered-route runtime capture measures live memory and replay without synthetic fault injection",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "registered-route runtime capture measures live memory and replay without synthetic fault injection",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "result": "passed"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; registered media generator route ideogram_4_6_dev (edit_image) executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "runtime_complete",
+      "strategy": {
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "attentionChunkSize": 67108864,
+          "decodeOverlap": 64,
+          "decodeTileEdge": 512,
+          "stageResidency": true,
+          "transformerWindowComponent": "dit",
+          "transformerWindowSize": 1
+        },
+        "rung": "bounded_transformer_residency"
+      },
+      "sweep": {
+        "axes": [
+          {
+            "parameter": "attentionChunkSize",
+            "testedValues": [
+              67108864
+            ]
+          },
+          {
+            "parameter": "decodeOverlap",
+            "testedValues": [
+              64
+            ]
+          },
+          {
+            "parameter": "decodeTileEdge",
+            "testedValues": [
+              512
+            ]
+          },
+          {
+            "parameter": "transformerWindowSize",
+            "testedValues": [
+              1
+            ]
+          }
+        ],
+        "cases": [
+          {
+            "parameters": {
+              "attentionChunkSize": 67108864,
+              "decodeOverlap": 64,
+              "decodeTileEdge": 512,
+              "stageResidency": true,
+              "transformerWindowComponent": "dit",
+              "transformerWindowSize": 1
+            },
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": true
+      },
+      "target": {
+        "anchorRegime": "optimized",
+        "geometry": {
+          "batch": 1,
+          "frames": 1,
+          "height": 1024,
+          "width": 1024
+        },
+        "mode": "edit_image",
+        "modelId": "ideogram_4_6_dev",
+        "overlay": "none",
+        "provider": "ideogram_4_6_dev",
+        "referenceCount": 1,
+        "tier": "q4"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}

@@ -2494,6 +2494,141 @@
       "overallAllocatorEnvelopeBytes": 98638379712
     },
     {
+      "id": "ideogram_4_6_dev:mlx:bf16:base:base:ideogram-4-6-dev-bf16-mlx-shared-ladder-v1:imc-f0a6845bc60c78c03923",
+      "modelId": "ideogram_4_6_dev",
+      "modelFamily": "ideogram-4-6-dev",
+      "route": "ideogram_4_6_dev",
+      "provider": "ideogram_4_6_dev",
+      "backend": "mlx",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "mode": "edit_image",
+      "overlay": null,
+      "referenceCount": 1,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-7490/ideogram-4-6-dev-bf16-mlx-evidence.json",
+        "sha256": "044baf4d7650421273f2fa0e3053b117c2df53916e27f1400f4be26e4ceba01a",
+        "recordId": "imc-f0a6845bc60c78c03923",
+        "calibrationFingerprint": "ideogram-4-6-dev-bf16-mlx-shared-ladder-v1",
+        "loaderClosureDigest": "4e1201614d335200c285d0ea795481380f08a5b250fdfeda2793d67093f11c97"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 40267464282,
+        "denoise": 36345392732,
+        "decode": 43339611752
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 56610619288,
+        "denoise": 36345392732,
+        "decode": 43339611752
+      },
+      "overallAllocatorEnvelopeBytes": 59682766758
+    },
+    {
+      "id": "ideogram_4_6_dev:mlx:q4:base:base:ideogram4-mlx-registry-behavior-v1-dev-bf16-q4-affine-g64:imc-fa00e00a09b73a7ee85b",
+      "modelId": "ideogram_4_6_dev",
+      "modelFamily": "ideogram-4-6-dev",
+      "route": "ideogram_4_6_dev",
+      "provider": "ideogram_4_6_dev",
+      "backend": "mlx",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "mode": "edit_image",
+      "overlay": null,
+      "referenceCount": 1,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-7490/ideogram-4-6-dev-q4-mlx-evidence.json",
+        "sha256": "adbc76b5aa18b4d1d344269128c59e49f8270c303af1821090daac01140b4766",
+        "recordId": "imc-fa00e00a09b73a7ee85b",
+        "calibrationFingerprint": "ideogram4-mlx-registry-behavior-v1-dev-bf16-q4-affine-g64",
+        "loaderClosureDigest": "4e1201614d335200c285d0ea795481380f08a5b250fdfeda2793d67093f11c97"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 16944650842,
+        "denoise": 12753996380,
+        "decode": 20016798312
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 32602932120,
+        "denoise": 12753996380,
+        "decode": 20016798312
+      },
+      "overallAllocatorEnvelopeBytes": 35675079590
+    },
+    {
+      "id": "ideogram_4_6_dev:mlx:q8:base:base:ideogram4-mlx-registry-behavior-v1-dev-bf16-q8-affine-g64:imc-26af60d0f751ee3455b8",
+      "modelId": "ideogram_4_6_dev",
+      "modelFamily": "ideogram-4-6-dev",
+      "route": "ideogram_4_6_dev",
+      "provider": "ideogram_4_6_dev",
+      "backend": "mlx",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "mode": "edit_image",
+      "overlay": null,
+      "referenceCount": 1,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-7490/ideogram-4-6-dev-q8-mlx-evidence.json",
+        "sha256": "e6a16ba3142f14a9720803725250f5235c8b63a5e2b619285978584f32a13322",
+        "recordId": "imc-26af60d0f751ee3455b8",
+        "calibrationFingerprint": "ideogram4-mlx-registry-behavior-v1-dev-bf16-q8-affine-g64",
+        "loaderClosureDigest": "4e1201614d335200c285d0ea795481380f08a5b250fdfeda2793d67093f11c97"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 25057679962,
+        "denoise": 20694436444,
+        "decode": 28129827432
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 40621245336,
+        "denoise": 20694436444,
+        "decode": 28129827432
+      },
+      "overallAllocatorEnvelopeBytes": 43693392806
+    },
+    {
       "id": "ideogram_4_turbo:candle:bf16:base:base:ideogram4-candle-request-scoped-staged-residency-v1-turbo-bf16:imc-a62eb72cac14b45b459b",
       "modelId": "ideogram_4_turbo",
       "modelFamily": "ideogram",
@@ -10733,39 +10868,6 @@
       "evidence": null
     },
     {
-      "id": "analytic:ideogram_4_6_dev:mlx:bf16",
-      "modelId": "ideogram_4_6_dev",
-      "modelFamily": "ideogram-4-6-dev",
-      "route": "ideogram_4_6_dev",
-      "backend": "mlx",
-      "tier": "bf16",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
-    },
-    {
-      "id": "analytic:ideogram_4_6_dev:mlx:q4",
-      "modelId": "ideogram_4_6_dev",
-      "modelFamily": "ideogram-4-6-dev",
-      "route": "ideogram_4_6_dev",
-      "backend": "mlx",
-      "tier": "q4",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
-    },
-    {
-      "id": "analytic:ideogram_4_6_dev:mlx:q8",
-      "modelId": "ideogram_4_6_dev",
-      "modelFamily": "ideogram-4-6-dev",
-      "route": "ideogram_4_6_dev",
-      "backend": "mlx",
-      "tier": "q8",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
-    },
-    {
       "id": "analytic:illustrious_xl_v1:mlx:bf16",
       "modelId": "illustrious_xl_v1",
       "modelFamily": "sdxl",
@@ -12461,6 +12563,147 @@
     }
   ],
   "regimeAnchors": [
+    {
+      "id": "regime:ideogram_4_6_dev:mlx:bf16:base:base:optimized:ideogram-4-6-dev-bf16-mlx-shared-ladder-v1:imc-21ee8e763c198de1ede1",
+      "modelId": "ideogram_4_6_dev",
+      "modelFamily": "ideogram-4-6-dev",
+      "route": "ideogram_4_6_dev",
+      "provider": "ideogram_4_6_dev",
+      "backend": "mlx",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "mode": "edit_image",
+      "overlay": null,
+      "referenceCount": 1,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-7490/ideogram-4-6-dev-bf16-mlx-optimized-evidence.json",
+        "sha256": "7029a6eb2b141227bc855f2506de7f8a9416934f61804f71e9b7d3d75dd5b2ed",
+        "recordId": "imc-21ee8e763c198de1ede1",
+        "calibrationFingerprint": "ideogram-4-6-dev-bf16-mlx-shared-ladder-v1",
+        "loaderClosureDigest": "4e1201614d335200c285d0ea795481380f08a5b250fdfeda2793d67093f11c97"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 15142879000,
+        "denoise": 7159063386,
+        "decode": 6900991822
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 15142879000,
+        "denoise": 7159063386,
+        "decode": 6900991822
+      },
+      "overallAllocatorEnvelopeBytes": 15142879000,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+    },
+    {
+      "id": "regime:ideogram_4_6_dev:mlx:q4:base:base:optimized:ideogram4-mlx-registry-behavior-v1-dev-bf16-q4-affine-g64:imc-38718b5f5f82e3bbfa71",
+      "modelId": "ideogram_4_6_dev",
+      "modelFamily": "ideogram-4-6-dev",
+      "route": "ideogram_4_6_dev",
+      "provider": "ideogram_4_6_dev",
+      "backend": "mlx",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "mode": "edit_image",
+      "overlay": null,
+      "referenceCount": 1,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-7490/ideogram-4-6-dev-q4-mlx-optimized-evidence.json",
+        "sha256": "d417fd9dadadc46d91123676c6fbe57e8bd642d76b99504435f65acfe4cbc88d",
+        "recordId": "imc-38718b5f5f82e3bbfa71",
+        "calibrationFingerprint": "ideogram4-mlx-registry-behavior-v1-dev-bf16-q4-affine-g64",
+        "loaderClosureDigest": "4e1201614d335200c285d0ea795481380f08a5b250fdfeda2793d67093f11c97"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 5160107800,
+        "denoise": 6733563738,
+        "decode": 6475492174
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 5160107800,
+        "denoise": 6733563738,
+        "decode": 6475492174
+      },
+      "overallAllocatorEnvelopeBytes": 6733563738,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+    },
+    {
+      "id": "regime:ideogram_4_6_dev:mlx:q8:base:base:optimized:ideogram4-mlx-registry-behavior-v1-dev-bf16-q8-affine-g64:imc-5208350cc4e9861aed72",
+      "modelId": "ideogram_4_6_dev",
+      "modelFamily": "ideogram-4-6-dev",
+      "route": "ideogram_4_6_dev",
+      "provider": "ideogram_4_6_dev",
+      "backend": "mlx",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "mode": "edit_image",
+      "overlay": null,
+      "referenceCount": 1,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-7490/ideogram-4-6-dev-q8-mlx-optimized-evidence.json",
+        "sha256": "a747c8b3b47ba380c8031cb467ace210c67e586fdd772c5314d30f0d8c65d52d",
+        "recordId": "imc-5208350cc4e9861aed72",
+        "calibrationFingerprint": "ideogram4-mlx-registry-behavior-v1-dev-bf16-q8-affine-g64",
+        "loaderClosureDigest": "4e1201614d335200c285d0ea795481380f08a5b250fdfeda2793d67093f11c97"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 8632991512,
+        "denoise": 6881609562,
+        "decode": 6623537998
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 8632991512,
+        "denoise": 6881609562,
+        "decode": 6623537998
+      },
+      "overallAllocatorEnvelopeBytes": 8632991512,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it"
+    },
     {
       "id": "regime:minimax_h3_image:candle:bf16:base:base:optimized:minimax-h3-image-candle-estimated-ladder-2026-11-10-v2:imc-222d3f0e9b45c3fb5c60",
       "modelId": "minimax_h3_image",

@@ -1329,6 +1329,36 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         ),
     ),
     (
+        "docs/calibration/sw-7490/ideogram-4-6-dev-bf16-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-7490/ideogram-4-6-dev-bf16-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-7490/ideogram-4-6-dev-bf16-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7490/ideogram-4-6-dev-bf16-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7490/ideogram-4-6-dev-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-7490/ideogram-4-6-dev-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-7490/ideogram-4-6-dev-q4-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7490/ideogram-4-6-dev-q4-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7490/ideogram-4-6-dev-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-7490/ideogram-4-6-dev-q8-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-7490/ideogram-4-6-dev-q8-mlx-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7490/ideogram-4-6-dev-q8-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
         "docs/calibration/sw-f287/flux-dev-q4-mlx-evidence.json",
         include_str!("../../../docs/calibration/sw-f287/flux-dev-q4-mlx-evidence.json"),
     ),
