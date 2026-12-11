@@ -6189,15 +6189,21 @@ fn sc_22667_over_prediction_bound(phase: &str) -> f64 {
 /// anchor (z-image 3.127 against 3.097).
 const SC_22667_RECAPTURE_BOUND: f64 = 1.0 + crate::ladder_margin_policy::CANDLE_RECAPTURE_SPREAD;
 
+/// FINDING (law): Krea's `bounded_decode` and `bounded_attention` rungs measure their tiled
+/// DECODE at 9.239 GB against a derived 8.706 (measured / derived 1.061 on both cells). The
+/// prior art skipped Krea's tiled decode phase outright ("the decode phase itself is asserted
+/// where the anchor's composition holds"); this pins it instead — the under-scaling must not
+/// deepen — and the rung's admission PEAK (its denoise, 15.10 GB derived over 14.91 measured)
+/// is asserted to bracket the measured overall like every other rung's.
+const SC_22667_KREA_TILED_DECODE_UNDERSCALE_BOUND: f64 = 1.07;
+
 /// Why a pinned cell sits under the raw law. Each class is asserted by its own witness, so a
 /// cell cannot be pinned without saying what it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Sc22667Under {
     /// A re-measure inside the recapture spread: a conditioning phase in a warm batch
-    /// position (rungs 4 and 5), the cold same-cell recapture of the staged anchor itself
-    /// (z-image decode, 11.747 GB against the anchor's 11.742), or Krea's warm rung-5
-    /// `bounded_transformer_residency` recapture against its packaged `optimized` anchor
-    /// (denoise 4.038 GB vs 3.998 GB = +1.0%, decode 3.837 GB vs 3.833 GB = +0.1%).
+    /// position (rungs 4 and 5) or the cold same-cell recapture of the staged anchor itself
+    /// (z-image decode, 11.747 GB against the anchor's 11.742).
     WithinRecaptureSpread,
     /// The RESIDENT rung's conditioning, under by the auxiliary overlay the anchor derivation
     /// deliberately does not price.
@@ -6220,17 +6226,13 @@ enum Sc22667Under {
     /// overlay explicitly — so this is a property of the RAW law, which is what this pass
     /// grades.
     AuxiliaryOverlayNotPricedByTheAnchor,
+    /// See `SC_22667_KREA_TILED_DECODE_UNDERSCALE_BOUND`.
+    KreaTiledDecodeUnderscaled,
 }
 
 /// The cells where the RAW law (no admission margin) prices under the measurement, as
 /// `(model, rung, phase, why)`, in grading order. See the headline test's FINDINGS. A cell
 /// that leaves this list (fixed) or joins it (regressed) fails the test either way.
-///
-/// SW-7418 (E1): two-anchor derivation (`ModelQuantAnchors::derive_between_anchors`) retired the
-/// single-anchor `KreaTiledDecodeUnderscaled` finding on Krea's `bounded_decode` and
-/// `bounded_attention` decode phases (now 11.99 GB derived >= 9.24 GB measured), and Krea's
-/// `bounded_transformer_residency` rung now prices directly from the packaged `optimized` anchor
-/// (warm recapture sits +1.0% / +0.1% inside `CANDLE_RECAPTURE_SPREAD`).
 const SC_22667_RAW_UNDER_PREDICTIONS: &[(&str, &str, &str, Sc22667Under)] = &[
     (
         "z_image_turbo",
@@ -6264,21 +6266,21 @@ const SC_22667_RAW_UNDER_PREDICTIONS: &[(&str, &str, &str, Sc22667Under)] = &[
     ),
     (
         "krea_2_turbo",
+        "bounded_decode",
+        "decode",
+        Sc22667Under::KreaTiledDecodeUnderscaled,
+    ),
+    (
+        "krea_2_turbo",
         "bounded_attention",
         "conditioning",
         Sc22667Under::WithinRecaptureSpread,
     ),
     (
         "krea_2_turbo",
-        "bounded_transformer_residency",
-        "denoise",
-        Sc22667Under::WithinRecaptureSpread,
-    ),
-    (
-        "krea_2_turbo",
-        "bounded_transformer_residency",
+        "bounded_attention",
         "decode",
-        Sc22667Under::WithinRecaptureSpread,
+        Sc22667Under::KreaTiledDecodeUnderscaled,
     ),
 ];
 
@@ -6692,21 +6694,9 @@ fn sc_22667_candle_five_rung_batch_is_bracketed_by_the_derivation_law() {
                 *measured_bytes
             };
             // Admission compares the rung's PEAK: it brackets the measured overall everywhere
-            // — the same-cell staged or optimized anchor recapture inside the spread admission
-            // charges (z-image decode re-measures 5 MB over its staged anchor; Krea rung 5
-            // re-measures 40 MB = 1.0% over its optimized anchor), every other rung raw.
-            let same_cell_optimized_recapture = *strategy
-                == MemoryStrategy::BoundedTransformerResidency
-                && model_id == "krea_2_turbo"
-                && sc_22667_packaged_anchor_store(model_id)
-                    .anchors_for_model_quant(&sceneworks_core::memory_anchor::ModelQuantKey::image(
-                        model_id,
-                        sceneworks_core::memory_anchor::AnchorBackend::Candle,
-                        "q4",
-                    ))
-                    .optimized
-                    .is_some();
-            let peak_bound = if batch_staged || same_cell_optimized_recapture {
+            // — the same-cell staged recapture inside the spread admission charges (z-image
+            // decode re-measures 5 MB over its own anchor), every other rung raw.
+            let peak_bound = if batch_staged {
                 SC_22667_RECAPTURE_BOUND
             } else {
                 1.0
@@ -6772,6 +6762,13 @@ fn sc_22667_candle_five_rung_batch_is_bracketed_by_the_derivation_law() {
                                 contract.asset_facts.overlay_bytes
                             );
                         }
+                        Sc22667Under::KreaTiledDecodeUnderscaled => assert!(
+                            (*measured_phase as f64)
+                                <= (*derived_phase as f64)
+                                    * SC_22667_KREA_TILED_DECODE_UNDERSCALE_BOUND,
+                            "{model_id} {rung} {phase}: the tiled decode under-scaling \
+                                 deepened — measured {measured_phase} over derived {derived_phase}"
+                        ),
                     }
                 }
                 graded_cells += 1;
