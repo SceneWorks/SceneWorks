@@ -6,6 +6,7 @@ import {
   bodyLosses,
   gradientCheckpointingUnsupported,
   isFullFinetuneNetworkType,
+  isProdigyOptimizer,
   latentPerceptualLosses,
   rangeOptions,
   targetSupportsBodyLoss,
@@ -78,6 +79,8 @@ export const TRAINING = {
     "training.config.batchSize": everyModel,
     "training.config.gradientAccumulation": everyModel,
     "training.config.optimizer": everyModel,
+    // Shown while the optimizer is Prodigy, so for every target that offers it.
+    "training.advanced.optimizerDCoef": (target) => rangeOptions(target.limits, "optimizers").some(isProdigyOptimizer),
     "training.config.learningRate": everyModel,
     "training.advanced.weightDecay": everyModel,
     "training.advanced.lrScheduler": everyModel,

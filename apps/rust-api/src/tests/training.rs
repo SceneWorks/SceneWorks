@@ -9177,3 +9177,145 @@ async fn saved_ltx_clip_dry_run_freezes_catalog_inputs_without_an_encoder_instal
     assert_eq!(status, StatusCode::OK, "{jobs}");
     assert_eq!(jobs.as_array().unwrap().len(), 3);
 }
+
+/// SW-7507 review: the Krea 2 ControlNet target now advertises only `adamw`, but a control job
+/// stored with an earlier choice (`adamw8bit` was the default) still retries and duplicates. The
+/// control trainer always ran AdamW, so the stored choice is upgraded rather than refused. A retry
+/// that newly requests a retired optimizer is still refused.
+#[tokio::test]
+async fn krea_control_job_stored_with_a_retired_optimizer_retries_and_duplicates_as_adamw() {
+    let _env = isolate_hf_cache();
+    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let settings = test_settings(&temp_dir);
+    let app = create_app(settings.clone()).expect("app creates");
+    seed_pinned_training_base_fixture(&settings.data_dir, "krea_2_raw");
+    let (_, project) =
+        crate::tests::support::create_project_with_request(app.clone(), &"Control", request).await;
+    let project_id = project["id"].as_str().expect("project id").to_owned();
+    let (_, asset) = request_multipart_upload(
+        app.clone(),
+        &format!("/api/v1/projects/{project_id}/assets"),
+        "Pose.PNG",
+        "image/png",
+        b"png-bytes",
+    )
+    .await;
+    let asset_id = asset["id"].as_str().expect("asset id").to_owned();
+    let (_, dataset) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/projects/{project_id}/training/datasets"),
+        json!({
+            "name": "Pose set",
+            "items": [{ "assetId": asset_id, "caption": { "text": "a dancer" } }]
+        }),
+    )
+    .await;
+    let dataset_id = dataset["id"].as_str().expect("dataset id").to_owned();
+    let (_, registry) = request(app.clone(), "GET", "/api/v1/training/targets", Value::Null).await;
+    let target = registry["targets"]
+        .as_array()
+        .expect("target list")
+        .iter()
+        .find(|target| target["id"] == "krea_2_control")
+        .expect("Krea 2 ControlNet target")
+        .clone();
+    let (status, submitted) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/projects/{project_id}/training/jobs"),
+        json!({
+            "targetId": "krea_2_control",
+            "datasetId": dataset_id,
+            "config": target["defaults"],
+            "outputName": "Pose Branch",
+            "dryRun": false
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{submitted}");
+    let submitted_id = submitted["id"].as_str().expect("job id").to_owned();
+    let (status, canceled) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{submitted_id}/cancel"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{canceled}");
+
+    // The job as stored before SW-7507: the same plan with the old default optimizer.
+    let jobs_store = sceneworks_core::jobs_store::JobsStore::new(settings.jobs_db_path.clone());
+    let submitted = jobs_store.get_job(&submitted_id).expect("stored job");
+    assert_eq!(submitted.job_type, crate::JobType::ControlTraining);
+    assert_eq!(
+        submitted.payload["plan"]["target"]["kernel"],
+        "krea_control"
+    );
+    let mut payload = submitted.payload.clone();
+    payload["plan"]["config"]["optimizer"] = json!("adamw8bit");
+    let old = jobs_store
+        .create_job(crate::CreateJob {
+            job_type: submitted.job_type.clone(),
+            project_id: submitted.project_id.clone(),
+            project_name: None,
+            payload,
+            requested_gpu: submitted.requested_gpu.clone(),
+            source_job_id: None,
+            duplicate_of_job_id: None,
+            attempts: 1,
+            initial_status: None,
+        })
+        .expect("old job seeds");
+    let old_id = old.id.clone();
+
+    let (status, duplicate) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{old_id}/duplicate"),
+        json!({ "payloadChanges": {} }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{duplicate}");
+    let duplicate_id = duplicate["id"].as_str().expect("duplicate id").to_owned();
+    assert_eq!(
+        jobs_store.get_job(&duplicate_id).unwrap().payload["plan"]["config"]["optimizer"],
+        "adamw"
+    );
+    for id in [&duplicate_id, &old_id] {
+        let (status, canceled) = request(
+            app.clone(),
+            "POST",
+            &format!("/api/v1/jobs/{id}/cancel"),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{canceled}");
+    }
+
+    let mut requested_plan = old.payload["plan"].clone();
+    requested_plan["config"]["optimizer"] = json!("adam");
+    let (status, refused) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{old_id}/retry"),
+        json!({ "payloadChanges": { "plan": requested_plan } }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert!(refused.to_string().contains("adam"), "{refused}");
+
+    let (status, retried) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{old_id}/retry"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{retried}");
+    let retried_id = retried["id"].as_str().expect("retried id");
+    assert_eq!(
+        jobs_store.get_job(retried_id).unwrap().payload["plan"]["config"]["optimizer"],
+        "adamw"
+    );
+}

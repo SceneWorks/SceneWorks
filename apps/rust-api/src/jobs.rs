@@ -1895,6 +1895,9 @@ async fn validate_and_canonicalize_merged_generation_payload(
         }
     }
     merged.extend(changes.clone());
+    if job_type == JobType::ControlTraining {
+        sceneworks_core::training::upgrade_retired_krea_control_optimizer(&mut merged, &persisted);
+    }
     if job_type == JobType::PromptRefine {
         crate::catalogs::local_videos::require_shot_route(
             merged.get("task").and_then(Value::as_str),

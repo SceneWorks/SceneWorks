@@ -90,15 +90,6 @@ For an **inpaint** or **repaint** edit, where the part to change ends, in second
 - **Models:** 1 of 15: ACE-Step v1.5 XL Turbo.
 - **Setting key:** `audio.editRegionEndSecs`
 
-### Edit strength
-
-An optional weight from 0 to 1 for an edit of a source track, shown once you pick a source track. ACE-Step v1.5 XL Turbo, the only model with edits today, does not read it, so SceneWorks only saves the value with the take.
-
-- **Default:** chosen by the model runtime (selected audio provider default; omission remains absent)
-- **Range:** 0 to 1, in steps of 0.05
-- **Models:** 1 of 15: ACE-Step v1.5 XL Turbo.
-- **Setting key:** `audio.editStrength`
-
 ### Sections
 
 How many of your lyric sections a YuE song sings, starting from the first: 1 to 100, default 2. The song's length follows this and the lyrics, and it can never be more than the number of sections you wrote.

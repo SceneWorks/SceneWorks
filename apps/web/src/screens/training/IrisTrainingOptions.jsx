@@ -1,6 +1,6 @@
 import React from "react";
 
-import { irisOptionInPlay, irisRunLabel, irisRunOutcome } from "../../training/irisOptions.js";
+import { IRIS_OPTION_SPECS, irisOptionInPlay, irisRunLabel, irisRunOutcome, shownBool } from "../../training/irisOptions.js";
 import { GeneratedOptionControl, GeneratedOptionDisclosure } from "../../optionPanels/GeneratedOptionControl.jsx";
 import { TRAINING_OPTION_REGISTRY } from "../../optionPanels/trainingSchema.js";
 import { buildOptionContext } from "../../optionPanels/predicates.js";
@@ -135,7 +135,7 @@ export function IrisTrainingOptions({
         onChange: (checked) => setIris(key, checked),
         renderer: "checkbox",
         validationField: `iris.${key}`,
-        value: iris[key] === true,
+        value: shownBool(iris[key], IRIS_OPTION_SPECS[key]),
       }}
       ctx={optionContext}
       key={key}
@@ -178,7 +178,7 @@ export function IrisTrainingOptions({
           min: 0,
           max: 1,
           step: "0.05",
-          title: "Probability of training a step with an empty caption (classifier-free guidance).",
+          title: "Probability that each image in a batch trains with an empty caption (for classifier-free guidance). The draw is per image, so one batch can mix captioned and uncaptioned images.",
         })}
         {numberField("gradient_clip", "Gradient clip", { min: 0, step: "0.1" })}
         {numberField("num_epochs", "Epochs", {
@@ -190,7 +190,7 @@ export function IrisTrainingOptions({
         {numberField("nan_loss_tolerance", "NaN-loss tolerance", {
           min: 0,
           step: "1",
-          title: "Consecutive non-finite losses the run skips before it stops.",
+          title: "How many non-finite losses or gradient norms the run skips before it stops. The count covers the whole run (it never resets, and a resume carries it over), not consecutive steps.",
         })}
         {selectField("text_conditioning", "Text conditioning", ["cached", "on_the_fly"])}
       </div>

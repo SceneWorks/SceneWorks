@@ -2392,8 +2392,10 @@ mod job_tests {
             "degradation": {"use_hflip": false}, "critic_dtype": "fp32", "init": "parent",
             "num_epochs": 3, "nan_loss_tolerance": 5, "keep_last_checkpoints": 1,
             "milestone_steps": [2], "export_weights": "raw", "export_dtype": "bf16",
-            "preview_weights": "ema", "lora_init": "kaiming"
+            "preview_weights": "ema"
         });
+        // No `lora_init`: this run trains a LoKr adapter, which ignores it, so the options check
+        // refuses the pair (SW-7507). The options crate covers `lora_init` on a LoRA adapter.
         let plan = task_plan(
             &data,
             "iris_3b_restore",
@@ -2539,8 +2541,8 @@ mod job_tests {
 
     /// Every S11 option the Studio offers reaches the trainer: the curriculum, shape, RoPE, REPA,
     /// activation-checkpointing, validation, logging, retention, global-batch and preview keys in
-    /// the bag verbatim, fp16 as the engine dtype, the holdout flag on its item, and the REPA
-    /// teacher staged as the `repa_teacher` component after its integrity check.
+    /// the bag verbatim, fp16 as the engine dtype, the holdout and train splits on their items, and
+    /// the REPA teacher staged as the `repa_teacher` component after its integrity check.
     #[test]
     fn every_offered_s11_option_reaches_the_trainer_with_the_teacher_staged() {
         let _env = isolated_env("64");
@@ -2583,6 +2585,10 @@ mod job_tests {
                 dataset.items[2]
                     .extra
                     .insert("split".into(), json!("holdout"));
+                // SW-7508: Data Sets writes `"train"` when a holdout mark is cleared.
+                dataset.items[1]
+                    .extra
+                    .insert("split".into(), json!("train"));
             },
             |config| {
                 config.batch_size = 2;
@@ -2610,6 +2616,10 @@ mod job_tests {
         assert_eq!(
             request.items[2].model_options.get("split"),
             Some(&json!("holdout"))
+        );
+        assert_eq!(
+            request.items[1].model_options.get("split"),
+            Some(&json!("train"))
         );
         assert!(request.items[0].model_options.get("split").is_none());
         // The engine-resolved receipts ride on the result.

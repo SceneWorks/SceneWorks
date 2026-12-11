@@ -257,11 +257,10 @@ image has references.
 Tiles above the grid show counts and filter it: **All**, **Missing caption**, **Flagged** (an
 unresolved Dataset Doctor finding; image data sets only), and **Duplicate names**. Choose a tile
 to show only those items; the count line then says how many are shown. If no item matches the
-tile, the grid says so. Holdout (marking an image as validation-only for Iris 3B training) is
-not offered: it needs Iris 3B as the selected training target, and this page always uses the
-first training target, which is never Iris. No other page marks holdout images. Beside the tiles a
-line reads **Ready for downstream steps** once the data set has images and none of them is
-trashed or rejected.
+tile, the grid says so. An image data set also shows a **Holdout** tile while Iris 3B can be
+picked as a training target in Training Studio; it counts the images marked as
+[holdout](#holdout-images). Beside the tiles a line reads **Ready for downstream steps** once the
+data set has images and none of them is trashed or rejected.
 
 ## Dataset Doctor
 
@@ -299,7 +298,8 @@ and how many are captioned.
 Each card shows the image, its name, where its caption came from (**Manual**, **Imported** or
 **Auto**), and the caption to edit. The icons on a card re-caption it (**Re-caption**) or
 remove it (**Remove from dataset**). Select the image to open the large viewer, which shows the
-caption, the Doctor's findings, **Re-caption** and **Remove from dataset**. Edits in the viewer join the data set's unsaved changes.
+caption, the Doctor's findings, **Re-caption** and **Remove from dataset**, and
+**Holdout (validation only)** when [holdout](#holdout-images) is offered. Edits in the viewer join the data set's unsaved changes.
 
 When the grid is empty it says **No images yet**; use **Add images**. Items whose file has gone
 missing are listed as **Asset is no longer available**, each with **Remove**.
@@ -307,10 +307,10 @@ missing are listed as **Asset is no longer available**, each with **Remove**.
 ## Training extras
 
 The **Training extras** tab attaches extra per-image files and flags that some trainers read.
-Turn on the extras you need under **Show**: **Subject mask**, **Depth map · Iris depth**,
+Turn on the extras you need under **Show**: **Holdout · Iris** (see
+[Holdout images](#holdout-images)), **Subject mask**, **Depth map · Iris depth**,
 **Valid mask · Iris depth**, **Degraded input · Iris restoration** and **LTX prepared bundle**.
-Video data sets offer only the LTX prepared bundle. The Holdout extra does not appear, for the
-reason given under [Caption filters](#caption-filters). A column stays on while any item has that extra. Until you
+Video data sets offer only the LTX prepared bundle. A column stays on while any item has that extra. Until you
 turn one on, the table says **Turn on an extra above to attach it.** An empty data set shows
 **No images yet.**
 
@@ -323,4 +323,19 @@ turn one on, the table says **Turn on an extra above to attach it.** An empty da
   mask cell shows **Generated**, **Uploaded** or **No subject in mask**.
 - The **Coverage** row shows how many images have each extra.
 
-Extras need a saved data set.
+Extras need a saved data set. A training run receives only the extras its training target
+reads and leaves the others out, so extras added for one target never stop another target from
+training on the data set.
+
+### Holdout images
+
+A holdout image is kept out of Iris 3B generation training: the run never trains on it and
+measures its loss on it instead, when
+[Validate every (optimizer steps)](help:training-model-settings#validate-every-optimizer-steps)
+is above 0. Holdout is offered on image data sets while Iris 3B can be picked as a training
+target in Training Studio, whichever target you pick later; a data set does not record a target.
+In **Training extras**, turn on **Holdout · Iris** under **Show** (it shows by itself once any
+image is held out) and tick **Holdout** in an image's row, or tick **Holdout (validation only)**
+in the large viewer. Clear the tick to train on the image again. Marks are unsaved changes until you save the data set. Other targets
+ignore the mark. An Iris 3B run is refused when every image is held out, or when validation is on and
+no image is held out.

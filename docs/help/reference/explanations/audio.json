@@ -11,7 +11,6 @@
     "audio.lyrics": "Words for ACE-Step to sing. Mark the parts with tags such as `[verse]` and `[chorus]`, or leave the box empty for an instrumental. YuE songs replace this box with their own editor of labelled sections (intro, verse, chorus, bridge, outro), which fills the lyrics the same way.",
     "audio.editRegionStartSecs": "For an **inpaint** or **repaint** edit of a source track, where the part to change begins, in seconds from the start of the clip. It appears once you pick a source track and one of those edits.",
     "audio.editRegionEndSecs": "For an **inpaint** or **repaint** edit, where the part to change ends, in seconds. Leave it empty to run to the end of the clip; it must be later than **Region start (s)**.",
-    "audio.editStrength": "An optional weight from 0 to 1 for an edit of a source track, shown once you pick a source track. ACE-Step v1.5 XL Turbo, the only model with edits today, does not read it, so SceneWorks only saves the value with the take.",
     "audio.segments": "How many of your lyric sections a YuE song sings, starting from the first: 1 to 100, default 2. The song's length follows this and the lyrics, and it can never be more than the number of sections you wrote.",
     "audio.guidance": {
       "heading": "Guidance (CFG) and Guidance scale",

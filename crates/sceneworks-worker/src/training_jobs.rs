@@ -242,7 +242,11 @@ pub(crate) fn validate_training_plan(settings: &Settings, plan: &TrainingPlan) -
         // Resolve and validate the prepared-bundle contract here, but do not hash the source.
         // `preflight_training_run` materializes each distinct bundle exactly once into a private
         // verified snapshot and both dry-run validation and real training consume that snapshot.
-        resolve_prepared_bundle_contract(settings, &plan.dataset.root_path, &item.extra)?;
+        resolve_prepared_bundle_contract(
+            settings,
+            &plan.dataset.root_path,
+            &trainer_item_extra(plan, &item.extra),
+        )?;
     }
     if !missing.is_empty() {
         let preview = missing
@@ -264,6 +268,22 @@ struct PreparedBundleKey {
     source_path: PathBuf,
     expected_size: u64,
     expected_sha256: String,
+}
+
+/// SW-7508: the plan item's extras its trainer reads, by the list the plan builder applies
+/// ([`sceneworks_core::training::trainer_item_extra_keys_for`]). A retried or duplicated job copies
+/// its payload verbatim, so a plan built before the builder filtered still carries every extra, and
+/// FLUX.3 Klein refuses any per-item option.
+fn trainer_item_extra(plan: &TrainingPlan, extra: &ExtraFields) -> ExtraFields {
+    let keys = sceneworks_core::training::trainer_item_extra_keys_for(
+        &plan.target.kernel,
+        &plan.target.base_model,
+    );
+    extra
+        .iter()
+        .filter(|(key, _)| keys.contains(&key.as_str()))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect()
 }
 
 #[derive(Clone, Debug)]
@@ -956,7 +976,7 @@ fn preflight_training_run_with_inputs(
                 prepared_inputs.resolve_model_options(
                     settings,
                     &plan.dataset.root_path,
-                    &item.extra,
+                    &trainer_item_extra(plan, &item.extra),
                 )?;
             }
             Ok(())
@@ -1496,7 +1516,7 @@ fn training_request_from_plan_resolved(
                 model_options: prepared_inputs.resolve_model_options(
                     settings,
                     &plan.dataset.root_path,
-                    &item.extra,
+                    &trainer_item_extra(plan, &item.extra),
                 )?,
                 // Instruction-edit pairs (sc-24161): the ORDERED references resolve under the
                 // dataset root exactly like the target image, in plan order — the engine numbers
@@ -1543,14 +1563,19 @@ fn training_request_from_plan_resolved(
             background_weight: background as f32,
             subject_weight: subject as f32,
         });
+    let output_dir =
+        resolve_training_output_dir(settings, &plan.output.output_dir, "Training outputDir")?;
+    // A resume keeps the optimizer-state precision its saved state was written with (SW-7507).
+    sceneworks_core::training_engine::keep_saved_optimizer_precision(
+        &mut config,
+        &output_dir,
+        &plan.output.file_name,
+    )
+    .map_err(WorkerError::InvalidPayload)?;
     Ok(TrainingRequest {
         items,
         config,
-        output_dir: resolve_training_output_dir(
-            settings,
-            &plan.output.output_dir,
-            "Training outputDir",
-        )?,
+        output_dir,
         file_name: plan.output.file_name.clone(),
         trigger_words: plan.output.trigger_words.clone(),
         cancel: CancelFlag::new(),
@@ -2514,8 +2539,9 @@ fn normalize_train_dtype(value: &str) -> String {
 /// Map the SceneWorks `TrainingConfig` (plan `config` + its free-form `advanced`
 /// bag) onto the engine's typed [`gen_core::TrainingConfig`]. The optimizer string is
 /// passed verbatim — the engine normalizes aliases (`adamw8bit`→`adamw`,
-/// `prodigyopt`→`prodigy`). An empty `loraTargetModules` lets the family trainer use
-/// its default target set.
+/// `prodigyopt`→`prodigy`) — and `adamw8bit` also sets `optimizer_precision` to 8-bit
+/// moments (SW-7507). An empty `loraTargetModules` lets the family trainer use its
+/// default target set.
 #[cfg(all(test, native_lane))]
 fn map_training_config(
     config: &sceneworks_core::training::TrainingConfig,
@@ -4994,8 +5020,8 @@ mod tests {
         std::fs::write(&second_image, b"png-2").expect("write second image");
         let mut value = plan_json(
             &data_dir,
-            "z_image_lora",
-            "z_image_turbo",
+            "ltx_mlx_lora",
+            "ltx_2_5",
             "lora",
             &[
                 &first_image.display().to_string(),
@@ -5213,6 +5239,147 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("missing"), "{error}");
+    }
+
+    /// SW-7508: every item extra kind a data set can carry — the Iris holdout split and named
+    /// captions, Iris depth and restoration sidecars, an LTX-2.5 prepared bundle, a Catalog video
+    /// source and an unknown key.
+    #[cfg(native_lane)]
+    fn every_item_extra(index: usize) -> ExtraFields {
+        serde_json::from_value(json!({
+            "split": if index == 0 { "holdout" } else { "train" },
+            "captions": {"short": "cat"},
+            "irisDepth": {"path": format!("sidecars/{index}.depth.npy")},
+            "irisDegradedImage": format!("sidecars/{index}.degraded.png"),
+            "ltxPreparedBundlePath": format!("prepared/{index}.safetensors"),
+            "ltxPreparedBundleSize": 123,
+            "ltxPreparedBundleSha256": "a".repeat(64),
+            "videoSource": {"catalogId": "cat", "recordId": format!("item_{index}")},
+            "sourceUrl": "https://example.invalid/cat.png",
+        }))
+        .expect("extras")
+    }
+
+    /// A two-image plan for `target` through the real plan builder, from a data set whose items
+    /// carry [`every_item_extra`].
+    #[cfg(native_lane)]
+    fn every_extra_plan(
+        data_dir: &Path,
+        target: &sceneworks_core::training::TrainingTarget,
+    ) -> TrainingPlan {
+        use sceneworks_core::training::{build_training_plan, BuildTrainingPlan, TrainingDataset};
+        let root = data_dir.join("datasets").join("ds-1");
+        std::fs::create_dir_all(root.join("images")).expect("images dir");
+        let items: Vec<Value> = (0..2)
+            .map(|index| {
+                std::fs::write(root.join(format!("images/{index}.png")), b"png").expect("image");
+                let mut item = json!({
+                    "id": format!("item_{index}"), "path": format!("images/{index}.png"),
+                    "displayName": format!("{index}.png"), "addedAt": "2026-12-10T00:00:00Z",
+                    "caption": {"text": "a cat", "source": "manual", "triggerWords": []},
+                });
+                for (key, value) in every_item_extra(index) {
+                    item[key] = value;
+                }
+                item
+            })
+            .collect();
+        let dataset: TrainingDataset = serde_json::from_value(json!({
+            "schemaVersion": 1, "id": "ds-1", "version": 1, "projectId": "p1", "name": "every extra",
+            "modality": "image", "status": "ready", "createdAt": "2026-12-10T00:00:00Z",
+            "updatedAt": "2026-12-10T00:00:00Z", "items": items,
+        }))
+        .expect("dataset");
+        build_training_plan(BuildTrainingPlan {
+            job_id: "job-extras",
+            target,
+            dataset: &dataset,
+            config: target.defaults.clone(),
+            preset: None,
+            lora_id: "lora_extras",
+            base_model_path: data_dir.join("models/base").display().to_string(),
+            dataset_root: &root,
+            output_dir: &data_dir.join("loras/lora_extras"),
+            file_name: "extras.safetensors".to_owned(),
+            created_at: "2026-12-10T00:00:00Z".to_owned(),
+        })
+        .expect("the plan builds")
+    }
+
+    /// The two-item request the worker builds from `plan`.
+    #[cfg(native_lane)]
+    fn worker_request(data_dir: &Path, plan: &TrainingPlan) -> TrainingRequest {
+        let settings = test_settings(data_dir);
+        let mut prepared_inputs = PreparedTrainingInputs::default();
+        let request = training_request_from_plan(&settings, plan, &mut prepared_inputs, false)
+            .expect("the plan maps to a request");
+        prepared_inputs.close().expect("close prepared inputs");
+        assert_eq!(request.items.len(), 2);
+        request
+    }
+
+    /// SW-7508: a data set carrying every item extra kind, planned for FLUX.3 Klein through the
+    /// real plan builder, maps to a request the FLUX.3 engine's own options check accepts (it
+    /// refuses any per-item option).
+    #[cfg(native_lane)]
+    #[test]
+    fn a_flux3_run_accepts_a_data_set_carrying_every_item_extra_kind() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let data_dir = dir.path().canonicalize().expect("canonical data root");
+        let plan = every_extra_plan(&data_dir, &sceneworks_core::training::flux3::target(false));
+        let request = worker_request(&data_dir, &plan);
+        assert!(request
+            .items
+            .iter()
+            .all(|item| item.model_options.is_empty()));
+        gen_core_flux3::training::options::TrainingOptions::parse(&request)
+            .expect("the FLUX.3 engine accepts the request");
+    }
+
+    /// SW-7508: a retried or duplicated job copies its stored payload verbatim, so a plan built
+    /// before the plan builder filtered item extras still carries every one. The worker filters
+    /// again: the FLUX.3 request has no per-item option and passes the engine's options check, and
+    /// an Iris generation request still gets exactly its holdout split and named captions.
+    #[cfg(native_lane)]
+    #[test]
+    fn a_stored_plan_carrying_every_item_extra_reaches_each_trainer_filtered() {
+        let stored = |mut plan: TrainingPlan| {
+            for (index, item) in plan.dataset.items.iter_mut().enumerate() {
+                item.extra = every_item_extra(index);
+            }
+            plan
+        };
+        let dir = tempfile::tempdir().expect("tempdir");
+        let data_dir = dir.path().canonicalize().expect("canonical data root");
+
+        let flux3 = stored(every_extra_plan(
+            &data_dir,
+            &sceneworks_core::training::flux3::target(false),
+        ));
+        let request = worker_request(&data_dir, &flux3);
+        assert!(request
+            .items
+            .iter()
+            .all(|item| item.model_options.is_empty()));
+        gen_core_flux3::training::options::TrainingOptions::parse(&request)
+            .expect("the FLUX.3 engine accepts the request");
+
+        let iris_target = sceneworks_core::training::builtin_training_targets()
+            .targets
+            .into_iter()
+            .find(|target| target.id == "iris_3b_generation")
+            .expect("the Iris generation target is registered");
+        let iris = stored(every_extra_plan(&data_dir, &iris_target));
+        let request = worker_request(&data_dir, &iris);
+        for (index, item) in request.items.iter().enumerate() {
+            let keys: Vec<&str> = item.model_options.keys().map(String::as_str).collect();
+            assert_eq!(keys, ["captions", "split"], "item {index}");
+            assert_eq!(
+                item.model_options["split"],
+                every_item_extra(index)["split"]
+            );
+            assert_eq!(item.model_options["captions"], json!({"short": "cat"}));
+        }
     }
 
     /// A complete resolved plan as the API serializes it, parameterized by the

@@ -328,6 +328,8 @@ mod artifact_provenance_tests {
         std::fs::create_dir_all(&snapshot).unwrap();
         let weight = snapshot.join("model.safetensors");
         std::fs::write(&weight, b"original").unwrap();
+        // The later same-size rewrite must move the metadata stamp even on a coarse clock.
+        settle(&weight);
         let files = ["model.safetensors"];
         let old_stamp = artifact_tree_stamp_format(&snapshot, true).unwrap();
         let receipt = json!({"repo":repo,"modelId":"fixture","variant":"q4",

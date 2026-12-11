@@ -6,6 +6,7 @@ import { irisFloorSummary, irisMemoryFloors, irisObjective, irisPreviousRuns } f
 import {
   irisCheckSummary,
   irisFloorSize,
+  irisTaskOptionInPlay,
   irisTrainingResourceIds,
   itemSidecarState,
   matchSidecarFiles,
@@ -136,6 +137,22 @@ describe("restoration snapshot", () => {
     expect(lora.iris_restore.lora_init).toBe("kaiming");
     expect(lora.iris_restore.resume_data_policy).toBe("new_phase");
     expect(lora.resumeFromJobId).toBe("job_0");
+  });
+
+  // SW-7507. Mutation that reds this: `lora_init` back in play for every adapter (`!run.full`).
+  it("never sends lora_init with a LoKr adapter, which ignores it", () => {
+    const sent = snapshot(irisRestoreTarget(), { networkType: "lokr", irisTask: { lora_init: "kaiming" } });
+    expect(sent.config.advanced.iris_restore).not.toHaveProperty("lora_init");
+    expect(irisTaskOptionInPlay("restoration", "lora_init", { networkType: "lokr" })).toBe(false);
+    expect(irisTaskOptionInPlay("restoration", "lora_init", { networkType: "lora" })).toBe(true);
+  });
+
+  // SW-7507. Mutation that reds this: dropping the degradation spec's `refuse`.
+  it("refuses resize_back false, which the trainer refuses", () => {
+    expect(errors(irisRestoreTarget(), { irisTask: { degradation: '{"resize_back": false}' } }).map((e) => e.field)).toEqual([
+      "irisTask.degradation",
+    ]);
+    expect(errors(irisRestoreTarget(), { irisTask: { degradation: '{"resize_back": true}' } })).toEqual([]);
   });
 
   it("drops ema_decay and refuses EMA weights once the EMA is off", () => {

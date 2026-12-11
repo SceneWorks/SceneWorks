@@ -42,10 +42,6 @@ export function VideoModelOutputSettings({
   tierPickerItems,
   tierSwitching,
   tierHasMemoryRisk,
-  showTorchQuantization,
-  setQuantization,
-  quantization,
-  quantVariants,
   setRequestedGpu,
   requestedGpu,
   gpuOptions,
@@ -178,9 +174,10 @@ export function VideoModelOutputSettings({
     {
       key: "source-precision",
       render: () => (
-        /* ONE quantization slot. The three are mutually exclusive (useVideoExecutionTier): a fixed
-           source precision, else the native (MLX / candle) Quant tier picker, else the torch GGUF
-           variant list. Quant tier, not the abstract Fast/Balanced/Best segment (studio-cleanup
+        /* ONE quantization slot. The two are mutually exclusive (useVideoExecutionTier): a fixed
+           source precision, else the native (MLX / candle) Quant tier picker. The torch GGUF
+           variant list is gone (SW-7506): no shipped model reached it, and the routing refused
+           every choice but Auto. Quant tier, not the abstract Fast/Balanced/Best segment (studio-cleanup
            sc-15374): the slot names the concrete thing that will load; Quality is a Sampling knob. */
         <SourcePrecisionField model={selectedModel} className="studio-field video-source-precision" />
       ),
@@ -204,23 +201,6 @@ export function VideoModelOutputSettings({
           ) : null}
         />
       ),
-    },
-    {
-      id: "advanced.quantization",
-      visible: Boolean(showTorchQuantization),
-      skipPredicate: true,
-      binding: {
-        value: quantization,
-        onChange: setQuantization,
-        options: [
-          { value: "auto", label: "Auto (per-platform default)" },
-          ...quantVariants.map(([id, variant]) => ({
-            value: id,
-            label: variant?.label ?? id,
-          })),
-          { value: "none", label: "Full precision (unquantized)" },
-        ],
-      },
     },
     {
       key: "requested-gpu",

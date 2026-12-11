@@ -32,6 +32,7 @@ vi.mock("../hooks/usePortableFeedback.js", () => ({
 import { AppContext } from "../context/AppContext.js";
 import { VideoStudio } from "./VideoStudio.jsx";
 import { servedGuidance } from "../testUtils/servedCatalogFacts.js";
+import { currentCandidate } from "../testUtils/catalogBaseline/candidate.js";
 
 const LTX = {
   id: "ltx_2_3",
@@ -2241,7 +2242,10 @@ describe("VideoStudio MLX quant-tier picker (sc-12165)", () => {
     expect(tierPicker().value).toBe("q8");
   });
 
-  it("keeps MLX tiers disjoint from the torch/GGUF quantization control and payload", async () => {
+  // SW-7506: the torch/GGUF Quantization list is gone. Every choice but Auto asked for a variant
+  // no Windows or Linux worker loads, so a model listing variants with no tier ladder offers
+  // neither picker there and sends no `quantization`.
+  it("keeps MLX tiers and offers no torch/GGUF quantization control or payload", async () => {
     const both = tieredVideoModel(["q4", "q8"], {
       variants: { q4_k_m: { label: "Q4_K_M" } },
     });
@@ -2264,11 +2268,9 @@ describe("VideoStudio MLX quant-tier picker (sc-12165)", () => {
     await openModelTab();
 
     expect(tierPicker()).toBeNull();
-    expect(quantizationPicker()).toBeTruthy();
-    setSelect(quantizationPicker(), "q4_k_m");
-    await act(async () => {});
+    expect(quantizationPicker()).toBeNull();
     await click(buttonWithText(container, "Render clip"));
-    expect(torchContext.createVideoJob.mock.calls[0][0].advanced.quantization).toBe("q4_k_m");
+    expect(torchContext.createVideoJob.mock.calls[0][0].advanced).not.toHaveProperty("quantization");
     expect(torchContext.createVideoJob.mock.calls[0][0].advanced).not.toHaveProperty("mlxQuantize");
   });
 });
@@ -3626,19 +3628,71 @@ describe("VideoStudio Krea Realtime 14B surface (sc-8445)", () => {
     // `negative_prompt` is on it, so the axes genuinely do not exist. The non-declaring count is
     // deliberately asserted separately. LTX-2.5 declares both absent for its default distilled
     // surface; Video Studio reopens only negative conditioning when dev is explicitly selected.
+    // LTX-2.3 and 10Eros joined in SW-7506: their distilled engines declare neither axis.
     // A block that declares only another fact (Wan A14B's `supportsLightning`) keeps both axes.
     const videoEntries = models.filter((entry) => entry.type === "video");
     const declaring = videoEntries
       .filter((entry) => entry.video && ("supportsGuidance" in entry.video || "supportsNegativePrompt" in entry.video))
       .map((entry) => entry.id).sort();
-    expect(declaring).toEqual(["krea_realtime_14b", "ltx_2_5", "minimax_h3", "minimax_h3_ref", "svd"]);
-    expect(videoEntries.length - declaring.length).toBe(8);
+    expect(declaring).toEqual(["krea_realtime_14b", "ltx_2_3", "ltx_2_3_eros", "ltx_2_5", "minimax_h3", "minimax_h3_ref", "svd"]);
+    expect(videoEntries.length - declaring.length).toBe(6);
 
     const context = baseContext({ videoModels: [SVD] });
     await render(context);
     await openSampling();
     expect(labelStartingWith("Guidance")).toBeFalsy();
     expect(labelStartingWith("Negative prompt")).toBeFalsy();
+  });
+
+  // SW-7506: LTX-2.3 and 10Eros run distilled engines that declare no guidance axis and no
+  // negative branch, and nothing reads the old LTX pipeline / checkpoint / precision / guider
+  // knobs, the Motion preset or the torch Quantization choice. The served catalog entry hides
+  // Guidance and Negative prompt, the legacy controls are gone, and values an older build saved
+  // for them stay off the request.
+  it("shows LTX-2.3 none of the controls its engine ignores and sends none of their saved values", async () => {
+    const served = Object.fromEntries(
+      currentCandidate().models.filter((entry) => ["ltx_2_3", "ltx_2_3_eros"].includes(entry.id)).map((entry) => [entry.id, entry]),
+    );
+    for (const entry of Object.values(served)) {
+      expect(entry.video).toMatchObject({ supportsGuidance: false, supportsNegativePrompt: false });
+    }
+
+    window.localStorage.setItem("sceneworks-studio-video-project_1", JSON.stringify({
+      mode: "text_to_video",
+      model: "ltx_2_3",
+      prompt: "a lighthouse at dusk",
+      guidanceScale: "7",
+      negativePrompt: "blurry",
+      ltxPipeline: "two_stage",
+      distilledVariant: "1.0",
+      precision: "bf16",
+      videoCfgGuidanceScale: 5,
+      videoStgGuidanceScale: 1,
+      videoRescaleScale: 0.7,
+      motion: "pan left",
+      quantization: "q4_k_m",
+    }));
+    const context = baseContext({ videoModels: [served.ltx_2_3] });
+    await render(context);
+
+    expect(container.querySelector('select[aria-label="Motion"]')).toBeNull();
+    await openSampling();
+    for (const label of ["Guidance", "Negative prompt", "LTX pipeline", "Distilled variant", "Precision", "Video CFG", "Video STG", "Video rescale"]) {
+      expect(labelStartingWith(label), label).toBeFalsy();
+    }
+    await openSettingsTab(container, "Model");
+    expect(labelStartingWith("Quantization")).toBeFalsy();
+
+    await click(buttonWithText(container, "Render clip"));
+    const payload = context.createVideoJob.mock.calls[0][0];
+    expect(payload.model).toBe("ltx_2_3");
+    expect(payload.negativePrompt).toBe("");
+    for (const key of [
+      "guidanceScale", "ltxPipeline", "distilledVariant", "precision", "videoCfgGuidanceScale",
+      "videoStgGuidanceScale", "videoRescaleScale", "motion", "quantization",
+    ]) {
+      expect(payload.advanced, key).not.toHaveProperty(key);
+    }
   });
 
   // ⚠️ Regression guard for a bug this PR introduced. `PresetStackPreview` is captioned
@@ -3775,7 +3829,7 @@ describe("VideoStudio compose layout", () => {
     expect(modeTab(container, "Bridge").getAttribute("aria-selected")).toBe("true");
   });
 
-  it("puts Refine, Motion and the shortcut-labelled submit in the prompt box footer", async () => {
+  it("puts Refine and the shortcut-labelled submit in the prompt box footer", async () => {
     const context = baseContext();
     await render(context);
 
@@ -3799,15 +3853,10 @@ describe("VideoStudio compose layout", () => {
     expect(card.hidden).toBe(false);
     expect(buttonWithText(card, "Refine my prompt")).toBeTruthy();
 
-    // Motion is a compact select over the same values the chip row wrote, into the same field.
-    const motion = foot.querySelector('select[aria-label="Motion"]');
-    expect([...motion.options].map((option) => option.value)).toEqual([
-      "static", "slow push-in", "pull out", "pan left", "pan right", "tilt up", "tilt down", "handheld",
-    ]);
-    expect(motion.value).toBe("slow push-in");
-    await act(async () => setSelect(motion, "pan left"));
+    // SW-7506: no Motion select. No video engine reads a camera-move preset; the prompt carries it.
+    expect(foot.querySelector('select[aria-label="Motion"]')).toBeNull();
     await click(submit);
-    expect(context.createVideoJob.mock.calls[0][0].advanced.motion).toBe("pan left");
+    expect(context.createVideoJob.mock.calls[0][0].advanced).not.toHaveProperty("motion");
   });
 
   it("summarizes each settings tab and keeps one panel open at a time", async () => {

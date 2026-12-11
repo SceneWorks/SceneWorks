@@ -240,8 +240,9 @@ export function DatasetEditorPanel({
     () => new Map((activeDataset?.items ?? []).map((item, index) => [datasetItemSelectionKey(activeDataset, item, index), item])),
     [activeDataset],
   );
-  // Holdout is an Iris split, so its tile (like the per-card toggle) exists only while Iris is
-  // selected; Flagged reads the Doctor, which only assesses image datasets.
+  // Holdout is an Iris generation split, so its tile (like the Training extras column) exists only
+  // while an Iris generation target is usable; Flagged reads the Doctor, which only assesses image
+  // datasets.
   const canToggleHoldout = !video && typeof onToggleHoldout === "function";
   const duplicateNameIds = React.useMemo(() => duplicateFilenameAssetIds(memberAssets), [memberAssets]);
   // One predicate per tile: the tile's count and the grid it filters both come from it.
@@ -263,7 +264,7 @@ export function DatasetEditorPanel({
   }, [memberAssets, filterPredicates, video, canToggleHoldout]);
   // Header count reads the Missing tile (always second) itself, so the two always agree.
   const captionedCount = memberAssets.length - healthTiles[1].count;
-  // A tile that went away (Flagged on a clip set, Holdout once Iris is deselected) falls back to All.
+  // A tile that went away (Flagged on a clip set, Holdout once no Iris target is usable) falls back to All.
   const visibleFilter = healthTiles.some((tile) => tile.id === captionFilter) ? captionFilter : "all";
   const visibleAssets = React.useMemo(() => visibleFilter === "all" ? memberAssets : memberAssets.filter((asset) => {
     // Keep the active editor mounted until focus leaves, even when its first

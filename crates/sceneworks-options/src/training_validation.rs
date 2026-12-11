@@ -869,6 +869,7 @@ pub fn validate_training_config_for_target(
     }
     validate_advertised_numeric_limits(target, config)?;
     validate_advertised_optimizer_limit(target, config)?;
+    validate_prodigy_d_coef(config)?;
     validate_training_config(config)?;
     if matches!(
         target.kernel.as_str(),
@@ -1155,6 +1156,40 @@ fn invalid_advertised_limit(field: &str, detail: &str) -> TrainingPlanError {
         field: field.to_owned(),
         detail: detail.to_owned(),
     })
+}
+
+/// `advanced.optimizerDCoef` scales Prodigy's adapted step size (`d_coef`). Refuse a value the
+/// trainer would refuse (not a finite number greater than 0) and the key on any other optimizer,
+/// where it would have no effect (SW-7507).
+fn validate_prodigy_d_coef(config: &TrainingConfig) -> Result<(), TrainingPlanError> {
+    let invalid = |message: String| TrainingPlanError::InvalidField {
+        field: "optimizerDCoef".to_owned(),
+        message,
+    };
+    let Some(value) = config.advanced.get("optimizerDCoef") else {
+        return Ok(());
+    };
+    if !value
+        .as_f64()
+        .is_some_and(|d_coef| (d_coef as f32).is_finite() && d_coef > 0.0)
+    {
+        return Err(invalid(format!(
+            "optimizerDCoef must be a number greater than 0, got {value}."
+        )));
+    }
+    let optimizer: String = config
+        .optimizer
+        .to_ascii_lowercase()
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect();
+    if !matches!(optimizer.as_str(), "prodigy" | "prodigyopt") {
+        return Err(invalid(format!(
+            "optimizerDCoef applies only to the Prodigy optimizer, not '{}'.",
+            config.optimizer
+        )));
+    }
+    Ok(())
 }
 
 fn validate_advertised_optimizer_limit(
@@ -2597,11 +2632,17 @@ pub fn moss_model_options(advanced: &JsonObject) -> JsonObject {
 }
 
 /// The native trainer ABI keeps authored provider options, except for two family contracts:
-/// MOSS takes its validated posterior bag, and FLUX.3 keeps only its source-profile namespace so
-/// generic retry controls cannot change a checkpoint identity hash.
+/// MOSS takes its validated posterior bag plus Prodigy's d_coef, and FLUX.3 keeps only its
+/// source-profile namespace so generic retry controls cannot change a checkpoint identity hash.
 pub fn training_model_options_wire(advanced: &JsonObject, kernel: &str) -> JsonObject {
     if kernel == "moss_image_lora" {
-        return moss_model_options(advanced);
+        // MOSS builds its optimizer through the shared builder, which reads Prodigy's d_coef from
+        // here (SW-7507).
+        let mut options = moss_model_options(advanced);
+        if let Some(d_coef) = advanced.get("optimizerDCoef") {
+            options.insert("optimizerDCoef".to_owned(), d_coef.clone());
+        }
+        return options;
     }
     if flux3::KERNELS.contains(&kernel) {
         let mut seeded = flux3::target(kernel == flux3::KERNELS[1]).defaults.advanced;

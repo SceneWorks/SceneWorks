@@ -27,7 +27,7 @@ import { useVideoReferences } from "./videoStudio/useVideoReferences.js";
 import { useVideoExecutionTier } from "./videoStudio/useVideoExecutionTier.js";
 import { useLtx25Controls } from "./videoStudio/useLtx25Controls.js";
 import { useVideoModelSelection } from "./videoStudio/useVideoModelSelection.js";
-import { DEFAULT_MOTION, isLtx25VideoModel, MAX_SCAIL2_REFERENCE_CHARACTERS } from "./videoStudio/videoTierHelpers.js";
+import { isLtx25VideoModel, MAX_SCAIL2_REFERENCE_CHARACTERS } from "./videoStudio/videoTierHelpers.js";
 
 import { useSamplerControls } from "../hooks/useSamplerControls.js";
 import { VedaOutcome } from "../components/VedaOutcome.jsx";
@@ -169,7 +169,6 @@ export function VideoStudio() {
   // Last-used settings for this workspace, restored on mount. The component is keyed
   // by workspace in App.jsx, so this reads the right snapshot per workspace.
   const saved = useMemo(() => loadStudioSettings("video", activeProject?.id ?? null), [activeProject?.id]);
-  const [motion, setMotion] = useState(saved.motion ?? DEFAULT_MOTION);
   // SW-7276: shared candle FlashAttention-2 toggle (default on); only meaningful on the candle backend.
   const [flashAttn, setFlashAttn] = useState(true);
   // SW-6132: per-job opt-in for the lossy CUDA attention kernels (INT8 QK / Sol-Attn). Off by
@@ -197,8 +196,7 @@ export function VideoStudio() {
   const [styleId, setStyleId] = useState(saved.styleId ?? null);
   const [quality, setQuality] = useState(saved.quality ?? "balanced");
 
-  const [quantization, setQuantization] = useState(saved.quantization ?? "auto");
-  // MLX generation tier (sc-12165), separate from the torch/GGUF `quantization` state above.
+  // MLX generation tier (sc-12165).
   // The explicit pick is persisted per (video, model), outside the workspace settings snapshot.
   // The model a replayed recipe asked for, when it isn't installed (sc-12324). Its settings still
   // restore; the mode-snap effect moves the picker to a model that serves the mode. Named rather
@@ -270,10 +268,6 @@ export function VideoStudio() {
   });
 
   const {
-    ltxPipeline,
-    setLtxPipeline,
-    distilledVariant,
-    setDistilledVariant,
     transformerVariant,
     setTransformerVariant,
     vaeDecoder,
@@ -286,8 +280,6 @@ export function VideoStudio() {
     setAutoDurationMaxSeconds,
     temporalUpsampleRounds,
     setTemporalUpsampleRounds,
-    precision,
-    setPrecision,
     enhancePrompt,
     setEnhancePrompt,
     textEncoderModel,
@@ -301,17 +293,10 @@ export function VideoStudio() {
     defaultTextEncoderId,
     selectedTextEncoderModel,
     selectedTextEncoderAvailable,
-    ltxVideoCfg,
-    setLtxVideoCfg,
-    ltxVideoStg,
-    setLtxVideoStg,
-    ltxVideoRescale,
-    setLtxVideoRescale,
     videoConditioningStrength,
     setVideoConditioningStrength,
     bridgeRightVideoConditioningStrength,
     setBridgeRightVideoConditioningStrength,
-    showsLegacyLtxGuidanceControls
   } = useLtx25Controls({
     saved,
   model,
@@ -480,11 +465,6 @@ export function VideoStudio() {
   const [comparisonMode, setComparisonMode] = useState("side_by_side");
   const [abSide, setAbSide] = useState("replacement");
   const [submitting, setSubmitting] = useState(false);
-  // GGUF quantization variants the torch adapter can load (sc-1982). Declared in
-  // the model manifest's `quantization.variants`; "auto" defers to the worker's
-  // per-platform default (Q8_0 on MPS, Q4_K_M on CUDA).
-  const quantVariants = Object.entries(selectedModel?.quantization?.variants ?? {});
-  const supportsQuantization = quantVariants.length > 0;
   // Lightning is only meaningful for the two Wan2.2 A14B MoE engines (T2V + I2V); the dense
   // 5B and every non-Wan engine ignore `advanced.lightning`, so hide the control there
   // (sc-10048, epic 10043). When it's shown and on, the worker governs steps/guidance with the
@@ -681,7 +661,6 @@ export function VideoStudio() {
     canStartNewGenerationFromReplay,
     startNewGenerationLabel,
     handleStartNewGenerationFromReplay,
-    showTorchQuantization,
     selectedTierQuantize,
     tierHasMemoryRisk
   } = useVideoExecutionTier({
@@ -696,7 +675,6 @@ export function VideoStudio() {
   setModel,
   setRecipeTierRequest,
   setRecipeModelNotice,
-  supportsQuantization
   });
 
   const { samplerOptions, schedulerOptions } = useSamplerControls(selectedModel, activeBackend, { sampler, scheduler, setSampler, setScheduler });
@@ -764,26 +742,18 @@ export function VideoStudio() {
   setSampler,
   setScheduler,
   setSchedulerShift,
-  setMotion,
-  setLtxPipeline,
-  setDistilledVariant,
   setTransformerVariant,
   setVaeDecoder,
   setAutoDuration,
   setAutoDurationMinSeconds,
   setAutoDurationMaxSeconds,
   setTemporalUpsampleRounds,
-  setPrecision,
   setEnhancePrompt,
   setFlashAttn,
   setLossyAttention,
   setTextEncoderModel,
   model,
-  setQuantization,
   setLightning,
-  setLtxVideoCfg,
-  setLtxVideoStg,
-  setLtxVideoRescale,
   setVideoConditioningStrength,
   setBridgeRightVideoConditioningStrength,
   videoModels,
@@ -852,10 +822,6 @@ export function VideoStudio() {
   setSampler,
   setScheduler,
   setSchedulerShift,
-  setPrecision,
-  setQuantization,
-  setLtxPipeline,
-  setDistilledVariant,
   setTransformerVariant,
   setVaeDecoder,
   setAutoDuration,
@@ -864,10 +830,6 @@ export function VideoStudio() {
   setTemporalUpsampleRounds,
   setEnhancePrompt,
   setTextEncoderModel,
-  setMotion,
-  setLtxVideoCfg,
-  setLtxVideoStg,
-  setLtxVideoRescale,
   prompt,
   negativePrompt,
   resolution,
@@ -881,10 +843,6 @@ export function VideoStudio() {
   scheduler,
   schedulerShift,
   schedulerShiftExplicit,
-  precision,
-  quantization,
-  ltxPipeline,
-  distilledVariant,
   transformerVariant,
   vaeDecoder,
   autoDuration,
@@ -895,11 +853,6 @@ export function VideoStudio() {
   enhancePrompt,
   supportsTextEncoderSelection,
   selectedTextEncoderModel,
-  motion,
-  showsLegacyLtxGuidanceControls,
-  ltxVideoCfg,
-  ltxVideoStg,
-  ltxVideoRescale,
   styleId,
   appearance: appearance.selection,
   textEncoderModel,
@@ -1380,7 +1333,6 @@ export function VideoStudio() {
   veda,
   resolution,
   durationHint,
-  motion,
   selectedTrack,
   replacementModeLabels,
   styleId,
@@ -1390,9 +1342,6 @@ export function VideoStudio() {
   appearanceNegative: appearance.resolved.negative,
   replayReferenceResize,
   selectedModel,
-  ltxPipeline,
-  distilledVariant,
-  precision,
   transformerVariant,
   vaeDecoder,
   autoDuration,
@@ -1404,8 +1353,6 @@ export function VideoStudio() {
   supportsTextEncoderSelection,
   selectedTextEncoderModel,
   defaultTextEncoderId,
-  showTorchQuantization,
-  quantization,
   selectedTierQuantize,
   sampler,
   scheduler,
@@ -1418,10 +1365,6 @@ export function VideoStudio() {
   stepsOverride,
   supportsGuidance,
   guidanceOverride,
-  showsLegacyLtxGuidanceControls,
-  ltxVideoCfg,
-  ltxVideoStg,
-  ltxVideoRescale,
   showClipStrength,
   videoConditioningStrength,
   bridgeRightVideoConditioningStrength,
@@ -1496,13 +1439,7 @@ export function VideoStudio() {
   // One-line value summaries on the settings tabs, so the closed panels still say what will run.
   const quantSummary =
     sourcePrecisionLabel(selectedModel) ??
-    (showTierPicker
-      ? tierLabel(quantTier)
-      : showTorchQuantization && quantization !== "auto"
-        ? quantization === "none"
-          ? "full precision"
-          : quantVariants.find(([id]) => id === quantization)?.[1]?.label ?? quantization
-        : null);
+    (showTierPicker ? tierLabel(quantTier) : null);
   const resolutionSummary =
     Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0
       ? `${Math.min(width, height)}p`
@@ -1598,8 +1535,6 @@ export function VideoStudio() {
             refineModel={refineModel}
             loopModel={loopUtilityModel(models)}
             createModelDownloadJob={createModelDownloadJob}
-            motion={motion}
-            setMotion={setMotion}
             status={(
               <>
                 {/* Every reason Generate is dead — mode/preset/LoRA/worker problems — in one chip
@@ -1736,10 +1671,6 @@ export function VideoStudio() {
                     tierPickerItems={tierPickerItems}
                     tierSwitching={tierSwitching}
                     tierHasMemoryRisk={tierHasMemoryRisk}
-                    showTorchQuantization={showTorchQuantization}
-                    setQuantization={setQuantization}
-                    quantization={quantization}
-                    quantVariants={quantVariants}
                     setRequestedGpu={setRequestedGpu}
                     requestedGpu={requestedGpu}
                     gpuOptions={gpuOptions}
@@ -1877,12 +1808,6 @@ export function VideoStudio() {
                     activeTurboVariant={activeTurboVariant}
                     selectedModel={selectedModel}
                     model={model}
-                    setLtxPipeline={setLtxPipeline}
-                    ltxPipeline={ltxPipeline}
-                    setDistilledVariant={setDistilledVariant}
-                    distilledVariant={distilledVariant}
-                    setPrecision={setPrecision}
-                    precision={precision}
                     setTransformerVariant={setTransformerVariant}
                     transformerVariant={transformerVariant}
                     ltx25Dev={ltx25Dev}
@@ -1896,13 +1821,6 @@ export function VideoStudio() {
                     autoDurationMaxSeconds={autoDurationMaxSeconds}
                     setTemporalUpsampleRounds={setTemporalUpsampleRounds}
                     temporalUpsampleRounds={temporalUpsampleRounds}
-                    showsLegacyLtxGuidanceControls={showsLegacyLtxGuidanceControls}
-                    setLtxVideoCfg={setLtxVideoCfg}
-                    ltxVideoCfg={ltxVideoCfg}
-                    setLtxVideoStg={setLtxVideoStg}
-                    ltxVideoStg={ltxVideoStg}
-                    setLtxVideoRescale={setLtxVideoRescale}
-                    ltxVideoRescale={ltxVideoRescale}
                     showClipStrength={showClipStrength}
                     mode={mode}
                     setVideoConditioningStrength={setVideoConditioningStrength}

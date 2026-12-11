@@ -54,7 +54,6 @@ export function useAudioDraft({
 
   const [editRegionEndSecs, setEditRegionEndSecs] = useState(saved.editRegionEndSecs ?? "");
 
-  const [editStrength, setEditStrength] = useState(saved.editStrength ?? "");
 
   // Voice Clone (C4 sc-13411) — a USER selection, so it persists like the Music source band.
   // `referenceAudioAssetId` names the library audio track whose voice is cloned; `matchStrength` is the
@@ -102,5 +101,5 @@ export function useAudioDraft({
   const [iclStartSecs, setIclStartSecs] = useState(saved.iclStartSecs ?? "");
 
   const [iclEndSecs, setIclEndSecs] = useState(saved.iclEndSecs ?? "");
-  return { prompt, setPrompt, script, setScript, voice, setVoice, language, setLanguage, editMode, setEditMode, targetDurationSecs, setTargetDurationSecs, seed, setSeed, guidance, setGuidance, schedulerShift, setSchedulerShift, steps, setSteps, bpm, setBpm, musicalKey, setMusicalKey, lyrics, setLyrics, negativePrompt, setNegativePrompt, sourceAudioAssetId, setSourceAudioAssetId, editRegionStartSecs, setEditRegionStartSecs, editRegionEndSecs, setEditRegionEndSecs, editStrength, setEditStrength, referenceAudioAssetId, setReferenceAudioAssetId, matchStrength, setMatchStrength, yueSections, setYueSections, genreTags, setGenreTags, segments, setSegments, maxNewTokensPerSegment, setMaxNewTokensPerSegment, repetitionPenalty, setRepetitionPenalty, guidanceEnabled, setGuidanceEnabled, songGuidance, setSongGuidance, outputLimiter, setOutputLimiter, iclMode, setIclMode, iclReferenceAssetId, setIclReferenceAssetId, iclVocalAssetId, setIclVocalAssetId, iclInstrumentalAssetId, setIclInstrumentalAssetId, iclStartSecs, setIclStartSecs, iclEndSecs, setIclEndSecs };
+  return { prompt, setPrompt, script, setScript, voice, setVoice, language, setLanguage, editMode, setEditMode, targetDurationSecs, setTargetDurationSecs, seed, setSeed, guidance, setGuidance, schedulerShift, setSchedulerShift, steps, setSteps, bpm, setBpm, musicalKey, setMusicalKey, lyrics, setLyrics, negativePrompt, setNegativePrompt, sourceAudioAssetId, setSourceAudioAssetId, editRegionStartSecs, setEditRegionStartSecs, editRegionEndSecs, setEditRegionEndSecs, referenceAudioAssetId, setReferenceAudioAssetId, matchStrength, setMatchStrength, yueSections, setYueSections, genreTags, setGenreTags, segments, setSegments, maxNewTokensPerSegment, setMaxNewTokensPerSegment, repetitionPenalty, setRepetitionPenalty, guidanceEnabled, setGuidanceEnabled, songGuidance, setSongGuidance, outputLimiter, setOutputLimiter, iclMode, setIclMode, iclReferenceAssetId, setIclReferenceAssetId, iclVocalAssetId, setIclVocalAssetId, iclInstrumentalAssetId, setIclInstrumentalAssetId, iclStartSecs, setIclStartSecs, iclEndSecs, setIclEndSecs };
 }

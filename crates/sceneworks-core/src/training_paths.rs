@@ -155,11 +155,19 @@ pub fn training_resume_bundle_step(name: &str, stem: &str) -> Option<u32> {
 /// The highest step of any resume bundle of `stem`'s run in `output_dir`, i.e. the checkpoint a
 /// `resume: true` run continues from. `None` when the directory is absent or holds none (sc-25785).
 pub fn latest_training_resume_step(output_dir: &Path, stem: &str) -> Option<u32> {
+    latest_training_resume_bundle(output_dir, stem).map(|(_, step)| step)
+}
+
+/// The path and step of the resume bundle [`latest_training_resume_step`] names.
+pub fn latest_training_resume_bundle(output_dir: &Path, stem: &str) -> Option<(PathBuf, u32)> {
     std::fs::read_dir(output_dir)
         .ok()?
         .flatten()
-        .filter_map(|entry| training_resume_bundle_step(entry.file_name().to_str()?, stem))
-        .max()
+        .filter_map(|entry| {
+            let step = training_resume_bundle_step(entry.file_name().to_str()?, stem)?;
+            Some((entry.path(), step))
+        })
+        .max_by_key(|(_, step)| *step)
 }
 
 /// Discover a verified native MOSS state, distinguishing an absent checkpoint from

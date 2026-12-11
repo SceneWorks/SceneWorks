@@ -1,20 +1,6 @@
 import { resolveJobResultAssets } from "../../jobResultAssets.js";
 import { tierLabel } from "../../quantTier.js";
 
-export const MOTIONS = [
-  "static",
-  "slow push-in",
-  "pull out",
-  "pan left",
-  "pan right",
-  "tilt up",
-  "tilt down",
-  "handheld",
-];
-
-// Named so the initial state and the recipe replay's "absent → default" reset can't drift apart.
-export const DEFAULT_MOTION = "slow push-in";
-
 // Resolve a video job's result assets against the live catalog so the
 // WorkerProgressCard video-player variant can play the finished clip (sc-2089).
 // Shares the unified resolver (sc-8853); the video lane keeps the generationSetId

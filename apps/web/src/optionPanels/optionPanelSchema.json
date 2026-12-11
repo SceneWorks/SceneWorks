@@ -9360,7 +9360,7 @@
         "trainingTarget": "id"
       },
       "ui": {
-        "label": "optimizerDCoef",
+        "label": "Prodigy d_coef",
         "renderer": "number"
       }
     },
@@ -13646,7 +13646,7 @@
       "key": "resize_back",
       "shape": "bool",
       "default": {
-        "provider": "gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)"
+        "literal": "true"
       },
       "appliesWhen": {
         "trainingId": "iris_3b_restore"

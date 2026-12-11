@@ -107,7 +107,7 @@ How many training images go through the model together in one step. A larger bat
 
 ## Gradient accumulation
 
-How many steps' gradients are added together before the optimizer makes one update. It lets you train as if the batch were **Batch size** × this value without the memory a batch that large would need. **Steps**, **LR warmup steps** and checkpoint saves still count steps, not updates.
+How many steps' gradients are averaged into one optimizer update. It lets you train as if the batch were **Batch size** × this value without the memory a batch that large would need. **Steps**, **LR warmup steps** and checkpoint saves still count steps, not updates.
 
 - **Default:** the training target's default (`defaults.gradientAccumulation`)
 - **Targets:** all 26 training targets.
@@ -139,7 +139,7 @@ The starting number for the trainer's random choices, such as the noise added to
 
 ## Optimizer
 
-The method that turns gradients into weight updates. `adamw` is the standard choice; `adam` is the same without weight decay. `adamw8bit` is accepted for compatibility but the SceneWorks native trainers run it as ordinary full-precision AdamW. `prodigyopt` (Prodigy) estimates its own learning rate, and `rose` keeps no per-weight optimizer state; FLUX.3 targets accept only `adamw`.
+The method that turns gradients into weight updates. `adamw` is the standard choice; `adam` is the same without weight decay. `adamw8bit` is AdamW that keeps its optimizer state in 8 bits, which saves memory; a run started with it resumes only with it. `prodigyopt` (Prodigy) estimates its own learning rate (scaled by **Prodigy d_coef**), and `rose` keeps no per-weight optimizer state; FLUX.3 targets and Krea 2 Control accept only `adamw`.
 
 - **Default:** the training target's default (`defaults.optimizer`)
 - **Targets:** all 26 training targets.
@@ -304,6 +304,13 @@ The prompts for preview images, one per line. Left blank, the Studio uses defaul
 - **Default:** the training target's default (`defaults.advanced.samplePrompts`)
 - **Targets:** 24 of 26, all except Iris 3B Depth, Iris 3B Restoration.
 - **Setting key:** `training.advanced.samplePrompts`
+
+## `Prodigy d_coef`
+
+Scales the step size the Prodigy optimizer estimates from the run: below 1 trains more cautiously, above 1 more aggressively. Empty uses 1, the trainer default. Shown only when **Optimizer** is `prodigyopt`, and it must be greater than 0.
+
+- **Targets:** 18 of 26, all except FLUX.3 Klein Base Edit LoRA, FLUX.3 Klein Base LoRA, Iris 3B, Iris 3B Depth, Iris 3B Restoration, Krea 2 ControlNet, LTX-2.3 Video LoRA, LTX-2.5 Video LoRA.
+- **Setting key:** `training.advanced.optimizerDCoef`
 
 ## MOSS caption dropout
 
@@ -698,7 +705,7 @@ The LTX-2.5 task the LoRA learns, such as text-to-video, image-to-video, video o
 
 ## Video conditions
 
-The video stream of an LTX-2.5 **Workflow**: whether it is **generated** (the model learns to produce it) or **conditioning only** (given clean, with no loss), and its conditions, which mark parts of each example as clean input. `firstFrame` keeps the first frame, `prefix` and `suffix` keep the first or last **Temporal boundary** latent frames, `spatialCrop` keeps the **Spatial region** box (y1,x1,y2,x2 in pixels), `mask` keeps what a per-item mask marks, and `reference` adds a clean reference clip; `mask` and `reference` need a **Tensor key** naming the tensor in the prepared dataset. Each condition applies to an example with its **probability**. The workflow fills all of these in, and the trainer refuses any probability, boundary, region or generated setting that differs from the workflow's own; a reference's scale factors must be 32 (spatial) and 8 (temporal) and are filled in when blank.
+The video stream of an LTX-2.5 **Workflow**: whether it is **generated** (the model learns to produce it) or **conditioning only** (given clean, with no loss), and its conditions, which mark parts of each example as clean input. `firstFrame` keeps the first frame, `prefix` and `suffix` keep the first or last **Temporal boundary** latent frames, `spatialCrop` keeps the **Spatial region** box (y1,x1,y2,x2 in pixels), `mask` keeps what a per-item mask marks, and `reference` adds a clean reference clip; `mask` and `reference` need a **Tensor key** naming the tensor in the prepared dataset. Each condition applies to an example with its **probability**. The workflow fills all of these in, and the trainer refuses any probability, boundary, region or generated setting that differs from the workflow's own, so the Studio shows them read-only; only **Tensor key** is editable. A reference's scale factors are 32 (spatial) and 8 (temporal).
 
 - **Default:** inherits the target.ui.ltxWorkflowPlans[ltxWorkflow].video
 - **Targets:** 1 of 26: LTX-2.5 Video LoRA.
@@ -706,7 +713,7 @@ The video stream of an LTX-2.5 **Workflow**: whether it is **generated** (the mo
 
 ## Audio conditions
 
-The audio stream of an LTX-2.5 **Workflow**: whether it is **generated** (the model learns to produce it) or **conditioning only** (given clean, with no loss), and its conditions, which mark parts of each example as clean input. `firstFrame` keeps the first frame, `prefix` and `suffix` keep the first or last **Temporal boundary** latent frames, `spatialCrop` keeps the **Spatial region** box (y1,x1,y2,x2 in pixels), `mask` keeps what a per-item mask marks, and `reference` adds a clean reference clip; `mask` and `reference` need a **Tensor key** naming the tensor in the prepared dataset. Each condition applies to an example with its **probability**. The workflow fills all of these in, and the trainer refuses any probability, boundary, region or generated setting that differs from the workflow's own; a reference's scale factors must be 1 (spatial) and 4 (temporal) and are filled in when blank.
+The audio stream of an LTX-2.5 **Workflow**: whether it is **generated** (the model learns to produce it) or **conditioning only** (given clean, with no loss), and its conditions, which mark parts of each example as clean input. `firstFrame` keeps the first frame, `prefix` and `suffix` keep the first or last **Temporal boundary** latent frames, `spatialCrop` keeps the **Spatial region** box (y1,x1,y2,x2 in pixels), `mask` keeps what a per-item mask marks, and `reference` adds a clean reference clip; `mask` and `reference` need a **Tensor key** naming the tensor in the prepared dataset. Each condition applies to an example with its **probability**. The workflow fills all of these in, and the trainer refuses any probability, boundary, region or generated setting that differs from the workflow's own, so the Studio shows them read-only; only **Tensor key** is editable. A reference's scale factors are 1 (spatial) and 4 (temporal).
 
 - **Default:** inherits the target.ui.ltxWorkflowPlans[ltxWorkflow].audio
 - **Targets:** 1 of 26: LTX-2.5 Video LoRA.
@@ -840,7 +847,7 @@ The momentum of the Muon optimizer (an optimizer that orthogonalizes each weight
 
 ## Muon Nesterov
 
-Turns Nesterov momentum (momentum applied with a one-step look-ahead) on or off for the Muon optimizer; the trainer default is on. Shown only when **Optimizer** is `muon`. On Iris 3B it is a **Trainer default / On / Off** choice; on Iris 3B Depth it is a checkbox that sends nothing until you change it, so an untouched unchecked box still means the trainer default (on).
+Turns Nesterov momentum (momentum applied with a one-step look-ahead) on or off for the Muon optimizer; the trainer default is on. Shown only when **Optimizer** is `muon`. On Iris 3B it is a **Trainer default / On / Off** choice; on Iris 3B Depth it is a checkbox that starts checked, matching the trainer default, and sends nothing until you change it.
 
 - **Default:** on
 - **Targets:** 2 of 26: Iris 3B, Iris 3B Depth.
@@ -895,7 +902,7 @@ Optionally stops the run after this many full passes over the dataset, or at **S
 
 ## NaN-loss tolerance
 
-How many steps with a broken loss (NaN or infinite) the run skips before it stops with an error. The count covers the whole run, carries over a resume, and is 20 by default. Iris 3B and Iris 3B Depth.
+How many steps with a broken loss (NaN or infinite) the run skips before it stops with an error; on Iris 3B a broken gradient norm counts too. The count covers the whole run, carries over a resume, and is 20 by default. Iris 3B and Iris 3B Depth.
 
 - **Default:** the training target's default (`defaults.advanced.iris.nan_loss_tolerance`)
 - **Targets:** 2 of 26: Iris 3B, Iris 3B Depth.
@@ -1460,7 +1467,7 @@ Which restorer weights render the preview images: `ema` (the smoothed copy, the 
 
 ## Adapter init
 
-How a new LoRA adapter (a small add-on trained instead of the full weights, then merged into the export) gets its starting values. `gaussian` (HYPIR's choice) draws the adapter's first matrix from a normal distribution with spread 1/rank; `kaiming` uses the standard uniform draw; either way the adapter starts with no effect on the model. Shown only when **Network type** is `lora` or `lokr`, but only `lora` adapters use it.
+How a new LoRA adapter (a small add-on trained instead of the full weights, then merged into the export) gets its starting values. `gaussian` (HYPIR's choice) draws the adapter's first matrix from a normal distribution with spread 1/rank; `kaiming` uses the standard uniform draw; either way the adapter starts with no effect on the model. Shown only when **Network type** is `lora`; a `lokr` adapter does not use it, so the run refuses it there.
 
 - **Default:** chosen by the model runtime (`gen_core_iris::restoration_train::RestoreTrainPlan::resolve.lora_init`)
 - **Targets:** 1 of 26: Iris 3B Restoration.
