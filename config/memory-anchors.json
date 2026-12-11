@@ -6933,7 +6933,7 @@
       }
     },
     {
-      "id": "ltx_2_5:candle:bf16:distilled:conv:sc-18797-ltx-2-5-candle-ladder-v1:imc-035c1d26fd729b748a52",
+      "id": "ltx_2_5:candle:bf16:distilled:conv:sc-18797-ltx-2-5-candle-ladder-v1:imc-a54f4ffb03ce3c209038",
       "modelQuantId": "ltx_2_5:candle:bf16:distilled:conv",
       "modelId": "ltx_2_5",
       "modelFamily": "ltx-video",
@@ -6943,7 +6943,7 @@
       "tier": "bf16",
       "transformerVariant": "distilled",
       "decoder": "conv",
-      "anchorRole": "resident",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
         "transformerWindowed": true,
@@ -6957,15 +6957,15 @@
       "measuredRegime": {
         "decodeTiled": false,
         "transformerWindowed": false,
-        "staged": false,
+        "staged": true,
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/ltx-2-5-bf16-candle-evidence.json",
-        "sha256": "bae4149eaceca5b99684152dc2cfcad24732e13da913f4f856c2d6cc288379f9",
-        "recordId": "imc-035c1d26fd729b748a52",
+        "path": "docs/calibration/sw-f398/ltx-2-5-bf16-candle-evidence.json",
+        "sha256": "195505fe5ecd2a97b175415114e18d470e7f027def386abc1d3d3ad7eba3e3ba",
+        "recordId": "imc-a54f4ffb03ce3c209038",
         "calibrationFingerprint": "sc-18797-ltx-2-5-candle-ladder-v1",
-        "loaderClosureDigest": "4ed7a1f0a83c848bd5df40ea97cfc59f87259a54246022863344168e52a9dd41"
+        "loaderClosureDigest": "5e2539177f24ae11307456ba4ea0d75f51f20b4492cd330f2cf00ccc7feea265"
       },
       "geometry": {
         "width": 768,
@@ -6974,16 +6974,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 74158440448,
-        "denoise": 83086016512,
-        "decode": 92212822016
+        "conditioning": 41665167360,
+        "denoise": 54986276864,
+        "decode": 18143510528
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 74158440448,
-        "denoise": 83086016512,
-        "decode": 92212822016
+        "conditioning": 41665167360,
+        "denoise": 54986276864,
+        "decode": 18143510528
       },
-      "overallAllocatorEnvelopeBytes": 92212822016,
+      "overallAllocatorEnvelopeBytes": 54986276864,
       "componentBytes": {
         "conditioning": 30296263381,
         "transformer": 37976263464,
@@ -26988,6 +26988,81 @@
         "image_to_video": 520000000,
         "replace_person": 520000000,
         "video_bridge": 520000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 32,
+        "headDim": 128,
+        "transformerBlocks": 48,
+        "latentChannels": 128,
+        "vaeSpatialScale": 32,
+        "vaeTemporalScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:ltx_2_5:candle:bf16:distilled:conv:resident:sc-18797-ltx-2-5-candle-ladder-v1:imc-035c1d26fd729b748a52",
+      "modelQuantId": "ltx_2_5:candle:bf16:distilled:conv",
+      "modelId": "ltx_2_5",
+      "modelFamily": "ltx-video",
+      "route": "ltx_2_5_distilled",
+      "provider": "ltx_2_5_distilled",
+      "backend": "candle",
+      "tier": "bf16",
+      "transformerVariant": "distilled",
+      "decoder": "conv",
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": false,
+        "attentionChunked": true
+      },
+      "mode": "text_to_video",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sc-22738/ltx-2-5-bf16-candle-evidence.json",
+        "sha256": "bae4149eaceca5b99684152dc2cfcad24732e13da913f4f856c2d6cc288379f9",
+        "recordId": "imc-035c1d26fd729b748a52",
+        "calibrationFingerprint": "sc-18797-ltx-2-5-candle-ladder-v1",
+        "loaderClosureDigest": "4ed7a1f0a83c848bd5df40ea97cfc59f87259a54246022863344168e52a9dd41"
+      },
+      "geometry": {
+        "width": 768,
+        "height": 512,
+        "frames": 145,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 74158440448,
+        "denoise": 83086016512,
+        "decode": 92212822016
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 74158440448,
+        "denoise": 83086016512,
+        "decode": 92212822016
+      },
+      "overallAllocatorEnvelopeBytes": 92212822016,
+      "componentBytes": {
+        "conditioning": 30296263381,
+        "transformer": 37976263464,
+        "decoder": 814384915
+      },
+      "modeComponentBytes": {
+        "image_to_video": 637919586,
+        "first_last_frame": 637919586,
+        "video_to_video": 637919586,
+        "extend_clip": 637919586,
+        "video_bridge": 637919586
       },
       "architectureFacts": {
         "attentionHeads": 32,
