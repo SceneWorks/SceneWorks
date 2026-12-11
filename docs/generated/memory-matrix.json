@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:389af0e602b01d20f1a17634ba2f4439ffd9dfd5a40420208094aa83bd639f98",
+    "sceneWorksRevision": "source-tree:3fa2dbc8ee2b48cd74b04589a4247d22f5c1ae4370a10955fe3d477309ea60a3",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "60130d070500726c341d2fb88fe4a311da2258ad1fcabc83912f80eb431aab79"
+        "sha256": "03585faeecc3bbc4e2846458df27d0c51bbbae6de04dbc41633dc59add29491a"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "abbdc7348bc6f1e0cc6ffef6785f5b505ac358ba6a3dade0d3d4449c4fbb55f8"
+        "sha256": "d49b996a3014febc4402cd637481989459e32483d93f23e532143cdb149d7c29"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -270350,13 +270350,13 @@
       "tier": "q4",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": null,
-      "residentPeakBytes": null,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": null,
-      "minimumBasis": "none",
-      "minimumSource": null,
+      "residentAnchorId": "regime:wan_2_2:candle:q4:base:base:resident:sc-19223-wan2-2-ti2v-5b-candle-q4-sequential-load-v1:imc-c8e7d4bf2a93cee00a06",
+      "residentPeakBytes": 12068061184,
+      "optimizedAnchorId": "regime:wan_2_2:candle:q4:base:base:resident:sc-19223-wan2-2-ti2v-5b-candle-q4-sequential-load-v1:imc-c8e7d4bf2a93cee00a06",
+      "optimizedPeakBytes": 12068061184,
+      "minimumBytes": 12068061184,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:wan_2_2:candle:q4:base:base:resident:sc-19223-wan2-2-ti2v-5b-candle-q4-sequential-load-v1:imc-c8e7d4bf2a93cee00a06",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
