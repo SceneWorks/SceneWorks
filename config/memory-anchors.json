@@ -15737,6 +15737,82 @@
       }
     },
     {
+      "id": "wan_2_2:mlx:bf16:base:base:sc-19236-wan2-2-ti2v-5b-mlx-dense-v1:imc-662981b04ff709799110",
+      "modelQuantId": "wan_2_2:mlx:bf16",
+      "modelId": "wan_2_2",
+      "modelFamily": "wan-video",
+      "route": "wan2_2_ti2v_5b",
+      "provider": "wan2_2_ti2v_5b",
+      "backend": "mlx",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "text_to_video",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/wan-2-2-bf16-mlx-evidence.json",
+        "sha256": "c887d4123dd49d43dc9488e603a076ff926e0dce216c2eaaaceea630ae442c1f",
+        "recordId": "imc-662981b04ff709799110",
+        "calibrationFingerprint": "sc-19236-wan2-2-ti2v-5b-mlx-dense-v1",
+        "loaderClosureDigest": "652849cacdd9affa3cb52f35f6f6b12ecf5d4a9d0520cbf58c93d4c9be96f795"
+      },
+      "geometry": {
+        "width": 832,
+        "height": 480,
+        "frames": 121,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 13718508130,
+        "denoise": 13755704374,
+        "decode": 89542967988
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 32479977158,
+        "denoise": 42989593254,
+        "decode": 91990692784
+      },
+      "overallAllocatorEnvelopeBytes": 118776856868,
+      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 11370779030,
+        "transformer": 12318343950,
+        "decoder": 508000000
+      },
+      "modeComponentBytes": {
+        "extend_clip": 254000000,
+        "first_last_frame": 254000000,
+        "image_to_video": 254000000,
+        "replace_person": 254000000,
+        "video_bridge": 254000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 30,
+        "patchSize": 2,
+        "latentChannels": 48,
+        "vaeSpatialScale": 16,
+        "vaeTemporalScale": 4,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "wan_2_2_t2v_14b:candle:q4:base:base:sc-22736-wan2-2-t2v-a14b-candle-q4-v1:imc-5d7b09000cf98eca0b0b",
       "modelQuantId": "wan_2_2_t2v_14b:candle:q4",
       "modelId": "wan_2_2_t2v_14b",
@@ -18007,17 +18083,6 @@
       "evidence": null
     },
     {
-      "id": "analytic:wan_2_2:mlx:bf16",
-      "modelId": "wan_2_2",
-      "modelFamily": "wan-video",
-      "route": "wan2_2_ti2v_5b",
-      "backend": "mlx",
-      "tier": "bf16",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
-    },
-    {
       "id": "analytic:wan_2_2:mlx:q4",
       "modelId": "wan_2_2",
       "modelFamily": "wan-video",
@@ -18732,38 +18797,6 @@
         "recordId": "exc-b66d77965d2999ba9bcc",
         "calibrationFingerprint": "scail2-14b-q8-mlx-resident-eager-v1",
         "loaderClosureDigest": "973a84206d5fc49295161f9c6cfc8ae19d90ad9294bb8e65476649251bc8f1cb"
-      }
-    },
-    {
-      "id": "exceeded:wan_2_2:mlx:bf16:base:base:sc-19236-wan2-2-ti2v-5b-mlx-dense-v1:exc-f38f26d4174a26acd347",
-      "modelId": "wan_2_2",
-      "modelFamily": "wan-video",
-      "route": "wan2_2_ti2v_5b",
-      "provider": "wan2_2_ti2v_5b",
-      "backend": "mlx",
-      "tier": "bf16",
-      "transformerVariant": null,
-      "decoder": null,
-      "mode": "text_to_video",
-      "overlay": null,
-      "referenceCount": 0,
-      "loadShape": "eager_materialization",
-      "geometry": {
-        "width": 832,
-        "height": 480,
-        "frames": 121,
-        "fps": null
-      },
-      "observedFootprintBytes": 95946527336,
-      "ceilingBytes": 94822600832,
-      "hostMemoryBytes": 137438953472,
-      "reason": "physical_footprint_at_or_above_94822600832:observed_95946527336",
-      "source": {
-        "path": "docs/calibration/sc-22738/wan-2-2-bf16-mlx-exceeded-evidence.json",
-        "sha256": "81e5cc53892dd1fec8b46c55aa8add7d6cc7e9a91ed13de01f22f0546dc75ce1",
-        "recordId": "exc-f38f26d4174a26acd347",
-        "calibrationFingerprint": "sc-19236-wan2-2-ti2v-5b-mlx-dense-v1",
-        "loaderClosureDigest": "c449f192aaf7942ab19cdb030afbd411cd107da4354c1e98ad689a9e52e6d34e"
       }
     },
     {
