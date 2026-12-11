@@ -3407,6 +3407,12 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         ),
     ),
     (
+        "docs/calibration/sw-resident-large/sensenova-u1-8b-fast-q8-candle-resident-large-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-resident-large/sensenova-u1-8b-fast-q8-candle-resident-large-evidence.json"
+        ),
+    ),
+    (
         "docs/calibration/sw-resident-large/sensenova-u1-8b-q8-candle-resident-large-evidence.json",
         include_str!(
             "../../../docs/calibration/sw-resident-large/sensenova-u1-8b-q8-candle-resident-large-evidence.json"
