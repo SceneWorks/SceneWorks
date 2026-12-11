@@ -13659,7 +13659,7 @@
       "stagedResidencyStructurallyNotApplicable": true
     },
     {
-      "id": "sensenova_u1_8b_fast:mlx:q4:base:base:sensenova-u1-fast-q4-mlx-shared-ladder-v1:imc-60410f7ac6d53e120530",
+      "id": "sensenova_u1_8b_fast:mlx:q4:base:base:sensenova-u1-fast-q4-mlx-shared-ladder-v1:imc-807f3cf1ea0f71a0731e",
       "modelQuantId": "sensenova_u1_8b_fast:mlx:q4",
       "modelId": "sensenova_u1_8b_fast",
       "modelFamily": "sensenova-u1",
@@ -13687,11 +13687,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/sensenova-u1-8b-fast-q4-mlx-evidence.json",
-        "sha256": "c0d2e418d7028688e7597d77875ceacba25acbbd41937520d14a8851e6694c49",
-        "recordId": "imc-60410f7ac6d53e120530",
+        "path": "docs/calibration/sw-f398/sensenova-u1-8b-fast-q4-mlx-evidence.json",
+        "sha256": "7b46514c8bb89ab992046d4ab7e9454722d3227d70cb1ecf14ae937ad241e903",
+        "recordId": "imc-807f3cf1ea0f71a0731e",
         "calibrationFingerprint": "sensenova-u1-fast-q4-mlx-shared-ladder-v1",
-        "loaderClosureDigest": "5a589a88a5b70168fda35dcfda7a72883d58e265e46bfc148a53ae4a4ebf3be3"
+        "loaderClosureDigest": "80a0b4d09e55f8dd15f9a30a7c17ee754a29a70e136907647b655c0ace6f8a97"
       },
       "geometry": {
         "width": 1024,
@@ -13700,16 +13700,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 18847436,
-        "denoise": 12158292432,
-        "decode": 10491103016
+        "conditioning": 11825580142,
+        "denoise": 13567959760,
+        "decode": 11870335016
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 18847496,
-        "denoise": 14417290092,
-        "decode": 13015374036
+        "conditioning": 11825580202,
+        "denoise": 16319720726,
+        "decode": 14854732406
       },
-      "overallAllocatorEnvelopeBytes": 14682563452,
+      "overallAllocatorEnvelopeBytes": 16552357150,
       "componentBytes": {
         "conditioning": 0,
         "transformer": 11824473055,
