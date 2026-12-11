@@ -26523,7 +26523,7 @@
       }
     },
     {
-      "id": "regime:ltx_2_3:candle:q4:base:base:resident:sc-20772-ltx-2-3-candle-q4-i2v-v1:imc-8e42c3a1c155f14dd720",
+      "id": "regime:ltx_2_3:candle:q4:base:base:resident:sc-20772-ltx-2-3-candle-q4-i2v-v1:imc-b38ec69212cf0cb1e717",
       "modelQuantId": "ltx_2_3:candle:q4",
       "modelId": "ltx_2_3",
       "modelFamily": "ltx-video",
@@ -26552,11 +26552,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/ltx-2-3-q4-candle-evidence.json",
-        "sha256": "ceaa82f879f92d88bc21b754e31c42af70e5c2264e6c13a3fa75ee64e329fcf7",
-        "recordId": "imc-8e42c3a1c155f14dd720",
+        "path": "docs/calibration/sw-f398/ltx-2-3-q4-candle-resident-evidence.json",
+        "sha256": "f15066d3e88a15e26688bf368f8a9ece6f436437d964bc8310987749cb1f58d8",
+        "recordId": "imc-b38ec69212cf0cb1e717",
         "calibrationFingerprint": "sc-20772-ltx-2-3-candle-q4-i2v-v1",
-        "loaderClosureDigest": "cca2c0922a4311657494dc3c4f2a4d63c0eec0b9b1506ae4d9d9a30f32a8b35e"
+        "loaderClosureDigest": "6f3c99e06bc28a7fe0e2202d02ae3c3542aa06490e0080495328e1321839dd42"
       },
       "geometry": {
         "width": 768,
@@ -26565,16 +26565,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 49826234368,
-        "denoise": 56939773952,
-        "decode": 61805166592
+        "conditioning": 30994857984,
+        "denoise": 23545774080,
+        "decode": 12573474816
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 49826234368,
-        "denoise": 56939773952,
-        "decode": 61805166592
+        "conditioning": 30994857984,
+        "denoise": 23545774080,
+        "decode": 12573474816
       },
-      "overallAllocatorEnvelopeBytes": 61805166592,
+      "overallAllocatorEnvelopeBytes": 30994857984,
       "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
       "componentBytes": {
         "conditioning": 26427894918,
