@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:7575ad5e7e44b595ab1ab8d944871253a5a2ca370dc99c3d6cab0dcbb5dec8ea",
+    "sceneWorksRevision": "source-tree:311b5269c856409b8707bdda7b8791612c17b4340813b53d1a8c4975bc9f858b",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "9689b3bbc879465b8838c518f4595077840bb6ab20617a183c816087152fef2c"
+        "sha256": "a0e6b3004f57d1e4c7b1544972e6d60bcc98c7568dc98a6909160b7bf609d87c"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "96dcab60e8ee62f5de4ba20c2cd3d1351dc29416e8e69cf1adecab378413cb6e"
+        "sha256": "8bbe64997f31b28a79fe9ffb4783a191736c954e6bb65ac5fef656164b820823"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -193,7 +193,7 @@
     "anchors": 241,
     "analyticOnlyCells": 90,
     "anchoredCells": 4257,
-    "staleAnchors": 32,
+    "staleAnchors": 30,
     "attestedAnchors": 0,
     "fullModels": 0
   },
@@ -6286,7 +6286,7 @@
       "cells": 12
     },
     {
-      "id": "ltx_2_3:candle:q4:base:base:sc-20772-ltx-2-3-candle-q4-i2v-v1:imc-8e42c3a1c155f14dd720",
+      "id": "ltx_2_3:candle:q4:base:base:sc-20772-ltx-2-3-candle-q4-i2v-v1:imc-7ba157d18885bb7b3a30",
       "modelId": "ltx_2_3",
       "backend": "candle",
       "tier": "q4",
@@ -6298,8 +6298,8 @@
         "frames": 97,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/ltx-2-3-q4-candle-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/ltx-2-3-q4-candle-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 0
     },
@@ -7384,7 +7384,7 @@
       "cells": 4
     },
     {
-      "id": "scail2_14b:candle:q4:base:base:scail2-14b-q4-candle-resident-eager-v1:imc-52dbe1e4f3d3466265dc",
+      "id": "scail2_14b:candle:q4:base:base:scail2-14b-q4-candle-resident-eager-v1:imc-0ae9bdf3549f1d97ebb4",
       "modelId": "scail2_14b",
       "backend": "candle",
       "tier": "q4",
@@ -7396,8 +7396,8 @@
         "frames": 77,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/scail2-14b-q4-candle-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/scail2-14b-q4-candle-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 4
     },
@@ -185584,10 +185584,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "scail2_14b:candle:q4:base:base:scail2-14b-q4-candle-resident-eager-v1:imc-52dbe1e4f3d3466265dc",
+        "id": "scail2_14b:candle:q4:base:base:scail2-14b-q4-candle-resident-eager-v1:imc-0ae9bdf3549f1d97ebb4",
         "tier": "q4",
-        "source": "config/memory-anchors.json#scail2_14b:candle:q4:base:base:scail2-14b-q4-candle-resident-eager-v1:imc-52dbe1e4f3d3466265dc",
-        "current": false,
+        "source": "config/memory-anchors.json#scail2_14b:candle:q4:base:base:scail2-14b-q4-candle-resident-eager-v1:imc-0ae9bdf3549f1d97ebb4",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
@@ -185605,7 +185605,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#scail2_14b:candle:q4:base:base:scail2-14b-q4-candle-resident-eager-v1:imc-52dbe1e4f3d3466265dc"
+            "source": "config/memory-anchors.json#scail2_14b:candle:q4:base:base:scail2-14b-q4-candle-resident-eager-v1:imc-0ae9bdf3549f1d97ebb4"
           }
         ]
       }
@@ -185643,10 +185643,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "scail2_14b:candle:q4:base:base:scail2-14b-q4-candle-resident-eager-v1:imc-52dbe1e4f3d3466265dc",
+        "id": "scail2_14b:candle:q4:base:base:scail2-14b-q4-candle-resident-eager-v1:imc-0ae9bdf3549f1d97ebb4",
         "tier": "q4",
-        "source": "config/memory-anchors.json#scail2_14b:candle:q4:base:base:scail2-14b-q4-candle-resident-eager-v1:imc-52dbe1e4f3d3466265dc",
-        "current": false,
+        "source": "config/memory-anchors.json#scail2_14b:candle:q4:base:base:scail2-14b-q4-candle-resident-eager-v1:imc-0ae9bdf3549f1d97ebb4",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
@@ -185664,7 +185664,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#scail2_14b:candle:q4:base:base:scail2-14b-q4-candle-resident-eager-v1:imc-52dbe1e4f3d3466265dc"
+            "source": "config/memory-anchors.json#scail2_14b:candle:q4:base:base:scail2-14b-q4-candle-resident-eager-v1:imc-0ae9bdf3549f1d97ebb4"
           }
         ]
       }
@@ -185702,10 +185702,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "scail2_14b:candle:q4:base:base:scail2-14b-q4-candle-resident-eager-v1:imc-52dbe1e4f3d3466265dc",
+        "id": "scail2_14b:candle:q4:base:base:scail2-14b-q4-candle-resident-eager-v1:imc-0ae9bdf3549f1d97ebb4",
         "tier": "q4",
-        "source": "config/memory-anchors.json#scail2_14b:candle:q4:base:base:scail2-14b-q4-candle-resident-eager-v1:imc-52dbe1e4f3d3466265dc",
-        "current": false,
+        "source": "config/memory-anchors.json#scail2_14b:candle:q4:base:base:scail2-14b-q4-candle-resident-eager-v1:imc-0ae9bdf3549f1d97ebb4",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
@@ -185723,7 +185723,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#scail2_14b:candle:q4:base:base:scail2-14b-q4-candle-resident-eager-v1:imc-52dbe1e4f3d3466265dc"
+            "source": "config/memory-anchors.json#scail2_14b:candle:q4:base:base:scail2-14b-q4-candle-resident-eager-v1:imc-0ae9bdf3549f1d97ebb4"
           }
         ]
       }
@@ -185761,10 +185761,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "scail2_14b:candle:q4:base:base:scail2-14b-q4-candle-resident-eager-v1:imc-52dbe1e4f3d3466265dc",
+        "id": "scail2_14b:candle:q4:base:base:scail2-14b-q4-candle-resident-eager-v1:imc-0ae9bdf3549f1d97ebb4",
         "tier": "q4",
-        "source": "config/memory-anchors.json#scail2_14b:candle:q4:base:base:scail2-14b-q4-candle-resident-eager-v1:imc-52dbe1e4f3d3466265dc",
-        "current": false,
+        "source": "config/memory-anchors.json#scail2_14b:candle:q4:base:base:scail2-14b-q4-candle-resident-eager-v1:imc-0ae9bdf3549f1d97ebb4",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
@@ -185782,7 +185782,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#scail2_14b:candle:q4:base:base:scail2-14b-q4-candle-resident-eager-v1:imc-52dbe1e4f3d3466265dc"
+            "source": "config/memory-anchors.json#scail2_14b:candle:q4:base:base:scail2-14b-q4-candle-resident-eager-v1:imc-0ae9bdf3549f1d97ebb4"
           }
         ]
       }
@@ -267362,13 +267362,13 @@
       "tier": "q4",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": "ltx_2_3:candle:q4:base:base:sc-20772-ltx-2-3-candle-q4-i2v-v1:imc-8e42c3a1c155f14dd720",
-      "residentPeakBytes": 61805166592,
-      "optimizedAnchorId": "ltx_2_3:candle:q4:base:base:sc-20772-ltx-2-3-candle-q4-i2v-v1:imc-8e42c3a1c155f14dd720",
-      "optimizedPeakBytes": 61805166592,
-      "minimumBytes": 61805166592,
+      "residentAnchorId": "regime:ltx_2_3:candle:q4:base:base:resident:sc-20772-ltx-2-3-candle-q4-i2v-v1:imc-b38ec69212cf0cb1e717",
+      "residentPeakBytes": 30994857984,
+      "optimizedAnchorId": "regime:ltx_2_3:candle:q4:base:base:resident:sc-20772-ltx-2-3-candle-q4-i2v-v1:imc-b38ec69212cf0cb1e717",
+      "optimizedPeakBytes": 30994857984,
+      "minimumBytes": 30994857984,
       "minimumBasis": "measured",
-      "minimumSource": "config/memory-anchors.json#ltx_2_3:candle:q4:base:base:sc-20772-ltx-2-3-candle-q4-i2v-v1:imc-8e42c3a1c155f14dd720",
+      "minimumSource": "config/memory-anchors.json#regime:ltx_2_3:candle:q4:base:base:resident:sc-20772-ltx-2-3-candle-q4-i2v-v1:imc-b38ec69212cf0cb1e717",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
@@ -268856,13 +268856,13 @@
       "tier": "q4",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": "scail2_14b:candle:q4:base:base:scail2-14b-q4-candle-resident-eager-v1:imc-52dbe1e4f3d3466265dc",
+      "residentAnchorId": "regime:scail2_14b:candle:q4:base:base:resident:scail2-14b-q4-candle-resident-eager-v1:imc-52dbe1e4f3d3466265dc",
       "residentPeakBytes": 85531295744,
-      "optimizedAnchorId": "scail2_14b:candle:q4:base:base:scail2-14b-q4-candle-resident-eager-v1:imc-52dbe1e4f3d3466265dc",
+      "optimizedAnchorId": "regime:scail2_14b:candle:q4:base:base:resident:scail2-14b-q4-candle-resident-eager-v1:imc-52dbe1e4f3d3466265dc",
       "optimizedPeakBytes": 85531295744,
       "minimumBytes": 85531295744,
       "minimumBasis": "measured",
-      "minimumSource": "config/memory-anchors.json#scail2_14b:candle:q4:base:base:scail2-14b-q4-candle-resident-eager-v1:imc-52dbe1e4f3d3466265dc",
+      "minimumSource": "config/memory-anchors.json#regime:scail2_14b:candle:q4:base:base:resident:scail2-14b-q4-candle-resident-eager-v1:imc-52dbe1e4f3d3466265dc",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },

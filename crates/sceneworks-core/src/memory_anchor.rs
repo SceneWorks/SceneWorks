@@ -2079,6 +2079,14 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         include_str!("../../../docs/calibration/sw-f398/ltx-2-3-bf16-mlx-optimized-evidence.json"),
     ),
     (
+        "docs/calibration/sw-f398/ltx-2-3-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ltx-2-3-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/ltx-2-3-q4-candle-resident-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/ltx-2-3-q4-candle-resident-evidence.json"),
+    ),
+    (
         "docs/calibration/sw-f398/ltx-2-3-q4-mlx-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/ltx-2-3-q4-mlx-evidence.json"),
     ),
@@ -2721,6 +2729,10 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
     (
         "docs/calibration/sw-f398/sana-sprint-1600m-q8-mlx-optimized-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/sana-sprint-1600m-q8-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/scail2-14b-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/scail2-14b-q4-candle-evidence.json"),
     ),
     (
         "docs/calibration/sw-f398/sd3-5-large-bf16-candle-evidence.json",
