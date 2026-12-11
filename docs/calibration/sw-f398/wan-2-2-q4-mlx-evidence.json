@@ -1,0 +1,246 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "SceneWorks/wan2.2-ti2v-5b-mlx",
+        "resolvedRevision": "bb1b055249614cf9d7cf4373fbdbc184b77dee88",
+        "variant": "q4"
+      },
+      "backend": "mlx",
+      "calibrationFingerprint": "sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1",
+      "capturedAt": "2026-12-11T10:47:42Z",
+      "diagnostics": {
+        "adapter": "memory-mlx-adapter:wan-2-2-ti2v-5b-video",
+        "blockers": [
+          "this arm executes ONE measured render on the loaded provider and no warm pass (sc-22738 (2026-09-08): a video capture is ONE measured render; the clean warm control and warm repeat are not run on the video lane. The anchor's phase peaks come from the first render, and the two warm passes cost 2x the render on video (witnessed: scail2_14b:bf16:mlx 8,709 s per three-render capture, wan_2_2_t2v_14b:bf16:mlx 13,411 s, wan_2_2_t2v_14b:q4:mlx unfinished at 16,200 s). Output determinism, the warm-peak bound and post-cleanup retention are therefore NOT MEASURED for this record; nothing here is a zero); it opens no memory-strategy request scope and injects no calibration fault, so the scoped cancellation and authorized-error scenarios and their recovery renders are unexecuted. This record claims nothing about them. Additionally: production never presents these Wan 2.2 / SCAIL-2 providers a memory run context their own gate accepts, so this capture has no admission decision to characterize. Both gates require the ENGINE's sealed request receipt — gen-core's wan_i2v_memory::validate_context parses evidence_revision as wan-video-structural-v5:<mode>:fps<N>:<artifact>:<selection>: and requires the overlay to be the sealed wan-adapters-v1:<sha256> adapter identity, and mlx-gen-scail2 requires scail2-resident-v1:<receipt>:<sha256>:<sha256> — and SceneWorks mints neither: the worker's video admission carries a packaged curve id, a decode-profile revision or video-estimate-floor-v1 as the evidence identity, and the descriptive provider_video_mode:<mode> overlay spelling. engine_declines_advisory_context therefore sees the refusal on every such request and drops BOTH the run context and the rung's request memory carrier, so the render reaches the engine on its load-time defaults through generate_with_scope's no-context early return. This arm asks the gate nothing, exactly as production asks it nothing, and renders the same carrier-free request production renders: the exact-fit, unknown-budget and stale-evidence scenarios are unexecuted rather than answered on a surface production never presents. This anchor prices the RESIDENT load of that request and claims nothing about any admission decision"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "preRungActiveAfterClear",
+            "unit": "bytes",
+            "value": 0
+          },
+          {
+            "name": "preRungCacheAfterClear",
+            "unit": "bytes",
+            "value": 0
+          },
+          {
+            "name": "conditioningActivePeak",
+            "unit": "bytes",
+            "value": 8176742992
+          },
+          {
+            "name": "denoiseActivePeak",
+            "unit": "bytes",
+            "value": 6701325366
+          },
+          {
+            "name": "decodeActivePeak",
+            "unit": "bytes",
+            "value": 89542972084
+          },
+          {
+            "name": "overallAllocatorEnvelope",
+            "unit": "bytes",
+            "value": 106886342948
+          },
+          {
+            "name": "predictedOverallCeiling",
+            "unit": "bytes",
+            "value": 94086627328
+          },
+          {
+            "name": "stagedArtifactBytes",
+            "unit": "bytes",
+            "value": 17126050589
+          },
+          {
+            "name": "warmPasses",
+            "unit": "count",
+            "value": 0
+          },
+          {
+            "name": "negativeMutationMaximumErrorPer255",
+            "unit": "count",
+            "value": 192
+          },
+          {
+            "name": "negativeMutationMeanErrorPer255",
+            "unit": "count",
+            "value": 75
+          },
+          {
+            "name": "negativeMutationRootMeanSquareErrorPer255",
+            "unit": "count",
+            "value": 83
+          },
+          {
+            "name": "renderedFrames",
+            "unit": "count",
+            "value": 121
+          },
+          {
+            "name": "requestedFrames",
+            "unit": "count",
+            "value": 121
+          },
+          {
+            "name": "renderedFps",
+            "unit": "count",
+            "value": 24
+          },
+          {
+            "name": "referenceCount",
+            "unit": "count",
+            "value": 0
+          }
+        ]
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "wan-2-2-ti2v-5b-mlx-q4-832x480-f121-fps24-seed22736",
+      "hardware": {
+        "chip": "Apple M5 Max",
+        "memoryBytes": 137438953472,
+        "metalDevice": "Apple M5 Max",
+        "mlxMemoryLimitBytes": 130567005798,
+        "model": "Mac17,6",
+        "osVersion": "27.2.1",
+        "probe": "sysctl + sw_vers + system_profiler + mlx_rs::memory::get_memory_limit; wired=mlx_default_memory_limit/1.5",
+        "wiredLimitBytes": 87044670532
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-ab2ef68d6c6bd03d3519",
+      "loadShape": "eager_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "8fe1238dfe1be1ad29f0f9631b13280ec7fb4a75310d53cd7da528168f90155c",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-a1b870ce8bbe31159665",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 8176742992,
+          "allocatorBytes": 22102073012,
+          "reclaimableBytes": 13925330020
+        },
+        "decode": {
+          "activeBytes": 89542972084,
+          "allocatorBytes": 91990700976,
+          "reclaimableBytes": 2447728892
+        },
+        "denoise": {
+          "activeBytes": 6701325366,
+          "allocatorBytes": 24044696230,
+          "reclaimableBytes": 17343370864
+        },
+        "overall": {
+          "activeBytes": 89542972084,
+          "allocatorBytes": 106886342948,
+          "reclaimableBytes": 17343370864
+        }
+      },
+      "predictedPeakBytes": {
+        "conditioning": 8589934592,
+        "decode": 94086627328,
+        "denoise": 7046430720,
+        "overall": 94086627328
+      },
+      "quality": {
+        "contract": "identical artifact, prompt, seed, geometry, frames, fps, steps, carrier, tier and loaded provider contract; the cold measured clip versus a warm repeat, compared over every frame; NOT MEASURED: sc-22738 (2026-09-08): a video capture is ONE measured render; the clean warm control and warm repeat are not run on the video lane. The anchor's phase peaks come from the first render, and the two warm passes cost 2x the render on video (witnessed: scail2_14b:bf16:mlx 8,709 s per three-render capture, wan_2_2_t2v_14b:bf16:mlx 13,411 s, wan_2_2_t2v_14b:q4:mlx unfinished at 16,200 s). Output determinism, the warm-peak bound and post-cleanup retention are therefore NOT MEASURED for this record; nothing here is a zero",
+        "maximumErrorThreshold": 0.011764705882352941,
+        "meanErrorThreshold": 0.00392156862745098,
+        "result": "not_run",
+        "rootMeanSquareErrorThreshold": 0.0058823529411764705,
+        "warmPasses": 0
+      },
+      "repositories": {
+        "inference": {
+          "closureDigest": "04f3d5a0d893292681dca6a193ebc08ef6d6b53a35cf7e10c8649a27b36c0883",
+          "dirty": false,
+          "revision": "1e49f2be61536a84ba6ed9b57c32284b5a4329b8"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:90bce6efb6f0680096c74a0db7a7d7bbfb4a9e9b80d4d0415c5f849d2c4c4747",
+          "revision": "6a85bc106de3cfc71d9fe3b0a6f99ede2a795570"
+        }
+      },
+      "scenarios": [
+        {
+          "name": "exact_fit",
+          "reason": "production never presents these Wan 2.2 / SCAIL-2 providers a memory run context their own gate accepts, so this capture has no admission decision to characterize. Both gates require the ENGINE's sealed request receipt — gen-core's wan_i2v_memory::validate_context parses evidence_revision as wan-video-structural-v5:<mode>:fps<N>:<artifact>:<selection>: and requires the overlay to be the sealed wan-adapters-v1:<sha256> adapter identity, and mlx-gen-scail2 requires scail2-resident-v1:<receipt>:<sha256>:<sha256> — and SceneWorks mints neither: the worker's video admission carries a packaged curve id, a decode-profile revision or video-estimate-floor-v1 as the evidence identity, and the descriptive provider_video_mode:<mode> overlay spelling. engine_declines_advisory_context therefore sees the refusal on every such request and drops BOTH the run context and the rung's request memory carrier, so the render reaches the engine on its load-time defaults through generate_with_scope's no-context early return. This arm asks the gate nothing, exactly as production asks it nothing, and renders the same carrier-free request production renders: the exact-fit, unknown-budget and stale-evidence scenarios are unexecuted rather than answered on a surface production never presents. This anchor prices the RESIDENT load of that request and claims nothing about any admission decision",
+          "result": "not_run"
+        },
+        {
+          "name": "unknown_budget",
+          "reason": "production never presents these Wan 2.2 / SCAIL-2 providers a memory run context their own gate accepts, so this capture has no admission decision to characterize. Both gates require the ENGINE's sealed request receipt — gen-core's wan_i2v_memory::validate_context parses evidence_revision as wan-video-structural-v5:<mode>:fps<N>:<artifact>:<selection>: and requires the overlay to be the sealed wan-adapters-v1:<sha256> adapter identity, and mlx-gen-scail2 requires scail2-resident-v1:<receipt>:<sha256>:<sha256> — and SceneWorks mints neither: the worker's video admission carries a packaged curve id, a decode-profile revision or video-estimate-floor-v1 as the evidence identity, and the descriptive provider_video_mode:<mode> overlay spelling. engine_declines_advisory_context therefore sees the refusal on every such request and drops BOTH the run context and the rung's request memory carrier, so the render reaches the engine on its load-time defaults through generate_with_scope's no-context early return. This arm asks the gate nothing, exactly as production asks it nothing, and renders the same carrier-free request production renders: the exact-fit, unknown-budget and stale-evidence scenarios are unexecuted rather than answered on a surface production never presents. This anchor prices the RESIDENT load of that request and claims nothing about any admission decision",
+          "result": "not_run"
+        },
+        {
+          "name": "stale_evidence",
+          "reason": "production never presents these Wan 2.2 / SCAIL-2 providers a memory run context their own gate accepts, so this capture has no admission decision to characterize. Both gates require the ENGINE's sealed request receipt — gen-core's wan_i2v_memory::validate_context parses evidence_revision as wan-video-structural-v5:<mode>:fps<N>:<artifact>:<selection>: and requires the overlay to be the sealed wan-adapters-v1:<sha256> adapter identity, and mlx-gen-scail2 requires scail2-resident-v1:<receipt>:<sha256>:<sha256> — and SceneWorks mints neither: the worker's video admission carries a packaged curve id, a decode-profile revision or video-estimate-floor-v1 as the evidence identity, and the descriptive provider_video_mode:<mode> overlay spelling. engine_declines_advisory_context therefore sees the refusal on every such request and drops BOTH the run context and the rung's request memory carrier, so the render reaches the engine on its load-time defaults through generate_with_scope's no-context early return. This arm asks the gate nothing, exactly as production asks it nothing, and renders the same carrier-free request production renders: the exact-fit, unknown-budget and stale-evidence scenarios are unexecuted rather than answered on a surface production never presents. This anchor prices the RESIDENT load of that request and claims nothing about any admission decision",
+          "result": "not_run"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "sc-22738 (2026-09-08): a video capture is ONE measured render; the clean warm control and warm repeat are not run on the video lane. The anchor's phase peaks come from the first render, and the two warm passes cost 2x the render on video (witnessed: scail2_14b:bf16:mlx 8,709 s per three-render capture, wan_2_2_t2v_14b:bf16:mlx 13,411 s, wan_2_2_t2v_14b:q4:mlx unfinished at 16,200 s). Output determinism, the warm-peak bound and post-cleanup retention are therefore NOT MEASURED for this record; nothing here is a zero",
+          "result": "not_run"
+        },
+        {
+          "name": "cancel",
+          "reason": "this arm executes ONE measured render on the loaded provider and no warm pass (sc-22738 (2026-09-08): a video capture is ONE measured render; the clean warm control and warm repeat are not run on the video lane. The anchor's phase peaks come from the first render, and the two warm passes cost 2x the render on video (witnessed: scail2_14b:bf16:mlx 8,709 s per three-render capture, wan_2_2_t2v_14b:bf16:mlx 13,411 s, wan_2_2_t2v_14b:q4:mlx unfinished at 16,200 s). Output determinism, the warm-peak bound and post-cleanup retention are therefore NOT MEASURED for this record; nothing here is a zero); it opens no memory-strategy request scope and injects no calibration fault, so the scoped cancellation and authorized-error scenarios and their recovery renders are unexecuted. This record claims nothing about them. Additionally: production never presents these Wan 2.2 / SCAIL-2 providers a memory run context their own gate accepts, so this capture has no admission decision to characterize. Both gates require the ENGINE's sealed request receipt — gen-core's wan_i2v_memory::validate_context parses evidence_revision as wan-video-structural-v5:<mode>:fps<N>:<artifact>:<selection>: and requires the overlay to be the sealed wan-adapters-v1:<sha256> adapter identity, and mlx-gen-scail2 requires scail2-resident-v1:<receipt>:<sha256>:<sha256> — and SceneWorks mints neither: the worker's video admission carries a packaged curve id, a decode-profile revision or video-estimate-floor-v1 as the evidence identity, and the descriptive provider_video_mode:<mode> overlay spelling. engine_declines_advisory_context therefore sees the refusal on every such request and drops BOTH the run context and the rung's request memory carrier, so the render reaches the engine on its load-time defaults through generate_with_scope's no-context early return. This arm asks the gate nothing, exactly as production asks it nothing, and renders the same carrier-free request production renders: the exact-fit, unknown-budget and stale-evidence scenarios are unexecuted rather than answered on a surface production never presents. This anchor prices the RESIDENT load of that request and claims nothing about any admission decision",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "this arm executes ONE measured render on the loaded provider and no warm pass (sc-22738 (2026-09-08): a video capture is ONE measured render; the clean warm control and warm repeat are not run on the video lane. The anchor's phase peaks come from the first render, and the two warm passes cost 2x the render on video (witnessed: scail2_14b:bf16:mlx 8,709 s per three-render capture, wan_2_2_t2v_14b:bf16:mlx 13,411 s, wan_2_2_t2v_14b:q4:mlx unfinished at 16,200 s). Output determinism, the warm-peak bound and post-cleanup retention are therefore NOT MEASURED for this record; nothing here is a zero); it opens no memory-strategy request scope and injects no calibration fault, so the scoped cancellation and authorized-error scenarios and their recovery renders are unexecuted. This record claims nothing about them. Additionally: production never presents these Wan 2.2 / SCAIL-2 providers a memory run context their own gate accepts, so this capture has no admission decision to characterize. Both gates require the ENGINE's sealed request receipt — gen-core's wan_i2v_memory::validate_context parses evidence_revision as wan-video-structural-v5:<mode>:fps<N>:<artifact>:<selection>: and requires the overlay to be the sealed wan-adapters-v1:<sha256> adapter identity, and mlx-gen-scail2 requires scail2-resident-v1:<receipt>:<sha256>:<sha256> — and SceneWorks mints neither: the worker's video admission carries a packaged curve id, a decode-profile revision or video-estimate-floor-v1 as the evidence identity, and the descriptive provider_video_mode:<mode> overlay spelling. engine_declines_advisory_context therefore sees the refusal on every such request and drops BOTH the run context and the rung's request memory carrier, so the render reaches the engine on its load-time defaults through generate_with_scope's no-context early return. This arm asks the gate nothing, exactly as production asks it nothing, and renders the same carrier-free request production renders: the exact-fit, unknown-budget and stale-evidence scenarios are unexecuted rather than answered on a surface production never presents. This anchor prices the RESIDENT load of that request and claims nothing about any admission decision",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "result": "passed"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; the MLX Wan2.2 TI2V-5B base text-to-video path executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "gated",
+      "strategy": {
+        "engagedRungs": [
+          "resident"
+        ],
+        "parameters": {},
+        "rung": "resident"
+      },
+      "sweep": {
+        "axes": [],
+        "cases": [
+          {
+            "parameters": {},
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": true
+      },
+      "target": {
+        "geometry": {
+          "batch": 1,
+          "frames": 121,
+          "height": 480,
+          "width": 832
+        },
+        "mode": "text_to_video",
+        "modelId": "wan_2_2",
+        "overlay": "none",
+        "provider": "wan2_2_ti2v_5b",
+        "tier": "q4"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}

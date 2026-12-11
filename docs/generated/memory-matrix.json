@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:90bce6efb6f0680096c74a0db7a7d7bbfb4a9e9b80d4d0415c5f849d2c4c4747",
+    "sceneWorksRevision": "source-tree:d359351955caa80b01bee8d0ee90ac29635cfc86ed066bba4dfc75fcbee845c3",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "c93ce35569f91666eccb763c09658ea020b755d2dd50bcd09ecb2f3bbf3962c3"
+        "sha256": "d0b872e8eb63ca3117ed1793ff10f5d5c7209b7cc5c3f70f14ce9c40d2dead67"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "d7d30ee5fc82429fee2cdf6700258333365a4da4ff2aa9b1d624f88a84f88c12"
+        "sha256": "8b18cbc83fbd81c374afc28e04bb81795df806c622e8d1120b2a61bc1319e583"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -154,10 +154,10 @@
       "video": 11
     },
     "cells": 10660,
-    "publishedCells": 4281,
-    "elidedCells": 6379,
+    "publishedCells": 4305,
+    "elidedCells": 6355,
     "elidedByState": {
-      "Implemented": 1030,
+      "Implemented": 1006,
       "Missing": 5349
     },
     "publicationPredicate": "A coordinate is published when it carries a claim a per-lane census cannot: a measured memory anchor covers its (model, tier, backend lane), or it is structurally exempt. A bare `Implemented` or `Missing` state is a property of the whole lane, replicated across every tier x mode x overlay, and is counted in `summary.elidedByState` and the per-(entry, backend, rung) `coverage` census instead of restated thousands of times.",
@@ -190,9 +190,9 @@
         "reason": "a utility-modality entry with its own engine memory-strategy contract (a composed, resident-only route registered by mlx-gen-iris and candle-gen-iris): outside the image/video matrix universe by modality, and anchored — planned, armed and closed over on both lanes"
       }
     ],
-    "anchors": 242,
-    "analyticOnlyCells": 89,
-    "anchoredCells": 4281,
+    "anchors": 243,
+    "analyticOnlyCells": 88,
+    "anchoredCells": 4305,
     "staleAnchors": 6,
     "attestedAnchors": 0,
     "fullModels": 0
@@ -8621,6 +8621,24 @@
         "fps": null
       },
       "source": "docs/calibration/sw-f398/wan-2-2-bf16-mlx-evidence.json",
+      "current": true,
+      "currencyAttestation": null,
+      "cells": 24
+    },
+    {
+      "id": "wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+      "modelId": "wan_2_2",
+      "backend": "mlx",
+      "tier": "q4",
+      "provider": "wan2_2_ti2v_5b",
+      "mode": "text_to_video",
+      "geometry": {
+        "width": 832,
+        "height": 480,
+        "frames": 121,
+        "fps": null
+      },
+      "source": "docs/calibration/sw-f398/wan-2-2-q4-mlx-evidence.json",
       "current": true,
       "currencyAttestation": null,
       "cells": 24
@@ -17809,12 +17827,12 @@
       "backend": "mlx",
       "rung": "resident",
       "coordinates": 36,
-      "published": 12,
-      "elided": 24,
+      "published": 24,
+      "elided": 12,
       "implemented": 36,
       "states": {
-        "Anchored/underived": 12,
-        "Implemented": 24
+        "Anchored/underived": 24,
+        "Implemented": 12
       }
     },
     {
@@ -17822,12 +17840,12 @@
       "backend": "mlx",
       "rung": "staged_residency",
       "coordinates": 36,
-      "published": 12,
-      "elided": 24,
+      "published": 24,
+      "elided": 12,
       "implemented": 36,
       "states": {
-        "Anchored/underived": 12,
-        "Implemented": 24
+        "Anchored/underived": 24,
+        "Implemented": 12
       }
     },
     {
@@ -243993,6 +244011,1542 @@
       }
     },
     {
+      "id": "wan_2_2:wan2_2_ti2v_5b:mlx:q4:extend_clip:lora:resident",
+      "modelId": "wan_2_2",
+      "resolvedRoute": "wan2_2_ti2v_5b",
+      "provider": "wan2_2_ti2v_5b",
+      "backend": "mlx",
+      "tier": "q4",
+      "mode": "extend_clip",
+      "overlay": "lora",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "832x480",
+        "resolutions": [
+          "832x480",
+          "1280x704",
+          "704x1280"
+        ],
+        "defaultDuration": 5,
+        "durations": [
+          4,
+          5,
+          6,
+          7,
+          8
+        ],
+        "hardMaxDuration": 8,
+        "defaultFps": 24,
+        "fps": [
+          16,
+          24
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 18826,
+      "owningModelStory": null,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#bespoke_advertised"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wan_2_2:wan2_2_ti2v_5b:mlx:q4:extend_clip:lora:staged_residency",
+      "modelId": "wan_2_2",
+      "resolvedRoute": "wan2_2_ti2v_5b",
+      "provider": "wan2_2_ti2v_5b",
+      "backend": "mlx",
+      "tier": "q4",
+      "mode": "extend_clip",
+      "overlay": "lora",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "832x480",
+        "resolutions": [
+          "832x480",
+          "1280x704",
+          "704x1280"
+        ],
+        "defaultDuration": 5,
+        "durations": [
+          4,
+          5,
+          6,
+          7,
+          8
+        ],
+        "hardMaxDuration": 8,
+        "defaultFps": 24,
+        "fps": [
+          16,
+          24
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 18826,
+      "owningModelStory": null,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/mlx_fit_gate.rs#engine_engages_staged_residency"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wan_2_2:wan2_2_ti2v_5b:mlx:q4:extend_clip:none:resident",
+      "modelId": "wan_2_2",
+      "resolvedRoute": "wan2_2_ti2v_5b",
+      "provider": "wan2_2_ti2v_5b",
+      "backend": "mlx",
+      "tier": "q4",
+      "mode": "extend_clip",
+      "overlay": "none",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "832x480",
+        "resolutions": [
+          "832x480",
+          "1280x704",
+          "704x1280"
+        ],
+        "defaultDuration": 5,
+        "durations": [
+          4,
+          5,
+          6,
+          7,
+          8
+        ],
+        "hardMaxDuration": 8,
+        "defaultFps": 24,
+        "fps": [
+          16,
+          24
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 18826,
+      "owningModelStory": null,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#bespoke_advertised"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wan_2_2:wan2_2_ti2v_5b:mlx:q4:extend_clip:none:staged_residency",
+      "modelId": "wan_2_2",
+      "resolvedRoute": "wan2_2_ti2v_5b",
+      "provider": "wan2_2_ti2v_5b",
+      "backend": "mlx",
+      "tier": "q4",
+      "mode": "extend_clip",
+      "overlay": "none",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "832x480",
+        "resolutions": [
+          "832x480",
+          "1280x704",
+          "704x1280"
+        ],
+        "defaultDuration": 5,
+        "durations": [
+          4,
+          5,
+          6,
+          7,
+          8
+        ],
+        "hardMaxDuration": 8,
+        "defaultFps": 24,
+        "fps": [
+          16,
+          24
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 18826,
+      "owningModelStory": null,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/mlx_fit_gate.rs#engine_engages_staged_residency"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wan_2_2:wan2_2_ti2v_5b:mlx:q4:first_last_frame:lora:resident",
+      "modelId": "wan_2_2",
+      "resolvedRoute": "wan2_2_ti2v_5b",
+      "provider": "wan2_2_ti2v_5b",
+      "backend": "mlx",
+      "tier": "q4",
+      "mode": "first_last_frame",
+      "overlay": "lora",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "832x480",
+        "resolutions": [
+          "832x480",
+          "1280x704",
+          "704x1280"
+        ],
+        "defaultDuration": 5,
+        "durations": [
+          4,
+          5,
+          6,
+          7,
+          8
+        ],
+        "hardMaxDuration": 8,
+        "defaultFps": 24,
+        "fps": [
+          16,
+          24
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 18826,
+      "owningModelStory": null,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#bespoke_advertised"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wan_2_2:wan2_2_ti2v_5b:mlx:q4:first_last_frame:lora:staged_residency",
+      "modelId": "wan_2_2",
+      "resolvedRoute": "wan2_2_ti2v_5b",
+      "provider": "wan2_2_ti2v_5b",
+      "backend": "mlx",
+      "tier": "q4",
+      "mode": "first_last_frame",
+      "overlay": "lora",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "832x480",
+        "resolutions": [
+          "832x480",
+          "1280x704",
+          "704x1280"
+        ],
+        "defaultDuration": 5,
+        "durations": [
+          4,
+          5,
+          6,
+          7,
+          8
+        ],
+        "hardMaxDuration": 8,
+        "defaultFps": 24,
+        "fps": [
+          16,
+          24
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 18826,
+      "owningModelStory": null,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/mlx_fit_gate.rs#engine_engages_staged_residency"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wan_2_2:wan2_2_ti2v_5b:mlx:q4:first_last_frame:none:resident",
+      "modelId": "wan_2_2",
+      "resolvedRoute": "wan2_2_ti2v_5b",
+      "provider": "wan2_2_ti2v_5b",
+      "backend": "mlx",
+      "tier": "q4",
+      "mode": "first_last_frame",
+      "overlay": "none",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "832x480",
+        "resolutions": [
+          "832x480",
+          "1280x704",
+          "704x1280"
+        ],
+        "defaultDuration": 5,
+        "durations": [
+          4,
+          5,
+          6,
+          7,
+          8
+        ],
+        "hardMaxDuration": 8,
+        "defaultFps": 24,
+        "fps": [
+          16,
+          24
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 18826,
+      "owningModelStory": null,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#bespoke_advertised"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wan_2_2:wan2_2_ti2v_5b:mlx:q4:first_last_frame:none:staged_residency",
+      "modelId": "wan_2_2",
+      "resolvedRoute": "wan2_2_ti2v_5b",
+      "provider": "wan2_2_ti2v_5b",
+      "backend": "mlx",
+      "tier": "q4",
+      "mode": "first_last_frame",
+      "overlay": "none",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "832x480",
+        "resolutions": [
+          "832x480",
+          "1280x704",
+          "704x1280"
+        ],
+        "defaultDuration": 5,
+        "durations": [
+          4,
+          5,
+          6,
+          7,
+          8
+        ],
+        "hardMaxDuration": 8,
+        "defaultFps": 24,
+        "fps": [
+          16,
+          24
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 18826,
+      "owningModelStory": null,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/mlx_fit_gate.rs#engine_engages_staged_residency"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wan_2_2:wan2_2_ti2v_5b:mlx:q4:image_to_video:lora:resident",
+      "modelId": "wan_2_2",
+      "resolvedRoute": "wan2_2_ti2v_5b",
+      "provider": "wan2_2_ti2v_5b",
+      "backend": "mlx",
+      "tier": "q4",
+      "mode": "image_to_video",
+      "overlay": "lora",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "832x480",
+        "resolutions": [
+          "832x480",
+          "1280x704",
+          "704x1280"
+        ],
+        "defaultDuration": 5,
+        "durations": [
+          4,
+          5,
+          6,
+          7,
+          8
+        ],
+        "hardMaxDuration": 8,
+        "defaultFps": 24,
+        "fps": [
+          16,
+          24
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 18826,
+      "owningModelStory": null,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#bespoke_advertised"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wan_2_2:wan2_2_ti2v_5b:mlx:q4:image_to_video:lora:staged_residency",
+      "modelId": "wan_2_2",
+      "resolvedRoute": "wan2_2_ti2v_5b",
+      "provider": "wan2_2_ti2v_5b",
+      "backend": "mlx",
+      "tier": "q4",
+      "mode": "image_to_video",
+      "overlay": "lora",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "832x480",
+        "resolutions": [
+          "832x480",
+          "1280x704",
+          "704x1280"
+        ],
+        "defaultDuration": 5,
+        "durations": [
+          4,
+          5,
+          6,
+          7,
+          8
+        ],
+        "hardMaxDuration": 8,
+        "defaultFps": 24,
+        "fps": [
+          16,
+          24
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 18826,
+      "owningModelStory": null,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/mlx_fit_gate.rs#engine_engages_staged_residency"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wan_2_2:wan2_2_ti2v_5b:mlx:q4:image_to_video:none:resident",
+      "modelId": "wan_2_2",
+      "resolvedRoute": "wan2_2_ti2v_5b",
+      "provider": "wan2_2_ti2v_5b",
+      "backend": "mlx",
+      "tier": "q4",
+      "mode": "image_to_video",
+      "overlay": "none",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "832x480",
+        "resolutions": [
+          "832x480",
+          "1280x704",
+          "704x1280"
+        ],
+        "defaultDuration": 5,
+        "durations": [
+          4,
+          5,
+          6,
+          7,
+          8
+        ],
+        "hardMaxDuration": 8,
+        "defaultFps": 24,
+        "fps": [
+          16,
+          24
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 18826,
+      "owningModelStory": null,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#bespoke_advertised"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wan_2_2:wan2_2_ti2v_5b:mlx:q4:image_to_video:none:staged_residency",
+      "modelId": "wan_2_2",
+      "resolvedRoute": "wan2_2_ti2v_5b",
+      "provider": "wan2_2_ti2v_5b",
+      "backend": "mlx",
+      "tier": "q4",
+      "mode": "image_to_video",
+      "overlay": "none",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "832x480",
+        "resolutions": [
+          "832x480",
+          "1280x704",
+          "704x1280"
+        ],
+        "defaultDuration": 5,
+        "durations": [
+          4,
+          5,
+          6,
+          7,
+          8
+        ],
+        "hardMaxDuration": 8,
+        "defaultFps": 24,
+        "fps": [
+          16,
+          24
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 18826,
+      "owningModelStory": null,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/mlx_fit_gate.rs#engine_engages_staged_residency"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wan_2_2:wan2_2_ti2v_5b:mlx:q4:replace_person:lora:resident",
+      "modelId": "wan_2_2",
+      "resolvedRoute": "wan2_2_ti2v_5b",
+      "provider": "wan2_2_ti2v_5b",
+      "backend": "mlx",
+      "tier": "q4",
+      "mode": "replace_person",
+      "overlay": "lora",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "832x480",
+        "resolutions": [
+          "832x480",
+          "1280x704",
+          "704x1280"
+        ],
+        "defaultDuration": 5,
+        "durations": [
+          4,
+          5,
+          6,
+          7,
+          8
+        ],
+        "hardMaxDuration": 8,
+        "defaultFps": 24,
+        "fps": [
+          16,
+          24
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 18826,
+      "owningModelStory": null,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#bespoke_advertised"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wan_2_2:wan2_2_ti2v_5b:mlx:q4:replace_person:lora:staged_residency",
+      "modelId": "wan_2_2",
+      "resolvedRoute": "wan2_2_ti2v_5b",
+      "provider": "wan2_2_ti2v_5b",
+      "backend": "mlx",
+      "tier": "q4",
+      "mode": "replace_person",
+      "overlay": "lora",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "832x480",
+        "resolutions": [
+          "832x480",
+          "1280x704",
+          "704x1280"
+        ],
+        "defaultDuration": 5,
+        "durations": [
+          4,
+          5,
+          6,
+          7,
+          8
+        ],
+        "hardMaxDuration": 8,
+        "defaultFps": 24,
+        "fps": [
+          16,
+          24
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 18826,
+      "owningModelStory": null,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/mlx_fit_gate.rs#engine_engages_staged_residency"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wan_2_2:wan2_2_ti2v_5b:mlx:q4:replace_person:none:resident",
+      "modelId": "wan_2_2",
+      "resolvedRoute": "wan2_2_ti2v_5b",
+      "provider": "wan2_2_ti2v_5b",
+      "backend": "mlx",
+      "tier": "q4",
+      "mode": "replace_person",
+      "overlay": "none",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "832x480",
+        "resolutions": [
+          "832x480",
+          "1280x704",
+          "704x1280"
+        ],
+        "defaultDuration": 5,
+        "durations": [
+          4,
+          5,
+          6,
+          7,
+          8
+        ],
+        "hardMaxDuration": 8,
+        "defaultFps": 24,
+        "fps": [
+          16,
+          24
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 18826,
+      "owningModelStory": null,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#bespoke_advertised"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wan_2_2:wan2_2_ti2v_5b:mlx:q4:replace_person:none:staged_residency",
+      "modelId": "wan_2_2",
+      "resolvedRoute": "wan2_2_ti2v_5b",
+      "provider": "wan2_2_ti2v_5b",
+      "backend": "mlx",
+      "tier": "q4",
+      "mode": "replace_person",
+      "overlay": "none",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "832x480",
+        "resolutions": [
+          "832x480",
+          "1280x704",
+          "704x1280"
+        ],
+        "defaultDuration": 5,
+        "durations": [
+          4,
+          5,
+          6,
+          7,
+          8
+        ],
+        "hardMaxDuration": 8,
+        "defaultFps": 24,
+        "fps": [
+          16,
+          24
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 18826,
+      "owningModelStory": null,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/mlx_fit_gate.rs#engine_engages_staged_residency"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wan_2_2:wan2_2_ti2v_5b:mlx:q4:text_to_video:lora:resident",
+      "modelId": "wan_2_2",
+      "resolvedRoute": "wan2_2_ti2v_5b",
+      "provider": "wan2_2_ti2v_5b",
+      "backend": "mlx",
+      "tier": "q4",
+      "mode": "text_to_video",
+      "overlay": "lora",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "832x480",
+        "resolutions": [
+          "832x480",
+          "1280x704",
+          "704x1280"
+        ],
+        "defaultDuration": 5,
+        "durations": [
+          4,
+          5,
+          6,
+          7,
+          8
+        ],
+        "hardMaxDuration": 8,
+        "defaultFps": 24,
+        "fps": [
+          16,
+          24
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 18826,
+      "owningModelStory": null,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#bespoke_advertised"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wan_2_2:wan2_2_ti2v_5b:mlx:q4:text_to_video:lora:staged_residency",
+      "modelId": "wan_2_2",
+      "resolvedRoute": "wan2_2_ti2v_5b",
+      "provider": "wan2_2_ti2v_5b",
+      "backend": "mlx",
+      "tier": "q4",
+      "mode": "text_to_video",
+      "overlay": "lora",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "832x480",
+        "resolutions": [
+          "832x480",
+          "1280x704",
+          "704x1280"
+        ],
+        "defaultDuration": 5,
+        "durations": [
+          4,
+          5,
+          6,
+          7,
+          8
+        ],
+        "hardMaxDuration": 8,
+        "defaultFps": 24,
+        "fps": [
+          16,
+          24
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 18826,
+      "owningModelStory": null,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/mlx_fit_gate.rs#engine_engages_staged_residency"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wan_2_2:wan2_2_ti2v_5b:mlx:q4:text_to_video:none:resident",
+      "modelId": "wan_2_2",
+      "resolvedRoute": "wan2_2_ti2v_5b",
+      "provider": "wan2_2_ti2v_5b",
+      "backend": "mlx",
+      "tier": "q4",
+      "mode": "text_to_video",
+      "overlay": "none",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "832x480",
+        "resolutions": [
+          "832x480",
+          "1280x704",
+          "704x1280"
+        ],
+        "defaultDuration": 5,
+        "durations": [
+          4,
+          5,
+          6,
+          7,
+          8
+        ],
+        "hardMaxDuration": 8,
+        "defaultFps": 24,
+        "fps": [
+          16,
+          24
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 18826,
+      "owningModelStory": null,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#bespoke_advertised"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wan_2_2:wan2_2_ti2v_5b:mlx:q4:text_to_video:none:staged_residency",
+      "modelId": "wan_2_2",
+      "resolvedRoute": "wan2_2_ti2v_5b",
+      "provider": "wan2_2_ti2v_5b",
+      "backend": "mlx",
+      "tier": "q4",
+      "mode": "text_to_video",
+      "overlay": "none",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "832x480",
+        "resolutions": [
+          "832x480",
+          "1280x704",
+          "704x1280"
+        ],
+        "defaultDuration": 5,
+        "durations": [
+          4,
+          5,
+          6,
+          7,
+          8
+        ],
+        "hardMaxDuration": 8,
+        "defaultFps": 24,
+        "fps": [
+          16,
+          24
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 18826,
+      "owningModelStory": null,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/mlx_fit_gate.rs#engine_engages_staged_residency"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wan_2_2:wan2_2_ti2v_5b:mlx:q4:video_bridge:lora:resident",
+      "modelId": "wan_2_2",
+      "resolvedRoute": "wan2_2_ti2v_5b",
+      "provider": "wan2_2_ti2v_5b",
+      "backend": "mlx",
+      "tier": "q4",
+      "mode": "video_bridge",
+      "overlay": "lora",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "832x480",
+        "resolutions": [
+          "832x480",
+          "1280x704",
+          "704x1280"
+        ],
+        "defaultDuration": 5,
+        "durations": [
+          4,
+          5,
+          6,
+          7,
+          8
+        ],
+        "hardMaxDuration": 8,
+        "defaultFps": 24,
+        "fps": [
+          16,
+          24
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 18826,
+      "owningModelStory": null,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#bespoke_advertised"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wan_2_2:wan2_2_ti2v_5b:mlx:q4:video_bridge:lora:staged_residency",
+      "modelId": "wan_2_2",
+      "resolvedRoute": "wan2_2_ti2v_5b",
+      "provider": "wan2_2_ti2v_5b",
+      "backend": "mlx",
+      "tier": "q4",
+      "mode": "video_bridge",
+      "overlay": "lora",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "832x480",
+        "resolutions": [
+          "832x480",
+          "1280x704",
+          "704x1280"
+        ],
+        "defaultDuration": 5,
+        "durations": [
+          4,
+          5,
+          6,
+          7,
+          8
+        ],
+        "hardMaxDuration": 8,
+        "defaultFps": 24,
+        "fps": [
+          16,
+          24
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 18826,
+      "owningModelStory": null,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/mlx_fit_gate.rs#engine_engages_staged_residency"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wan_2_2:wan2_2_ti2v_5b:mlx:q4:video_bridge:none:resident",
+      "modelId": "wan_2_2",
+      "resolvedRoute": "wan2_2_ti2v_5b",
+      "provider": "wan2_2_ti2v_5b",
+      "backend": "mlx",
+      "tier": "q4",
+      "mode": "video_bridge",
+      "overlay": "none",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "832x480",
+        "resolutions": [
+          "832x480",
+          "1280x704",
+          "704x1280"
+        ],
+        "defaultDuration": 5,
+        "durations": [
+          4,
+          5,
+          6,
+          7,
+          8
+        ],
+        "hardMaxDuration": 8,
+        "defaultFps": 24,
+        "fps": [
+          16,
+          24
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 18826,
+      "owningModelStory": null,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#bespoke_advertised"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wan_2_2:wan2_2_ti2v_5b:mlx:q4:video_bridge:none:staged_residency",
+      "modelId": "wan_2_2",
+      "resolvedRoute": "wan2_2_ti2v_5b",
+      "provider": "wan2_2_ti2v_5b",
+      "backend": "mlx",
+      "tier": "q4",
+      "mode": "video_bridge",
+      "overlay": "none",
+      "rung": "staged_residency",
+      "geometryEnvelope": {
+        "defaultResolution": "832x480",
+        "resolutions": [
+          "832x480",
+          "1280x704",
+          "704x1280"
+        ],
+        "defaultDuration": 5,
+        "durations": [
+          4,
+          5,
+          6,
+          7,
+          8
+        ],
+        "hardMaxDuration": 8,
+        "defaultFps": 24,
+        "fps": [
+          16,
+          24
+        ]
+      },
+      "strategyParameters": {
+        "phaseOrder": [
+          "conditioning",
+          "denoise",
+          "decode"
+        ]
+      },
+      "implementation": "implemented",
+      "anchor": {
+        "id": "wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+        "current": true,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 18826,
+      "owningModelStory": null,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/mlx_fit_gate.rs#engine_engages_staged_residency"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519"
+          }
+        ]
+      }
+    },
+    {
       "id": "z_image_edit:z_image_turbo:candle:bf16:edit_image:lora:bounded_attention",
       "modelId": "z_image_edit",
       "resolvedRoute": "z_image_turbo",
@@ -265972,7 +267526,31 @@
       "wan_2_2:wan2_2_ti2v_5b:mlx:bf16:video_bridge:lora:resident",
       "wan_2_2:wan2_2_ti2v_5b:mlx:bf16:video_bridge:lora:staged_residency",
       "wan_2_2:wan2_2_ti2v_5b:mlx:bf16:video_bridge:none:resident",
-      "wan_2_2:wan2_2_ti2v_5b:mlx:bf16:video_bridge:none:staged_residency"
+      "wan_2_2:wan2_2_ti2v_5b:mlx:bf16:video_bridge:none:staged_residency",
+      "wan_2_2:wan2_2_ti2v_5b:mlx:q4:extend_clip:lora:resident",
+      "wan_2_2:wan2_2_ti2v_5b:mlx:q4:extend_clip:lora:staged_residency",
+      "wan_2_2:wan2_2_ti2v_5b:mlx:q4:extend_clip:none:resident",
+      "wan_2_2:wan2_2_ti2v_5b:mlx:q4:extend_clip:none:staged_residency",
+      "wan_2_2:wan2_2_ti2v_5b:mlx:q4:first_last_frame:lora:resident",
+      "wan_2_2:wan2_2_ti2v_5b:mlx:q4:first_last_frame:lora:staged_residency",
+      "wan_2_2:wan2_2_ti2v_5b:mlx:q4:first_last_frame:none:resident",
+      "wan_2_2:wan2_2_ti2v_5b:mlx:q4:first_last_frame:none:staged_residency",
+      "wan_2_2:wan2_2_ti2v_5b:mlx:q4:image_to_video:lora:resident",
+      "wan_2_2:wan2_2_ti2v_5b:mlx:q4:image_to_video:lora:staged_residency",
+      "wan_2_2:wan2_2_ti2v_5b:mlx:q4:image_to_video:none:resident",
+      "wan_2_2:wan2_2_ti2v_5b:mlx:q4:image_to_video:none:staged_residency",
+      "wan_2_2:wan2_2_ti2v_5b:mlx:q4:replace_person:lora:resident",
+      "wan_2_2:wan2_2_ti2v_5b:mlx:q4:replace_person:lora:staged_residency",
+      "wan_2_2:wan2_2_ti2v_5b:mlx:q4:replace_person:none:resident",
+      "wan_2_2:wan2_2_ti2v_5b:mlx:q4:replace_person:none:staged_residency",
+      "wan_2_2:wan2_2_ti2v_5b:mlx:q4:text_to_video:lora:resident",
+      "wan_2_2:wan2_2_ti2v_5b:mlx:q4:text_to_video:lora:staged_residency",
+      "wan_2_2:wan2_2_ti2v_5b:mlx:q4:text_to_video:none:resident",
+      "wan_2_2:wan2_2_ti2v_5b:mlx:q4:text_to_video:none:staged_residency",
+      "wan_2_2:wan2_2_ti2v_5b:mlx:q4:video_bridge:lora:resident",
+      "wan_2_2:wan2_2_ti2v_5b:mlx:q4:video_bridge:lora:staged_residency",
+      "wan_2_2:wan2_2_ti2v_5b:mlx:q4:video_bridge:none:resident",
+      "wan_2_2:wan2_2_ti2v_5b:mlx:q4:video_bridge:none:staged_residency"
     ],
     "wan_2_2_i2v_14b": [],
     "wan_2_2_t2v_14b": [
@@ -271984,8 +273562,8 @@
       "tier": "q4",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": null,
-      "residentPeakBytes": null,
+      "residentAnchorId": "wan_2_2:mlx:q4:base:base:sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1:imc-ab2ef68d6c6bd03d3519",
+      "residentPeakBytes": 89542972084,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
       "minimumBytes": null,
