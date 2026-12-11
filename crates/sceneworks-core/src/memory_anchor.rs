@@ -3395,6 +3395,12 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         ),
     ),
     (
+        "docs/calibration/sw-resident-large/qwen-image-edit-2511-q8-candle-resident-large-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-resident-large/qwen-image-edit-2511-q8-candle-resident-large-evidence.json"
+        ),
+    ),
+    (
         "docs/calibration/sw-resident-large/qwen-image-q8-candle-resident-large-evidence.json",
         include_str!(
             "../../../docs/calibration/sw-resident-large/qwen-image-q8-candle-resident-large-evidence.json"
