@@ -3383,6 +3383,12 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         ),
     ),
     (
+        "docs/calibration/sw-resident-large/krea-2-raw-q8-candle-resident-large-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-resident-large/krea-2-raw-q8-candle-resident-large-evidence.json"
+        ),
+    ),
+    (
         "docs/calibration/sw-resident-large/krea-2-turbo-q8-candle-resident-large-evidence.json",
         include_str!(
             "../../../docs/calibration/sw-resident-large/krea-2-turbo-q8-candle-resident-large-evidence.json"

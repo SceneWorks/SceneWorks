@@ -26295,6 +26295,77 @@
       }
     },
     {
+      "id": "regime:krea_2_raw:candle:q8:base:base:resident_large:krea-2-raw-q8-cuda-staged-residency-v1:imc-6e6abdbd42f75bcd9862",
+      "modelQuantId": "krea_2_raw:candle:q8",
+      "modelId": "krea_2_raw",
+      "modelFamily": "krea_2",
+      "route": "krea_2_raw",
+      "provider": "krea_2_raw",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident_large",
+      "anchorRole": "interim",
+      "implementedMeasures": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-resident-large/krea-2-raw-q8-candle-resident-large-evidence.json",
+        "sha256": "0f2396e6038e9947b183bad1d6932d0072961548cf95a03602372a0b373f111f",
+        "recordId": "imc-6e6abdbd42f75bcd9862",
+        "calibrationFingerprint": "krea-2-raw-q8-cuda-staged-residency-v1",
+        "loaderClosureDigest": "7061fb282aa29c13aa54b061b0b07af1ac85966cc4e658fd880136dd13d5c9c6"
+      },
+      "geometry": {
+        "width": 2048,
+        "height": 2048,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 19468910592,
+        "denoise": 24029167616,
+        "decode": 32044482560
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 19468910592,
+        "denoise": 24029167616,
+        "decode": 32044482560
+      },
+      "overallAllocatorEnvelopeBytes": 32044482560,
+      "componentBytes": {
+        "conditioning": 4281212473,
+        "transformer": 16105513591,
+        "decoder": 167772160
+      },
+      "modeComponentBytes": {
+        "edit_image": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 48,
+        "headDim": 128,
+        "transformerBlocks": 28,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:krea_2_raw:mlx:bf16:base:base:optimized:krea-2-raw-bf16-mlx-shared-ladder-v1:imc-348becc191ee4cc27622",
       "modelQuantId": "krea_2_raw:mlx:bf16",
       "modelId": "krea_2_raw",

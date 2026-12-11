@@ -1,0 +1,211 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "SceneWorks/krea-2-raw-candle",
+        "resolvedRevision": "9c623a2cb4bca8f9e21e1f0f2406d15320e918a6",
+        "variant": "q8"
+      },
+      "backend": "candle",
+      "calibrationFingerprint": "krea-2-raw-q8-cuda-staged-residency-v1",
+      "capturedAt": "2026-12-11T15:07:18Z",
+      "coTenantCensus": {
+        "admission": "fits",
+        "coTenants": [],
+        "freeBytes": 100661198848,
+        "gpu": "1",
+        "observedAt": "2026-12-11T15:04:21.076Z",
+        "requirementBytes": 26666336256,
+        "requirementSource": "packaged krea_2_raw:q8:candle:resident_large anchor envelope",
+        "reserveBytes": 2147483648,
+        "schemaVersion": 1,
+        "totalBytes": 102641958912,
+        "usedBytes": 1510998016,
+        "utilizationPercent": 1
+      },
+      "diagnostics": {
+        "adapter": "memory-candle-adapter",
+        "blockers": [
+          "registered-route runtime capture measures live memory and replay without synthetic fault injection"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "conditioningDevicePeakDelta",
+            "unit": "bytes",
+            "value": 19468910592
+          },
+          {
+            "name": "denoiseDevicePeakDelta",
+            "unit": "bytes",
+            "value": 24029167616
+          },
+          {
+            "name": "decodeDevicePeakDelta",
+            "unit": "bytes",
+            "value": 32044482560
+          },
+          {
+            "name": "overallAllocatorEnvelope",
+            "unit": "bytes",
+            "value": 32044482560
+          },
+          {
+            "name": "registeredRouteExecuted",
+            "unit": "count",
+            "value": 1
+          }
+        ]
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "fresh-five-rung-krea-raw-q8-768-seed22735-step2-resident_large",
+      "hardware": {
+        "computeCapability": "12.0",
+        "deviceId": "1",
+        "driverVersion": "621.47",
+        "memoryBytes": 102641958912,
+        "name": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+        "probe": "C:\\WINDOWS\\System32\\nvidia-smi.exe selected through CUDA_VISIBLE_DEVICES",
+        "runtimeVersion": "12.9"
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-6e6abdbd42f75bcd9862",
+      "loadShape": "deferred_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "SceneWorks/krea-2-raw-candle@9c623a2cb4bca8f9e21e1f0f2406d15320e918a6:q8",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-ce3c41f9b25f5c5d317a",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 19468910592,
+          "allocatorBytes": 19468910592,
+          "reclaimableBytes": 0
+        },
+        "decode": {
+          "activeBytes": 32044482560,
+          "allocatorBytes": 32044482560,
+          "reclaimableBytes": 0
+        },
+        "denoise": {
+          "activeBytes": 24029167616,
+          "allocatorBytes": 24029167616,
+          "reclaimableBytes": 0
+        },
+        "overall": {
+          "activeBytes": 32044482560,
+          "allocatorBytes": 32044482560,
+          "reclaimableBytes": 0
+        }
+      },
+      "predictedPeakBytes": {
+        "conditioning": 20468203520,
+        "decode": 33688649728,
+        "denoise": 25232932864,
+        "overall": 33688649728
+      },
+      "quality": {
+        "contract": "registered route deterministic RGB comparison against warm repeat",
+        "identicalInputs": true,
+        "maximumError": 0,
+        "maximumErrorThreshold": 0.011764705882352941,
+        "meanError": 0,
+        "meanErrorThreshold": 0.00392156862745098,
+        "result": "passed",
+        "rootMeanSquareError": 0,
+        "rootMeanSquareErrorThreshold": 0.0058823529411764705,
+        "warmPasses": 2
+      },
+      "repositories": {
+        "inference": {
+          "closureDigest": "26b6e977ff6857f576bbb3fb8f262f1682821fa261b4a85d1b14bff2c78ad171",
+          "dirty": false,
+          "revision": "9736095c09553811aff6637d3b71a3f698510fc7"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:a83494ccd7561efbaa359b1de6c906ffa93de33e",
+          "revision": "e08914e83d925faa2fce758290b71d1ebda70338"
+        }
+      },
+      "scenarios": [
+        {
+          "effectiveBudgetBytes": 33688649728,
+          "name": "exact_fit",
+          "predictedBytes": 33688649728,
+          "reason": "the loaded provider accepted exact-fit equality between predicted peak and effective budget",
+          "result": "passed"
+        },
+        {
+          "name": "unknown_budget",
+          "reason": "the loaded provider rejected a zero/unknown budget",
+          "result": "passed"
+        },
+        {
+          "name": "stale_evidence",
+          "reason": "the loaded provider rejected a mutated calibration fingerprint",
+          "result": "passed"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "identical-input warm repeat matched measured RGB output within determinism thresholds",
+          "result": "passed"
+        },
+        {
+          "name": "cancel",
+          "reason": "registered-route runtime capture measures live memory and replay without synthetic fault injection",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "registered-route runtime capture measures live memory and replay without synthetic fault injection",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "result": "passed"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; registered media generator route krea_2_raw (text_to_image) executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "runtime_complete",
+      "strategy": {
+        "engagedRungs": [
+          "resident"
+        ],
+        "parameters": {},
+        "rung": "resident"
+      },
+      "sweep": {
+        "axes": [],
+        "cases": [
+          {
+            "parameters": {},
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": true
+      },
+      "target": {
+        "anchorRegime": "resident_large",
+        "geometry": {
+          "batch": 1,
+          "frames": 1,
+          "height": 2048,
+          "width": 2048
+        },
+        "mode": "text_to_image",
+        "modelId": "krea_2_raw",
+        "overlay": "none",
+        "provider": "krea_2_raw",
+        "tier": "q8"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}
