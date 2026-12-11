@@ -2900,6 +2900,45 @@ pub struct TrainingPresetProvenance {
     pub preset_config_snapshot: JsonObject,
 }
 
+/// The LTX-2.5 prepared-bundle fields of a dataset item: the trainer reads the path, and the worker
+/// verifies the size and SHA-256 before it snapshots the bundle.
+pub const LTX_PREPARED_BUNDLE_ITEM_KEYS: [&str; 3] = [
+    "ltxPreparedBundlePath",
+    "ltxPreparedBundleSize",
+    "ltxPreparedBundleSha256",
+];
+
+/// The dataset-item extra fields (`TrainingDatasetItem::extra`) a target's trainer reads, and so
+/// the only ones its plan items carry (SW-7508). A data set gathers extras for several trainers —
+/// the Iris holdout split and named captions, Iris depth and restoration sidecars, LTX-2.5 prepared
+/// bundles — and the worker hands every plan-item extra to the trainer as
+/// `TrainingItem::model_options`. FLUX.3 Klein refuses any per-item option and the Iris depth
+/// trainer refuses any but its own, so forwarding every extra would make a data set untrainable
+/// by targets that could otherwise train it.
+pub fn trainer_item_extra_keys(target: &TrainingTarget) -> &'static [&'static str] {
+    trainer_item_extra_keys_for(&target.kernel, &target.base_model)
+}
+
+/// [`trainer_item_extra_keys`] for the kernel and base model a stored plan names. The worker
+/// filters with it again: a retried or duplicated job copies its payload verbatim, so a plan built
+/// before the plan builder filtered still carries every extra.
+pub fn trainer_item_extra_keys_for(kernel: &str, base_model: &str) -> &'static [&'static str] {
+    let objective = if iris::is_iris_training_kernel(kernel) {
+        iris::IrisObjective::from_base_model(base_model)
+    } else {
+        None
+    };
+    match objective {
+        Some(iris::IrisObjective::Generation) => {
+            &[iris::curricula::ITEM_SPLIT_KEY, iris::ITEM_CAPTIONS_KEY]
+        }
+        Some(iris::IrisObjective::Depth) => &[iris::depth::ITEM_DEPTH_KEY],
+        Some(iris::IrisObjective::Restoration) => &[iris::restore::ITEM_DEGRADED_KEY],
+        None if base_model == "ltx_2_5" => &LTX_PREPARED_BUNDLE_ITEM_KEYS,
+        None => &[],
+    }
+}
+
 /// Normalizes resolved request inputs into the [`TrainingPlan`] the Python
 /// kernel consumes. Validates the dataset is non-empty and the config is
 /// runnable; absolute paths and ids are resolved by the caller.
@@ -2925,20 +2964,18 @@ pub fn build_training_plan(
         _ => Vec::new(),
     };
 
-    // SW-7508: the holdout split is an Iris generation input. Another target's trainer never reads
-    // it, and FLUX.3 Klein refuses any per-item option, so a data set marked for Iris holdout stays
-    // trainable by every target.
-    let keeps_item_split =
-        iris::iris_objective(input.target) == Some(iris::IrisObjective::Generation);
+    let consumed = trainer_item_extra_keys(input.target);
     let items = input
         .dataset
         .items
         .iter()
         .map(|item| {
-            let mut extra = item.extra.clone();
-            if !keeps_item_split {
-                extra.remove(iris::curricula::ITEM_SPLIT_KEY);
-            }
+            let extra = item
+                .extra
+                .iter()
+                .filter(|(key, _)| consumed.contains(&key.as_str()))
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect();
             Ok(TrainingPlanItem {
                 image_path: resolve_item_path(input.dataset_root, &item.path)?,
                 caption: caption_with_trigger_words(
@@ -2947,10 +2984,10 @@ pub fn build_training_plan(
                 ),
                 width: item.width,
                 height: item.height,
-                // Preserve model-specific per-example inputs. The worker forwards non-path
-                // metadata losslessly and resolves any path-bearing fields under the dataset root
-                // before handing the request to the native trainer. LTX-2.5 uses
-                // `ltxPreparedBundlePath` for preprocessed video/audio latents and conditioning.
+                // Only the per-example inputs this target's trainer reads
+                // ([`trainer_item_extra_keys`]). The worker forwards them losslessly and resolves
+                // any path-bearing fields under the dataset root before handing the request to
+                // the native trainer.
                 extra,
                 // ControlNet training: resolve the per-item control-conditioning sidecar the same
                 // way as the target image (relative → absolute under the dataset root). `None` for

@@ -323,7 +323,9 @@ turn one on, the table says **Turn on an extra above to attach it.** An empty da
   mask cell shows **Generated**, **Uploaded** or **No subject in mask**.
 - The **Coverage** row shows how many images have each extra.
 
-Extras need a saved data set.
+Extras need a saved data set. A training run receives only the extras its training target
+reads and leaves the others out, so extras added for one target never stop another target from
+training on the data set.
 
 ### Holdout images
 
@@ -334,6 +336,6 @@ is above 0. Holdout is offered on image data sets while Iris 3B can be picked as
 target in Training Studio, whichever target you pick later; a data set does not record a target.
 In **Training extras**, turn on **Holdout · Iris** under **Show** (it shows by itself once any
 image is held out) and tick **Holdout** in an image's row, or tick **Holdout (validation only)**
-in the large viewer. Clear the tick to train on the image again. Marks are unsaved changes until you save the data set. Other trainers ignore
-the mark. An Iris 3B run is refused when every image is held out, or when validation is on and
+in the large viewer. Clear the tick to train on the image again. Marks are unsaved changes until you save the data set. Other targets
+ignore the mark. An Iris 3B run is refused when every image is held out, or when validation is on and
 no image is held out.
