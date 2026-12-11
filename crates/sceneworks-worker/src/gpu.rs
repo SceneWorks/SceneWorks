@@ -1199,10 +1199,15 @@ async fn ioreg_gpu_load() -> Option<f64> {
 async fn vm_stat_used_bytes() -> Option<u64> {
     let mut sysctl = Command::new("sysctl");
     sysctl.args(["-n", "vm.page_pageable_internal_count"]);
-    let (vm_stat, internal) = tokio::join!(
-        run_bounded_command(Command::new("vm_stat"), Duration::from_secs(2)),
-        run_bounded_command(sysctl, Duration::from_secs(2)),
-    );
+    // Boxed: the two bounded-command futures joined inline would enlarge every future that
+    // awaits this probe (the utility-job dispatcher included) and overflowed a 2 MiB test stack.
+    let (vm_stat, internal) = Box::pin(async {
+        tokio::join!(
+            run_bounded_command(Command::new("vm_stat"), Duration::from_secs(2)),
+            run_bounded_command(sysctl, Duration::from_secs(2)),
+        )
+    })
+    .await;
     let pageable_internal_pages = String::from_utf8_lossy(&internal.ok()?.stdout)
         .trim()
         .parse::<u64>()
