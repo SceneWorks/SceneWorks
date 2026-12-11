@@ -7,7 +7,7 @@
 use super::{
     widened, AnchorBackend, AnchorPhaseBytes, MemoryAnchor, MemoryAnchorStore, RequestRegime,
 };
-use crate::memory_calibration::{AnchorRegime, DiagnosticMeasurement};
+use crate::memory_calibration::{AnchorRegime, DiagnosticMeasurement, Hardware};
 
 const PROVIDER: &str = "ideogram_4_6_dev";
 const BF16: u128 = 2;
@@ -216,12 +216,25 @@ pub fn native_inventory_diagnostics(digest: &str) -> Option<Vec<DiagnosticMeasur
 struct RetainedEndpoint {
     fixture: String,
     inference_revision: String,
-    hardware: crate::memory_calibration::Hardware,
+    hardware: Hardware,
     geometry: RequestGeometry,
     text_tokens: u32,
     images: u32,
     regime: RequestRegime,
     load_peak_bytes: u64,
+}
+
+// CUDA device indices identify slots. Keep the original hardware in each receipt, and
+// require the same probe, card configuration and software stack when pairing slots.
+fn compatible_endpoint_hardware(resident: &Hardware, optimized: &Hardware) -> bool {
+    match (resident, optimized) {
+        (Hardware::Cuda(resident), Hardware::Cuda(optimized)) => {
+            let mut optimized = optimized.clone();
+            optimized.device_id.clone_from(&resident.device_id);
+            resident == &optimized
+        }
+        _ => resident == optimized,
+    }
 }
 
 fn retained_endpoint(
@@ -236,7 +249,6 @@ fn retained_endpoint(
     let record = bundle.get("records")?.as_array()?.iter().find(|record| {
         record.get("id").and_then(Value::as_str) == Some(anchor.source.record_id.as_str())
     })?;
-    use crate::memory_calibration::Hardware;
     let hardware: Hardware = serde_json::from_value(record.get("hardware")?.clone()).ok()?;
     if !matches!(
         (anchor.backend, &hardware),
@@ -395,7 +407,7 @@ impl PackagedEndpoints<'static> {
         let retained = retained_endpoint(high, artifact)?;
         let bounded = retained_endpoint(low, artifact)?;
         if retained.fixture != bounded.fixture
-            || retained.hardware != bounded.hardware
+            || !compatible_endpoint_hardware(&retained.hardware, &bounded.hardware)
             || retained.inference_revision != bounded.inference_revision
         {
             return None;
@@ -822,6 +834,34 @@ fn derive<'a>(
 mod tests {
     use super::*;
     use crate::memory_anchor::DecodeTile;
+
+    #[test]
+    fn cuda_endpoints_can_pair_matching_cards_in_different_slots() {
+        use crate::memory_calibration::CudaHardware;
+
+        let resident = CudaHardware {
+            probe: "nvidia-smi".into(),
+            memory_bytes: 96 << 30,
+            device_id: "1".into(),
+            name: "RTX PRO 6000 Blackwell Max-Q".into(),
+            compute_capability: "12.0".into(),
+            driver_version: "621.47".into(),
+            runtime_version: "12.9".into(),
+        };
+        let mut optimized = resident.clone();
+        optimized.device_id = "0".into();
+        let resident = Hardware::Cuda(resident);
+        assert!(compatible_endpoint_hardware(
+            &resident,
+            &Hardware::Cuda(optimized.clone())
+        ));
+
+        optimized.runtime_version = "13.0".into();
+        assert!(!compatible_endpoint_hardware(
+            &resident,
+            &Hardware::Cuda(optimized)
+        ));
+    }
 
     const WEIGHTS: WorkingSet = WorkingSet {
         text: 8 << 30,
