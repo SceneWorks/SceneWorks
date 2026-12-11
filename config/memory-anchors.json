@@ -36172,6 +36172,77 @@
       }
     },
     {
+      "id": "regime:z_image_edit:candle:q8:base:base:resident_large:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-72f646321e94074e5c1d",
+      "modelQuantId": "z_image_edit:candle:q8",
+      "modelId": "z_image_edit",
+      "modelFamily": "z-image",
+      "route": "z_image_turbo",
+      "provider": "z_image_turbo",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident_large",
+      "anchorRole": "interim",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "edit_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-resident-large/z-image-edit-q8-candle-resident-large-evidence.json",
+        "sha256": "c0994078be026cea1069d4807f31eb4f03cf56de7b5de119f1583bbaa7b4f3b1",
+        "recordId": "imc-72f646321e94074e5c1d",
+        "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
+        "loaderClosureDigest": "3cdea99ec69bcd1d49ef5262c022663e95ef326954d27cbf74ba1c60eae12d75"
+      },
+      "geometry": {
+        "width": 2048,
+        "height": 2048,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 10612637696,
+        "denoise": 11366563840,
+        "decode": 19654508544
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 10612637696,
+        "denoise": 11366563840,
+        "decode": 19654508544
+      },
+      "overallAllocatorEnvelopeBytes": 19654508544,
+      "componentBytes": {
+        "conditioning": 4227024230,
+        "transformer": 6611499436,
+        "decoder": 160000000
+      },
+      "modeComponentBytes": {
+        "image_to_image": 160000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 30,
+        "headDim": 128,
+        "transformerBlocks": 30,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:z_image_edit:mlx:bf16:base:base:optimized:z-image-mlx-independent-materialization-v4:imc-6a63fac022dcc10c5d27",
       "modelQuantId": "z_image_edit:mlx:bf16",
       "modelId": "z_image_edit",
