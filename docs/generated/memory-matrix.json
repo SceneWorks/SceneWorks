@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:3fa2dbc8ee2b48cd74b04589a4247d22f5c1ae4370a10955fe3d477309ea60a3",
+    "sceneWorksRevision": "source-tree:95b0269ff9fc75791c1fb5ce00e7f661783ccff777ad3abac7a9a5ea3c26bf05",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "03585faeecc3bbc4e2846458df27d0c51bbbae6de04dbc41633dc59add29491a"
+        "sha256": "268023fc835cbc2ed4d5d301692336a617e44944554687cd137ca6e3a1d48ebe"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "d49b996a3014febc4402cd637481989459e32483d93f23e532143cdb149d7c29"
+        "sha256": "939e305075439951b3bf9ddf36673c18d155728f0bbcfcc61e23eb1b4a1c8d69"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -193,7 +193,7 @@
     "anchors": 241,
     "analyticOnlyCells": 90,
     "anchoredCells": 4257,
-    "staleAnchors": 17,
+    "staleAnchors": 16,
     "attestedAnchors": 0,
     "fullModels": 0
   },
@@ -8590,7 +8590,7 @@
       "cells": 12
     },
     {
-      "id": "wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-d41c082acd274f261b4b",
+      "id": "wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-21c578ce81029a61c8fb",
       "modelId": "wan_2_2",
       "backend": "candle",
       "tier": "q8",
@@ -8602,8 +8602,8 @@
         "frames": 121,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/wan-2-2-q8-candle-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/wan-2-2-q8-candle-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 12
     },
@@ -241739,10 +241739,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-d41c082acd274f261b4b",
+        "id": "wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-21c578ce81029a61c8fb",
         "tier": "q8",
-        "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-d41c082acd274f261b4b",
-        "current": false,
+        "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-21c578ce81029a61c8fb",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
@@ -241760,7 +241760,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-d41c082acd274f261b4b"
+            "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-21c578ce81029a61c8fb"
           }
         ]
       }
@@ -241800,10 +241800,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-d41c082acd274f261b4b",
+        "id": "wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-21c578ce81029a61c8fb",
         "tier": "q8",
-        "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-d41c082acd274f261b4b",
-        "current": false,
+        "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-21c578ce81029a61c8fb",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
@@ -241821,7 +241821,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-d41c082acd274f261b4b"
+            "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-21c578ce81029a61c8fb"
           }
         ]
       }
@@ -241861,10 +241861,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-d41c082acd274f261b4b",
+        "id": "wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-21c578ce81029a61c8fb",
         "tier": "q8",
-        "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-d41c082acd274f261b4b",
-        "current": false,
+        "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-21c578ce81029a61c8fb",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
@@ -241882,7 +241882,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-d41c082acd274f261b4b"
+            "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-21c578ce81029a61c8fb"
           }
         ]
       }
@@ -241922,10 +241922,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-d41c082acd274f261b4b",
+        "id": "wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-21c578ce81029a61c8fb",
         "tier": "q8",
-        "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-d41c082acd274f261b4b",
-        "current": false,
+        "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-21c578ce81029a61c8fb",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
@@ -241943,7 +241943,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-d41c082acd274f261b4b"
+            "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-21c578ce81029a61c8fb"
           }
         ]
       }
@@ -241983,10 +241983,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-d41c082acd274f261b4b",
+        "id": "wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-21c578ce81029a61c8fb",
         "tier": "q8",
-        "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-d41c082acd274f261b4b",
-        "current": false,
+        "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-21c578ce81029a61c8fb",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
@@ -242004,7 +242004,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-d41c082acd274f261b4b"
+            "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-21c578ce81029a61c8fb"
           }
         ]
       }
@@ -242044,10 +242044,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-d41c082acd274f261b4b",
+        "id": "wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-21c578ce81029a61c8fb",
         "tier": "q8",
-        "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-d41c082acd274f261b4b",
-        "current": false,
+        "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-21c578ce81029a61c8fb",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
@@ -242065,7 +242065,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-d41c082acd274f261b4b"
+            "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-21c578ce81029a61c8fb"
           }
         ]
       }
@@ -242105,10 +242105,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-d41c082acd274f261b4b",
+        "id": "wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-21c578ce81029a61c8fb",
         "tier": "q8",
-        "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-d41c082acd274f261b4b",
-        "current": false,
+        "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-21c578ce81029a61c8fb",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
@@ -242126,7 +242126,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-d41c082acd274f261b4b"
+            "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-21c578ce81029a61c8fb"
           }
         ]
       }
@@ -242166,10 +242166,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-d41c082acd274f261b4b",
+        "id": "wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-21c578ce81029a61c8fb",
         "tier": "q8",
-        "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-d41c082acd274f261b4b",
-        "current": false,
+        "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-21c578ce81029a61c8fb",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
@@ -242187,7 +242187,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-d41c082acd274f261b4b"
+            "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-21c578ce81029a61c8fb"
           }
         ]
       }
@@ -242227,10 +242227,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-d41c082acd274f261b4b",
+        "id": "wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-21c578ce81029a61c8fb",
         "tier": "q8",
-        "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-d41c082acd274f261b4b",
-        "current": false,
+        "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-21c578ce81029a61c8fb",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
@@ -242248,7 +242248,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-d41c082acd274f261b4b"
+            "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-21c578ce81029a61c8fb"
           }
         ]
       }
@@ -242288,10 +242288,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-d41c082acd274f261b4b",
+        "id": "wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-21c578ce81029a61c8fb",
         "tier": "q8",
-        "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-d41c082acd274f261b4b",
-        "current": false,
+        "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-21c578ce81029a61c8fb",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
@@ -242309,7 +242309,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-d41c082acd274f261b4b"
+            "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-21c578ce81029a61c8fb"
           }
         ]
       }
@@ -242349,10 +242349,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-d41c082acd274f261b4b",
+        "id": "wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-21c578ce81029a61c8fb",
         "tier": "q8",
-        "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-d41c082acd274f261b4b",
-        "current": false,
+        "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-21c578ce81029a61c8fb",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
@@ -242370,7 +242370,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-d41c082acd274f261b4b"
+            "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-21c578ce81029a61c8fb"
           }
         ]
       }
@@ -242410,10 +242410,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-d41c082acd274f261b4b",
+        "id": "wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-21c578ce81029a61c8fb",
         "tier": "q8",
-        "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-d41c082acd274f261b4b",
-        "current": false,
+        "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-21c578ce81029a61c8fb",
+        "current": true,
         "currencyAttestation": null,
         "derivable": false,
         "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
@@ -242431,7 +242431,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-d41c082acd274f261b4b"
+            "source": "config/memory-anchors.json#wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-21c578ce81029a61c8fb"
           }
         ]
       }

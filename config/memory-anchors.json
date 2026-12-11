@@ -15661,7 +15661,7 @@
       }
     },
     {
-      "id": "wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-d41c082acd274f261b4b",
+      "id": "wan_2_2:candle:q8:base:base:sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1:imc-21c578ce81029a61c8fb",
       "modelQuantId": "wan_2_2:candle:q8",
       "modelId": "wan_2_2",
       "modelFamily": "wan-video",
@@ -15689,11 +15689,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/wan-2-2-q8-candle-evidence.json",
-        "sha256": "8c83e2648c307a5f43b275274b7e4e0711756811dbe808f721954f391fbb3850",
-        "recordId": "imc-d41c082acd274f261b4b",
+        "path": "docs/calibration/sw-f398/wan-2-2-q8-candle-evidence.json",
+        "sha256": "fba9ef27609e46b8ad0c5fc571d447966147f51a28731f492d7da200a9ee3042",
+        "recordId": "imc-21c578ce81029a61c8fb",
         "calibrationFingerprint": "sc-19223-wan2-2-ti2v-5b-candle-q8-sequential-load-v1",
-        "loaderClosureDigest": "d470b43784d15d51491509f7a9277e9fa23c47c1e2e0dba8960b061c0be54c2c"
+        "loaderClosureDigest": "71e7dfda8d4d34c637e0909319a04202adef83c138fd3f9092aa9390399776d1"
       },
       "geometry": {
         "width": 832,
@@ -15702,16 +15702,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 12029263872,
-        "denoise": 12056526848,
-        "decode": 12362711040
+        "conditioning": 12068061184,
+        "denoise": 12068061184,
+        "decode": 10224664576
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 12029263872,
-        "denoise": 12056526848,
-        "decode": 12362711040
+        "conditioning": 12068061184,
+        "denoise": 12068061184,
+        "decode": 10224664576
       },
-      "overallAllocatorEnvelopeBytes": 12362711040,
+      "overallAllocatorEnvelopeBytes": 12068061184,
       "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
       "componentBytes": {
         "conditioning": 9128096677,
