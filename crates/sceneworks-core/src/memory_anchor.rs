@@ -1329,6 +1329,18 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         ),
     ),
     (
+        "docs/calibration/sw-7490/ideogram-4-6-dev-bf16-candle-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7490/ideogram-4-6-dev-bf16-candle-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7490/ideogram-4-6-dev-bf16-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7490/ideogram-4-6-dev-bf16-candle-optimized-evidence.json"
+        ),
+    ),
+    (
         "docs/calibration/sw-7490/ideogram-4-6-dev-bf16-mlx-evidence.json",
         include_str!("../../../docs/calibration/sw-7490/ideogram-4-6-dev-bf16-mlx-evidence.json"),
     ),
@@ -1336,6 +1348,38 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         "docs/calibration/sw-7490/ideogram-4-6-dev-bf16-mlx-optimized-evidence.json",
         include_str!(
             "../../../docs/calibration/sw-7490/ideogram-4-6-dev-bf16-mlx-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7490/ideogram-4-6-dev-int8-convrot-candle-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7490/ideogram-4-6-dev-int8-convrot-candle-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7490/ideogram-4-6-dev-int8-convrot-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7490/ideogram-4-6-dev-int8-convrot-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7490/ideogram-4-6-dev-nf4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-7490/ideogram-4-6-dev-nf4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-7490/ideogram-4-6-dev-nf4-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7490/ideogram-4-6-dev-nf4-candle-optimized-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-7490/ideogram-4-6-dev-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-7490/ideogram-4-6-dev-q4-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-7490/ideogram-4-6-dev-q4-candle-optimized-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-7490/ideogram-4-6-dev-q4-candle-optimized-evidence.json"
         ),
     ),
     (
