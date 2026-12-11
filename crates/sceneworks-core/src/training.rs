@@ -1957,6 +1957,35 @@ fn krea_control_target() -> TrainingTarget {
     }
 }
 
+/// Upgrades a stored Krea 2 ControlNet plan's retired optimizer choice to `adamw` on retry or
+/// duplicate. SW-7507 narrowed [`krea_control_target`]'s advertised optimizers to `["adamw"]`; before
+/// that it offered `adamw8bit` (the default), `adam`, `prodigyopt` and `rose`. The control trainer
+/// never read the choice and always ran AdamW, so rewriting a stored choice keeps the run identical
+/// while letting it pass validation against the current catalog. Only a choice the caller left as
+/// persisted is rewritten: a retired optimizer newly requested in the payload changes is still
+/// refused. Every other kernel is untouched.
+pub fn upgrade_retired_krea_control_optimizer(merged: &mut JsonObject, persisted: &JsonObject) {
+    let stored = persisted
+        .get("plan")
+        .and_then(|plan| plan.pointer("/config/optimizer"))
+        .and_then(Value::as_str);
+    let Some(plan) = merged.get_mut("plan") else {
+        return;
+    };
+    if plan.pointer("/target/kernel").and_then(Value::as_str) != Some("krea_control") {
+        return;
+    }
+    let Some(optimizer) = plan.pointer_mut("/config/optimizer") else {
+        return;
+    };
+    let retired = optimizer.as_str().is_some_and(|current| {
+        matches!(current, "adamw8bit" | "adam" | "prodigyopt" | "rose") && Some(current) == stored
+    });
+    if retired {
+        *optimizer = Value::String("adamw".to_owned());
+    }
+}
+
 /// Native Rust LoRA/LoKr training for Stable Diffusion 3.5 **Large**.
 ///
 /// LoRAs train on the `stabilityai/stable-diffusion-3.5-large` MMDiT (the `sd3_lora` kernel →
@@ -3751,6 +3780,44 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn control_payload(kernel: &str, optimizer: &str) -> JsonObject {
+        object(json!({
+            "plan": { "target": { "kernel": kernel }, "config": { "optimizer": optimizer } }
+        }))
+    }
+
+    fn upgraded_optimizer(merged: &JsonObject, persisted: &JsonObject) -> Value {
+        let mut merged = merged.clone();
+        upgrade_retired_krea_control_optimizer(&mut merged, persisted);
+        merged["plan"]["config"]["optimizer"].clone()
+    }
+
+    #[test]
+    fn retired_krea_control_optimizer_left_as_stored_upgrades_to_adamw() {
+        for retired in ["adamw8bit", "adam", "prodigyopt", "rose"] {
+            let stored = control_payload("krea_control", retired);
+            assert_eq!(upgraded_optimizer(&stored, &stored), "adamw", "{retired}");
+        }
+    }
+
+    #[test]
+    fn retired_krea_control_optimizer_newly_requested_is_left_for_validation() {
+        let persisted = control_payload("krea_control", "adamw8bit");
+        let changed = control_payload("krea_control", "adam");
+        assert_eq!(upgraded_optimizer(&changed, &persisted), "adam");
+        let persisted = control_payload("krea_control", "adamw");
+        let changed = control_payload("krea_control", "adamw8bit");
+        assert_eq!(upgraded_optimizer(&changed, &persisted), "adamw8bit");
+    }
+
+    #[test]
+    fn retired_optimizer_upgrade_leaves_other_kernels_and_adamw_untouched() {
+        let lora = control_payload("krea_lora", "adamw8bit");
+        assert_eq!(upgraded_optimizer(&lora, &lora), "adamw8bit");
+        let current = control_payload("krea_control", "adamw");
+        assert_eq!(upgraded_optimizer(&current, &current), "adamw");
+    }
 
     #[test]
     fn resolve_item_path_rejects_paths_outside_dataset_root() {
