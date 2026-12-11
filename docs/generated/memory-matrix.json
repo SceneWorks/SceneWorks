@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:1f5b018cc6b1eb7e5329158cf64b0ead13e2874921eccabcb7768f08bd6bf56b",
+    "sceneWorksRevision": "source-tree:ee7dfddaba1de5d6250f43b954b8d1c25c47f840b55dad6bd90d89e9a001714e",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "d8a3549f631f1bccc3f917dae672cc19ea93121c86db4f75d91de34a04fd2fdc"
+        "sha256": "1f148714d1e4d1a78f95f0870fab79e15341837b35c45eb594e8bfc9de9dc90b"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "860f5aba253b03a901a66d3dc610b579aca0282eaf9a5667c5912434d22004fa"
+        "sha256": "784a0ec0066e4cbfda8553a47604b48a061ab07dc9632bb2d9448082f2e346bc"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -268336,11 +268336,11 @@
       "decoder": null,
       "residentAnchorId": "qwen_image_edit_2511:mlx:q4:base:base:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-ebd364bb1445103435d5",
       "residentPeakBytes": 32011582530,
-      "optimizedAnchorId": null,
-      "optimizedPeakBytes": null,
-      "minimumBytes": null,
-      "minimumBasis": "none",
-      "minimumSource": null,
+      "optimizedAnchorId": "regime:qwen_image_edit_2511:mlx:q4:base:base:optimized:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-38d7038cbcfbe3ad56c9",
+      "optimizedPeakBytes": 29776751754,
+      "minimumBytes": 29776751754,
+      "minimumBasis": "measured",
+      "minimumSource": "config/memory-anchors.json#regime:qwen_image_edit_2511:mlx:q4:base:base:optimized:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-38d7038cbcfbe3ad56c9",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
