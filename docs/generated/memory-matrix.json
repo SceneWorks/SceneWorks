@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:99c2db1fce19f2fe8c0d6ed8dd9f75c2b428ac2762d97ac6e845f16d6c088c2c",
+    "sceneWorksRevision": "source-tree:570b96824f6a33b6d8d507da31377420758c162e172c0781df7efbf4a36317c1",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "67cc5eb1574bd80b812bb96d0162f3034472a98eb00bcfd93af446a0b9fc8957"
+        "sha256": "15623a37577c7c057a660deb417cc5944fa2444f579a9bedc5d6d8066e5cff34"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "da2f85eb7305fd9359f65ae8923f97012f2468c8249d02374b2d8d39fc482945"
+        "sha256": "f0909ca82b65af2ee53a376f7745e3dd60bc8170733560870fbe4930e04430af"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -267452,13 +267452,13 @@
       "tier": "bf16",
       "transformerVariant": "distilled",
       "decoder": "conv",
-      "residentAnchorId": "regime:ltx_2_5:candle:bf16:distilled:conv:resident:sc-18797-ltx-2-5-candle-ladder-v1:imc-035c1d26fd729b748a52",
-      "residentPeakBytes": 92212822016,
+      "residentAnchorId": "regime:ltx_2_5:candle:bf16:distilled:conv:resident:sc-18797-ltx-2-5-candle-ladder-v1:imc-12fc64d75a32cc7f89a4",
+      "residentPeakBytes": 54986276864,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
       "minimumBytes": 15093000000,
       "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#regime:ltx_2_5:candle:bf16:distilled:conv:resident:sc-18797-ltx-2-5-candle-ladder-v1:imc-035c1d26fd729b748a52",
+      "minimumSource": "config/memory-anchors.json#regime:ltx_2_5:candle:bf16:distilled:conv:resident:sc-18797-ltx-2-5-candle-ladder-v1:imc-12fc64d75a32cc7f89a4",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },

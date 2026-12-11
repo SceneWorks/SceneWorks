@@ -2107,6 +2107,12 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         include_str!("../../../docs/calibration/sw-f398/ltx-2-5-bf16-candle-evidence.json"),
     ),
     (
+        "docs/calibration/sw-f398/ltx-2-5-bf16-candle-resident-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/ltx-2-5-bf16-candle-resident-evidence.json"
+        ),
+    ),
+    (
         "docs/calibration/sw-f398/ltx-2-5-bf16-mlx-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/ltx-2-5-bf16-mlx-evidence.json"),
     ),
