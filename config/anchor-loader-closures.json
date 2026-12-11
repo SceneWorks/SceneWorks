@@ -1,7 +1,7 @@
 {
   "_comment": "Per-model loader-closure digests: the memory anchor currency key (sc-22511). An anchor is CURRENT while the digest it recorded still equals the digest here for its (model, backend lane). The unit is the source files the model's loader reaches, and nothing else — not the pin, not sibling models, not shared crates the loader never reaches. Regenerate when the pinned inference revision changes: node scripts/anchor-loader-closure.mjs --repo <inference> --write. A regeneration that leaves the digests unchanged is the expected case. A catalog alias (a model id the inference tree never names, such as z_image_edit) declares the engine id it resolves to as engineId; the alias is part of its hashed closure text.",
   "digestVersion": "anchor-loader-closure v2",
-  "inferenceRevision": "ebf7a81e35e8c360f48915cda9ef4528a2f760cf",
+  "inferenceRevision": "b0f0d336320c29e3ce5f4c83d495775c079ff5b1",
   "models": {
     "bernini:candle": {
       "entryPoints": [
@@ -19429,7 +19429,7 @@
         "crates/media/mlx-gen/mlx-gen-ideogram/src/lib.rs",
         "crates/media/mlx-gen/mlx-gen-ideogram/src/model.rs"
       ],
-      "digest": "d1010e96204ed0f1ae0a51a4ded084e9bb1c3ee07e4d00f203e8182023117c7c",
+      "digest": "6746901259f1355bf05cb2b9c28f2503e40f036c2cfdfcb81c51c3c5002848a3",
       "closureFileCount": 681,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -20960,7 +20960,7 @@
         "crates/media/mlx-gen/mlx-gen-ideogram/src/loader.rs",
         "crates/media/mlx-gen/mlx-gen-ideogram/src/memory_strategy/dev_assets.rs"
       ],
-      "digest": "075b016a238106da3779b789b0e5472da2cf9b9d3f99407438607b21507ce329",
+      "digest": "4e1201614d335200c285d0ea795481380f08a5b250fdfeda2793d67093f11c97",
       "closureFileCount": 681,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -22485,7 +22485,7 @@
         "crates/media/mlx-gen/mlx-gen-ideogram/src/lib.rs",
         "crates/media/mlx-gen/mlx-gen-ideogram/src/model.rs"
       ],
-      "digest": "25a1204846189808d8b97dd6186f1659064eb8246d2271ea8f5001c80351a2e2",
+      "digest": "517d84d110d2756d21f46de774b94b7205e51e2e64f3252baa5a9fdca17c684d",
       "closureFileCount": 681,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
