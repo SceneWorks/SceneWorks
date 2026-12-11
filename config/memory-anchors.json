@@ -26653,6 +26653,77 @@
       }
     },
     {
+      "id": "regime:krea_2_turbo:candle:q8:base:base:resident_large:krea-2-turbo-q8-cuda-phase-curves-v1:imc-fb53835f2a2ea4655332",
+      "modelQuantId": "krea_2_turbo:candle:q8",
+      "modelId": "krea_2_turbo",
+      "modelFamily": "krea_2",
+      "route": "krea_2_turbo",
+      "provider": "krea_2_turbo",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident_large",
+      "anchorRole": "interim",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-resident-large/krea-2-turbo-q8-candle-resident-large-evidence.json",
+        "sha256": "7a5ed73301810688c8180bf2042c4c31db12a31a3d9f32b0af63aeda0b1b07e3",
+        "recordId": "imc-fb53835f2a2ea4655332",
+        "calibrationFingerprint": "krea-2-turbo-q8-cuda-phase-curves-v1",
+        "loaderClosureDigest": "86c16632b5506f0349de512864c05a0fd1375c2191cd88bf21a5c030e3b0a012"
+      },
+      "geometry": {
+        "width": 2048,
+        "height": 2048,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 19493027840,
+        "denoise": 24071110656,
+        "decode": 28902948864
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 19493027840,
+        "denoise": 24071110656,
+        "decode": 28902948864
+      },
+      "overallAllocatorEnvelopeBytes": 28902948864,
+      "componentBytes": {
+        "conditioning": 4281212473,
+        "transformer": 16105513590,
+        "decoder": 167772160
+      },
+      "modeComponentBytes": {
+        "edit_image": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 48,
+        "headDim": 128,
+        "transformerBlocks": 28,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:krea_2_turbo:mlx:bf16:base:base:optimized:krea-2-turbo-bf16-mlx-shared-ladder-v1:imc-85b27fd97fbdd94f1c51",
       "modelQuantId": "krea_2_turbo:mlx:bf16",
       "modelId": "krea_2_turbo",
