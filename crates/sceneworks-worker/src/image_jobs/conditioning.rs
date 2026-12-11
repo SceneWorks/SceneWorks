@@ -926,15 +926,7 @@ pub(super) struct Ideogram46Inputs {
 #[cfg(native_lane)]
 impl Ideogram46Inputs {
     pub(super) fn reference_resources(&self) -> Option<gen_core::MemoryReferenceResourceFacts> {
-        (!self.geometry.references.is_empty()).then(|| gen_core::MemoryReferenceResourceFacts {
-            conditioning_tokens: self.geometry.reference_tokens,
-            prepared_canvases: self
-                .geometry
-                .references
-                .iter()
-                .map(|reference| reference.snapped)
-                .collect(),
-        })
+        self.geometry.reference_resources()
     }
 }
 

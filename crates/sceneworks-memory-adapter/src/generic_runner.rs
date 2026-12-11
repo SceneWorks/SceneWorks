@@ -1619,11 +1619,22 @@ fn execute_loaded_generator(
         };
 
     let total_bytes = hardware_memory_bytes(request);
-    let cold_context = plan.build_memory_run_context(
-        total_bytes,
-        MemoryCacheState::Cold,
-        loaded_contract.as_ref(),
-    );
+    let dev_geometry = (plan.target.provider == sceneworks_core::image_request::ideogram46::ID
+        && plan.target.model_id == plan.target.provider)
+        .then(|| ideogram46_request_geometry(&base_request))
+        .transpose()?;
+    let memory_context = |cache_state| {
+        let mut context =
+            plan.build_memory_run_context(total_bytes, cache_state, loaded_contract.as_ref());
+        if let Some(geometry) = &dev_geometry {
+            (context.geometry.width, context.geometry.height) = geometry.canvas;
+            context.geometry.reference_count = geometry.references.len() as u32;
+            context.has_reference = !geometry.references.is_empty();
+            context.reference_resources = geometry.reference_resources();
+        }
+        context
+    };
+    let cold_context = memory_context(MemoryCacheState::Cold);
     if let MemorySafetyDecision::Reject { reason } =
         generator.memory_strategy_safety_check(&cold_context)
     {
@@ -1691,11 +1702,7 @@ fn execute_loaded_generator(
     let mut warm_outputs = Vec::new();
     if policy.warm_passes > 0 {
         telemetry.on_execution_boundary("lifecycle_warm_repeat")?;
-        let warm_context = plan.build_memory_run_context(
-            total_bytes,
-            MemoryCacheState::Warm,
-            loaded_contract.as_ref(),
-        );
+        let warm_context = memory_context(MemoryCacheState::Warm);
         for _ in 0..policy.warm_passes {
             let (warm, _) = run_one_generator_pass(
                 generator,
@@ -1756,7 +1763,8 @@ fn execute_loaded_generator(
             native_inventory_diagnostics, PHYSICAL_DIGEST_PREFIX,
         };
         use sceneworks_core::memory_calibration::DiagnosticMeasurement;
-        let mut diagnostics = ideogram46_geometry_diagnostics(&executed_request)?;
+        let mut diagnostics =
+            ideogram46_request_geometry(&executed_request)?.diagnostics(executed_request.count);
         if let Some(tokens) = measured.execution.resolved().and_then(|execution| {
             let ExecutionFact::Resolved { value } = &execution.quality_policy else {
                 return None;
@@ -1878,16 +1886,18 @@ fn execute_loaded_generator(
     Ok(fragment)
 }
 
-fn ideogram46_geometry_diagnostics(
+fn ideogram46_request_geometry(
     request: &GenerationRequest,
-) -> Result<Vec<sceneworks_core::memory_calibration::DiagnosticMeasurement>, String> {
+) -> Result<sceneworks_core::memory_anchor::ideogram46::RequestGeometry, String> {
     let originals: Vec<_> = request
         .conditioning
         .iter()
-        .filter_map(|condition| match condition {
-            gen_core::Conditioning::Reference { image, .. } => Some((image.width, image.height)),
-            _ => None,
+        .flat_map(|condition| match condition {
+            gen_core::Conditioning::Reference { image, .. } => std::slice::from_ref(image),
+            gen_core::Conditioning::MultiReference { images } => images.as_slice(),
+            _ => &[],
         })
+        .map(|image| (image.width, image.height))
         .collect();
     let snapback_enabled = request
         .extensions
@@ -1895,13 +1905,10 @@ fn ideogram46_geometry_diagnostics(
         .as_ref()
         .and_then(|options| options.snapback)
         .unwrap_or(true);
-    Ok(
-        sceneworks_core::memory_anchor::ideogram46::RequestGeometry::from_request(
-            (request.width, request.height),
-            &originals,
-            snapback_enabled,
-        )?
-        .diagnostics(request.count),
+    sceneworks_core::memory_anchor::ideogram46::RequestGeometry::from_request(
+        (request.width, request.height),
+        &originals,
+        snapback_enabled,
     )
 }
 
@@ -2748,6 +2755,35 @@ mod tests {
     use std::cell::Cell;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn ideogram_capture_geometry_preserves_ordered_reference_resources() {
+        let image = |width, height| Image {
+            width,
+            height,
+            pixels: Vec::new(),
+        };
+        let request = GenerationRequest {
+            width: 0,
+            height: 0,
+            conditioning: vec![
+                gen_core::Conditioning::Reference {
+                    image: image(327, 281),
+                    strength: None,
+                },
+                gen_core::Conditioning::MultiReference {
+                    images: vec![image(300, 264)],
+                },
+            ],
+            ..Default::default()
+        };
+        let geometry = ideogram46_request_geometry(&request).unwrap();
+        assert_eq!(geometry.canvas, (320, 256));
+        assert_eq!(geometry.delivered, (327, 281));
+        let resources = geometry.reference_resources().unwrap();
+        assert_eq!(resources.prepared_canvases, [(320, 256), (288, 256)]);
+        assert_eq!(resources.conditioning_tokens, 152);
+    }
 
     static MOCK_GEN_CALLS: AtomicUsize = AtomicUsize::new(0);
     static MOCK_TRANSFORM_CALLS: AtomicUsize = AtomicUsize::new(0);

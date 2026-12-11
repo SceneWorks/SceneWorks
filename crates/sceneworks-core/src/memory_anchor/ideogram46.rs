@@ -33,6 +33,17 @@ pub struct RequestGeometry {
 }
 
 impl RequestGeometry {
+    pub fn reference_resources(&self) -> Option<gen_core::MemoryReferenceResourceFacts> {
+        (!self.references.is_empty()).then(|| gen_core::MemoryReferenceResourceFacts {
+            conditioning_tokens: self.reference_tokens,
+            prepared_canvases: self
+                .references
+                .iter()
+                .map(|reference| reference.snapped)
+                .collect(),
+        })
+    }
+
     pub fn from_request(
         requested: Size,
         originals: &[Size],
