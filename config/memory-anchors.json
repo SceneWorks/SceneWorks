@@ -14385,7 +14385,7 @@
       "stagedResidencyStructurallyNotApplicable": true
     },
     {
-      "id": "sensenova_u1_8b_infographic_v2_fast:mlx:bf16:base:base:sensenova-u1-infographic-v2-fast-bf16-mlx-shared-ladder-v1:imc-9eb7e5273c385e455415",
+      "id": "sensenova_u1_8b_infographic_v2_fast:mlx:bf16:base:base:sensenova-u1-infographic2-fast-bf16-mlx-shared-ladder-v1:imc-f7d157fe7990b90653d8",
       "modelQuantId": "sensenova_u1_8b_infographic_v2_fast:mlx:bf16",
       "modelId": "sensenova_u1_8b_infographic_v2_fast",
       "modelFamily": "sensenova-u1",
@@ -14413,11 +14413,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-fast-bf16-mlx-evidence.json",
-        "sha256": "fed959e629088b3fa43dd44e3341cea86f0ad3d1556a7c1ae7f1a597581c48c6",
-        "recordId": "imc-9eb7e5273c385e455415",
-        "calibrationFingerprint": "sensenova-u1-infographic-v2-fast-bf16-mlx-shared-ladder-v1",
-        "loaderClosureDigest": "73408aaecda389b53a2eff11f15b327f33775e73b0158d36d3e10f42d99209fc"
+        "path": "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-fast-bf16-mlx-evidence.json",
+        "sha256": "48339660d82b975ad0c0f5ccc721d820df19f6d336a9005338de3c6c70135694",
+        "recordId": "imc-f7d157fe7990b90653d8",
+        "calibrationFingerprint": "sensenova-u1-infographic2-fast-bf16-mlx-shared-ladder-v1",
+        "loaderClosureDigest": "decd5cc9210303fd965ed979b9fdf8f7699499116ea80f4c0a2990fdf4951431"
       },
       "geometry": {
         "width": 1024,
@@ -14426,16 +14426,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 18847436,
-        "denoise": 35488173004,
-        "decode": 33518683944
+        "conditioning": 35122841710,
+        "denoise": 37248857652,
+        "decode": 35167596584
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 18847496,
-        "denoise": 38785537384,
-        "decode": 37001679060
+        "conditioning": 35122841770,
+        "denoise": 40413261946,
+        "decode": 38564670070
       },
-      "overallAllocatorEnvelopeBytes": 38971168120,
+      "overallAllocatorEnvelopeBytes": 40645931138,
       "componentBytes": {
         "conditioning": 0,
         "transformer": 35121633249,
@@ -14451,7 +14451,7 @@
       "stagedResidencyStructurallyNotApplicable": true
     },
     {
-      "id": "sensenova_u1_8b_infographic_v2_fast:mlx:q4:base:base:sensenova-u1-infographic-v2-fast-q4-mlx-shared-ladder-v1:imc-6f70af50d9e576688bc6",
+      "id": "sensenova_u1_8b_infographic_v2_fast:mlx:q4:base:base:sensenova-u1-infographic2-fast-q4-mlx-shared-ladder-v1:imc-e26b519ae3f27be37c91",
       "modelQuantId": "sensenova_u1_8b_infographic_v2_fast:mlx:q4",
       "modelId": "sensenova_u1_8b_infographic_v2_fast",
       "modelFamily": "sensenova-u1",
@@ -14479,11 +14479,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-fast-q4-mlx-evidence.json",
-        "sha256": "9614e56f75d601e07a6909fee67b931c361236c172057a090f2577a2e853fef4",
-        "recordId": "imc-6f70af50d9e576688bc6",
-        "calibrationFingerprint": "sensenova-u1-infographic-v2-fast-q4-mlx-shared-ladder-v1",
-        "loaderClosureDigest": "73408aaecda389b53a2eff11f15b327f33775e73b0158d36d3e10f42d99209fc"
+        "path": "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-fast-q4-mlx-evidence.json",
+        "sha256": "10363d5101ec3bddb41b3149110a8f938412f500066cf75e25267585ebc4e607",
+        "recordId": "imc-e26b519ae3f27be37c91",
+        "calibrationFingerprint": "sensenova-u1-infographic2-fast-q4-mlx-shared-ladder-v1",
+        "loaderClosureDigest": "decd5cc9210303fd965ed979b9fdf8f7699499116ea80f4c0a2990fdf4951431"
       },
       "geometry": {
         "width": 1024,
@@ -14492,16 +14492,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 18847436,
-        "denoise": 12158292432,
-        "decode": 10491103016
+        "conditioning": 11825580142,
+        "denoise": 13567959760,
+        "decode": 11870335016
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 18847496,
-        "denoise": 14496998252,
-        "decode": 13015374036
+        "conditioning": 11825580202,
+        "denoise": 16318508310,
+        "decode": 14853519990
       },
-      "overallAllocatorEnvelopeBytes": 14682563452,
+      "overallAllocatorEnvelopeBytes": 16551144734,
       "componentBytes": {
         "conditioning": 0,
         "transformer": 11824526409,
@@ -14517,7 +14517,7 @@
       "stagedResidencyStructurallyNotApplicable": true
     },
     {
-      "id": "sensenova_u1_8b_infographic_v2_fast:mlx:q8:base:base:sensenova-u1-infographic-v2-fast-q8-mlx-shared-ladder-v1:imc-482691bb3cf526d6aa29",
+      "id": "sensenova_u1_8b_infographic_v2_fast:mlx:q8:base:base:sensenova-u1-infographic2-fast-q8-mlx-shared-ladder-v1:imc-191724eeb68bf1a51418",
       "modelQuantId": "sensenova_u1_8b_infographic_v2_fast:mlx:q8",
       "modelId": "sensenova_u1_8b_infographic_v2_fast",
       "modelFamily": "sensenova-u1",
@@ -14545,11 +14545,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/sensenova-u1-8b-infographic-v2-fast-q8-mlx-evidence.json",
-        "sha256": "b58a559a99b32ff1d69ab587534b6f144bc94ad672038eb6881c8f2a14169fe3",
-        "recordId": "imc-482691bb3cf526d6aa29",
-        "calibrationFingerprint": "sensenova-u1-infographic-v2-fast-q8-mlx-shared-ladder-v1",
-        "loaderClosureDigest": "73408aaecda389b53a2eff11f15b327f33775e73b0158d36d3e10f42d99209fc"
+        "path": "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v2-fast-q8-mlx-evidence.json",
+        "sha256": "7e5faa6fd31d48b3f91254bd89a8ffbeebb48431772d61dfabd2049441ba273e",
+        "recordId": "imc-191724eeb68bf1a51418",
+        "calibrationFingerprint": "sensenova-u1-infographic2-fast-q8-mlx-shared-ladder-v1",
+        "loaderClosureDigest": "decd5cc9210303fd965ed979b9fdf8f7699499116ea80f4c0a2990fdf4951431"
       },
       "geometry": {
         "width": 1024,
@@ -14558,16 +14558,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 18847436,
-        "denoise": 19961919952,
-        "decode": 18502403880
+        "conditioning": 19928975470,
+        "denoise": 21603055820,
+        "decode": 19973730344
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 18847496,
-        "denoise": 21896481648,
-        "decode": 20622530772
+        "conditioning": 19928975530,
+        "denoise": 24322966290,
+        "decode": 22926277238
       },
-      "overallAllocatorEnvelopeBytes": 22082046844,
+      "overallAllocatorEnvelopeBytes": 24555602714,
       "componentBytes": {
         "conditioning": 0,
         "transformer": 19927924235,
@@ -14781,7 +14781,7 @@
       "stagedResidencyStructurallyNotApplicable": true
     },
     {
-      "id": "sensenova_u1_8b_infographic_v3:mlx:bf16:base:base:sensenova-u1-infographic-v3-bf16-mlx-shared-ladder-v1:imc-04cb3e24a7ad717c592d",
+      "id": "sensenova_u1_8b_infographic_v3:mlx:bf16:base:base:sensenova-u1-infographic3-bf16-mlx-shared-ladder-v1:imc-8fae1a37169daa386fe7",
       "modelQuantId": "sensenova_u1_8b_infographic_v3:mlx:bf16",
       "modelId": "sensenova_u1_8b_infographic_v3",
       "modelFamily": "sensenova-u1",
@@ -14809,11 +14809,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-bf16-mlx-evidence.json",
-        "sha256": "95f7a3212ec59131e598483606d8482526183d7f595fa13f73b1498289f23ecc",
-        "recordId": "imc-04cb3e24a7ad717c592d",
-        "calibrationFingerprint": "sensenova-u1-infographic-v3-bf16-mlx-shared-ladder-v1",
-        "loaderClosureDigest": "0f0a069086eba2b4595404e4d7ff12edf4524ec668d2cc308673ee386ac1c82a"
+        "path": "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v3-bf16-mlx-evidence.json",
+        "sha256": "0d7d01adb2758c4b19fa849421a874a90c1f4192f22a8644ae3f61f92a75cbec",
+        "recordId": "imc-8fae1a37169daa386fe7",
+        "calibrationFingerprint": "sensenova-u1-infographic3-bf16-mlx-shared-ladder-v1",
+        "loaderClosureDigest": "8aab9758dfcf4024e1536dfa6e0719c2c063aa9880c607fa3cd3dfcd0df78330"
       },
       "geometry": {
         "width": 1024,
@@ -14822,16 +14822,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 23620312,
-        "denoise": 35621742556,
-        "decode": 33518690088
+        "conditioning": 35127099444,
+        "denoise": 37403244764,
+        "decode": 35167596584
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 23620372,
-        "denoise": 39507750316,
-        "decode": 37624898832
+        "conditioning": 35127099504,
+        "denoise": 41379325080,
+        "decode": 39469177836
       },
-      "overallAllocatorEnvelopeBytes": 39727951300,
+      "overallAllocatorEnvelopeBytes": 41704826016,
       "componentBytes": {
         "conditioning": 0,
         "transformer": 35121597119,
@@ -14847,7 +14847,7 @@
       "stagedResidencyStructurallyNotApplicable": true
     },
     {
-      "id": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1:imc-c25c6dd65c15c79986e2",
+      "id": "sensenova_u1_8b_infographic_v3:mlx:q4:base:base:sensenova-u1-infographic3-q4-mlx-shared-ladder-v1:imc-611979a55c9c7db3b9d3",
       "modelQuantId": "sensenova_u1_8b_infographic_v3:mlx:q4",
       "modelId": "sensenova_u1_8b_infographic_v3",
       "modelFamily": "sensenova-u1",
@@ -14875,11 +14875,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-q4-mlx-evidence.json",
-        "sha256": "29ee3d1be2d770f5a9e5a4b7a53b51bd31211f6118814339103929bb580fb1ba",
-        "recordId": "imc-c25c6dd65c15c79986e2",
-        "calibrationFingerprint": "sensenova-u1-infographic-v3-q4-mlx-shared-ladder-v1",
-        "loaderClosureDigest": "0f0a069086eba2b4595404e4d7ff12edf4524ec668d2cc308673ee386ac1c82a"
+        "path": "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v3-q4-mlx-evidence.json",
+        "sha256": "d07c268945d644843272a9ab1673b29497658fa9468db6fac8d6450775327332",
+        "recordId": "imc-611979a55c9c7db3b9d3",
+        "calibrationFingerprint": "sensenova-u1-infographic3-q4-mlx-shared-ladder-v1",
+        "loaderClosureDigest": "8aab9758dfcf4024e1536dfa6e0719c2c063aa9880c607fa3cd3dfcd0df78330"
       },
       "geometry": {
         "width": 1024,
@@ -14888,16 +14888,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 23620312,
-        "denoise": 12139376752,
-        "decode": 10491127592
+        "conditioning": 11829837876,
+        "denoise": 13676830516,
+        "decode": 11870335016
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 23620372,
-        "denoise": 14910847680,
-        "decode": 13482832272
+        "conditioning": 11829837936,
+        "denoise": 17061790832,
+        "decode": 15580845420
       },
-      "overallAllocatorEnvelopeBytes": 15131081432,
+      "overallAllocatorEnvelopeBytes": 17387340920,
       "componentBytes": {
         "conditioning": 0,
         "transformer": 11824378614,
@@ -14913,7 +14913,7 @@
       "stagedResidencyStructurallyNotApplicable": true
     },
     {
-      "id": "sensenova_u1_8b_infographic_v3:mlx:q8:base:base:sensenova-u1-infographic-v3-q8-mlx-shared-ladder-v1:imc-2c2fc5ed4f96de471730",
+      "id": "sensenova_u1_8b_infographic_v3:mlx:q8:base:base:sensenova-u1-infographic3-q8-mlx-shared-ladder-v1:imc-dc774cd5212e6d866e44",
       "modelQuantId": "sensenova_u1_8b_infographic_v3:mlx:q8",
       "modelId": "sensenova_u1_8b_infographic_v3",
       "modelFamily": "sensenova-u1",
@@ -14941,11 +14941,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-q8-mlx-evidence.json",
-        "sha256": "12eca1e38ea08f770662e3dcb66a358b5a0d0f879ffa8e1b9f6b765513235c9e",
-        "recordId": "imc-2c2fc5ed4f96de471730",
-        "calibrationFingerprint": "sensenova-u1-infographic-v3-q8-mlx-shared-ladder-v1",
-        "loaderClosureDigest": "0f0a069086eba2b4595404e4d7ff12edf4524ec668d2cc308673ee386ac1c82a"
+        "path": "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v3-q8-mlx-evidence.json",
+        "sha256": "abcbd138d15145b4e00698f3299322770fe233ce280d95ccb36c9e847f090e1f",
+        "recordId": "imc-dc774cd5212e6d866e44",
+        "calibrationFingerprint": "sensenova-u1-infographic3-q8-mlx-shared-ladder-v1",
+        "loaderClosureDigest": "8aab9758dfcf4024e1536dfa6e0719c2c063aa9880c607fa3cd3dfcd0df78330"
       },
       "geometry": {
         "width": 1024,
@@ -14954,16 +14954,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 23620312,
-        "denoise": 19988804848,
-        "decode": 18502396840
+        "conditioning": 19933233204,
+        "denoise": 21782290484,
+        "decode": 19973730344
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 23620372,
-        "denoise": 22421118912,
-        "decode": 21154944656
+        "conditioning": 19933233264,
+        "denoise": 25121378288,
+        "decode": 23638368236
       },
-      "overallAllocatorEnvelopeBytes": 22641352664,
+      "overallAllocatorEnvelopeBytes": 25446928376,
       "componentBytes": {
         "conditioning": 0,
         "transformer": 19927776248,
@@ -15177,7 +15177,7 @@
       "stagedResidencyStructurallyNotApplicable": true
     },
     {
-      "id": "sensenova_u1_8b_infographic_v3_fast:mlx:bf16:base:base:sensenova-u1-infographic-v3-fast-bf16-mlx-shared-ladder-v1:imc-8467900a349995491901",
+      "id": "sensenova_u1_8b_infographic_v3_fast:mlx:bf16:base:base:sensenova-u1-infographic3-fast-bf16-mlx-shared-ladder-v1:imc-122800e19970e3b34f30",
       "modelQuantId": "sensenova_u1_8b_infographic_v3_fast:mlx:bf16",
       "modelId": "sensenova_u1_8b_infographic_v3_fast",
       "modelFamily": "sensenova-u1",
@@ -15205,11 +15205,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-fast-bf16-mlx-evidence.json",
-        "sha256": "f1b3f15e78ddede6c0e3d5a8bb60b1332d43756248551f57229786df9fd7d175",
-        "recordId": "imc-8467900a349995491901",
-        "calibrationFingerprint": "sensenova-u1-infographic-v3-fast-bf16-mlx-shared-ladder-v1",
-        "loaderClosureDigest": "e402fa43ca305ee749293b2b0cb161a2616d7c5d2b8c5cc45c70c841a485e2ea"
+        "path": "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v3-fast-bf16-mlx-evidence.json",
+        "sha256": "764a87489aa80d90cf17b4ad17e71b238132e160cabca1ba632ac2d9db89e17c",
+        "recordId": "imc-122800e19970e3b34f30",
+        "calibrationFingerprint": "sensenova-u1-infographic3-fast-bf16-mlx-shared-ladder-v1",
+        "loaderClosureDigest": "6858d65d7521b066d059316ca4cb696aa8b02364e2ef70d1f1f07c79727c7f81"
       },
       "geometry": {
         "width": 1024,
@@ -15218,16 +15218,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 18847436,
-        "denoise": 35488173004,
-        "decode": 33518683944
+        "conditioning": 35122841710,
+        "denoise": 37248857652,
+        "decode": 35167596584
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 18847496,
-        "denoise": 38710154600,
-        "decode": 37006004436
+        "conditioning": 35122841770,
+        "denoise": 40413261946,
+        "decode": 38564670070
       },
-      "overallAllocatorEnvelopeBytes": 38975493496,
+      "overallAllocatorEnvelopeBytes": 40645931138,
       "componentBytes": {
         "conditioning": 0,
         "transformer": 35121485601,
@@ -15243,7 +15243,7 @@
       "stagedResidencyStructurallyNotApplicable": true
     },
     {
-      "id": "sensenova_u1_8b_infographic_v3_fast:mlx:q4:base:base:sensenova-u1-infographic-v3-fast-q4-mlx-shared-ladder-v1:imc-c825f26531abdf5d0d54",
+      "id": "sensenova_u1_8b_infographic_v3_fast:mlx:q4:base:base:sensenova-u1-infographic3-fast-q4-mlx-shared-ladder-v1:imc-b856fff1642688add215",
       "modelQuantId": "sensenova_u1_8b_infographic_v3_fast:mlx:q4",
       "modelId": "sensenova_u1_8b_infographic_v3_fast",
       "modelFamily": "sensenova-u1",
@@ -15271,11 +15271,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-fast-q4-mlx-evidence.json",
-        "sha256": "8a2a753b64f379e94b777cee393fd79b6e9f134b637abd3fdd816fc7a3094978",
-        "recordId": "imc-c825f26531abdf5d0d54",
-        "calibrationFingerprint": "sensenova-u1-infographic-v3-fast-q4-mlx-shared-ladder-v1",
-        "loaderClosureDigest": "e402fa43ca305ee749293b2b0cb161a2616d7c5d2b8c5cc45c70c841a485e2ea"
+        "path": "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v3-fast-q4-mlx-evidence.json",
+        "sha256": "ce39ee89833098df707eb6985da7da90158742b7cd4940d8869885610b5fe75a",
+        "recordId": "imc-b856fff1642688add215",
+        "calibrationFingerprint": "sensenova-u1-infographic3-fast-q4-mlx-shared-ladder-v1",
+        "loaderClosureDigest": "6858d65d7521b066d059316ca4cb696aa8b02364e2ef70d1f1f07c79727c7f81"
       },
       "geometry": {
         "width": 1024,
@@ -15284,16 +15284,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 18847436,
-        "denoise": 12158390736,
-        "decode": 10491201320
+        "conditioning": 11825580142,
+        "denoise": 13567959760,
+        "decode": 11870335016
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 18847496,
-        "denoise": 14484480876,
-        "decode": 13015439572
+        "conditioning": 11825580202,
+        "denoise": 16318491926,
+        "decode": 14853503606
       },
-      "overallAllocatorEnvelopeBytes": 14682628988,
+      "overallAllocatorEnvelopeBytes": 16551128350,
       "componentBytes": {
         "conditioning": 0,
         "transformer": 11824378215,
@@ -15309,7 +15309,7 @@
       "stagedResidencyStructurallyNotApplicable": true
     },
     {
-      "id": "sensenova_u1_8b_infographic_v3_fast:mlx:q8:base:base:sensenova-u1-infographic-v3-fast-q8-mlx-shared-ladder-v1:imc-21fecac34c99289e0b87",
+      "id": "sensenova_u1_8b_infographic_v3_fast:mlx:q8:base:base:sensenova-u1-infographic3-fast-q8-mlx-shared-ladder-v1:imc-cffd585a7df384297b75",
       "modelQuantId": "sensenova_u1_8b_infographic_v3_fast:mlx:q8",
       "modelId": "sensenova_u1_8b_infographic_v3_fast",
       "modelFamily": "sensenova-u1",
@@ -15337,11 +15337,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sc-22738/sensenova-u1-8b-infographic-v3-fast-q8-mlx-evidence.json",
-        "sha256": "2e755ebe07894c217b1527aef2c3dedcde790f977816fd3947ef4ad34255389e",
-        "recordId": "imc-21fecac34c99289e0b87",
-        "calibrationFingerprint": "sensenova-u1-infographic-v3-fast-q8-mlx-shared-ladder-v1",
-        "loaderClosureDigest": "e402fa43ca305ee749293b2b0cb161a2616d7c5d2b8c5cc45c70c841a485e2ea"
+        "path": "docs/calibration/sw-f398/sensenova-u1-8b-infographic-v3-fast-q8-mlx-evidence.json",
+        "sha256": "d09fa2973eeec0f523cfb995da061fdf5e47df1ecb198db69641bb4cec7f327e",
+        "recordId": "imc-cffd585a7df384297b75",
+        "calibrationFingerprint": "sensenova-u1-infographic3-fast-q8-mlx-shared-ladder-v1",
+        "loaderClosureDigest": "6858d65d7521b066d059316ca4cb696aa8b02364e2ef70d1f1f07c79727c7f81"
       },
       "geometry": {
         "width": 1024,
@@ -15350,16 +15350,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 18847436,
-        "denoise": 19961936336,
-        "decode": 18502420264
+        "conditioning": 19928975470,
+        "denoise": 21603055820,
+        "decode": 19973730344
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 18847496,
-        "denoise": 21883652972,
-        "decode": 20622285012
+        "conditioning": 19928975530,
+        "denoise": 24322966290,
+        "decode": 22926277238
       },
-      "overallAllocatorEnvelopeBytes": 22081801084,
+      "overallAllocatorEnvelopeBytes": 24555602714,
       "componentBytes": {
         "conditioning": 0,
         "transformer": 19927776291,

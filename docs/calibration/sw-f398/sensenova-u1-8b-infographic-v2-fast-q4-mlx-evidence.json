@@ -1,0 +1,248 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "SceneWorks/sensenova-u1-8b-infographic-v2-fast-mlx",
+        "resolvedRevision": "33d42d2e3b2c3dce102f8982d173c98ef361d098",
+        "variant": "q4"
+      },
+      "backend": "mlx",
+      "calibrationFingerprint": "sensenova-u1-infographic2-fast-q4-mlx-shared-ladder-v1",
+      "capturedAt": "2026-12-11T09:01:26Z",
+      "diagnostics": {
+        "adapter": "memory-mlx-adapter:sensenova-u1-infographic-v2-fast-shared-ladder",
+        "blockers": [
+          "the pinned SenseNova crate opens no memory-strategy request scope for the resident anchor composition and exposes no calibration fault-injection site, so the scoped lifecycle scenarios cannot execute; unscoped repeat determinism and allocator cleanup bounds are attested in quality and diagnostics instead"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "preRungActiveAfterClear",
+            "unit": "bytes",
+            "value": 11807420416
+          },
+          {
+            "name": "preRungCacheAfterClear",
+            "unit": "bytes",
+            "value": 0
+          },
+          {
+            "name": "conditioningActivePeak",
+            "unit": "bytes",
+            "value": 11825580142
+          },
+          {
+            "name": "denoiseActivePeak",
+            "unit": "bytes",
+            "value": 13567959760
+          },
+          {
+            "name": "decodeActivePeak",
+            "unit": "bytes",
+            "value": 11870335016
+          },
+          {
+            "name": "overallAllocatorEnvelope",
+            "unit": "bytes",
+            "value": 16551144734
+          },
+          {
+            "name": "lifecycleCleanWarmPeak",
+            "unit": "bytes",
+            "value": 13567959760
+          },
+          {
+            "name": "lifecycleCleanPostCleanupActive",
+            "unit": "bytes",
+            "value": 11807420440
+          },
+          {
+            "name": "lifecycleCleanPostCleanupCache",
+            "unit": "bytes",
+            "value": 0
+          },
+          {
+            "name": "lifecycleCleanupTolerance",
+            "unit": "bytes",
+            "value": 271359195
+          },
+          {
+            "name": "lifecycleWarmRepeatPeak",
+            "unit": "bytes",
+            "value": 13567959760
+          },
+          {
+            "name": "lifecycleWarmRepeatPostCleanupActive",
+            "unit": "bytes",
+            "value": 11807420440
+          },
+          {
+            "name": "lifecycleWarmRepeatPostCleanupCache",
+            "unit": "bytes",
+            "value": 0
+          },
+          {
+            "name": "negativeMutationMaximumErrorPer255",
+            "unit": "count",
+            "value": 192
+          },
+          {
+            "name": "negativeMutationMeanErrorPer255",
+            "unit": "count",
+            "value": 116
+          },
+          {
+            "name": "loadShapeDeferred",
+            "unit": "count",
+            "value": 0
+          }
+        ]
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "infographic-v2-fast-mlx-q4-1024-seed22734-step2",
+      "hardware": {
+        "chip": "Apple M5 Max",
+        "memoryBytes": 137438953472,
+        "metalDevice": "Apple M5 Max",
+        "mlxMemoryLimitBytes": 130567005798,
+        "model": "Mac17,6",
+        "osVersion": "27.2.1",
+        "probe": "sysctl + sw_vers + system_profiler + mlx_rs::memory::get_memory_limit; wired=mlx_default_memory_limit/1.5",
+        "wiredLimitBytes": 87044670532
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-e26b519ae3f27be37c91",
+      "loadShape": "eager_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "SceneWorks/sensenova-u1-8b-infographic-v2-fast-mlx@33d42d2e3b2c3dce102f8982d173c98ef361d098:q4",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-7ef892d537fc28635293",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 11825580142,
+          "allocatorBytes": 11825580202,
+          "reclaimableBytes": 60
+        },
+        "decode": {
+          "activeBytes": 11870335016,
+          "allocatorBytes": 14853519990,
+          "reclaimableBytes": 2983184974
+        },
+        "denoise": {
+          "activeBytes": 13567959760,
+          "allocatorBytes": 16318508310,
+          "reclaimableBytes": 2750548550
+        },
+        "overall": {
+          "activeBytes": 13567959760,
+          "allocatorBytes": 16551144734,
+          "reclaimableBytes": 2983184974
+        }
+      },
+      "predictedPeakBytes": {
+        "conditioning": 12482248704,
+        "decode": 15636365312,
+        "denoise": 17179869184,
+        "overall": 17381195776
+      },
+      "quality": {
+        "contract": "identical artifact, prompt, guidance, seed, geometry, steps, tier, and loaded provider; cold measured render versus warm unscoped repeats",
+        "identicalInputs": true,
+        "maximumError": 0,
+        "maximumErrorThreshold": 0.011764705882352941,
+        "meanError": 0,
+        "meanErrorThreshold": 0.00392156862745098,
+        "result": "passed",
+        "rootMeanSquareError": 0,
+        "rootMeanSquareErrorThreshold": 0.0058823529411764705
+      },
+      "repositories": {
+        "inference": {
+          "closureDigest": "075f72215350586383bccc08c59135791e0593db253d70a21cfb452f37d2f47f",
+          "dirty": false,
+          "revision": "1e49f2be61536a84ba6ed9b57c32284b5a4329b8"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:af6a8c7c2b4344e31c2f6281e07b7c898e3db04775005af8a8d4c2f37bcb06b6",
+          "revision": "905f71d5dcdfcf09db8d54e91c9513ac98660dc5"
+        }
+      },
+      "scenarios": [
+        {
+          "effectiveBudgetBytes": 17381195776,
+          "name": "exact_fit",
+          "predictedBytes": 17381195776,
+          "result": "passed"
+        },
+        {
+          "name": "unknown_budget",
+          "result": "passed"
+        },
+        {
+          "name": "stale_evidence",
+          "result": "passed"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "the pinned SenseNova crate opens no memory-strategy request scope for the resident anchor composition and exposes no calibration fault-injection site, so the scoped lifecycle scenarios cannot execute; unscoped repeat determinism and allocator cleanup bounds are attested in quality and diagnostics instead",
+          "result": "not_run"
+        },
+        {
+          "name": "cancel",
+          "reason": "the pinned SenseNova crate opens no memory-strategy request scope for the resident anchor composition and exposes no calibration fault-injection site, so the scoped lifecycle scenarios cannot execute; unscoped repeat determinism and allocator cleanup bounds are attested in quality and diagnostics instead",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "the pinned SenseNova crate opens no memory-strategy request scope for the resident anchor composition and exposes no calibration fault-injection site, so the scoped lifecycle scenarios cannot execute; unscoped repeat determinism and allocator cleanup bounds are attested in quality and diagnostics instead",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "result": "passed"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; the MLX SenseNova-U1 Infographic V2 distilled text-to-image path executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "runtime_complete",
+      "strategy": {
+        "engagedRungs": [
+          "resident"
+        ],
+        "parameters": {},
+        "rung": "resident"
+      },
+      "sweep": {
+        "axes": [],
+        "cases": [
+          {
+            "parameters": {},
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": true
+      },
+      "target": {
+        "geometry": {
+          "batch": 1,
+          "frames": 1,
+          "height": 1024,
+          "width": 1024
+        },
+        "mode": "text_to_image",
+        "modelId": "sensenova_u1_8b_infographic_v2_fast",
+        "overlay": "none",
+        "provider": "sensenova_u1_8b_fast",
+        "tier": "q4"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}
