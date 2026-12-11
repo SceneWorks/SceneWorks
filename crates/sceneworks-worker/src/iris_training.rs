@@ -3354,7 +3354,10 @@ mod job_tests {
 
         let data_holder = tempfile::tempdir().unwrap();
         let data = data_holder.path().canonicalize().unwrap();
-        let install = stage_install(&data);
+        let install = {
+            let _env = isolated_env("96");
+            stage_install(&data)
+        };
         let plan = plan(&data, &install.backbone, 2, |cfg| {
             cfg.resolution = 512;
             cfg.advanced.insert("networkType".to_owned(), json!("full"));
@@ -3631,7 +3634,10 @@ mod job_tests {
 
         let data_holder = tempfile::tempdir().unwrap();
         let data = data_holder.path().canonicalize().unwrap();
-        let install = stage_install(&data);
+        let install = {
+            let _env = isolated_env("96");
+            stage_install(&data)
+        };
         let plan = plan(&data, &install.backbone, 2, |cfg| {
             cfg.resolution = 512;
             cfg.advanced.insert("networkType".to_owned(), json!("full"));
