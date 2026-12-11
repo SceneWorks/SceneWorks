@@ -2213,15 +2213,33 @@ fn sw7053_host_ram_parsers_and_budget_unavailable_on_unsupported_mode() {
             );
         assert_eq!(err.domain_kind(), BudgetDomain::HostRam);
         assert_eq!(err.reason_code, "windows_commit_host_probe_unavailable");
-        #[cfg(target_os = "macos")]
-        {
-            let avail = rt
-                .block_on(HostRamBudget::available_physical().probe_available_bytes())
-                .expect("macOS HostRamBudget::available_physical should succeed");
-            if let Some(total) = crate::gpu::total_unified_memory_bytes() {
-                assert!(avail <= total);
-            }
-        }
+    }
+
+    // SW-7512: deterministic macOS mapping, independent of live host memory. A loaded
+    // macOS 27 sample whose vm_stat "Anonymous pages" exceed physical memory yields a
+    // sane budget; a used reading above physical memory is typed BudgetUnavailable.
+    #[cfg(target_os = "macos")]
+    {
+        use super::budget::macos_host_ram_available;
+        use crate::gpu::{available_unified_memory_from_used, system_used_bytes_from_vm_stat};
+
+        const PHYSICAL: u64 = 137_438_953_472;
+        let loaded_vm_stat = "Mach Virtual Memory Statistics: (page size of 16384 bytes)\n\
+            Pages wired down: 819290.\n\
+            Pages purgeable: 40067.\n\
+            Anonymous pages: 8640669.\n\
+            Pages occupied by compressor: 1002015.\n";
+        let used = system_used_bytes_from_vm_stat(loaded_vm_stat, 5_143_848).expect("used");
+        let avail = macos_host_ram_available(available_unified_memory_from_used(PHYSICAL, used))
+            .expect("loaded macOS 27 sample yields a host-RAM budget");
+        assert_eq!(avail, PHYSICAL - used);
+        assert!(avail > 20_000_000_000 && avail < PHYSICAL);
+
+        let err =
+            macos_host_ram_available(available_unified_memory_from_used(PHYSICAL, PHYSICAL + 1))
+                .expect_err("used memory above physical memory must be typed BudgetUnavailable");
+        assert_eq!(err.domain_kind(), BudgetDomain::HostRam);
+        assert_eq!(err.reason_code, "macos_vm_stat_unavailable");
     }
 }
 

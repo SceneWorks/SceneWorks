@@ -93,7 +93,9 @@ pub enum CandleProbeMode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum HostRamProbeMode {
     /// General available host RAM: Linux `/proc/meminfo` `MemAvailable`, Windows
-    /// `Win32_OperatingSystem.FreePhysicalMemory`, or macOS `vm_stat` available unified bytes.
+    /// `Win32_OperatingSystem.FreePhysicalMemory`, or macOS available unified bytes
+    /// (`hw.memsize` minus App + Wired + Compressed from `vm_stat` and
+    /// `vm.page_pageable_internal_count`).
     AvailablePhysical,
     /// Windows commit-bounded host RAM (`min(AvailableBytes, CommitLimit - CommittedBytes)` from
     /// `Win32_PerfRawData_PerfOS_Memory`), used where WDDM private commit and resident RAM both
@@ -154,6 +156,20 @@ pub fn parse_meminfo_available_bytes(meminfo: &str) -> Option<u64> {
         let rest = line.strip_prefix("MemAvailable:")?;
         let kib: u64 = rest.trim().trim_end_matches("kB").trim().parse().ok()?;
         kib.checked_mul(1024)
+    })
+}
+
+/// Map the macOS available-memory probe to the host-RAM budget. A failed probe, or a
+/// used-memory reading above physical memory, is a typed `BudgetUnavailable`.
+#[cfg(target_os = "macos")]
+pub(super) fn macos_host_ram_available(available: Option<u64>) -> Result<u64, BudgetUnavailable> {
+    available.ok_or_else(|| {
+        BudgetUnavailable::new(
+            BudgetDomain::HostRam,
+            "macos_vm_stat_unavailable",
+            "macOS available memory probe failed or read used memory above physical memory",
+        )
+        .with_source("macos:vm_stat")
     })
 }
 
@@ -1034,16 +1050,7 @@ impl HostRamBudget {
                 }
                 #[cfg(target_os = "macos")]
                 {
-                    crate::gpu::available_unified_memory_bytes()
-                        .await
-                        .ok_or_else(|| {
-                            BudgetUnavailable::new(
-                                BudgetDomain::HostRam,
-                                "macos_vm_stat_unavailable",
-                                "macOS vm_stat / hw.memsize available memory probe failed",
-                            )
-                            .with_source("macos:vm_stat")
-                        })
+                    macos_host_ram_available(crate::gpu::available_unified_memory_bytes().await)
                 }
                 #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
                 {
@@ -1824,7 +1831,8 @@ pub(crate) async fn probe_host_available_bytes() -> Option<u64> {
         .ok()
 }
 
-/// Async macOS available unified memory bytes (`vm_stat` + `hw.memsize`) via [`HostRamBudget`].
+/// Async macOS available unified memory bytes (`hw.memsize`, `vm_stat` and
+/// `vm.page_pageable_internal_count`) via [`HostRamBudget`].
 #[cfg(target_os = "macos")]
 pub(crate) async fn probe_macos_available_unified_bytes() -> Option<u64> {
     HostRamBudget::available_physical()
