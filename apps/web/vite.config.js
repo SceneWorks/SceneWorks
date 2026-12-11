@@ -68,7 +68,7 @@ export default defineConfig(() => ({
     // Builder's length meter, which both already load studio-shared. Grouped here it costs neither
     // first paint nor an extra chunk boundary on the Image Studio route. submitShortcut (Image,
     // Video and Audio Studio's Generate shortcut label) joins for the same reason (SW-F404).
-    if (/\/src\/(?:components\/(?:BatchConfirm|generationStudio|StudioFields|WorkPanel|FitModeControl|InfoTip|LoraPickerList|ModelAvailabilityGate|RefinePromptControl|RequiredModelsNotice|submitShortcut)|hooks\/(?:useSamplerControls|useHostMemory)|(?:samplerOptions|lossyAttention|stepCache|studioDefaults|recipeFields|styleComposer|fitMode|imagePromptLimit))\.[jt]sx?$/.test(id)) return "studio-shared";
+    if (/\/src\/(?:components\/(?:BatchConfirm|generationStudio|StudioFields|WorkPanel|FitModeControl|InfoTip|LoraPickerList|ModelAvailabilityGate|RefinePromptControl|RequiredModelsNotice|StepCacheControl|submitShortcut)|hooks\/(?:useSamplerControls|useHostMemory)|(?:samplerOptions|lossyAttention|stepCache|studioDefaults|recipeFields|styleComposer|fitMode|imagePromptLimit))\.[jt]sx?$/.test(id)) return "studio-shared";
     // SW-7473: the studio side of the Prompt Builder (button, launch hooks, prompt return) is shared
     // by every studio; one chunk instead of four keeps their boundaries out of each studio route.
     if (/\/src\/(?:screens\/promptBuilder\/(?:PromptBuilderButton|usePromptBuilderLaunch|returnPrompt)|hooks\/useStudioLaunchOnce)\.[jt]sx?$/.test(id)) return "prompt-builder-launch";

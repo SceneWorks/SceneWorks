@@ -226,10 +226,18 @@ pub(super) fn synthesize_estimate_floors(
     // a bare manifest scalar repeated across every rung.
     // The geometry the LAW prices — the request's own, except where the manifest's declared
     // activation term already charges the batch and the area (see `law_geometry`).
+    // Receipt-priced routes (`is_receipt_priced`) stay on their pad-carrying sealed provider
+    // receipt floor on the legacy ladder so adding a packaged anchor never replaces an unreserved
+    // receipt floor with a reserve-charged estimate (`D8` no new refusals); SW-F398 minimum
+    // overrides still consume their packaged anchors via `ImageMinimumProvider`.
     let law = law_geometry(manifest, geometry);
-    let anchor = candle_image_anchor(
-        anchors, engine_id, model_id, contract, tier_key, mode, overlay, law,
-    );
+    let anchor = if receipt_priced {
+        None
+    } else {
+        candle_image_anchor(
+            anchors, engine_id, model_id, contract, tier_key, mode, overlay, law,
+        )
+    };
     let components = crate::video_admission::anchor_component_bytes(contract.asset_facts);
     // The contract-only basis for a staged composition with no anchor: the staged row treated as
     // one staged measurement of every phase at the request geometry (see the doc comment). Only

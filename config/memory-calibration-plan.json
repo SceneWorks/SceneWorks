@@ -5377,11 +5377,19 @@
       "calibrationFingerprint": "sc-18218-flux2-dev-t2i-resident-evidence-v1",
       "fixture": "flux2-dev-mlx-bf16-512-seed18218-step2-optimized",
       "strategy": {
-        "rung": "staged_residency",
+        "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
-          "staged_residency"
-        ]
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 512,
+          "decodeOverlap": 128,
+          "attentionChunkSize": 67108864
+        }
       }
     },
     "flux2_dev:q4:candle:resident": {
@@ -5420,11 +5428,19 @@
       "calibrationFingerprint": "sc-18218-flux2-dev-t2i-resident-evidence-v1",
       "fixture": "flux2-dev-mlx-q4-768-seed18218-step2-optimized",
       "strategy": {
-        "rung": "staged_residency",
+        "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
-          "staged_residency"
-        ]
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 512,
+          "decodeOverlap": 128,
+          "attentionChunkSize": 67108864
+        }
       }
     },
     "flux2_dev:q8:candle:resident": {
@@ -5463,11 +5479,19 @@
       "calibrationFingerprint": "sc-18218-flux2-dev-t2i-resident-evidence-v1",
       "fixture": "flux2-dev-mlx-q8-768-seed18218-step2-optimized",
       "strategy": {
-        "rung": "staged_residency",
+        "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
-          "staged_residency"
-        ]
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 512,
+          "decodeOverlap": 128,
+          "attentionChunkSize": 67108864
+        }
       }
     },
     "flux2_klein_9b:bf16:candle:resident": {
@@ -5509,10 +5533,12 @@
         "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
+          "staged_residency",
           "bounded_decode",
           "bounded_attention"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 128,
           "attentionChunkSize": 67108864
@@ -5558,10 +5584,12 @@
         "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
+          "staged_residency",
           "bounded_decode",
           "bounded_attention"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 128,
           "attentionChunkSize": 67108864
@@ -5607,10 +5635,12 @@
         "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
+          "staged_residency",
           "bounded_decode",
           "bounded_attention"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 128,
           "attentionChunkSize": 67108864
@@ -5656,10 +5686,12 @@
         "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
+          "staged_residency",
           "bounded_decode",
           "bounded_attention"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 128,
           "attentionChunkSize": 67108864
@@ -5705,10 +5737,12 @@
         "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
+          "staged_residency",
           "bounded_decode",
           "bounded_attention"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 128,
           "attentionChunkSize": 67108864
@@ -5754,10 +5788,12 @@
         "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
+          "staged_residency",
           "bounded_decode",
           "bounded_attention"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 128,
           "attentionChunkSize": 67108864
@@ -5800,16 +5836,21 @@
       "calibrationFingerprint": "flux1-dev-bf16-mlx-shared-ladder-v1",
       "fixture": "flux1-dev-mlx-bf16-1024-seed22726-step2-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
+          "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 64,
-          "attentionChunkSize": 67108864
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -5849,16 +5890,21 @@
       "calibrationFingerprint": "flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1",
       "fixture": "flux1-dev-mlx-q4-1024-seed22726-step2-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
+          "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 64,
-          "attentionChunkSize": 67108864
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -5898,16 +5944,21 @@
       "calibrationFingerprint": "flux1-dev-q8-mlx-shared-ladder-v1",
       "fixture": "flux1-dev-mlx-q8-1024-seed22726-step2-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
+          "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 64,
-          "attentionChunkSize": 67108864
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -5947,16 +5998,21 @@
       "calibrationFingerprint": "flux1-schnell-bf16-mlx-shared-ladder-v1",
       "fixture": "flux1-schnell-mlx-bf16-1024-seed22726-step2-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
+          "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 64,
-          "attentionChunkSize": 67108864
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -5996,16 +6052,21 @@
       "calibrationFingerprint": "flux1-schnell-q4-mlx-shared-ladder-v1",
       "fixture": "flux1-schnell-mlx-q4-1024-seed22726-step2-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
+          "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 64,
-          "attentionChunkSize": 67108864
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -6045,16 +6106,21 @@
       "calibrationFingerprint": "flux1-schnell-q8-mlx-shared-ladder-v1",
       "fixture": "flux1-schnell-mlx-q8-1024-seed22726-step2-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
+          "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 64,
-          "attentionChunkSize": 67108864
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -6465,10 +6531,12 @@
         "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
+          "staged_residency",
           "bounded_decode",
           "bounded_attention"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 64,
           "attentionChunkSize": 67108864
@@ -6514,10 +6582,12 @@
         "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
+          "staged_residency",
           "bounded_decode",
           "bounded_attention"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 64,
           "attentionChunkSize": 67108864
@@ -6563,10 +6633,12 @@
         "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
+          "staged_residency",
           "bounded_decode",
           "bounded_attention"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 64,
           "attentionChunkSize": 67108864
@@ -6609,16 +6681,21 @@
       "calibrationFingerprint": "krea-2-turbo-bf16-mlx-shared-ladder-v1",
       "fixture": "krea-base-mlx-bf16-1024-seed18377-step2-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
+          "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 64,
-          "attentionChunkSize": 67108864
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -6637,16 +6714,21 @@
       "calibrationFingerprint": "krea-2-turbo-q4-mlx-shared-ladder-v1",
       "fixture": "krea-base-mlx-q4-768-seed18377-step2-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
+          "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 64,
-          "attentionChunkSize": 67108864
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -6686,16 +6768,21 @@
       "calibrationFingerprint": "krea-2-turbo-q8-mlx-shared-ladder-v1",
       "fixture": "krea-base-mlx-q8-1024-seed18377-step2-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
+          "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 64,
-          "attentionChunkSize": 67108864
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -6924,16 +7011,21 @@
       "calibrationFingerprint": "pulid-flux-dev-bf16-mlx-shared-ladder-v1",
       "fixture": "pulid-flux-mlx-bf16-1024-seed22726-step2-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
+          "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 64,
-          "attentionChunkSize": 67108864
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -6973,16 +7065,21 @@
       "calibrationFingerprint": "pulid-flux-dev-q4-mlx-shared-ladder-2026-08-04-v1",
       "fixture": "pulid-flux-mlx-q4-1024-seed22726-step2-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
+          "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 64,
-          "attentionChunkSize": 67108864
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -7022,16 +7119,21 @@
       "calibrationFingerprint": "pulid-flux-dev-q8-mlx-shared-ladder-v1",
       "fixture": "pulid-flux-mlx-q8-1024-seed22726-step2-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
+          "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 64,
-          "attentionChunkSize": 67108864
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -7113,16 +7215,18 @@
       "calibrationFingerprint": "qwen-image-2-1-mlx-derived-2026-09-22-v1",
       "fixture": "qwen-image-2-1-mlx-bf16-2048-seed22732-step2-optimized",
       "strategy": {
-        "rung": "bounded_decode",
+        "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
           "staged_residency",
-          "bounded_decode"
+          "bounded_decode",
+          "bounded_attention"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 256,
-          "decodeOverlap": 64
+          "decodeOverlap": 64,
+          "attentionChunkSize": 67108864
         }
       }
     },
@@ -7162,16 +7266,18 @@
       "calibrationFingerprint": "qwen-image-2-1-mlx-derived-2026-09-22-v1",
       "fixture": "qwen-image-2-1-mlx-q4-2048-seed22732-step2-optimized",
       "strategy": {
-        "rung": "bounded_decode",
+        "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
           "staged_residency",
-          "bounded_decode"
+          "bounded_decode",
+          "bounded_attention"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 256,
-          "decodeOverlap": 64
+          "decodeOverlap": 64,
+          "attentionChunkSize": 67108864
         }
       }
     },
@@ -7211,16 +7317,18 @@
       "calibrationFingerprint": "qwen-image-2-1-mlx-derived-2026-09-22-v1",
       "fixture": "qwen-image-2-1-mlx-q8-2048-seed22732-step2-optimized",
       "strategy": {
-        "rung": "bounded_decode",
+        "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
           "staged_residency",
-          "bounded_decode"
+          "bounded_decode",
+          "bounded_attention"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 256,
-          "decodeOverlap": 64
+          "decodeOverlap": 64,
+          "attentionChunkSize": 67108864
         }
       }
     },
@@ -7260,16 +7368,18 @@
       "calibrationFingerprint": "qwen-image-2-1-turbo-mlx-derived-2026-10-13-v1",
       "fixture": "qwen-image-2-1-turbo-mlx-bf16-2048-seed22732-step2-optimized",
       "strategy": {
-        "rung": "bounded_decode",
+        "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
           "staged_residency",
-          "bounded_decode"
+          "bounded_decode",
+          "bounded_attention"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 256,
-          "decodeOverlap": 64
+          "decodeOverlap": 64,
+          "attentionChunkSize": 67108864
         }
       }
     },
@@ -7309,16 +7419,18 @@
       "calibrationFingerprint": "qwen-image-2-1-turbo-mlx-derived-2026-10-13-v1",
       "fixture": "qwen-image-2-1-turbo-mlx-q4-2048-seed22732-step2-optimized",
       "strategy": {
-        "rung": "bounded_decode",
+        "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
           "staged_residency",
-          "bounded_decode"
+          "bounded_decode",
+          "bounded_attention"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 256,
-          "decodeOverlap": 64
+          "decodeOverlap": 64,
+          "attentionChunkSize": 67108864
         }
       }
     },
@@ -7358,16 +7470,18 @@
       "calibrationFingerprint": "qwen-image-2-1-turbo-mlx-derived-2026-10-13-v1",
       "fixture": "qwen-image-2-1-turbo-mlx-q8-2048-seed22732-step2-optimized",
       "strategy": {
-        "rung": "bounded_decode",
+        "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
           "staged_residency",
-          "bounded_decode"
+          "bounded_decode",
+          "bounded_attention"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 256,
-          "decodeOverlap": 64
+          "decodeOverlap": 64,
+          "attentionChunkSize": 67108864
         }
       }
     },
@@ -7407,16 +7521,21 @@
       "calibrationFingerprint": "qwen-image-mlx-shared-ladder-2026-08-01-v1",
       "fixture": "qwen-edit-mlx-bf16-seed16353-step2-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
+          "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 256,
           "decodeOverlap": 64,
-          "attentionChunkSize": 67108864
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -7456,16 +7575,21 @@
       "calibrationFingerprint": "qwen-image-mlx-shared-ladder-2026-08-01-v1",
       "fixture": "qwen-edit-mlx-q4-seed16353-step2-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
+          "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 256,
           "decodeOverlap": 64,
-          "attentionChunkSize": 67108864
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -7505,16 +7629,21 @@
       "calibrationFingerprint": "qwen-image-mlx-shared-ladder-2026-08-01-v1",
       "fixture": "qwen-edit-mlx-q8-seed16353-step2-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
+          "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 256,
           "decodeOverlap": 64,
-          "attentionChunkSize": 67108864
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -7554,16 +7683,21 @@
       "calibrationFingerprint": "qwen-image-mlx-shared-ladder-2026-08-01-v1",
       "fixture": "qwen-edit-lightning-mlx-bf16-seed16353-step4-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
+          "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 256,
           "decodeOverlap": 64,
-          "attentionChunkSize": 67108864
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -7603,16 +7737,21 @@
       "calibrationFingerprint": "qwen-image-mlx-shared-ladder-2026-08-01-v1",
       "fixture": "qwen-edit-lightning-mlx-q4-seed16353-step4-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
+          "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 256,
           "decodeOverlap": 64,
-          "attentionChunkSize": 67108864
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -7652,16 +7791,21 @@
       "calibrationFingerprint": "qwen-image-mlx-shared-ladder-2026-08-01-v1",
       "fixture": "qwen-edit-lightning-mlx-q8-seed16353-step4-optimized",
       "strategy": {
-        "rung": "bounded_attention",
+        "rung": "bounded_transformer_residency",
         "engagedRungs": [
           "resident",
+          "staged_residency",
           "bounded_decode",
-          "bounded_attention"
+          "bounded_attention",
+          "bounded_transformer_residency"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 256,
           "decodeOverlap": 64,
-          "attentionChunkSize": 67108864
+          "attentionChunkSize": 67108864,
+          "transformerWindowSize": 1,
+          "transformerWindowComponent": "dit"
         }
       }
     },
@@ -7704,10 +7848,12 @@
         "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
+          "staged_residency",
           "bounded_decode",
           "bounded_attention"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 128,
           "attentionChunkSize": 67108864
@@ -7753,10 +7899,12 @@
         "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
+          "staged_residency",
           "bounded_decode",
           "bounded_attention"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 128,
           "attentionChunkSize": 67108864
@@ -7802,10 +7950,12 @@
         "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
+          "staged_residency",
           "bounded_decode",
           "bounded_attention"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 128,
           "attentionChunkSize": 67108864
@@ -7851,10 +8001,12 @@
         "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
+          "staged_residency",
           "bounded_decode",
           "bounded_attention"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 128,
           "attentionChunkSize": 67108864
@@ -7900,10 +8052,12 @@
         "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
+          "staged_residency",
           "bounded_decode",
           "bounded_attention"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 128,
           "attentionChunkSize": 67108864
@@ -7949,10 +8103,12 @@
         "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
+          "staged_residency",
           "bounded_decode",
           "bounded_attention"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 128,
           "attentionChunkSize": 67108864
@@ -7998,10 +8154,12 @@
         "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
+          "staged_residency",
           "bounded_decode",
           "bounded_attention"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 128,
           "attentionChunkSize": 67108864
@@ -8047,10 +8205,12 @@
         "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
+          "staged_residency",
           "bounded_decode",
           "bounded_attention"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 128,
           "attentionChunkSize": 67108864
@@ -8096,10 +8256,12 @@
         "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
+          "staged_residency",
           "bounded_decode",
           "bounded_attention"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 512,
           "decodeOverlap": 128,
           "attentionChunkSize": 67108864
@@ -8235,14 +8397,18 @@
       "calibrationFingerprint": "sc-19236-wan2-2-ti2v-5b-mlx-dense-v1",
       "fixture": "wan-2-2-ti2v-5b-mlx-bf16-832x480-f121-fps24-seed22736-optimized",
       "strategy": {
-        "rung": "bounded_decode",
+        "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
-          "bounded_decode"
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 192,
-          "decodeOverlap": 64
+          "decodeOverlap": 64,
+          "attentionChunkSize": 16777216
         }
       }
     },
@@ -8282,14 +8448,18 @@
       "calibrationFingerprint": "sc-19236-wan2-2-ti2v-5b-mlx-q4-g64-teq8-v1",
       "fixture": "wan-2-2-ti2v-5b-mlx-q4-832x480-f121-fps24-seed22736-optimized",
       "strategy": {
-        "rung": "bounded_decode",
+        "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
-          "bounded_decode"
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 192,
-          "decodeOverlap": 64
+          "decodeOverlap": 64,
+          "attentionChunkSize": 16777216
         }
       }
     },
@@ -8329,14 +8499,18 @@
       "calibrationFingerprint": "sc-19236-wan2-2-ti2v-5b-mlx-q8-g64-teq8-v1",
       "fixture": "wan-2-2-ti2v-5b-mlx-q8-832x480-f121-fps24-seed22736-optimized",
       "strategy": {
-        "rung": "bounded_decode",
+        "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
-          "bounded_decode"
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 192,
-          "decodeOverlap": 64
+          "decodeOverlap": 64,
+          "attentionChunkSize": 16777216
         }
       }
     },
@@ -8376,16 +8550,18 @@
       "calibrationFingerprint": "sc-22736-wan2-2-i2v-a14b-mlx-dense-v1",
       "fixture": "wan-2-2-i2v-a14b-mlx-bf16-1280x720-f77-fps16-seed22736-optimized",
       "strategy": {
-        "rung": "bounded_decode",
+        "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
           "staged_residency",
-          "bounded_decode"
+          "bounded_decode",
+          "bounded_attention"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 384,
-          "decodeOverlap": 64
+          "decodeOverlap": 64,
+          "attentionChunkSize": 16777216
         }
       }
     },
@@ -8425,16 +8601,18 @@
       "calibrationFingerprint": "sc-22736-wan2-2-i2v-a14b-mlx-q4-v1",
       "fixture": "wan-2-2-i2v-a14b-mlx-q4-1280x720-f77-fps16-seed22736-optimized",
       "strategy": {
-        "rung": "bounded_decode",
+        "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
           "staged_residency",
-          "bounded_decode"
+          "bounded_decode",
+          "bounded_attention"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 384,
-          "decodeOverlap": 64
+          "decodeOverlap": 64,
+          "attentionChunkSize": 16777216
         }
       }
     },
@@ -8474,16 +8652,18 @@
       "calibrationFingerprint": "sc-22736-wan2-2-i2v-a14b-mlx-q8-v1",
       "fixture": "wan-2-2-i2v-a14b-mlx-q8-1280x720-f77-fps16-seed22736-optimized",
       "strategy": {
-        "rung": "bounded_decode",
+        "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
           "staged_residency",
-          "bounded_decode"
+          "bounded_decode",
+          "bounded_attention"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 384,
-          "decodeOverlap": 64
+          "decodeOverlap": 64,
+          "attentionChunkSize": 16777216
         }
       }
     },
@@ -8523,16 +8703,18 @@
       "calibrationFingerprint": "sc-22736-wan2-2-t2v-a14b-mlx-dense-v1",
       "fixture": "wan-2-2-t2v-a14b-mlx-bf16-1280x720-f77-fps16-seed22736-optimized",
       "strategy": {
-        "rung": "bounded_decode",
+        "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
           "staged_residency",
-          "bounded_decode"
+          "bounded_decode",
+          "bounded_attention"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 384,
-          "decodeOverlap": 64
+          "decodeOverlap": 64,
+          "attentionChunkSize": 16777216
         }
       }
     },
@@ -8572,16 +8754,18 @@
       "calibrationFingerprint": "sc-22736-wan2-2-t2v-a14b-mlx-q4-v1",
       "fixture": "wan-2-2-t2v-a14b-mlx-q4-1280x720-f77-fps16-seed22736-optimized",
       "strategy": {
-        "rung": "bounded_decode",
+        "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
           "staged_residency",
-          "bounded_decode"
+          "bounded_decode",
+          "bounded_attention"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 384,
-          "decodeOverlap": 64
+          "decodeOverlap": 64,
+          "attentionChunkSize": 16777216
         }
       }
     },
@@ -8621,16 +8805,18 @@
       "calibrationFingerprint": "sc-22736-wan2-2-t2v-a14b-mlx-q8-v1",
       "fixture": "wan-2-2-t2v-a14b-mlx-q8-1280x720-f77-fps16-seed22736-optimized",
       "strategy": {
-        "rung": "bounded_decode",
+        "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
           "staged_residency",
-          "bounded_decode"
+          "bounded_decode",
+          "bounded_attention"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 384,
-          "decodeOverlap": 64
+          "decodeOverlap": 64,
+          "attentionChunkSize": 16777216
         }
       }
     },
@@ -10335,10 +10521,12 @@
         "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
+          "staged_residency",
           "bounded_decode",
           "bounded_attention"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 192,
           "decodeOverlap": 48,
           "attentionChunkSize": 1048576
@@ -10363,10 +10551,12 @@
         "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
+          "staged_residency",
           "bounded_decode",
           "bounded_attention"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 192,
           "decodeOverlap": 48,
           "attentionChunkSize": 1048576
@@ -10391,10 +10581,12 @@
         "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
+          "staged_residency",
           "bounded_decode",
           "bounded_attention"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 192,
           "decodeOverlap": 48,
           "attentionChunkSize": 1048576
@@ -10440,10 +10632,12 @@
         "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
+          "staged_residency",
           "bounded_decode",
           "bounded_attention"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 192,
           "decodeOverlap": 48,
           "attentionChunkSize": 1048576
@@ -10468,10 +10662,12 @@
         "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
+          "staged_residency",
           "bounded_decode",
           "bounded_attention"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 192,
           "decodeOverlap": 48,
           "attentionChunkSize": 1048576
@@ -10496,10 +10692,12 @@
         "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
+          "staged_residency",
           "bounded_decode",
           "bounded_attention"
         ],
         "parameters": {
+          "stageResidency": true,
           "decodeTileEdge": 192,
           "decodeOverlap": 48,
           "attentionChunkSize": 1048576
@@ -10707,16 +10905,18 @@
       "calibrationFingerprint": "sc-20772-ltx-2-3-bf16-mlx-memory-ladder-v2",
       "fixture": "ltx-2-3-mlx-bf16-768x512-f121-fps30-seed18946-optimized",
       "strategy": {
-        "rung": "bounded_decode",
+        "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
           "staged_residency",
-          "bounded_decode"
+          "bounded_decode",
+          "bounded_attention"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 192,
-          "decodeOverlap": 64
+          "decodeOverlap": 64,
+          "attentionChunkSize": 16777216
         }
       }
     },
@@ -10735,16 +10935,18 @@
       "calibrationFingerprint": "sc-20772-ltx-2-3-q4-mlx-memory-ladder-v2",
       "fixture": "ltx-2-3-mlx-q4-768x512-f121-fps30-seed18946-optimized",
       "strategy": {
-        "rung": "bounded_decode",
+        "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
           "staged_residency",
-          "bounded_decode"
+          "bounded_decode",
+          "bounded_attention"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 192,
-          "decodeOverlap": 64
+          "decodeOverlap": 64,
+          "attentionChunkSize": 16777216
         }
       }
     },
@@ -10763,16 +10965,18 @@
       "calibrationFingerprint": "sc-20772-ltx-2-3-mlx-memory-ladder-v2",
       "fixture": "ltx-2-3-mlx-q8-768x512-f121-fps30-seed18946-optimized",
       "strategy": {
-        "rung": "bounded_decode",
+        "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
           "staged_residency",
-          "bounded_decode"
+          "bounded_decode",
+          "bounded_attention"
         ],
         "parameters": {
           "stageResidency": true,
           "decodeTileEdge": 192,
-          "decodeOverlap": 64
+          "decodeOverlap": 64,
+          "attentionChunkSize": 16777216
         }
       }
     },
@@ -11115,11 +11319,19 @@
       "calibrationFingerprint": "flux3-klein-mlx-derived-2026-10-15-v1",
       "fixture": "flux3-klein-mlx-bf16-1024-seed26243-step16-optimized",
       "strategy": {
-        "rung": "staged_residency",
+        "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
-          "staged_residency"
-        ]
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 512,
+          "decodeOverlap": 128,
+          "attentionChunkSize": 67108864
+        }
       }
     },
     "flux3_klein:q8:mlx:optimized": {
@@ -11137,11 +11349,19 @@
       "calibrationFingerprint": "flux3-klein-mlx-derived-2026-10-15-v1-mlx-affine-q8-g64",
       "fixture": "flux3-klein-mlx-q8-1024-seed26243-step16-optimized",
       "strategy": {
-        "rung": "staged_residency",
+        "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
-          "staged_residency"
-        ]
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 512,
+          "decodeOverlap": 128,
+          "attentionChunkSize": 67108864
+        }
       }
     },
     "flux3_klein:q4:mlx:optimized": {
@@ -11159,11 +11379,19 @@
       "calibrationFingerprint": "flux3-klein-mlx-derived-2026-10-15-v1-mlx-affine-q4-g64",
       "fixture": "flux3-klein-mlx-q4-1024-seed26243-step16-optimized",
       "strategy": {
-        "rung": "staged_residency",
+        "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
-          "staged_residency"
-        ]
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 512,
+          "decodeOverlap": 128,
+          "attentionChunkSize": 67108864
+        }
       }
     },
     "flux3_klein_base:q8:candle:resident": {
@@ -11223,11 +11451,19 @@
       "calibrationFingerprint": "flux3-klein-base-mlx-cfg-source-v1",
       "fixture": "flux3-klein-base-mlx-bf16-1024-seed26243-step50-optimized",
       "strategy": {
-        "rung": "staged_residency",
+        "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
-          "staged_residency"
-        ]
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 512,
+          "decodeOverlap": 128,
+          "attentionChunkSize": 67108864
+        }
       }
     },
     "flux3_klein_base:q8:mlx:optimized": {
@@ -11245,11 +11481,19 @@
       "calibrationFingerprint": "flux3-klein-base-mlx-cfg-source-v1-mlx-affine-q8-g64",
       "fixture": "flux3-klein-base-mlx-q8-1024-seed26243-step50-optimized",
       "strategy": {
-        "rung": "staged_residency",
+        "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
-          "staged_residency"
-        ]
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 512,
+          "decodeOverlap": 128,
+          "attentionChunkSize": 67108864
+        }
       }
     },
     "flux3_klein_base:q4:mlx:optimized": {
@@ -11267,11 +11511,19 @@
       "calibrationFingerprint": "flux3-klein-base-mlx-cfg-source-v1-mlx-affine-q4-g64",
       "fixture": "flux3-klein-base-mlx-q4-1024-seed26243-step50-optimized",
       "strategy": {
-        "rung": "staged_residency",
+        "rung": "bounded_attention",
         "engagedRungs": [
           "resident",
-          "staged_residency"
-        ]
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention"
+        ],
+        "parameters": {
+          "stageResidency": true,
+          "decodeTileEdge": 512,
+          "decodeOverlap": 128,
+          "attentionChunkSize": 67108864
+        }
       }
     },
     "flux2_dev:bf16:candle:optimized": {

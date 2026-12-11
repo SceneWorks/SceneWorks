@@ -25,8 +25,7 @@ import BatchPromptPanel from "../../components/BatchPromptPanel.jsx";
 const LazyFlux3LayoutEditor = trackedLazy(() => import("../../components/Flux3LayoutEditor.jsx"), "Flux3LayoutEditor");
 // Only mounted when a pose-control drawer is opened; lazy-loaded to keep Image Studio under its route budget.
 const LazyPoseLibraryPicker = trackedLazy(() => import("../../components/PoseLibraryPicker.jsx"), "PoseLibraryPicker");
-// Only mounted on supported multi-step DiT models; lazy-loaded to keep Image Studio under its route budget.
-const LazyStepCacheControl = trackedLazy(() => import("../../components/StepCacheControl.jsx"), "StepCacheControl");
+import { StepCacheControl } from "../../components/StepCacheControl.jsx";
 import { StyleAxisRow } from "../../components/generationStudio.jsx";
 import { InfoTip } from "../../components/InfoTip.jsx";
 import {
@@ -64,15 +63,13 @@ function LossyAttentionRenderer({ binding, ctx }) {
 
 function StepCacheRenderer({ label, tooltip, binding }) {
   return (
-    <React.Suspense fallback={null}>
-      <LazyStepCacheControl
-        error={binding.error}
-        label={label}
-        onChange={binding.onChange}
-        tooltip={tooltip}
-        value={binding.value}
-      />
-    </React.Suspense>
+    <StepCacheControl
+      error={binding.error}
+      label={label}
+      onChange={binding.onChange}
+      tooltip={tooltip}
+      value={binding.value}
+    />
   );
 }
 

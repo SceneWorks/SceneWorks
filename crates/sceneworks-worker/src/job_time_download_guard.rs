@@ -339,6 +339,13 @@ const CACHE_DESTINATIONS: &[(&str, &str, &str, CacheRole)] = &[
         "minimax-h3-shared",
         CacheRole::Scratch,
     ),
+    // JSON metadata cache of verified external model source fingerprints (never model weights; SW-F397).
+    (
+        "core",
+        "verified_source_cache.rs",
+        "verified-sources",
+        CacheRole::Scratch,
+    ),
     // ControlNet weights, one destination per family (sc-17628…sc-17631 migrate these).
     (
         "worker",

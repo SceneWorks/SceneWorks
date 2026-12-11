@@ -10871,9 +10871,26 @@ mod tests {
         // them trains exactly as before (no previews) rather than erroring.
         assert_eq!(cfg.sample_every, 0);
         assert!(cfg.sample_prompts.is_empty());
-        // SW-7436 (OPT-9 / E11): QLoRA is OFF and optimizer precision is FP32 by default.
+        // SW-7436 (OPT-9 / E11) + SW-7507: QLoRA is OFF by default; `adamw8bit` selects 8-bit
+        // optimizer states while `adamw` defaults to FP32 when `advanced` is empty.
         assert!(!cfg.qlora_quantized_base);
-        assert_eq!(cfg.optimizer_precision, gen_core::OptimizerPrecision::Fp32);
+        assert_eq!(cfg.optimizer_precision, gen_core::OptimizerPrecision::Int8);
+        let mut fp32_value = plan_json(
+            dir.path(),
+            "sdxl_lora",
+            "sdxl",
+            "lora",
+            &[&image.display().to_string()],
+        );
+        fp32_value["config"]["optimizer"] = json!("adamw");
+        fp32_value["config"]["advanced"] = json!({});
+        let fp32_plan = parse(fp32_value);
+        let fp32_cfg = map_training_config(&fp32_plan.config).expect("valid adamw training config");
+        assert!(!fp32_cfg.qlora_quantized_base);
+        assert_eq!(
+            fp32_cfg.optimizer_precision,
+            gen_core::OptimizerPrecision::Fp32
+        );
     }
 
     #[cfg(native_lane)]
@@ -10885,8 +10902,8 @@ mod tests {
         let settings = test_settings(dir.path());
         let image = dir.path().join("datasets").join("ds-1").join("x.png");
 
-        // 1. Default (no opt-in): qlora_quantized_base = false, allow_quantized_base = false,
-        //    optimizer_precision = Fp32.
+        // 1. Default (no opt-in on `adamw`): qlora_quantized_base = false,
+        //    allow_quantized_base = false, optimizer_precision = Fp32.
         let mut default_val = plan_json(
             dir.path(),
             "qwen_image_2_1_lora",
@@ -10894,6 +10911,7 @@ mod tests {
             "lora",
             &[&image.display().to_string()],
         );
+        default_val["config"]["optimizer"] = json!("adamw");
         default_val["target"]["baseModelPath"] = json!(models_dir.display().to_string());
         let default_plan = parse(default_val.clone());
         let default_cfg = engine_training_config(&default_plan).unwrap();
@@ -11010,6 +11028,7 @@ mod tests {
                 val["config"] = serde_json::to_value(defaults).unwrap();
                 let plan = parse(val);
                 let mut cfg = engine_training_config(&plan).unwrap();
+                let before_precision = cfg.optimizer_precision;
                 let _ = crate::admission::training::apply_optimized_training_composition(
                     &mut cfg, &plan, lane,
                 );
@@ -11018,9 +11037,44 @@ mod tests {
                     "E11 violation: {target_id} on {lane} auto-enabled qlora_quantized_base"
                 );
                 assert_eq!(
-                    cfg.optimizer_precision,
+                    cfg.optimizer_precision, before_precision,
+                    "E11 violation: {target_id} on {lane} mutated optimizer_precision"
+                );
+
+                // Also verify with explicit FP32 optimizer (`adamw`) that optimized composition
+                // never upgrades it to Int8.
+                let mut fp32_val = plan_json(
+                    dir.path(),
+                    &target.kernel,
+                    &target.base_model,
+                    "lora",
+                    &[&image.display().to_string()],
+                );
+                fp32_val["target"]["targetId"] = json!(target.id);
+                let mut fp32_defaults = target.defaults.clone();
+                fp32_defaults.optimizer = "adamw".to_owned();
+                if target.id == "iris_3b_generation" {
+                    fp32_defaults
+                        .advanced
+                        .insert("networkType".into(), json!("full"));
+                    fp32_defaults.advanced["iris"]["repa"] = json!({ "weight": 0.5 });
+                }
+                fp32_val["config"] = serde_json::to_value(fp32_defaults).unwrap();
+                let fp32_plan = parse(fp32_val);
+                let mut fp32_cfg = engine_training_config(&fp32_plan).unwrap();
+                assert_eq!(
+                    fp32_cfg.optimizer_precision,
+                    gen_core::OptimizerPrecision::Fp32
+                );
+                let _ = crate::admission::training::apply_optimized_training_composition(
+                    &mut fp32_cfg,
+                    &fp32_plan,
+                    lane,
+                );
+                assert_eq!(
+                    fp32_cfg.optimizer_precision,
                     gen_core::OptimizerPrecision::Fp32,
-                    "E11 violation: {target_id} on {lane} auto-enabled int8 optimizer"
+                    "E11 violation: {target_id} on {lane} auto-enabled int8 optimizer on adamw"
                 );
             }
         }

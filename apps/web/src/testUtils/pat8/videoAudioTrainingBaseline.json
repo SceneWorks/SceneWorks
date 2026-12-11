@@ -284,6 +284,14 @@
           },
           {
             "role": "checkbox",
+            "label": "Diffusion step caching",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-video-baseline-project",
+            "disabledReason": "Optional TeaCache / First-Block Cache acceleration for multi-step DiTs. Off by default; skips DiT block evaluations on low-change steps for faster renders with slight output differences."
+          },
+          {
+            "role": "checkbox",
             "label": "Lightning (fast 4-step)On: ~10\u00d7 faster, 4 steps, CFG off, small quality trade-off. Steps and guidance are governed by the recipe.Learn more",
             "value": true,
             "disabled": false,

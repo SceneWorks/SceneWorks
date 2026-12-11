@@ -5597,7 +5597,19 @@ fn the_packaged_flux2_anchors_are_refused_and_the_ladder_keeps_its_floor() {
     let components = crate::video_admission::anchor_component_bytes(
         generator.contract.as_ref().expect("contract").asset_facts,
     );
-    let store = flux2_live_anchor_store();
+    let mut store = flux2_live_anchor_store();
+    // SW-F398 recaptured `flux2_dev:mlx:q4` cleanly in-domain (`conditioning >= components.total()`),
+    // so construct the out-of-domain cold-load shape explicitly (`conditioning = 1.26 MB`) to keep
+    // exercising the differential control: an out-of-domain anchor is refused by the core law and
+    // leaves the ladder on `EstimateFloor`.
+    for anchor in &mut store.anchors {
+        if anchor.model_id == "flux2_dev"
+            && anchor.backend == sceneworks_core::memory_anchor::AnchorBackend::Mlx
+        {
+            anchor.phase_active_peak_bytes.conditioning = 1_260_000;
+        }
+    }
+    store.regime_anchors.clear();
     let anchor = store
         .image_anchor_for(
             "flux2_dev",
