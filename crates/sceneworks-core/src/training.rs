@@ -2910,13 +2910,25 @@ pub const LTX_PREPARED_BUNDLE_ITEM_KEYS: [&str; 3] = [
 /// trainer refuses any but its own, so forwarding every extra would make a data set untrainable
 /// by targets that could otherwise train it.
 pub fn trainer_item_extra_keys(target: &TrainingTarget) -> &'static [&'static str] {
-    match iris::iris_objective(target) {
+    trainer_item_extra_keys_for(&target.kernel, &target.base_model)
+}
+
+/// [`trainer_item_extra_keys`] for the kernel and base model a stored plan names. The worker
+/// filters with it again: a retried or duplicated job copies its payload verbatim, so a plan built
+/// before the plan builder filtered still carries every extra.
+pub fn trainer_item_extra_keys_for(kernel: &str, base_model: &str) -> &'static [&'static str] {
+    let objective = if iris::is_iris_training_kernel(kernel) {
+        iris::IrisObjective::from_base_model(base_model)
+    } else {
+        None
+    };
+    match objective {
         Some(iris::IrisObjective::Generation) => {
             &[iris::curricula::ITEM_SPLIT_KEY, iris::ITEM_CAPTIONS_KEY]
         }
         Some(iris::IrisObjective::Depth) => &[iris::depth::ITEM_DEPTH_KEY],
         Some(iris::IrisObjective::Restoration) => &[iris::restore::ITEM_DEGRADED_KEY],
-        None if target.base_model == "ltx_2_5" => &LTX_PREPARED_BUNDLE_ITEM_KEYS,
+        None if base_model == "ltx_2_5" => &LTX_PREPARED_BUNDLE_ITEM_KEYS,
         None => &[],
     }
 }
