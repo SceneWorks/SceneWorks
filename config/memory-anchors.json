@@ -22906,6 +22906,77 @@
       }
     },
     {
+      "id": "regime:flux_dev:candle:q8:base:base:resident_large:flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1:imc-a91d10d151e68dcbe9b6",
+      "modelQuantId": "flux_dev:candle:q8",
+      "modelId": "flux_dev",
+      "modelFamily": "flux",
+      "route": "flux1_dev",
+      "provider": "flux1_dev",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident_large",
+      "anchorRole": "interim",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-resident-large/flux-dev-q8-candle-resident-large-evidence.json",
+        "sha256": "cb2fb84cb047ebfb8cfb07fa9cdbcbc9eb8e3bfcb6cd8bd621b07bfa7f8d0879",
+        "recordId": "imc-a91d10d151e68dcbe9b6",
+        "calibrationFingerprint": "flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1",
+        "loaderClosureDigest": "2b0ee541b1ef573c70d35b02e785696217dda4f63979311dab1392fa5dc9ad63"
+      },
+      "geometry": {
+        "width": 2048,
+        "height": 2048,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 18877513728,
+        "denoise": 21194866688,
+        "decode": 29482811392
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 18877513728,
+        "denoise": 21194866688,
+        "decode": 29482811392
+      },
+      "overallAllocatorEnvelopeBytes": 29482811392,
+      "componentBytes": {
+        "conditioning": 6066317547,
+        "transformer": 11775792886,
+        "decoder": 167772160
+      },
+      "modeComponentBytes": {
+        "character_image": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 57,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:flux_dev:mlx:bf16:base:base:optimized:flux1-dev-bf16-mlx-shared-ladder-v1:imc-e813720430eed8a9c8dc",
       "modelQuantId": "flux_dev:mlx:bf16",
       "modelId": "flux_dev",
