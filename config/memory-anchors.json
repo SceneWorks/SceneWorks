@@ -23180,6 +23180,75 @@
       }
     },
     {
+      "id": "regime:flux_schnell:mlx:bf16:base:base:optimized:flux1-schnell-bf16-mlx-shared-ladder-v1:imc-1e399f876043e327fce5",
+      "modelQuantId": "flux_schnell:mlx:bf16",
+      "modelId": "flux_schnell",
+      "modelFamily": "flux",
+      "route": "flux1_schnell",
+      "provider": "flux1_schnell",
+      "backend": "mlx",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/flux-schnell-bf16-mlx-optimized-evidence.json",
+        "sha256": "90c314bd18b58a9681eb47d395a43bd825b5b85747dbf426c60b3d6cb1fd7e99",
+        "recordId": "imc-1e399f876043e327fce5",
+        "calibrationFingerprint": "flux1-schnell-bf16-mlx-shared-ladder-v1",
+        "loaderClosureDigest": "d462663557e673a72ea1e56bf80970e2ffd37a3dd417511e00fe8408cdb94ef2"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 35313738250,
+        "denoise": 35840873450,
+        "decode": 39585054694
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 37097354942,
+        "denoise": 41223448484,
+        "decode": 64681765448
+      },
+      "overallAllocatorEnvelopeBytes": 64681765448,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 11409771286,
+        "transformer": 22148379556,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 57,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:flux_schnell:mlx:q4:base:base:optimized:flux1-schnell-q4-mlx-shared-ladder-v1:imc-98a7dd7fa342d45c9904",
       "modelQuantId": "flux_schnell:mlx:q4",
       "modelId": "flux_schnell",
