@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:934d581eeab12244cd1bce45e9c89a132bd48ba2eaed94145f62774c2f62c0fd",
+    "sceneWorksRevision": "source-tree:95c66ee1c8a4aab27eeab2a4afeaec0a03066e0c12e0084a5ae7e5ab738b3f0f",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -85,7 +85,7 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "9a374b8ed3403850d0c3e6298e76f22ec3cbab5a98479064dd158ed639f1bfff"
+        "sha256": "ccef958dc192a6e19f5d8194e1721eb9ebe70726645403d5bbf8e9c7ea4dc0d7"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
@@ -93,7 +93,7 @@
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "a7d121c49b64b1a4978ef37fb9bf74eb5324a1b8db47c878de543ce0e32afcf3"
+        "sha256": "15083553d731558144f62c8ce26df9fa4fd2d7e2f368091b24315d06931a42c8"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -193,7 +193,7 @@
     "anchors": 241,
     "analyticOnlyCells": 90,
     "anchoredCells": 4257,
-    "staleAnchors": 7,
+    "staleAnchors": 6,
     "attestedAnchors": 0,
     "fullModels": 0
   },
@@ -5242,20 +5242,20 @@
       "cells": 18
     },
     {
-      "id": "flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c",
+      "id": "flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888",
       "modelId": "flux2_dev",
       "backend": "mlx",
       "tier": "q8",
       "provider": "flux2_dev",
       "mode": "text_to_image",
       "geometry": {
-        "width": 1024,
-        "height": 1024,
+        "width": 768,
+        "height": 768,
         "frames": 1,
         "fps": null
       },
-      "source": "docs/generated/memory-calibration-evidence.json",
-      "current": false,
+      "source": "docs/calibration/sw-f398/flux2-dev-q8-mlx-evidence.json",
+      "current": true,
       "currencyAttestation": null,
       "cells": 18
     },
@@ -31564,10 +31564,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c",
+        "id": "flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -31584,7 +31584,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c"
+            "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888"
           }
         ]
       }
@@ -31613,10 +31613,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c",
+        "id": "flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -31633,7 +31633,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c"
+            "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888"
           }
         ]
       }
@@ -31858,10 +31858,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c",
+        "id": "flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -31878,7 +31878,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c"
+            "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888"
           }
         ]
       }
@@ -31907,10 +31907,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c",
+        "id": "flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -31927,7 +31927,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c"
+            "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888"
           }
         ]
       }
@@ -31956,10 +31956,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c",
+        "id": "flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -31976,7 +31976,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c"
+            "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888"
           }
         ]
       }
@@ -32005,10 +32005,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c",
+        "id": "flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -32025,7 +32025,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c"
+            "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888"
           }
         ]
       }
@@ -37554,10 +37554,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c",
+        "id": "flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -37574,7 +37574,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c"
+            "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888"
           }
         ]
       }
@@ -37607,10 +37607,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c",
+        "id": "flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -37627,7 +37627,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c"
+            "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888"
           }
         ]
       }
@@ -37654,10 +37654,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c",
+        "id": "flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -37674,7 +37674,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c"
+            "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888"
           }
         ]
       }
@@ -37707,10 +37707,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c",
+        "id": "flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -37727,7 +37727,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c"
+            "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888"
           }
         ]
       }
@@ -37754,10 +37754,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c",
+        "id": "flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -37774,7 +37774,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c"
+            "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888"
           }
         ]
       }
@@ -37807,10 +37807,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c",
+        "id": "flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -37827,7 +37827,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c"
+            "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888"
           }
         ]
       }
@@ -37854,10 +37854,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c",
+        "id": "flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -37874,7 +37874,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c"
+            "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888"
           }
         ]
       }
@@ -37907,10 +37907,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c",
+        "id": "flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -37927,7 +37927,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c"
+            "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888"
           }
         ]
       }
@@ -37954,10 +37954,10 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c",
+        "id": "flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -37974,7 +37974,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c"
+            "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888"
           }
         ]
       }
@@ -38007,10 +38007,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c",
+        "id": "flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -38027,7 +38027,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c"
+            "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888"
           }
         ]
       }
@@ -38056,10 +38056,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c",
+        "id": "flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -38076,7 +38076,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c"
+            "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888"
           }
         ]
       }
@@ -38105,10 +38105,10 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c",
+        "id": "flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888",
         "tier": "q8",
-        "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c",
-        "current": false,
+        "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888",
+        "current": true,
         "currencyAttestation": null,
         "derivable": true
       },
@@ -38125,7 +38125,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c"
+            "source": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888"
           }
         ]
       }
@@ -265778,13 +265778,13 @@
       "tier": "q8",
       "transformerVariant": null,
       "decoder": null,
-      "residentAnchorId": "flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c",
-      "residentPeakBytes": 67965431504,
+      "residentAnchorId": "flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888",
+      "residentPeakBytes": 71467105964,
       "optimizedAnchorId": null,
       "optimizedPeakBytes": null,
-      "minimumBytes": 33714890166,
+      "minimumBytes": 41141294618,
       "minimumBasis": "anchor_derived",
-      "minimumSource": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-421a1bb45e9c2f5d916c",
+      "minimumSource": "config/memory-anchors.json#flux2_dev:mlx:q8:base:base:sc-18218-flux2-dev-t2i-resident-evidence-v1:imc-be54b185550ef2a9a888",
       "residentDerivedOptimizedBytes": null,
       "residentDerivedGapBytes": null
     },
