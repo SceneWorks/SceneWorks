@@ -1,0 +1,211 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "MiniMaxAI/MiniMax-H3",
+        "resolvedRevision": "939557dc319dd91227e30195a763f272ba7f8765",
+        "variant": "bf16"
+      },
+      "backend": "candle",
+      "calibrationFingerprint": "minimax-h3-bf16-candle-staged-joint-av-v1",
+      "capturedAt": "2026-12-11T08:08:10Z",
+      "coTenantCensus": {
+        "admission": "fits",
+        "coTenants": [],
+        "freeBytes": 102110330880,
+        "gpu": "1",
+        "observedAt": "2026-12-11T08:06:56.448Z",
+        "requirementBytes": 67012000000,
+        "requirementSource": "manifest candle.vramGbByTier.bf16",
+        "reserveBytes": 2147483648,
+        "schemaVersion": 1,
+        "totalBytes": 102641958912,
+        "usedBytes": 61865984,
+        "utilizationPercent": 0
+      },
+      "diagnostics": {
+        "adapter": "memory-candle-adapter:minimax-h3-joint-av",
+        "blockers": [
+          "sc-22737 capture measured the selected real provider path on this cell; promotion remains gated on terminal CUDA repetition/quality evidence, which this arm does not produce"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "conditioningDevicePeakDelta",
+            "unit": "bytes",
+            "value": 67030220800
+          },
+          {
+            "name": "denoiseDevicePeakDelta",
+            "unit": "bytes",
+            "value": 44315967488
+          },
+          {
+            "name": "decodeDevicePeakDelta",
+            "unit": "bytes",
+            "value": 8412725248
+          },
+          {
+            "name": "overallDevicePeakDelta",
+            "unit": "bytes",
+            "value": 67030220800
+          },
+          {
+            "name": "renderedFrames",
+            "unit": "count",
+            "value": 124
+          },
+          {
+            "name": "renderedFps",
+            "unit": "fps",
+            "value": 24
+          },
+          {
+            "name": "renderedAudio",
+            "unit": "count",
+            "value": 1
+          },
+          {
+            "name": "referenceCount",
+            "unit": "count",
+            "value": 0
+          }
+        ]
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "minimax-h3-candle-bf16-576x320-f124-fps24-seed22737-resident",
+      "hardware": {
+        "computeCapability": "12.0",
+        "deviceId": "1",
+        "driverVersion": "621.47",
+        "memoryBytes": 102641958912,
+        "name": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+        "probe": "C:\\WINDOWS\\System32\\nvidia-smi.exe selected through CUDA_VISIBLE_DEVICES",
+        "runtimeVersion": "12.9"
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-71481396ab03a82f9c1e",
+      "loadShape": "eager_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "MiniMaxAI/MiniMax-H3@939557dc319dd91227e30195a763f272ba7f8765:bf16+partition:transformer+staged:upstream-dense:minimax_h3:f124:576x320:fps24:seed22737",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-b3cc4086bf40f7286b68",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 67030220800,
+          "allocatorBytes": 67030220800,
+          "reclaimableBytes": 0
+        },
+        "decode": {
+          "activeBytes": 8412725248,
+          "allocatorBytes": 8412725248,
+          "reclaimableBytes": 0
+        },
+        "denoise": {
+          "activeBytes": 44315967488,
+          "allocatorBytes": 44315967488,
+          "reclaimableBytes": 0
+        },
+        "overall": {
+          "activeBytes": 67030220800,
+          "allocatorBytes": 67030220800,
+          "reclaimableBytes": 0
+        }
+      },
+      "predictedPeakBytes": null,
+      "quality": {
+        "result": "not_run"
+      },
+      "repositories": {
+        "inference": {
+          "closureDigest": "2a3596290991f3acf76e52aded9e54d4893b57e55e7d979e2b01944aa4548eab",
+          "dirty": false,
+          "revision": "1e49f2be61536a84ba6ed9b57c32284b5a4329b8"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:d875640122ef38fbe5ac79adfc1ce6e6ab965d89bf14b34d88720bed6554683a",
+          "revision": "0d8745710823b74447adfc2a5104b4064a6c432a"
+        }
+      },
+      "scenarios": [
+        {
+          "name": "exact_fit",
+          "reason": "sc-22737 capture measured the selected real provider path on this cell; promotion remains gated on terminal CUDA repetition/quality evidence, which this arm does not produce",
+          "result": "not_run"
+        },
+        {
+          "name": "unknown_budget",
+          "reason": "sc-22737 capture measured the selected real provider path on this cell; promotion remains gated on terminal CUDA repetition/quality evidence, which this arm does not produce",
+          "result": "not_run"
+        },
+        {
+          "name": "stale_evidence",
+          "reason": "sc-22737 capture measured the selected real provider path on this cell; promotion remains gated on terminal CUDA repetition/quality evidence, which this arm does not produce",
+          "result": "not_run"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "sc-22737 capture measured the selected real provider path on this cell; promotion remains gated on terminal CUDA repetition/quality evidence, which this arm does not produce",
+          "result": "not_run"
+        },
+        {
+          "name": "cancel",
+          "reason": "sc-22737 capture measured the selected real provider path on this cell; promotion remains gated on terminal CUDA repetition/quality evidence, which this arm does not produce",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "sc-22737 capture measured the selected real provider path on this cell; promotion remains gated on terminal CUDA repetition/quality evidence, which this arm does not produce",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "reason": "sc-22737 capture measured the selected real provider path on this cell; promotion remains gated on terminal CUDA repetition/quality evidence, which this arm does not produce",
+          "result": "not_run"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; the Candle MiniMax-H3 joint audio+video text-to-video path executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "gated",
+      "strategy": {
+        "engagedRungs": [
+          "resident"
+        ],
+        "parameters": {},
+        "rung": "resident"
+      },
+      "sweep": {
+        "axes": [],
+        "cases": [
+          {
+            "parameters": {},
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": false
+      },
+      "target": {
+        "anchorRegime": "resident",
+        "geometry": {
+          "batch": 1,
+          "frames": 124,
+          "height": 320,
+          "width": 576
+        },
+        "mode": "text_to_video",
+        "modelId": "minimax_h3",
+        "overlay": "none",
+        "provider": "minimax_h3",
+        "tier": "bf16"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}
