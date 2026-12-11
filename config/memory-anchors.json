@@ -36168,7 +36168,7 @@
       }
     },
     {
-      "id": "regime:z_image_edit:candle:q8:base:base:resident:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-9d9503af20f4136fa0df",
+      "id": "regime:z_image_edit:candle:q8:base:base:resident:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-657880b439ea1cd49cb6",
       "modelQuantId": "z_image_edit:candle:q8",
       "modelId": "z_image_edit",
       "modelFamily": "z-image",
@@ -36197,11 +36197,11 @@
         "attentionChunked": false
       },
       "source": {
-        "path": "docs/calibration/sw-f398/z-image-edit-q8-candle-resident-evidence.json",
-        "sha256": "e111d4dc8a4c089f7d86330e4386075ed0bc815c87663077e3f4355ec25b1af7",
-        "recordId": "imc-9d9503af20f4136fa0df",
+        "path": "docs/calibration/sw-resident-large/z-image-edit-q8-candle-resident-evidence.json",
+        "sha256": "1fa8f07c72dee0bcc3a6eb727b58bf920bb55f22a73c6398c18ea6b0892525dd",
+        "recordId": "imc-657880b439ea1cd49cb6",
         "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
-        "loaderClosureDigest": "612bd3983e80a301fed7461e147828d300866f1098cd2e22f9dc29be4281b793"
+        "loaderClosureDigest": "3cdea99ec69bcd1d49ef5262c022663e95ef326954d27cbf74ba1c60eae12d75"
       },
       "geometry": {
         "width": 1024,
@@ -36210,16 +36210,16 @@
         "fps": null
       },
       "phaseActivePeakBytes": {
-        "conditioning": 24418189312,
-        "denoise": 24418189312,
-        "decode": 24418189312
+        "conditioning": 12191793152,
+        "denoise": 12764315648,
+        "decode": 20347617280
       },
       "phaseAllocatorEnvelopeBytes": {
-        "conditioning": 24418189312,
-        "denoise": 24418189312,
-        "decode": 24418189312
+        "conditioning": 12191793152,
+        "denoise": 12764315648,
+        "decode": 20347617280
       },
-      "overallAllocatorEnvelopeBytes": 24418189312,
+      "overallAllocatorEnvelopeBytes": 20347617280,
       "componentBytes": {
         "conditioning": 4227024230,
         "transformer": 6611499436,
