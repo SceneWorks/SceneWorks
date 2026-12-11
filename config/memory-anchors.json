@@ -15749,7 +15749,7 @@
       "decoder": null,
       "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": true,
         "attentionChunked": false
@@ -34320,6 +34320,83 @@
       "componentBytes": {
         "conditioning": 9128096677,
         "transformer": 9888771401,
+        "decoder": 508000000
+      },
+      "modeComponentBytes": {
+        "extend_clip": 254000000,
+        "first_last_frame": 254000000,
+        "image_to_video": 254000000,
+        "replace_person": 254000000,
+        "video_bridge": 254000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 30,
+        "patchSize": 2,
+        "latentChannels": 48,
+        "vaeSpatialScale": 16,
+        "vaeTemporalScale": 4,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:wan_2_2:mlx:bf16:base:base:optimized:sc-19236-wan2-2-ti2v-5b-mlx-dense-v1:imc-48f125a01fadd71d7f9f",
+      "modelQuantId": "wan_2_2:mlx:bf16",
+      "modelId": "wan_2_2",
+      "modelFamily": "wan-video",
+      "route": "wan2_2_ti2v_5b",
+      "provider": "wan2_2_ti2v_5b",
+      "backend": "mlx",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "mode": "text_to_video",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/wan-2-2-bf16-mlx-optimized-evidence.json",
+        "sha256": "ec73062ab81964b9c88284d980d98d2951582845436196bc123a80817f263ca9",
+        "recordId": "imc-48f125a01fadd71d7f9f",
+        "calibrationFingerprint": "sc-19236-wan2-2-ti2v-5b-mlx-dense-v1",
+        "loaderClosureDigest": "652849cacdd9affa3cb52f35f6f6b12ecf5d4a9d0520cbf58c93d4c9be96f795"
+      },
+      "geometry": {
+        "width": 832,
+        "height": 480,
+        "frames": 121,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 13718508130,
+        "denoise": 13755704374,
+        "decode": 89542967988
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 32479977158,
+        "denoise": 42989593254,
+        "decode": 91990692784
+      },
+      "overallAllocatorEnvelopeBytes": 118776856868,
+      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 11370779030,
+        "transformer": 12318343950,
         "decoder": 508000000
       },
       "modeComponentBytes": {
