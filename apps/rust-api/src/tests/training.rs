@@ -422,9 +422,8 @@ fn ltx_workflow_options(name: &str) -> (Option<Value>, Option<Value>) {
 }
 
 /// sc-24826 review, updated for sc-24827: the targets endpoint advertises adapter-noise support
-/// per target. Every LoRA/LoKr trainer declares weight AND gradient noise on both backends, so both
-/// platform catalogs advertise both flags on every target except the Krea control branch (a
-/// full-weight ControlNet branch whose trainer declares neither).
+/// per target. Both platform catalogs advertise weight and gradient noise only for trainers
+/// that declare those techniques. The Ideogram BF16 trainer declares neither.
 #[test]
 fn platform_effective_training_catalog_advertises_adapter_noise_support() {
     for candle in [false, true] {
@@ -433,7 +432,8 @@ fn platform_effective_training_catalog_advertises_adapter_noise_support() {
             // The Iris-3B trainers declare no epic 2123 technique.
             let adapter = target.id != "krea_2_control"
                 && !sceneworks_core::training::iris::is_iris_training_kernel(&target.kernel)
-                && !sceneworks_core::training::flux3::KERNELS.contains(&target.kernel.as_str());
+                && !sceneworks_core::training::flux3::KERNELS.contains(&target.kernel.as_str())
+                && !sceneworks_core::training::ideogram::KERNELS.contains(&target.kernel.as_str());
             assert_eq!(
                 sceneworks_core::training::target_supports_weight_noise(target),
                 adapter,
@@ -450,10 +450,8 @@ fn platform_effective_training_catalog_advertises_adapter_noise_support() {
     }
 }
 
-/// sc-24830: the targets endpoint advertises depth-anchoring support identically on both
-/// platforms — excluding Krea ControlNet, Iris and MOSS, whose trainers do not advertise
-/// this technique. Mutation:
-/// re-introduce a Candle-only removal of the flag (or drop it from one target) ⇒ red.
+/// sc-24830: both platform catalogs advertise depth anchoring for the same trainers.
+/// The Ideogram BF16 trainer does not declare this technique.
 #[test]
 fn platform_effective_training_catalog_projects_depth_anchoring_support() {
     let advertising = |candle: bool| -> Vec<String> {
@@ -475,15 +473,17 @@ fn platform_effective_training_catalog_projects_depth_anchoring_support() {
     let all: Vec<String> = crate::training::effective_training_targets_for_candle(false)
         .targets
         .iter()
-        .map(|target| target.id.clone())
-        .filter(|id| {
+        .filter(|target| {
+            let id = target.id.as_str();
             id != "krea_2_control"
                 && !id.starts_with("iris_3b")
-                && !matches!(id.as_str(), "moss_image_base_lora" | "moss_image_sft_lora")
+                && !matches!(id, "moss_image_base_lora" | "moss_image_sft_lora")
                 && !id.starts_with("flux3_klein")
                 // SW-7103: the H3-Image trainer declares adapter noise and buckets only.
                 && !id.starts_with("minimax_h3_image")
+                && !sceneworks_core::training::ideogram::KERNELS.contains(&target.kernel.as_str())
         })
+        .map(|target| target.id.clone())
         .collect();
     assert_eq!(mlx, all);
     for candle in [false, true] {
