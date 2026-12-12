@@ -2461,6 +2461,7 @@ fn owned_reference_pricing_precedes_candidate_fit_and_none_preserves_decisions()
             &[],
             None,
             spec.map(|spec| ReferencePricing {
+                ideogram46: None,
                 spec,
                 registry: &registry,
             }),
@@ -3620,8 +3621,6 @@ fn full_ladder_generator() -> RequestGenerator {
     contract.asset_facts.base_bytes = gib_to_bytes(FULL_LADDER_WEIGHTS_GB);
     contract.asset_facts.transformer_bytes = gib_to_bytes(FULL_LADDER_WEIGHTS_GB);
     contract.phase_facts = Some(gen_core::MemoryPhaseFacts {
-        architecture: None,
-        staged_weights: gen_core::StagedWeightSchedule::TwoStage,
         transformer_stream: Some(gen_core::StreamedWeightFacts {
             resident_bytes: 0,
             stacks: vec![vec![
@@ -3631,9 +3630,7 @@ fn full_ladder_generator() -> RequestGenerator {
                 FULL_LADDER_FIXTURE_BLOCKS as usize
             ]],
         }),
-        autoencoder: None,
-        decoder_workspace: None,
-        native_quant: None,
+        ..gen_core::MemoryPhaseFacts::staged(gen_core::StagedWeightSchedule::TwoStage)
     });
     let rung4 = contract
         .strategies
@@ -5453,11 +5450,7 @@ fn fitted_estimates_honor_the_measured_binding_phase_constraint() {
     let mut sdxl = contract.clone();
     sdxl.phase_facts = Some(gen_core::MemoryPhaseFacts {
         architecture: Some(gen_core::ImagePipelineArchitecture::SdxlUnetWithDualClip),
-        staged_weights: gen_core::StagedWeightSchedule::TwoStage,
-        transformer_stream: None,
-        autoencoder: None,
-        decoder_workspace: None,
-        native_quant: None,
+        ..gen_core::MemoryPhaseFacts::staged(gen_core::StagedWeightSchedule::TwoStage)
     });
     for windows in [None, Some(2)] {
         let longer = synthesize_estimate_ladder_with_conditioning(
@@ -13165,6 +13158,7 @@ fn engine_engages_staged_residency_is_derived_from_the_registered_capability() {
         "chroma1_hd",
         "ideogram_4",
         "ideogram_4_turbo",
+        "ideogram_4_6_dev",
         "kolors",
         "anima_base",
         "anima_aesthetic",

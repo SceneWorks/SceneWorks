@@ -269,3 +269,56 @@ fn recorded_base_precedence_preserves_explicit_native_family_authority() {
         Some("krea-realtime")
     );
 }
+
+#[test]
+fn ideogram_46_adapter_provenance_separates_shared_split_weights_from_legacy() {
+    use sceneworks_core::lora_family::{
+        apply_adapter_metadata_to_manifest_entry, detect_lora_family, read_adapter_metadata,
+        reconcile_detected_family, validate_ideogram_46_adapter_header,
+    };
+    use sceneworks_core::model_family::{IDEOGRAM, IDEOGRAM_4_6_DEV};
+    use serde_json::json;
+
+    let mut split = json!({
+        "transformer.layers.33.attention.to_q.lora_A.weight": {"shape": [4, 4608]},
+        "transformer.layers.33.attention.to_q.lora_B.weight": {"shape": [4608, 4]},
+    });
+    assert_eq!(detect_lora_family(&split), None);
+    assert_eq!(
+        reconcile_detected_family(
+            Some(IDEOGRAM_4_6_DEV.to_owned()),
+            detect_lora_family(&split)
+        ),
+        Ok(Some(IDEOGRAM_4_6_DEV.to_owned()))
+    );
+    assert!(validate_ideogram_46_adapter_header(&split).is_ok());
+    split["__metadata__"] = json!({"ss_base_model_version": "ideogram4"});
+    assert_eq!(detect_lora_family(&split).as_deref(), Some(IDEOGRAM));
+    assert!(validate_ideogram_46_adapter_header(&split).is_err());
+    assert!(reconcile_detected_family(
+        Some(IDEOGRAM_4_6_DEV.to_owned()),
+        detect_lora_family(&split),
+    )
+    .is_err());
+
+    split["__metadata__"] = json!({
+        "baseModel": "ideogram_4_6_dev",
+        "trainingMode": "edit",
+        "lora_adapter_metadata": r#"{"transformer.r":4,"transformer.lora_alpha":2}"#,
+    });
+    assert_eq!(
+        detect_lora_family(&split).as_deref(),
+        Some(IDEOGRAM_4_6_DEV)
+    );
+    assert!(validate_ideogram_46_adapter_header(&split).is_ok());
+    let metadata = read_adapter_metadata(&split);
+    let mut imported = serde_json::Map::new();
+    apply_adapter_metadata_to_manifest_entry(&mut imported, &metadata);
+    assert_eq!(imported["trainingMode"], json!("edit"));
+    assert_eq!(imported["rank"], json!(4));
+    assert_eq!(imported["alpha"], json!(2.0));
+
+    split["__metadata__"]["family"] = json!(IDEOGRAM_4_6_DEV);
+    split["__metadata__"]["baseModel"] = json!("ideogram_4_turbo");
+    assert!(validate_ideogram_46_adapter_header(&split).is_err());
+}

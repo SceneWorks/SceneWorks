@@ -774,6 +774,23 @@
       ]
     },
     {
+      "id": "ideogram-4-6-dev",
+      "models": [
+        "ideogram_4_6_dev"
+      ],
+      "name": "Ideogram 4.6 Dev",
+      "publisher": "Ideogram, Inc.",
+      "license": "Ideogram Non-Commercial Model Agreement",
+      "homepage": "https://huggingface.co/ideogram-ai/Ideogram-4.6-dev",
+      "usage": "Ideogram 4.6 is provided under and subject to the Ideogram Non-Commercial Model Agreement available at https://github.com/ideogram-oss/ideogram4.6/blob/main/model_licenses/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL. All rights reserved. Copyright © Ideogram, Inc.",
+      "documents": [
+        {
+          "label": "Ideogram 4.6 Non-Commercial Model Agreement",
+          "key": "ideogram-4-6-dev-non-commercial"
+        }
+      ]
+    },
+    {
       "id": "ideogram-4",
       "models": [
         "ideogram_4",

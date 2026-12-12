@@ -185,7 +185,9 @@ pub(crate) fn evaluate_shared_image_priced_and_pag(
         prefix_kv_cache_surcharge,
         None,
         pag_workspace_bytes,
+        None,
         sdxl_endpoints,
+        None,
     )
 }
 
@@ -236,7 +238,9 @@ pub(crate) fn evaluate_shared_image_priced_with_resources(
         prefix_kv_cache_surcharge,
         reference_resources,
         0,
+        None,
         sdxl_endpoints,
+        None,
     )
 }
 
@@ -265,9 +269,43 @@ pub(crate) fn evaluate_shared_image_priced_with_resources_and_pag(
     prefix_kv_cache_surcharge: Option<u64>,
     reference_resources: Option<&gen_core::MemoryReferenceResourceFacts>,
     pag_workspace_bytes: u64,
+    ideogram_demand: Option<&crate::memory_strategy::ideogram46::Demand>,
     sdxl_endpoints: Option<&SdxlCudaMemoryEndpoints>,
+    minimum: Option<&crate::admission::ComputedMinimum>,
 ) -> WorkerResult<Option<CandleMemoryEvaluation>> {
-    evaluate_shared_image_priced_with_resources_and_pag_and_minimum(
+    let dev_contract = if ideogram_demand.is_some()
+        && matches!(overlay, None | Some("lora"))
+        && !request_has_phases
+        && !use_pid
+    {
+        crate::inference_runtime::media()
+            .memory_strategy_contract(engine_id, spec)
+            .map_err(|error| {
+                crate::generation_error("Ideogram 4.6 memory contract failed", error)
+            })?
+    } else {
+        None
+    };
+    let dev_pricing = ideogram_demand
+        .zip(dev_contract.as_ref())
+        .and_then(|(demand, contract)| {
+            demand.bind(
+                sceneworks_core::memory_anchor::AnchorBackend::Candle,
+                spec,
+                contract,
+            )
+        });
+    // Resolve the backend-owned bound before contract derivation or any fit decision. A provider
+    // with references but no pricer is a typed refusal, never a zero-priced legacy fallthrough.
+    let reference_workspace_bytes = if dev_pricing
+        .as_ref()
+        .is_some_and(|pricing| pricing.has_anchors())
+    {
+        0
+    } else {
+        crate::memory_strategy::reference_workspace_bytes(engine_id, spec, reference_resources)?
+    };
+    evaluate_shared_image_dispatch(
         engine_id,
         model_id,
         spec,
@@ -288,9 +326,11 @@ pub(crate) fn evaluate_shared_image_priced_with_resources_and_pag(
         cache_state,
         prefix_kv_cache_surcharge,
         reference_resources,
+        reference_workspace_bytes,
         pag_workspace_bytes,
+        dev_pricing.as_ref().zip(dev_contract.as_ref()),
         sdxl_endpoints,
-        None,
+        minimum,
     )
 }
 
@@ -322,11 +362,7 @@ pub(crate) fn evaluate_shared_image_priced_with_resources_and_pag_and_minimum(
     sdxl_endpoints: Option<&SdxlCudaMemoryEndpoints>,
     minimum: Option<&crate::admission::ComputedMinimum>,
 ) -> WorkerResult<Option<CandleMemoryEvaluation>> {
-    // Resolve the backend-owned bound before contract derivation or any fit decision. A provider
-    // with references but no pricer is a typed refusal, never a zero-priced legacy fallthrough.
-    let reference_workspace_bytes =
-        crate::memory_strategy::reference_workspace_bytes(engine_id, spec, reference_resources)?;
-    evaluate_shared_image_dispatch(
+    evaluate_shared_image_priced_with_resources_and_pag(
         engine_id,
         model_id,
         spec,
@@ -347,8 +383,8 @@ pub(crate) fn evaluate_shared_image_priced_with_resources_and_pag_and_minimum(
         cache_state,
         prefix_kv_cache_surcharge,
         reference_resources,
-        reference_workspace_bytes,
         pag_workspace_bytes,
+        None,
         sdxl_endpoints,
         minimum,
     )
@@ -401,6 +437,7 @@ pub(crate) fn evaluate_shared_image(
         0,
         None,
         None,
+        None,
     )
 }
 
@@ -428,6 +465,10 @@ pub(crate) fn evaluate_shared_image_dispatch(
     reference_resources: Option<&gen_core::MemoryReferenceResourceFacts>,
     reference_workspace_bytes: u64,
     pag_workspace_bytes: u64,
+    dev_pricing: Option<(
+        &crate::memory_strategy::ideogram46::Pricing<'_>,
+        &gen_core::MemoryProviderContract,
+    )>,
     sdxl_endpoints: Option<&SdxlCudaMemoryEndpoints>,
     minimum: Option<&crate::admission::ComputedMinimum>,
 ) -> WorkerResult<Option<CandleMemoryEvaluation>> {
@@ -493,6 +534,10 @@ pub(crate) fn evaluate_shared_image_dispatch(
         .then(|| sdxl_provider_overlay(spec))
         .flatten();
     let provider_overlay = exact_sdxl_overlay.as_deref().or(provider_overlay);
+    let contract_override = match dev_pricing {
+        Some((pricing, contract)) if !pricing.has_anchors() => Some(contract.clone()),
+        dev => contract_override.or_else(|| dev.map(|(_, contract)| contract.clone())),
+    };
     evaluate_shared_image_inner_priced_with_resources_and_minimum(
         engine_id,
         model_id,
@@ -521,6 +566,7 @@ pub(crate) fn evaluate_shared_image_dispatch(
         reference_resources,
         reference_workspace_bytes,
         pag_workspace_bytes,
+        dev_pricing.map(|(pricing, _)| pricing),
         sdxl_endpoints,
         minimum,
     )
@@ -833,6 +879,7 @@ pub(crate) fn evaluate_shared_bespoke_image_with_pag_and_minimum(
         0,
         pag_workspace_bytes,
         None,
+        None,
         minimum,
     )
 }
@@ -950,6 +997,7 @@ pub(super) fn evaluate_shared_image_inner_priced(
         None,
         0,
         0,
+        None,
         sdxl_endpoints,
     )
 }
@@ -983,6 +1031,7 @@ pub(crate) fn evaluate_shared_image_inner_priced_with_resources(
     reference_resources: Option<&gen_core::MemoryReferenceResourceFacts>,
     reference_workspace_bytes: u64,
     pag_workspace_bytes: u64,
+    dev_pricing: Option<&crate::memory_strategy::ideogram46::Pricing<'_>>,
     sdxl_endpoints: Option<&SdxlCudaMemoryEndpoints>,
 ) -> WorkerResult<Option<CandleMemoryEvaluation>> {
     evaluate_shared_image_inner_priced_with_resources_and_minimum(
@@ -1013,6 +1062,7 @@ pub(crate) fn evaluate_shared_image_inner_priced_with_resources(
         reference_resources,
         reference_workspace_bytes,
         pag_workspace_bytes,
+        dev_pricing,
         sdxl_endpoints,
         None,
     )
@@ -1047,11 +1097,14 @@ pub(crate) fn evaluate_shared_image_inner_priced_with_resources_and_minimum(
     reference_resources: Option<&gen_core::MemoryReferenceResourceFacts>,
     reference_workspace_bytes: u64,
     pag_workspace_bytes: u64,
+    dev_pricing: Option<&crate::memory_strategy::ideogram46::Pricing<'_>>,
     sdxl_endpoints: Option<&SdxlCudaMemoryEndpoints>,
     minimum: Option<&crate::admission::ComputedMinimum>,
 ) -> WorkerResult<Option<CandleMemoryEvaluation>> {
     let Some(registered_revision) =
-        crate::memory_route_registry::candle_gate_evidence_revision(engine_id)
+        crate::memory_route_registry::candle_gate_evidence_revision(engine_id).or_else(|| {
+            dev_pricing.map(|_| sceneworks_core::inference_provenance::INFERENCE_REVISION)
+        })
     else {
         // Unregistered families retain resident/legacy admission and cannot acquire an optimized
         // request contract through the former declaration-revision catch-all.
@@ -1077,7 +1130,11 @@ pub(crate) fn evaluate_shared_image_inner_priced_with_resources_and_minimum(
         Some(peak) => peak,
         // SANA's certified provider receipt prices the selected dense snapshot from its real
         // safetensor headers. It deliberately has no per-story measured manifest curve.
-        None if (is_sana(engine_id) || is_sd35(engine_id)) && artifact_is_certified => 0.0,
+        None if dev_pricing.is_some()
+            || ((is_sana(engine_id) || is_sd35(engine_id)) && artifact_is_certified) =>
+        {
+            0.0
+        }
         None => {
             if receipt_priced && artifact_is_certified {
                 return Err(WorkerError::InvalidPayload(format!(
@@ -1111,6 +1168,8 @@ pub(crate) fn evaluate_shared_image_inner_priced_with_resources_and_minimum(
         chroma_provider_overlay_identity(&contract, provider_overlay)?
     } else if is_ideogram(engine_id) {
         validate_ideogram_asset_facts(engine_id, &contract, use_pid, &mode.mode, worker_multipass)?;
+        ideogram_provider_overlay_identity(engine_id, &contract, provider_overlay)?
+    } else if dev_pricing.is_some() {
         ideogram_provider_overlay_identity(engine_id, &contract, provider_overlay)?
     } else if is_sana(engine_id) {
         validate_sana_asset_facts(engine_id, &contract)?;
@@ -1298,13 +1357,50 @@ pub(crate) fn evaluate_shared_image_inner_priced_with_resources_and_minimum(
             pair.resident_load_peak_bytes,
         )
     });
+    let dev_resident_floor = dev_pricing.is_some_and(|pricing| !pricing.has_anchors());
+    let dev_basis = if dev_resident_floor {
+        crate::memory_strategy::CandidateBasis::EstimateFloor
+    } else {
+        crate::memory_strategy::CandidateBasis::EstimateAnchorDerived {
+            lane: crate::memory_strategy::AnchorDerivationLane::Image,
+        }
+    };
     let mut resident_basis = resident_endpoint.as_ref().map_or(
         crate::memory_strategy::CandidateBasis::Measured,
         |candidate| candidate.basis,
     );
-    let resident_has_manifest_pad = resident_endpoint.is_none();
+    let resident_has_manifest_pad = resident_endpoint.is_none() && dev_pricing.is_none();
     if let Some(candidate) = &resident_endpoint {
         resident = candidate.evidence.clone();
+    }
+    if let Some(pricing) = dev_pricing {
+        resident.predicted_peak_bytes =
+            pricing
+                .peak(&contract, &resident_selection)
+                .ok_or_else(|| {
+                    WorkerError::InvalidPayload(
+                        "The Ideogram 4.6 provider could not price this resident request".into(),
+                    )
+                })?;
+        if dev_resident_floor {
+            // The reference encoder's provider bound includes convolution and normalization
+            // scratch. Compare it with the phase model while retaining the whole weight set.
+            let encoder_peak = contract
+                .asset_facts
+                .base_bytes
+                .saturating_add(reference_workspace_bytes);
+            let headroom = (crate::vram_gate::HEADROOM_GB * BYTES_PER_GIB) as u64;
+            // A split factor on a fused QKV host can be padded to three output slices.
+            // The loader keeps the transposed factors and their contiguous prepared copies.
+            let adapter_peak = contract.asset_facts.overlay_bytes.saturating_mul(6);
+            resident.predicted_peak_bytes = resident
+                .predicted_peak_bytes
+                .max(encoder_peak)
+                .saturating_add(adapter_peak)
+                .max(pricing.magic_peak_bytes())
+                .saturating_add(headroom);
+        }
+        resident_basis = dev_basis;
     }
     if let Some(exact) = verified.first() {
         resident
@@ -1381,7 +1477,7 @@ pub(crate) fn evaluate_shared_image_inner_priced_with_resources_and_minimum(
             store: Some(store),
             facts: crate::video_admission::architecture_facts_from_contract(&contract),
         });
-    let mut synthesized = if artifact_is_certified {
+    let mut synthesized = if artifact_is_certified || dev_pricing.is_some() {
         synthesize_estimate_floors(
             engine_id,
             model_id,
@@ -1406,11 +1502,32 @@ pub(crate) fn evaluate_shared_image_inner_priced_with_resources_and_minimum(
     } else {
         Vec::new()
     };
+    if let Some(pricing) = dev_pricing {
+        synthesized.retain_mut(|candidate| {
+            let Some(phases) = pricing.phases(&contract, &candidate.selection) else {
+                return false;
+            };
+            candidate.evidence.predicted_peak_bytes =
+                phases.conditioning.max(phases.denoise).max(phases.decode);
+            candidate.evidence.observed_peak_bytes = None;
+            candidate.basis = dev_basis;
+            candidate.phase_peaks = Some(sceneworks_core::memory_anchor::AnchorDerivedPhases {
+                conditioning: phases.conditioning,
+                denoise: phases.denoise,
+                decode: phases.decode,
+            });
+            true
+        });
+    }
     // This is a separate request demand, NOT an adapter overlay or a text-token hint. Charge
     // every complete candidate exactly once, after receipt overlay normalization and phase-law
     // synthesis but BEFORE selector grading. Keeping the source evidence objects charged also
     // keeps selected-context and warm-alternative peak reporting identical to the demand graded.
-    let extra_workspace_bytes = reference_workspace_bytes.saturating_add(pag_workspace_bytes);
+    let extra_workspace_bytes = if dev_resident_floor {
+        pag_workspace_bytes
+    } else {
+        reference_workspace_bytes.saturating_add(pag_workspace_bytes)
+    };
     account_for_runtime_overlay_bytes(std::slice::from_mut(&mut resident), extra_workspace_bytes);
     account_for_runtime_overlay_bytes(&mut verified, extra_workspace_bytes);
     for candidate in &mut synthesized {
@@ -1605,11 +1722,50 @@ pub(crate) fn evaluate_shared_image_inner_priced_with_resources_and_minimum(
         available_gb,
     } = selected
     else {
+        let shortfall = match selected {
+            Selection::Reject {
+                needed_gb,
+                available_gb,
+            } if dev_pricing.is_some() => Some((needed_gb, available_gb)),
+            // An unpriced optimized rung can make the shared selector return Unverified even
+            // though the backed resident candidate has a concrete numeric shortfall.
+            Selection::Unverified { .. } if dev_resident_floor => candidates
+                .iter()
+                .find(|candidate| {
+                    candidate.selection == resident_selection
+                        && crate::memory_strategy::candidate_is_eligible(
+                            request_scope,
+                            &contract,
+                            candidate,
+                        )
+                })
+                .and_then(|candidate| {
+                    let needed_gb = crate::memory_strategy::candidate_admitted_peak_bytes(
+                        contract.backend.backend_kind(),
+                        candidate,
+                        0,
+                        0,
+                    ) as f64
+                        / BYTES_PER_GIB;
+                    let available_gb = budget.free_gb.min(budget.total_gb);
+                    (needed_gb > available_gb).then_some((needed_gb, available_gb))
+                }),
+            _ => None,
+        };
+        if let Some((needed_gb, available_gb)) = shortfall {
+            return Err(crate::admission::memory_refusal_gb(
+                crate::admission::BudgetDomain::DeviceVram,
+                "image_peak",
+                needed_gb,
+                available_gb,
+                format!("{model_id}/{tier_key} needs about {needed_gb:.1} GiB of VRAM with {available_gb:.1} GiB available."),
+            ));
+        }
         // SW-7419 / MMA-3 (D4, E5): when no candidate fits the selector's estimate (`Reject`, never
         // structural `Unverified`), check whether the live VRAM budget covers the cell minimum. If
         // so (and the request is not exact-replay pinned), admit the optimized composition instead
         // of rejecting.
-        if matches!(selected, Selection::Reject { .. }) {
+        if dev_pricing.is_none() && matches!(selected, Selection::Reject { .. }) {
             let allow_streamed_blocks =
                 !(engine_id == "krea_2_turbo" && provider_overlay.is_some());
             let allowed_strategies =
@@ -1743,14 +1899,11 @@ pub(crate) fn evaluate_shared_image_inner_priced_with_resources_and_minimum(
     // exact, independently selected staged sibling so the cache callback can honor that already
     // materialized shape. This is not an admission bypass: the same authoritative request scope,
     // evidence set, estimate margin, and budget select it here before the load/cache access.
-    let warm_staged = if is_ideogram(engine_id) {
+    let warm_staged = if is_ideogram(engine_id) || dev_pricing.is_some() {
         let staged_candidates = candidates
             .iter()
             .filter(|candidate| {
-                contract.engages(
-                    candidate.selection.strategy,
-                    MemoryStrategy::StagedResidency,
-                )
+                contract.engages_selection(&candidate.selection, MemoryStrategy::StagedResidency)
             })
             .cloned()
             .collect::<Vec<_>>();
@@ -1862,6 +2015,9 @@ pub(crate) fn evaluate_shared_image_inner_priced_with_resources_and_minimum(
     }
     Ok(Some(CandleMemoryEvaluation {
         memory,
+        ideogram46_receipt: dev_pricing
+            .map(|_| ideogram_physical_receipt_identity(&contract))
+            .transpose()?,
         prefix_kv_cache,
         peak_includes_reserve,
         admitted_peak_bytes: selected_admitted_peak_bytes,

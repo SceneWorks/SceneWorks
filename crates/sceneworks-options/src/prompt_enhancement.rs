@@ -10,6 +10,7 @@ pub const MAX_TEMPERATURE: f64 = 2.0;
 pub fn max_tokens(model: &str) -> u64 {
     match model {
         "flux3_klein" | "flux3_klein_base" => 3_584,
+        "ideogram_4_6_dev" => 4_096,
         _ => 2_048,
     }
 }
@@ -96,8 +97,11 @@ pub fn validate(model: &str, advanced: &JsonObject) -> Result<bool, ValidationRe
     if !enabled {
         return Ok(false);
     }
-    if !matches!(model, "flux2_dev" | "flux3_klein" | "flux3_klein_base") {
-        return Err(ValidationRefusal::new("advanced.enhancePrompt", "advanced.enhancePrompt is supported only by FLUX.2-dev and FLUX 3 Image Klein; FLUX.2-Klein and other models reject it"));
+    if !matches!(
+        model,
+        "flux2_dev" | "flux3_klein" | "flux3_klein_base" | "ideogram_4_6_dev"
+    ) {
+        return Err(ValidationRefusal::new("advanced.enhancePrompt", "advanced.enhancePrompt is supported only by FLUX.2-dev, FLUX 3 Image Klein and Ideogram 4.6 Dev; FLUX.2-Klein and other models reject it"));
     }
     let strict_control = advanced
         .get("poses")

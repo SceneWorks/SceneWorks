@@ -4046,6 +4046,7 @@ IMAGE_MODELS_WITHOUT_EITHER_AXIS = frozenset(
     {
         "flux_schnell",
         "ideogram_4_turbo",
+        "ideogram_4_6_dev",
         "flux3_klein",  # flow map: no CFG at all (sc-26234)
         # SW-7100: PDD-distilled six-step sampler; `gen_core::h3_image` refuses guidance != 1.0
         # and any negative prompt.
@@ -4505,37 +4506,24 @@ def test_every_builtin_lora_naming_a_license_gated_repo_has_a_reachable_remedy()
     }, "the guard must catch a gated LoRA whose gating model cannot render the acceptance"
 
 
-def test_every_license_acknowledgment_entry_declares_the_credential_free_shape():
-    """The FAMILY-AGNOSTIC half of the acknowledgment contract, asserted over every flagged entry.
-
-    `requiresLicenseAcknowledgment` exists to express "the licence binds the user" WITHOUT
-    "a Hugging Face credential is needed" — the two used to be one flag. So an entry that raises
-    this gate must not also claim the credential shape: `gated` would make the Models screen render
-    "Add token in Settings" and "Request access on Hugging Face" for a credential and an access page
-    that need not exist, and `credentialHost` is the field that drives that UI.
-
-    It must also carry the copy the gate SHOWS. A gate whose card has no licence text is a checkbox
-    over nothing, and it is what the LoRA-side remedy resolves to as well
-    (`_lora_license_remedy_offenders`). What that text has to SAY is family-specific and is
-    asserted per family below; that it exists is not.
-    """
+def test_every_license_acknowledgment_entry_declares_license_and_credential_requirements():
+    """The Models screen reads license acknowledgment and publisher access independently."""
     for model_id, entry in _license_acknowledgment_models().items():
         assert entry["requiresLicenseAcknowledgment"] is True, model_id
-        assert entry.get("gated") is not True, f"{model_id}: the gated shape demands a credential"
-        assert "credentialHost" not in entry, model_id
+        if entry.get("gated") is True:
+            assert entry.get("credentialHost") == "huggingface.co", model_id
+        else:
+            assert "credentialHost" not in entry, model_id
         for field in ("licenseUrl", "licenseNotice"):
             value = entry.get(field)
             assert isinstance(value, str) and value.strip(), f"{model_id}: empty {field}"
 
 
 def test_minimax_h3_requires_license_acknowledgment_without_a_credential():
-    """MiniMax-H3's own licence URL. Scoped to the family (sc-17227 review MAJOR 3): asserted over
-    every flagged entry, this would fail the first non-MiniMax entry to raise the gate, for a reason
-    having nothing to do with it. The credential-free half of what this used to assert is now
-    `test_every_license_acknowledgment_entry_declares_the_credential_free_shape`.
-    """
+    """MiniMax-H3 has family-specific terms and its weights require no publisher credential."""
     for model_id, entry in _minimax_h3_license_models().items():
         assert entry["licenseUrl"] == "https://huggingface.co/MiniMaxAI/MiniMax-H3", model_id
+        assert entry.get("gated") is not True, model_id
 
 
 def test_minimax_h3_license_notice_names_the_restrictions_it_notifies_of():
@@ -4710,8 +4698,7 @@ def test_minimax_h3_image_downloads_only_the_diffusers_components():
 
 def test_minimax_h3_image_size_envelope_is_its_own():
     """E25: the published 16 MP presets, a 24 MP area ceiling (maxPixels = 24 x 1024^2) inside a
-    9408 px edge, the 2048x2048 default, fixed six steps — declared on this entry alone; no other
-    image model declares an edge above 4096."""
+    9408 px edge, the 2048x2048 default, and fixed six steps."""
     models = _models_by_id()
     entry = models["minimax_h3_image"]
     limits = entry["limits"]
@@ -4734,14 +4721,21 @@ def test_minimax_h3_image_size_envelope_is_its_own():
         assert preset not in limits["resolutions"], preset
     assert "requiresDimensionsMultipleOf" not in limits
     assert limits["hardMinSteps"] == limits["hardMaxSteps"] == entry["defaults"]["steps"] == 6
+
+
+def test_extended_image_size_limits_are_model_specific():
+    models = _models_by_id()
+    dev = models["ideogram_4_6_dev"]["limits"]
+    assert dev["maxDimension"] == 8192
+    assert dev["maxPixels"] == 4096 * 4096
+    assert dev["requiresDimensionsMultipleOf"] == 16
     above = [
         model_id
         for model_id, model in models.items()
         if model.get("type") == "image"
-        and model_id != "minimax_h3_image"
         and (model.get("limits") or {}).get("maxDimension", 0) > 4096
     ]
-    assert not above, above
+    assert set(above) == {"minimax_h3_image", "ideogram_4_6_dev"}
 
 
 def test_minimax_h3_image_license_notice_names_its_own_terms():

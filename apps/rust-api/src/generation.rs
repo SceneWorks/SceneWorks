@@ -409,6 +409,28 @@ pub(crate) async fn create_image_job(
             .map_err(ApiError::bad_request)?
             .asset_ids
             .is_empty()
+    } else if model_id == sceneworks_core::image_request::ideogram46::ID {
+        let ids = sceneworks_core::image_request::ideogram46::reference_ids(&job_payload)
+            .map_err(ApiError::bad_request)?;
+        if !ids.is_empty() {
+            validate_ideogram46_geometry(
+                state.clone(),
+                payload.project_id.clone(),
+                &job_payload,
+                ids,
+            )
+            .await?;
+            if sceneworks_core::image_request::ideogram46::requested_size(&job_payload)
+                .map_err(ApiError::bad_request)?
+                .is_none()
+            {
+                job_payload.insert("width".into(), Value::from(0));
+                job_payload.insert("height".into(), Value::from(0));
+            }
+            true
+        } else {
+            false
+        }
     } else {
         false
     };
@@ -955,7 +977,7 @@ async fn validate_vector_source_asset(
 /// request order is more useful than reporting whichever read finished first.
 /// Retry/duplicate revalidate the exact authored reference slots against the owning job project,
 /// not a project id the payload patch can replace. No native or model code runs in the API.
-pub(crate) async fn validate_flux3_reference_payload(
+pub(crate) async fn validate_owned_reference_payload(
     state: AppState,
     project_id: Option<&str>,
     payload: &JsonObject,
@@ -964,23 +986,49 @@ pub(crate) async fn validate_flux3_reference_payload(
         .get("model")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    if !sceneworks_core::image_request::flux3::is_model(model) {
+    let ids = if model == sceneworks_core::image_request::ideogram46::ID {
+        sceneworks_core::image_request::ideogram46::validate(payload)
+            .map_err(ApiError::bad_request)?;
+        sceneworks_core::image_request::ideogram46::reference_ids(payload)
+            .map_err(ApiError::bad_request)?
+    } else if sceneworks_core::image_request::flux3::is_model(model) {
+        sceneworks_core::image_request::flux3::parse(payload)
+            .map_err(ApiError::bad_request)?
+            .asset_ids
+    } else {
         return Ok(());
-    }
-    let references =
-        sceneworks_core::image_request::flux3::parse(payload).map_err(ApiError::bad_request)?;
-    if references.asset_ids.is_empty() {
+    };
+    if ids.is_empty() {
         return Ok(());
     }
     let project_id = project_id
         .filter(|id| !id.is_empty())
-        .ok_or_else(|| ApiError::bad_request("FLUX.3 references require an owning projectId"))?;
+        .ok_or_else(|| ApiError::bad_request("Image references require an owning projectId"))?;
     if payload.get("projectId").and_then(Value::as_str) != Some(project_id) {
         return Err(ApiError::bad_request(
-            "FLUX.3 reference payload projectId must match the owning job project",
+            "Reference payload projectId must match the owning job project",
         ));
     }
-    validate_ordered_image_references(state, project_id.to_owned(), references.asset_ids).await
+    if model == sceneworks_core::image_request::ideogram46::ID {
+        validate_ideogram46_geometry(state, project_id.to_owned(), payload, ids).await
+    } else {
+        validate_ordered_image_references(state, project_id.to_owned(), ids).await
+    }
+}
+
+async fn validate_ideogram46_geometry(
+    state: AppState,
+    project: String,
+    payload: &JsonObject,
+    ids: Vec<String>,
+) -> Result<(), ApiError> {
+    let requested = sceneworks_core::image_request::ideogram46::requested_size(payload)
+        .map_err(ApiError::bad_request)?
+        .unwrap_or((0, 0));
+    let sizes = validate_reference_assets(state, project, ids, true).await?;
+    sceneworks_core::image_request::ideogram46_geometry(requested, &sizes)
+        .map_err(|e| ApiError::bad_request(e.to_string()))?;
+    Ok(())
 }
 
 pub(crate) async fn validate_ordered_image_references(
@@ -988,14 +1036,40 @@ pub(crate) async fn validate_ordered_image_references(
     project_id: String,
     asset_ids: Vec<String>,
 ) -> Result<(), ApiError> {
+    validate_reference_assets(state, project_id, asset_ids, false).await?;
+    Ok(())
+}
+
+async fn validate_reference_assets(
+    state: AppState,
+    project_id: String,
+    asset_ids: Vec<String>,
+    read_dimensions: bool,
+) -> Result<Vec<(u32, u32)>, ApiError> {
+    let mut sizes = Vec::new();
     for (index, asset_id) in asset_ids.iter().enumerate() {
         let ordinal = index + 1;
         let project = project_id.clone();
         let id = asset_id.clone();
-        let (asset, media_exists) = project_call(state.clone(), move |store| {
+        let (asset, raster, media_exists, dimensions) = project_call(state.clone(), move |store| {
             let asset = store.get_asset(&project, &id)?;
             let media_path = store.resolve_asset_media_path(&project, &id)?;
-            Ok((asset, media_path.is_file()))
+            let raster = sceneworks_core::contracts::is_raster_image_asset(
+                asset
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default(),
+                asset
+                    .pointer("/file/mimeType")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default(),
+            );
+            let dimensions = if raster && read_dimensions {
+                sceneworks_core::media_convert::raster_dimensions(&media_path)
+            } else {
+                None
+            };
+            Ok((asset, raster, media_path.is_file(), dimensions))
         })
         .await
         .map_err(|_| {
@@ -1003,15 +1077,7 @@ pub(crate) async fn validate_ordered_image_references(
                 "reference {ordinal} ({asset_id}) is not an asset of this project"
             ))
         })?;
-        let media_type = asset
-            .get("type")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let mime = asset
-            .pointer("/file/mimeType")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        if !sceneworks_core::contracts::is_raster_image_asset(media_type, mime) {
+        if !raster {
             return Err(ApiError::bad_request(format!(
                 "reference {ordinal} ({asset_id}) must name a raster image owned by projectId"
             )));
@@ -1020,6 +1086,13 @@ pub(crate) async fn validate_ordered_image_references(
             return Err(ApiError::bad_request(format!(
                 "reference {ordinal} ({asset_id}) media is missing from its project"
             )));
+        }
+        if read_dimensions {
+            sizes.push(dimensions.ok_or_else(|| {
+                ApiError::bad_request(format!(
+                    "Cannot read dimensions for reference {ordinal} ({asset_id})"
+                ))
+            })?);
         }
         // Dimensions are checked only when the asset records them. An absent pair is NOT an error:
         // the record is written by several ingest paths and an older asset may predate the field,
@@ -1041,7 +1114,7 @@ pub(crate) async fn validate_ordered_image_references(
             }
         }
     }
-    Ok(())
+    Ok(sizes)
 }
 
 /// Create a typed Vector Studio job. The API resolves all caller-owned identifiers and model

@@ -217,7 +217,16 @@ pub(crate) fn validate_training_plan(settings: &Settings, plan: &TrainingPlan) -
         return Err(WorkerError::InvalidPayload(message));
     }
     let mut missing = Vec::new();
-    for item in &plan.dataset.items {
+    for (index, item) in plan.dataset.items.iter().enumerate() {
+        if let Some(reason) = sceneworks_core::training::ideogram::item_caption_or_control_error(
+            &plan.target.kernel,
+            &item.caption,
+            item.control_image_path.is_some(),
+        ) {
+            return Err(WorkerError::InvalidPayload(format!(
+                "Training plan item {index}: {reason}"
+            )));
+        }
         let image_path = resolve_dataset_item_path(
             settings,
             &plan.dataset.root_path,
@@ -1139,6 +1148,29 @@ fn validate_training_target_config_resolved(
         {
             return Err(WorkerError::InvalidPayload(
                 "FLUX.3 training requires the publisher base identity.".to_owned(),
+            ));
+        }
+        sceneworks_core::training::validate_training_config_for_target(&target, &plan.config)
+            .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?;
+    }
+    use sceneworks_core::training::ideogram;
+    let is_ideogram_training = ideogram::KERNELS.contains(&plan.target.kernel.as_str());
+    if is_ideogram_training != (plan.target.base_model == ideogram::BASE_ID) {
+        return Err(WorkerError::InvalidPayload(
+            "Ideogram 4.6 LoRA training requires the Ideogram 4.6 Dev base and target.".to_owned(),
+        ));
+    }
+    if is_ideogram_training {
+        let target = ideogram::target(plan.target.kernel == ideogram::EDIT_KERNEL);
+        if plan.target.base_model_repo != target.base_model_repo
+            || plan.target.target_id != target.id
+            || plan.target.family != target.family
+            || plan.target.modality != target.modality
+            || plan.target.output_kind != target.output_kind
+        {
+            return Err(WorkerError::InvalidPayload(
+                "Ideogram 4.6 training requires its matching LoRA target and publisher base."
+                    .to_owned(),
             ));
         }
         sceneworks_core::training::validate_training_config_for_target(&target, &plan.config)
@@ -2922,6 +2954,21 @@ impl TrainerLoadInputs {
             &plan.target.base_model_path,
             "Training baseModelPath",
         )?;
+        if engine_id == sceneworks_core::training::ideogram::BASE_ID {
+            use sceneworks_core::training::ideogram;
+            let trusted = ideogram::base_snapshot(&settings.data_dir)
+                .filter(|path| ideogram::snapshot_has_training_files(path))
+                .and_then(|path| path.canonicalize().ok());
+            // The source lease can return a lexical redirect after confinement. On Windows
+            // its drive path and the canonical verbatim path name the same directory.
+            let actual = weights_dir.canonicalize()?;
+            if trusted.as_deref() != Some(actual.as_path()) {
+                return Err(WorkerError::InvalidPayload(
+                    "Install the publisher's Ideogram 4.6 Dev BF16 snapshot from Models before training."
+                        .to_owned(),
+                ));
+            }
+        }
         let mut quantize = None;
         let mut flux3_staged_components: Option<(PathBuf, PathBuf)> = None;
         if engine_id == "flux3_klein_base" {
@@ -3122,6 +3169,9 @@ impl TrainerLoadInputs {
         let load_precision = training_load_precision(engine_id, train_dtype);
         let mut spec = LoadSpec::new(WeightsSource::Dir(self.weights_dir))
             .with_allow_quantized_base(self.allow_quantized_base);
+        if engine_id == sceneworks_core::training::ideogram::BASE_ID {
+            spec = spec.with_resolved_route(engine_id);
+        }
         spec.precision = load_precision;
         spec.quantize = self.quantize;
         // LTX-2.3's bundled Gemma-3 TE (sc-9989); `None` for every other family.
@@ -6674,6 +6724,8 @@ mod tests {
                 "minimax_h3_image_edit_lora",
                 "flux3_klein_lora",
                 "flux3_klein_edit_lora",
+                "ideogram_4_6_dev_lora",
+                "ideogram_4_6_dev_edit_lora",
                 "ltx_2_5_video_lora",
                 "iris_3b_generation",
                 "iris_3b_depth",
@@ -6686,6 +6738,8 @@ mod tests {
                 "minimax_h3_image_edit_lora",
                 "flux3_klein_lora",
                 "flux3_klein_edit_lora",
+                "ideogram_4_6_dev_lora",
+                "ideogram_4_6_dev_edit_lora",
                 "ltx_2_5_video_lora",
                 "iris_3b_generation",
                 "iris_3b_depth",
@@ -6882,6 +6936,8 @@ mod tests {
             [
                 "flux3_klein_lora",
                 "flux3_klein_edit_lora",
+                "ideogram_4_6_dev_lora",
+                "ideogram_4_6_dev_edit_lora",
                 "ltx_2_5_video_lora",
                 "iris_3b_generation",
                 "iris_3b_depth",
@@ -8817,6 +8873,68 @@ mod tests {
         );
     }
 
+    #[cfg(native_lane)]
+    #[test]
+    fn ideogram_training_accepts_the_leased_publisher_snapshot() {
+        use sceneworks_core::hf_home::test_support::CacheRootGuard;
+        use sceneworks_core::model_artifacts::local_preference::{
+            hub_cache_member_destination, prefer_portable_snapshots, LocalArtifactOverlayEntry,
+        };
+        use sceneworks_core::training::ideogram;
+
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("hub");
+        let _cache_root = CacheRootGuard::new(dir.path().to_path_buf(), cache.clone());
+        let settings = test_settings(dir.path());
+        let snapshot = cache.join(
+            hub_cache_member_destination(
+                ideogram::BASE_REPO,
+                ideogram::BASE_REVISION,
+                Path::new(""),
+            )
+            .unwrap(),
+        );
+        let mut files = [
+            "tokenizer/tokenizer.json",
+            "text_encoder/config.json",
+            "text_encoder/model.safetensors",
+            "transformer/config.json",
+            "transformer/diffusion_pytorch_model.safetensors.index.json",
+            "transformer/diffusion_pytorch_model-00001-of-00002.safetensors",
+            "transformer/diffusion_pytorch_model-00002-of-00002.safetensors",
+            "vae/config.json",
+            "vae/diffusion_pytorch_model.safetensors",
+        ]
+        .map(PathBuf::from);
+        files.sort_unstable();
+        for file in &files {
+            let file = snapshot.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, b"fixture").unwrap();
+        }
+        let _lease = prefer_portable_snapshots(vec![LocalArtifactOverlayEntry {
+            repository: ideogram::BASE_REPO.to_owned(),
+            revision: ideogram::BASE_REVISION.to_owned(),
+            snapshot_root: snapshot.clone(),
+            files: files.into(),
+        }])
+        .unwrap();
+        let mut value = plan_json(
+            dir.path(),
+            ideogram::CAPTIONED_KERNEL,
+            ideogram::BASE_ID,
+            "lora",
+            &[],
+        );
+        value["target"]["baseModelPath"] = json!(snapshot);
+        let inputs = TrainerLoadInputs::resolve(&settings, &parse(value), ideogram::BASE_ID)
+            .expect("the confined lease redirect names the pinned publisher snapshot");
+        assert_eq!(
+            inputs.weights_dir.canonicalize().unwrap(),
+            snapshot.canonicalize().unwrap()
+        );
+    }
+
     /// sc-8878 (F-076): a forged `output.file_name` carrying a path separator / `..` / an absolute
     /// path must be rejected before the engine joins it under the confined output dir — otherwise the
     /// adapter write escapes the app-managed output root. The plan is otherwise valid (present dataset
@@ -9305,6 +9423,21 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[cfg(native_lane)]
+    #[test]
+    fn ideogram_training_load_spec_names_the_registered_dev_route() {
+        let model = sceneworks_core::training::ideogram::BASE_ID;
+        let spec = TrainerLoadInputs {
+            weights_dir: PathBuf::from("ideogram-dev-snapshot"),
+            text_encoder: None,
+            components: Default::default(),
+            quantize: None,
+            allow_quantized_base: false,
+        }
+        .load_spec(model, "bf16");
+        assert_eq!(spec.resolved_route.as_deref(), Some(model));
     }
 
     #[cfg(native_lane)]

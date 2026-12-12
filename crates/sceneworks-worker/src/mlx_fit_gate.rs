@@ -448,6 +448,7 @@ pub(crate) struct MlxRequestInputs {
 pub(crate) struct ReferencePricing<'a> {
     spec: &'a LoadSpec,
     registry: &'a gen_core::ProviderRegistry,
+    ideogram46: Option<&'a crate::memory_strategy::ideogram46::Demand>,
 }
 
 /// One structurally admissible `FeatureClass::Equivalent` MLX rung alternative priced by the

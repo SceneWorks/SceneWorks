@@ -58,7 +58,7 @@ export default defineConfig(() => ({
   // pollJob is pinned because the studios share it; since the prompt runners load lazily
   // (SW-F404), nothing eager imports it, and unpinned it became one more chunk every studio fetches.
   build: { rolldownOptions: { output: { manualChunks(id) {
-    if (/\/src\/(?:context\/AppContext|api\/client|components\/(?:Modal|Icons|WorkerProgressCard|audioTakeParts)|validation\/Validation|(?:App|appConfirm|assetActions|generationQuality|audioContext|characterMembership|formatting|imageJobs|modelEligibility|mossImage|pollJob|portableValidationState|presetUtils|uiPreferences|workflowEmbedPreferences|workflowShare)|hooks\/(?:usePreviewArrowNavigation|usePortableFeedback))\.[jt]sx?$/.test(id)) return "app-shared";
+    if (/\/src\/(?:context\/AppContext|api\/client|components\/(?:Modal|Icons|WorkerProgressCard|audioTakeParts)|validation\/Validation|(?:App|appConfirm|assetActions|generationQuality|audioContext|characterMembership|formatting|modelEligibility|mossImage|pollJob|portableValidationState|presetUtils|uiPreferences|workflowEmbedPreferences|workflowShare)|hooks\/(?:usePreviewArrowNavigation|usePortableFeedback))\.[jt]sx?$/.test(id)) return "app-shared";
     if (/\/src\/(?:optionPanels\/(?:GeneratedOptionControl|GeneratedOptionPanel|customRenderers|effects|predicates|registry|structuredRenderers)|components\/AdvancedSection)\.[jt]sx?$/.test(id)) return "option-panels";
     // HelpLink (SW-7504) gets its own small chunk. Left alone it joins studio-shared with
     // InfoTip, so a page that only links to help (Licenses, the setup wizard) would load all

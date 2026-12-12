@@ -11,9 +11,6 @@ import { useSamplerControls } from "../hooks/useSamplerControls.js";
 import { preferredOption, preferredResolution } from "../studioDefaults.js";
 import { ImagePromptComposer } from "./imageStudio/ImagePromptComposer.jsx";
 import { ImageModelSettings } from "./imageStudio/ImageModelSettings.jsx";
-import { ImageLoraSettings, ImageStyleSettings } from "./imageStudio/ImageLookSettings.jsx";
-import { ImageSamplingSettings } from "./imageStudio/ImageSamplingSettings.jsx";
-import { ImageFinishSettings } from "./imageStudio/ImageFinishSettings.jsx";
 import { imageSettingsTabFromSnapshot, imageSettingsTabSummaries } from "./imageStudio/imageSettingsTabs.js";
 import { StudioSettingsTabs } from "../components/StudioSettingsTabs.jsx";
 import {
@@ -35,9 +32,11 @@ import { useDatasetBatchState } from "./imageStudio/useDatasetBatchState.js";
 
 import { mossAdvancedIssue, mossPositivePromptIssue } from "../mossImageAdvancedValidation.js";
 import { isMossImage, mossDefaults, mossEightStep, mossFlowSampling, mossWireOptions, mossPresetWithOrdinarySettings, mossEditWireOptions, mossEditReferenceIds, mossEditControlsError } from "../mossImage.js";
+import { Ideogram46Controls } from "../components/lazyIdeogram46Controls.js";
+import { isIdeogram46, ideogram46Defaults } from "../ideogram46.js";
 import { MossReferencePicker } from "../components/MossReferencePicker.jsx";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { trackedLazy } from "../components/LazyScreen.jsx";
+import { lazyInteraction, trackedLazy } from "../components/LazyScreen.jsx";
 import { ImageEditSourcePickerField } from "../components/AssetPicker.jsx";
 
 import { AssetMedia, assetUrl } from "../components/assetMedia.jsx";
@@ -221,6 +220,20 @@ import { fixedStepsForModel, guidanceDefaultFromModel, guidanceMethodDefaultFrom
 
 // Fetched when its settings tab is first opened (SW-7367): only MiniMax-H3-Image shows it.
 const ImageRefModSettings = trackedLazy(() => import("./imageStudio/ImageRefModSettings.jsx"));
+
+// Load secondary settings when their tab mounts. An active Iris plan still mounts its tab while hidden.
+const ImageFinishSettings = lazyInteraction(
+  () => import("./imageStudio/ImageFinishSettings.jsx"), "ImageFinishSettings", "Upscale & finish settings",
+);
+const ImageSamplingSettings = lazyInteraction(
+  () => import("./imageStudio/ImageSamplingSettings.jsx"), "ImageSamplingSettings", "Sampling settings",
+);
+const ImageLoraSettings = lazyInteraction(
+  () => import("./imageStudio/ImageLookSettings.jsx"), "ImageLoraSettings", "LoRA settings",
+);
+const ImageStyleSettings = lazyInteraction(
+  () => import("./imageStudio/ImageLookSettings.jsx"), "ImageStyleSettings", "Style & look settings",
+);
 // Fetched when the Structure prompt tool first opens: the pose library picker and the control
 // overlay picker come with it, and most models never offer the tool (SW-F404 route budget).
 const ControlPanel = trackedLazy(() => import("../components/ControlPanel.jsx"), "ControlPanel");
@@ -541,6 +554,7 @@ export function ImageStudio() {
   const [referenceAssetIds, setReferenceAssetIds] = useState(() =>
     Array.isArray(saved.referenceAssetIds) ? saved.referenceAssetIds : [],
   );
+  const [ideogram46, setIdeogram46] = useState(saved.ideogram46 ?? ideogram46Defaults);
   const [flux3Layout, setFlux3Layout] = useState(saved.flux3Layout ?? { version: 1, boxes: [] });
   const [flux3ReferenceSlots, setFlux3ReferenceSlots] = useState(saved.flux3ReferenceSlots ?? []);
   // Explicit ordered ownership survives 2 -> 1 -> 0; length never chooses the character carrier.
@@ -876,7 +890,7 @@ export function ImageStudio() {
   // launch's model can name an id the catalog has not delivered yet: the FLUX.3 reference binding
   // then stays pending (see the effect after the launch effect) and applies only if the model
   // resolves to a FLUX.3 image model.
-  const launchTargetId = launchRequest?.model ?? referenceChangeState.current?.model;
+  const launchTargetId = launchRequest?.model ?? model;
   const launchTargetModel = models.find((entry) => entry.id === launchTargetId);
   const launchTargetsFlux3 = isFlux3ImageModel(launchTargetModel);
   const launchTargetPending = Boolean(launchTargetId) && !launchTargetModel;
@@ -929,10 +943,12 @@ export function ImageStudio() {
       changeSourceAssetId(selectedAssetEditableSourceId, false);
       requestEditAspectSnap(selectedAssetEditableSourceId, { editLaunch: true });
       pendingFlux3Binding.current = null;
-      if (launchTargetsFlux3) {
+      if (launchTargetsFlux3 || isIdeogram46(launchTargetId)) {
         // A launch can switch models in this same commit, before changeSource sees the new model.
         setReferenceAssetIds([selectedAssetEditableSourceId]);
-        setFlux3ReferenceSlots(reconcileLayoutReferences([], [selectedAssetEditableSourceId]));
+        if (launchTargetsFlux3) {
+          setFlux3ReferenceSlots(reconcileLayoutReferences([], [selectedAssetEditableSourceId]));
+        }
       } else if (launchTargetPending) {
         pendingFlux3Binding.current = {
           launchId: launchRequest.id, targetId: launchTargetId, sourceId: selectedAssetEditableSourceId,
@@ -2198,6 +2214,7 @@ export function ImageStudio() {
   setSchedulerShift,
   setCfgInterval,
   setCaptionOverflow,
+  setIdeogram46,
   setH3ImageSampler,
   setPag,
   setNag,
@@ -2737,6 +2754,7 @@ export function ImageStudio() {
     referenceAssetId,
     flux3Layout,
     flux3ReferenceSlots,
+    ideogram46,
     ipAdapterScale,
     controlnetScale,
     trueCfgScale,
@@ -2853,12 +2871,13 @@ export function ImageStudio() {
       if (datasetBatchMode) runBatch(false);
       return;
     }
-    if (submitting) return;
+    if (submitting || draftError) return;
     const error = preflightError("single");
     if (error) {
       setSubmitError(error);
       return;
     }
+    setSubmitError("");
     setSubmitting(true);
     try {
       // posePayload / controlActive / controlPreprocessSourceId / controlPassthroughId are
@@ -2928,6 +2947,8 @@ export function ImageStudio() {
         }),
       );
       onLocalJobCreated?.(job);
+    } catch (error) {
+      setSubmitError(error?.message || "Couldn’t submit this image job.");
     } finally {
       setSubmitting(false);
     }
@@ -2946,12 +2967,14 @@ export function ImageStudio() {
     generalStack, selectedPreset, resolutionOptions, mossEdit,
     mossPromptBatchCount: datasetBatchMode ? 0 : mossPromptBatch.length, activeStyleText,
     appearance: appearance.selection, selectedModel,
+    structuredDev: isIdeogram46(model) && ideogram46.promptMode === "structured",
   });
   const composeJobPrompt = useMemo(() => createPromptComposer(promptComposition), [promptComposition]);
   const promptCharLimit = imagePromptCharLimit(selectedModel);
   const { buildJobRequest, buildBatchJobRequest } = createImageRequestBuilder({
     settings: {
       flux3Layout,
+      ideogram46,
       flux3ReferenceIds: layoutReferences.map(({ id }) => id),
       // Shared studio settings (identical for both paths).
       mossImage,
@@ -3274,6 +3297,7 @@ export function ImageStudio() {
   });
   const effectiveBatchValidity = datasetBatchMode ? datasetBatchValidity : batchValidity;
   let portableDraft = null;
+  let draftError = "";
   // Build the outgoing request even when a separate form requirement is unmet. The portable
   // validator owns option refusals, including model geometry and reference limits.
   if (!batchMode && selectedModel && (!structuredPromptModel || structuredActive)) {
@@ -3285,7 +3309,7 @@ export function ImageStudio() {
         submitCaption: caption,
         submitBackend: magicPromptBackend,
       });
-    } catch { /* Server keeps the authoritative gate. */ }
+    } catch (error) { draftError = error.message; }
   }
   const portableFeedback = usePortableFeedback(
     "image", portableDraft, selectedModel,
@@ -3395,6 +3419,7 @@ export function ImageStudio() {
   }, [rolledBatchRun]);
   const generateDisabled =
     submitting ||
+    Boolean(draftError) ||
     portableFeedbackBlocks(portableFeedback) ||
     replayTierUnavailable ||
     Boolean(characterReferenceError) ||
@@ -3568,6 +3593,7 @@ export function ImageStudio() {
       ) : null}
       <form className="studio-shell" onSubmit={submit}>
         <WorkPanel className="studio-work-panel image-compose-panel">
+          {isIdeogram46(model) && <Ideogram46Controls options={ideogram46} onChange={setIdeogram46} edit={mode === "edit_image"} />}
           <ImagePromptComposer
             mode={mode}
             handleModeChange={handleModeChange}
@@ -3653,7 +3679,7 @@ export function ImageStudio() {
             replayTierUnavailable={replayTierUnavailable}
             quantTier={quantTier}
             setRecipeTierRequest={setRecipeTierRequest}
-            submitError={submitError}
+            submitError={draftError || submitError}
             promptTokenNotice={promptTokenNotice}
             promptHint={promptHint}
             suggestions={suggestions}
@@ -3697,7 +3723,7 @@ export function ImageStudio() {
             <span className="eyebrow span-full studio-inputs-label">Inputs</span>
             {mode === "edit_image" || orderedCharacterActive ? (
               <>
-                {datasetBatchMode ? null : mossEdit ? <>
+                {datasetBatchMode ? null : isIdeogram46(model) ? <MossReferencePicker legend="Ordered reference images" max={Infinity} assets={editImageAssets} characters={characters} projectId={activeProject?.id} importAsset={importAsset} assetIds={referenceAssetIds} onChange={changeReferenceAssetIds} reuseDatasetSources /> : mossEdit ? <>
                   <div className="span-full"><MossReferencePicker assets={editImageAssets} characters={characters} projectId={activeProject?.id} importAsset={importAsset} assetIds={referenceAssetIds} onChange={changeReferenceAssetIds} onFirstImageSelected={requestEditAspectSnap} max={maxStudioReferences} reuseDatasetSources /></div>
                   <GeneratedOptionControl
                     binding={{
@@ -3747,7 +3773,7 @@ export function ImageStudio() {
                 {/* sc-24113: the ORDER of these references is part of the request for a model whose
                     template numbers them, so show it and let the user change it. Instance owners
                     keep removal available through the last reference and the explicit empty state. */}
-                {datasetBatchMode || mossEdit ? null : multiReference ? (
+                {datasetBatchMode || mossEdit || isIdeogram46(model) ? null : multiReference ? (
                   <div className="span-2 studio-input-cell"><OrderedReferenceList
                     assetIds={referenceAssetIds}
                     itemKeys={flux3LayoutAvailable ? layoutReferences.map(({ id }) => id) : undefined}

@@ -418,6 +418,30 @@ describe("a replayed recipe reaches every allow-listed control", () => {
     expect(changed.advanced.flux3_layout.boxes[0].reference_id).toBe("instance-a");
   });
 
+  it.each(["explicit", "current"])("replaces stale ordered Ideogram references on a Library edit launch using the %s model", async (selection) => {
+    const dev = { ...JSON5.parse(readFileSync("../../config/manifests/builtin.models.jsonc", "utf8")).models
+      .find(({ id }) => id === "ideogram_4_6_dev"), installState: "installed" };
+    const [old, source] = ["old-asset", "library-selection"].map((id) => ({ ...FLUX3_REFERENCE, id, displayName: id }));
+    seedOpenDisclosures({ model: selection === "explicit" ? OTHER_MODEL.id : dev.id,
+      mode: selection === "explicit" ? "text_to_image" : "edit_image", prompt: "move the vase",
+      referenceAssetIds: [old.id, old.id] });
+    const createImageJob = vi.fn(async () => ({ id: "edit-from-library" }));
+    const studioLaunch = { id: "library-edit", view: "Image", mode: "edit_image", assetId: source.id,
+      ...(selection === "explicit" ? { model: dev.id } : {}) };
+    await render(baseContext({ assets: [old, source], selectedAsset: source, studioLaunch,
+      imageModels: [OTHER_MODEL, dev], models: [OTHER_MODEL, dev], createImageJob }));
+    expect(persistedStudioSettings().referenceAssetIds).toEqual([source.id]);
+    const generate = buttonByText("Generate");
+    await click(generate);
+    expect(createImageJob.mock.calls[0][0]).toMatchObject({ model: dev.id, referenceAssetIds: [source.id] });
+
+    await editControl([...container.querySelectorAll("select")].find((select) => [...select.options].some((option) => option.value === "structured")), "structured");
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Enter a JSON caption object");
+    expect(generate.disabled).toBe(true);
+    await act(async () => container.querySelector("form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(createImageJob).toHaveBeenCalledTimes(1);
+  });
+
   it.each(REAL_FLUX3_MODELS.flatMap((model) => ["legacy recipe", "ordinary launch"].flatMap((kind) =>
     ["empty", "stale", "other-model stale"].map((prior) => ({ model, kind, prior })))))(
     "real $model.id migrates $kind source-only input over $prior ordered state", async ({ model, kind, prior }) => {

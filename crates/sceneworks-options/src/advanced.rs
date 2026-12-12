@@ -40,6 +40,7 @@ const PID: Predicate = ModelField("ui.pid");
 const POSE: Predicate = ModelField("ui.poseLibrary");
 const CONTROL: Predicate = ModelField("ui.controlModes");
 const ENHANCER: Predicate = Any(&[
+    Family("ideogram-4-6-dev"),
     ModelField("ui.promptEnhance"),
     Feature("supports_prompt_enhancement"),
 ]);
@@ -488,6 +489,11 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     opt!("styleId", Text, Absent, VISUAL, WhatToMake, "style catalog selection").recorded(),
     opt!("stylePrompt", Text, Absent, VISUAL, WhatToMake, "authored text before style composition").recorded(),
     opt!("structuredPrompt", Object("Ideogram structured caption recipe"), Absent, Family("ideogram"), WhatToMake, "runtime structured caption").ui("Structured prompt", "ideogramCaption"),
+    opt!("ideogram46", Object("Ideogram46Extension"), Absent, Family("ideogram-4-6-dev"), WhatToMake, "Ideogram46Extension"),
+    nested!("ideogram46", "snapback", Bool, Absent, Family("ideogram-4-6-dev"), WhatToMake, "Ideogram46Extension.snapback"),
+    nested!("ideogram46", "mu", Number, Absent, Family("ideogram-4-6-dev"), WhatToMake, "Ideogram46Extension.mu"),
+    nested!("ideogram46", "std", Number, Absent, Family("ideogram-4-6-dev"), WhatToMake, "Ideogram46Extension.std"),
+    nested!("ideogram46", "alpha", Number, Absent, Family("ideogram-4-6-dev"), WhatToMake, "Ideogram46Extension.alpha"),
     opt!("flux3_layout", Object("Flux3Layout"), Absent, Family("flux3"), WhatToMake, "FLUX.3 soft layout guidance").limits(&["flux3::validate_request"]).ui("Layout", "layoutEditor"),
     opt!("flux3_reference_ids", Strings, Absent, Family("flux3"), WhatToMake, "FLUX.3 reference attachment ordering").limits(&["unique; one per ordered reference, at most 10"]),
     opt!("mossImage", Object("MossImageOptions"), Provider("MossImageOptions::default"), MOSS, WhatToMake, "GenerationRequest.moss_image").limits(&["MossImageResolved::resolve"]).ui("MOSS generation", "mossImage"),

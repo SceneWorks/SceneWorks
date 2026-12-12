@@ -414,15 +414,11 @@ mod tests {
             overlay_bytes: 0,
         };
         contract.phase_facts = Some(MemoryPhaseFacts {
-            architecture: None,
-            staged_weights: StagedWeightSchedule::ThreeStage,
             transformer_stream: Some(StreamedWeightFacts {
                 resident_bytes: 2,
                 stacks: vec![vec![2, 2]],
             }),
-            autoencoder: None,
-            decoder_workspace: None,
-            native_quant: None,
+            ..MemoryPhaseFacts::staged(StagedWeightSchedule::ThreeStage)
         });
         let workspace = Workspace {
             conditioning: 1,

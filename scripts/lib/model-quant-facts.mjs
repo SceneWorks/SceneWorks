@@ -208,6 +208,15 @@ const MODEL_ARCHITECTURE_FACTS = Object.freeze({
     vaeSpatialScale: 8,
     activationDtypeWidth: 2,
   },
+  ideogram_4_6_dev: {
+    attentionHeads: 18,
+    headDim: 256,
+    transformerBlocks: 34,
+    patchSize: 2,
+    latentChannels: 32,
+    vaeSpatialScale: 8,
+    activationDtypeWidth: 2,
+  },
   iris_3b: {
     attentionHeads: 24,
     headDim: 128,

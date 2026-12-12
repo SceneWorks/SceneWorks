@@ -186,6 +186,7 @@ struct PreparedMlxImageTier {
     spec: LoadSpec,
     plan: crate::mlx_fit_gate::MlxRequestPlan,
     inputs: crate::mlx_fit_gate::MlxRequestInputs,
+    ideogram_memory: Option<crate::memory_strategy::ideogram46::Demand>,
     /// The manifest declaration alone made this spec Sequential while the fit gate admits the
     /// eager Resident load (sc-24806); the tier chooser may re-prepare it Resident.
     has_resident_alternative: bool,
@@ -360,6 +361,12 @@ pub(super) async fn generate_stream_using(
         .as_ref()
         .map_or(0, |references| references.conditioning.len());
     let mut resolved_request = plan.request.clone();
+    let mut dev_inputs =
+        super::conditioning::ideogram46_inputs(settings, job, &resolved_request, project_path)
+            .await?;
+    if let Some(inputs) = &dev_inputs {
+        (resolved_request.width, resolved_request.height) = inputs.geometry.canvas;
+    }
     if let Some(references) = &flux3_references {
         (resolved_request.width, resolved_request.height) = references.plan.output.canvas;
         // Only numeric admission geometry is normalized. Preserve the authored UI mode and the
@@ -463,13 +470,16 @@ pub(super) async fn generate_stream_using(
     // policy against the linked descriptor, plus the CFG-bound negative prompt
     // (`image.negativePromptRequiresGuidance`, Iris-3B) — each refused before load when the engine
     // does not honour it or CFG-off would make it inert, never dropped.
-    let lane_controls = lane_controls::resolve_lane_request_controls_with_pid(
+    let mut lane_controls = lane_controls::resolve_lane_request_controls_with_pid(
         request,
         &model.descriptor.capabilities,
         guidance,
         negative_prompt.as_deref(),
         use_pid,
     )?;
+    if dev_inputs.is_some() {
+        lane_controls.ideogram46_size = Some((plan.request.width, plan.request.height));
+    }
     let repo = model_repo(request, &model);
     let adapter_label = model.adapter_label();
     let count = request.count as usize;
@@ -499,7 +509,14 @@ pub(super) async fn generate_stream_using(
         },
         edit_refs,
         edit_ref_alpha,
-    ) = resolve_generic_lane_inputs(request, settings, project_path, has_reference)?;
+    ) = match &mut dev_inputs {
+        Some(inputs) => (
+            LaneConditioning::default(),
+            std::mem::take(&mut inputs.images),
+            Vec::new(),
+        ),
+        None => resolve_generic_lane_inputs(request, settings, project_path, has_reference)?,
+    };
     // The RefMods and composition a MiniMax-H3-Image request conditions on (SW-7367, SW-7368), read
     // and checked against the reference slots the native references leave before anything loads.
     let (ref_mods, ref_mod_workspace_bytes) = crate::ref_mod_conditioning::load_image_ref_mods(
@@ -593,7 +610,8 @@ pub(super) async fn generate_stream_using(
     // Resolve every tier through the exact production composition BEFORE scoring it. No candidate
     // loads tensors, and the winning spec/plan are retained rather than rebuilt after selection.
     let prepare = |weights_dir: PathBuf,
-                   prefer_resident: bool|
+                   prefer_resident: bool,
+                   paired_dev_sequential: bool|
      -> WorkerResult<PreparedMlxImageTier> {
         let (quant, quant_bits) = match flux3_plan.as_ref() {
             Some(plan) => plan.quant_and_bits(),
@@ -602,13 +620,17 @@ pub(super) async fn generate_stream_using(
         // A split-repo snapshot root (sc-24112's `qwen_image_2_1` bf16) names its tier only
         // through the catalog, so ask for it first; `None` for every other family. A FLUX 3
         // package names its tier by identity (sc-26241).
-        let effective_tier = flux3_plan
-            .as_ref()
-            .map(|plan| plan.tier.key())
-            .or_else(|| split_repo_root_tier_key(&request.model_manifest_entry, &weights_dir))
-            .or_else(|| {
-                resolved_mlx_artifact_tier_for_model(&request.model, &weights_dir, quant_bits)
-            });
+        let effective_tier = if dev_inputs.is_some() {
+            Some(super::ideogram46::tier(request)?)
+        } else {
+            flux3_plan
+                .as_ref()
+                .map(|plan| plan.tier.key())
+                .or_else(|| split_repo_root_tier_key(&request.model_manifest_entry, &weights_dir))
+                .or_else(|| {
+                    resolved_mlx_artifact_tier_for_model(&request.model, &weights_dir, quant_bits)
+                })
+        };
         let resolved_artifact = if calibration_opt_in || quality_opt_in {
             resolved_mlx_artifact_provenance(
                 request,
@@ -642,6 +664,7 @@ pub(super) async fn generate_stream_using(
         spec =
             attach_required_components(spec, engine_id, &request.model_manifest_entry, settings)?;
         spec = attach_prompt_upsampler(spec, engine_id, request, settings)?;
+        spec = super::ideogram46::attach_tier(spec, request, settings)?;
         if let Some(plan) = flux3_plan.as_ref() {
             spec = plan.attach_components(spec);
         }
@@ -666,6 +689,27 @@ pub(super) async fn generate_stream_using(
         let attached_spec =
             attach_manifest_text_encoder(unattached_spec, engine_id, request, settings)?;
         let mut spec = attached_spec.into_load_spec();
+        if engine_id == sceneworks_core::image_request::ideogram46::ID {
+            let paths =
+                crate::inference_runtime::memory_helpers::ideogram::memory_admission_files(&spec)
+                    .map_err(|error| {
+                    crate::classify_engine_error("Ideogram 4.6 load inventory", error)
+                })?;
+            let pins = paths
+                .iter()
+                .map(std::path::PathBuf::as_path)
+                .chain(spec.file_source_paths())
+                .map(gen_core::PinnedWeightsFile::pin)
+                .collect::<gen_core::Result<Vec<_>>>()
+                .map_err(|error| {
+                    crate::classify_engine_error("Ideogram 4.6 load inventory", error)
+                })?;
+            crate::paths::prepare_load_spec_with_file_pins(
+                &mut spec,
+                pins,
+                "Ideogram 4.6 load inventory",
+            )?;
+        }
         // SC-18457: provider adoption is an exact three-way intersection. A route-local BTR entry owns
         // the decision: the typed registry enforces mode/overlay/source semantics and the linked
         // provider must return BTR Implemented for this real deferred candidate. A refusal never falls
@@ -677,7 +721,11 @@ pub(super) async fn generate_stream_using(
             ideogram_edit_mask.is_some(),
             hires_fix.is_some(),
         );
-        let reference_memory_mode = if flux3_references.is_some() {
+        let reference_memory_mode = if flux3_references.is_some()
+            || dev_inputs
+                .as_ref()
+                .is_some_and(|v| !v.geometry.references.is_empty())
+        {
             "edit_image"
         } else {
             &request.mode
@@ -709,6 +757,13 @@ pub(super) async fn generate_stream_using(
         let has_resident_alternative = resident_alternative.is_some();
         if let Some(resident) = resident_alternative.filter(|_| prefer_resident) {
             spec = resident;
+        }
+        if paired_dev_sequential
+            && spec.load_shape_declaration_result != gen_core::LoadShapeDeclarationResult::Refused
+        {
+            spec = spec
+                .with_load_shape(gen_core::LoadShape::DeferredMaterialization)
+                .with_offload_policy(gen_core::OffloadPolicy::Sequential);
         }
         let decode_quality_binding =
             crate::mlx_fit_gate::bind_decode_quality_policies_from_manifest(
@@ -814,7 +869,8 @@ pub(super) async fn generate_stream_using(
             prefix_kv_cache_eligible: hires_fix.is_none() && native_batch.is_none(),
             reference_resources: flux3_references
                 .as_ref()
-                .map(|references| references.resources.clone()),
+                .map(|references| references.resources.clone())
+                .or_else(|| dev_inputs.as_ref()?.reference_resources()),
             pag_workspace_bytes: crate::execution_planner::hires_pag_workspace_bytes(
                 width,
                 height,
@@ -908,27 +964,43 @@ pub(super) async fn generate_stream_using(
                 }
             }),
         };
+        let ideogram_memory = if let Some(inputs) = &dev_inputs {
+            crate::memory_strategy::ideogram46::Demand::new(
+                &inputs.geometry,
+                super::ideogram46::tier(request)?,
+                &prompt,
+                enhance.enabled,
+                native_batch_images,
+            )
+        } else {
+            None
+        };
         let admitted_tier = effective_tier.unwrap_or("default").to_owned();
         let overlay_bytes =
             crate::admission::image::request_overlay_bytes_for_minimum(&request.loras, Some(&spec));
-        let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
-            &request.model,
-            &request.model_manifest_entry,
-            "mlx",
-            &admitted_tier,
-            memory_width,
-            memory_height,
-            native_batch_images,
-            reference_count,
-            overlay_bytes,
-            reference_memory_mode,
-            request.exact_replay_memory_pin().is_some(),
-        );
+        let cell_minimum = if dev_inputs.is_none() {
+            crate::admission::image::image_cell_minimum_for_manifest(
+                &request.model,
+                &request.model_manifest_entry,
+                "mlx",
+                &admitted_tier,
+                memory_width,
+                memory_height,
+                native_batch_images,
+                reference_count,
+                overlay_bytes,
+                reference_memory_mode,
+                request.exact_replay_memory_pin().is_some(),
+            )
+        } else {
+            None
+        };
         Ok(PreparedMlxImageTier {
             weights_dir,
             spec,
             plan: mlx_request_plan,
             inputs: mlx_request_inputs,
+            ideogram_memory,
             has_resident_alternative,
             admitted_tier,
             plan_admitted: None,
@@ -959,7 +1031,7 @@ pub(super) async fn generate_stream_using(
         if calibration_opt_in || quality_opt_in {
             ensure_mlx_candidate_provenance(request, settings, repo, &dir).await?;
         }
-        let mut prepared = prepare(dir.clone(), false)?;
+        let mut prepared = prepare(dir.clone(), false, false)?;
         // Query/validate the provider before considering a legacy load refusal, so malformed
         // artifacts are never mistaken for a reason to silently select another tier.
         let mut admission = crate::mlx_fit_gate::preflight_request_with_minimum(
@@ -967,6 +1039,7 @@ pub(super) async fn generate_stream_using(
             &prepared.plan,
             &prepared.inputs,
             memory_budget,
+            prepared.ideogram_memory.as_ref(),
             prepared.cell_minimum.as_ref(),
             exact_replay_pin.as_ref(),
         )?;
@@ -982,12 +1055,13 @@ pub(super) async fn generate_stream_using(
             && admission_needs_no_staging(&admission)
         {
             // A failed Resident probe keeps the admitted declared spec, as the shared helper does.
-            let released = prepare(dir, true).ok().and_then(|resident| {
+            let released = prepare(dir.clone(), true, false).ok().and_then(|resident| {
                 let resident_admission = crate::mlx_fit_gate::preflight_request_with_minimum(
                     &resident.spec,
                     &resident.plan,
                     &resident.inputs,
                     memory_budget,
+                    resident.ideogram_memory.as_ref(),
                     resident.cell_minimum.as_ref(),
                     exact_replay_pin.as_ref(),
                 )
@@ -1012,6 +1086,46 @@ pub(super) async fn generate_stream_using(
                 );
                 prepared = resident;
                 admission = resident_admission;
+            }
+        }
+        if prepared.ideogram_memory.is_some()
+            && prepared.spec.offload_policy != gen_core::OffloadPolicy::Sequential
+            && (replay_pins_non_resident
+                || matches!(&admission, crate::mlx_fit_gate::MlxRequestAdmission::Rejected(_))
+                || crate::mlx_fit_gate::preflight_load_rejection_with_minimum(
+                    engine_id,
+                    &prepared.spec,
+                    Some(memory_budget.effective_bytes()),
+                    prepared.cell_minimum.as_ref(),
+                    exact_replay_pin.as_ref(),
+                )
+                .is_some())
+        {
+            // The same installed tier may fit with the paired deferred load even when its eager
+            // route does not. Check the exact staged spec and source receipt before using it.
+            let staged_attempt = (|| -> Option<_> {
+                let staged = prepare(dir, false, true).ok()?;
+                if staged.spec.offload_policy != gen_core::OffloadPolicy::Sequential {
+                    return None;
+                }
+                let contract = crate::inference_runtime::media()
+                    .memory_strategy_contract(engine_id, &staged.spec).ok()??;
+                let demand = staged.ideogram_memory.as_ref()?;
+                demand.bind(sceneworks_core::memory_anchor::AnchorBackend::Mlx, &staged.spec, &contract)?;
+                let evaluation = crate::mlx_fit_gate::preflight_request_with_minimum(
+                    &staged.spec, &staged.plan, &staged.inputs, memory_budget, Some(demand),
+                    staged.cell_minimum.as_ref(), exact_replay_pin.as_ref(),
+                ).ok()?;
+                matches!(
+                    &evaluation,
+                    crate::mlx_fit_gate::MlxRequestAdmission::Admitted(result)
+                        if result.memory.stage_residency
+                )
+                .then_some((staged, evaluation))
+            })();
+            if let Some((staged, evaluated)) = staged_attempt {
+                prepared = staged;
+                admission = evaluated;
             }
         }
         let admission = match admission {
@@ -1088,6 +1202,7 @@ pub(super) async fn generate_stream_using(
         spec,
         plan: mlx_request_plan,
         inputs: mlx_request_inputs,
+        ideogram_memory,
         has_resident_alternative: _,
         admitted_tier,
         plan_admitted,
@@ -1198,7 +1313,9 @@ pub(super) async fn generate_stream_using(
 
     // Keep the exact selected spec across the cache callback. Cache warm policy may change
     // residency, not the artifact/precision identity; reference demand is repriced on every fit.
-    let reference_pricing_spec = flux3_references.as_ref().map(|_| spec.clone());
+    let reference_pricing_spec = (mlx_request_inputs.reference_resources.is_some()
+        || ideogram_memory.is_some())
+    .then(|| spec.clone());
     // MLX's legacy schedule uses MLX arithmetic (linspace/exp/div) whose rounding is observable.
     // Compile on the very same serialized owner command that will load and execute this generator.
     // Every FLUX.1 request on this lane — base text-to-image (SW-6933) and the XLabs IP-Adapter
@@ -1403,6 +1520,7 @@ pub(super) async fn generate_stream_using(
                                 warm_policy.take(),
                                 request_external_committed_bytes,
                                 reference_spec,
+                                ideogram_memory.as_ref(),
                                 cell_minimum.as_ref(),
                                 exact_replay_pin.as_ref(),
                             )
@@ -1566,6 +1684,7 @@ pub(super) async fn generate_stream_using(
                                 warm_policy.take(),
                                 request_external_committed_bytes,
                                 reference_spec,
+                                ideogram_memory.as_ref(),
                                 cell_minimum.as_ref(),
                                 exact_replay_pin.as_ref(),
                             )

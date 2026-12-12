@@ -3794,6 +3794,117 @@ fn z_image_fixture_floors(
 }
 
 #[test]
+fn ideogram_dev_reference_edit_admits_from_the_native_resident_floor() {
+    use crate::memory_strategy::ideogram46::Demand;
+    use sceneworks_core::{
+        image_request::ideogram46::ID,
+        memory_anchor::{ideogram46::RequestGeometry, AnchorBackend},
+    };
+
+    let manifest = sceneworks_core::builtin_manifests::builtin_model_entry(ID).unwrap();
+    assert!(crate::vram_gate::predicted_peak_gb(manifest, "bf16").is_none());
+    let spec = LoadSpec::new(WeightsSource::Dir(PathBuf::from("ideogram-dev-fixture")))
+        .with_resolved_route(ID);
+    let mut phases = gen_core::MemoryPhaseFacts::staged(gen_core::StagedWeightSchedule::ThreeStage);
+    phases.transformer_stream = Some(gen_core::StreamedWeightFacts {
+        resident_bytes: gib(2),
+        stacks: vec![vec![gib(1); 8]],
+    });
+    phases.autoencoder = Some(gen_core::AutoencoderWeightFacts {
+        encoder_bytes: gib(1),
+        decoder_bytes: gib(1),
+    });
+    let refs = [(1024, 1024)];
+    let geometry = RequestGeometry::from_request((1024, 1024), &refs, false).unwrap();
+    let mut demand =
+        Demand::new(&geometry, "bf16", "Change the background to blue", false, 1).unwrap();
+    let resources = gen_core::MemoryReferenceResourceFacts {
+        conditioning_tokens: geometry.reference_tokens,
+        prepared_canvases: refs.to_vec(),
+    };
+    let adapter_identity = format!("{IDEOGRAM_ADAPTER_OVERLAY_PREFIX}{}", "a".repeat(64));
+    for (identity, magic_peak) in [
+        (None, 0),
+        (Some(adapter_identity.as_str()), 0),
+        (None, gib(49)),
+    ] {
+        demand.set_magic_peak(magic_peak);
+        let mut contract = ideogram_probe_contract(ID, identity, false, false);
+        contract.phase_facts = Some(phases.clone());
+        let mut spec = spec.clone();
+        let overlay = identity.map(|_| {
+            spec.adapters.push(gen_core::AdapterSpec::new(
+                PathBuf::from("learned-edit.safetensors"),
+                1.0,
+                gen_core::AdapterKind::Lora,
+            ));
+            "lora"
+        });
+        let pricing = demand
+            .bind_with_tokens(AnchorBackend::Candle, &spec, &contract, || Some(64))
+            .expect("the native provider must price an edit without a measured pair");
+        assert!(!pricing.has_anchors());
+        let evaluate = |free_gb| {
+            evaluate_shared_image_inner_priced_with_resources(
+                ID,
+                ID,
+                &spec,
+                true,
+                manifest,
+                "bf16",
+                "edit_image",
+                overlay,
+                overlay,
+                MemoryGeometry {
+                    width: 1024,
+                    height: 1024,
+                    batch: 1,
+                    frames: 1,
+                    reference_count: 1,
+                },
+                true,
+                false,
+                false,
+                false,
+                Some(VramBudget {
+                    free_gb,
+                    total_gb: 64.0,
+                }),
+                crate::vram_gate::HEADROOM_GB,
+                None,
+                0,
+                MemoryCacheState::Cold,
+                None,
+                Some(contract.clone()),
+                None,
+                None,
+                None,
+                Some(&resources),
+                gib(8),
+                0,
+                Some(&pricing),
+                None,
+            )
+        };
+        let fit = evaluate(64.0).unwrap().expect("the resident estimate fits");
+        assert_eq!(fit.context.selection.strategy, MemoryStrategy::Resident);
+        assert_eq!(
+            fit.basis,
+            crate::memory_strategy::CandidateBasis::EstimateFloor
+        );
+        assert!(fit.peak_includes_reserve);
+        assert!(fit.ideogram46_receipt.is_some());
+        assert!(fit.context.reference_resources.is_some());
+        assert_eq!(fit.context.overlay.as_deref(), identity);
+        assert!(fit.admitted_peak_bytes >= magic_peak);
+        assert!(matches!(
+            evaluate(24.0),
+            Err(WorkerError::AdmissionRefused(_))
+        ));
+    }
+}
+
+#[test]
 fn reference_workspace_is_charged_before_candle_fit_and_none_matches_the_legacy_path() {
     fn descriptor() -> gen_core::ModelDescriptor {
         gen_core::ModelDescriptor {
@@ -3883,6 +3994,7 @@ fn reference_workspace_is_charged_before_candle_fit_and_none_matches_the_legacy_
             resources,
             bytes,
             0,
+            None,
             None,
         )
     };
@@ -6889,6 +7001,7 @@ fn pag_workspace_bytes_is_zero_delta_when_inert_and_charges_active_pag_with_lora
             0,
             pag_bytes,
             None,
+            None,
         )
     };
 
@@ -7022,6 +7135,7 @@ fn a_grown_resident_price_is_an_adapter_charged_anchor_derived_estimate() {
             None,
             0,
             0,
+            None,
             None,
         )
     };

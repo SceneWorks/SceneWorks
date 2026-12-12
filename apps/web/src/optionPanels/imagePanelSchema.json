@@ -457,6 +457,9 @@
       "appliesWhen": {
         "any": [
           {
+            "family": "ideogram-4-6-dev"
+          },
+          {
             "modelField": "ui.promptEnhance"
           },
           {
@@ -478,6 +481,9 @@
       },
       "appliesWhen": {
         "any": [
+          {
+            "family": "ideogram-4-6-dev"
+          },
           {
             "modelField": "ui.promptEnhance"
           },
@@ -506,6 +512,9 @@
       },
       "appliesWhen": {
         "any": [
+          {
+            "family": "ideogram-4-6-dev"
+          },
           {
             "modelField": "ui.promptEnhance"
           },
@@ -3154,6 +3163,63 @@
       "ui": {
         "label": "Structured prompt",
         "renderer": "ideogramCaption"
+      }
+    },
+    {
+      "id": "advanced.ideogram46",
+      "shape": {
+        "object": "Ideogram46Extension"
+      },
+      "appliesWhen": {
+        "family": "ideogram-4-6-dev"
+      },
+      "ui": {
+        "label": "ideogram46",
+        "renderer": "Ideogram46Extension"
+      }
+    },
+    {
+      "id": "advanced.ideogram46.snapback",
+      "shape": "bool",
+      "appliesWhen": {
+        "family": "ideogram-4-6-dev"
+      },
+      "ui": {
+        "label": "snapback",
+        "renderer": "checkbox"
+      }
+    },
+    {
+      "id": "advanced.ideogram46.mu",
+      "shape": "number",
+      "appliesWhen": {
+        "family": "ideogram-4-6-dev"
+      },
+      "ui": {
+        "label": "mu",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "advanced.ideogram46.std",
+      "shape": "number",
+      "appliesWhen": {
+        "family": "ideogram-4-6-dev"
+      },
+      "ui": {
+        "label": "std",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "advanced.ideogram46.alpha",
+      "shape": "number",
+      "appliesWhen": {
+        "family": "ideogram-4-6-dev"
+      },
+      "ui": {
+        "label": "alpha",
+        "renderer": "number"
       }
     },
     {

@@ -917,6 +917,76 @@ pub(super) fn qwen_image_2_1_reference_ids(request: &ImageRequest) -> Vec<String
     ordered_reference_ids(request)
 }
 
+#[cfg(native_lane)]
+pub(super) struct Ideogram46Inputs {
+    pub(super) images: Vec<Image>,
+    pub(super) geometry: sceneworks_core::memory_anchor::ideogram46::RequestGeometry,
+}
+
+#[cfg(native_lane)]
+impl Ideogram46Inputs {
+    pub(super) fn reference_resources(&self) -> Option<gen_core::MemoryReferenceResourceFacts> {
+        self.geometry.reference_resources()
+    }
+}
+
+#[cfg(native_lane)]
+pub(super) async fn ideogram46_inputs(
+    settings: &Settings,
+    job: &JobSnapshot,
+    request: &ImageRequest,
+    project_path: &Path,
+) -> WorkerResult<Option<Ideogram46Inputs>> {
+    use sceneworks_core::image_request::ideogram46;
+
+    if request.model != ideogram46::ID {
+        return Ok(None);
+    }
+    let ids = ideogram46::reference_ids(&job.payload).map_err(WorkerError::InvalidPayload)?;
+    let data_dir = settings.data_dir.clone();
+    let project_id = request.project_id.clone();
+    let project_path = project_path.to_path_buf();
+    let requested_size = (request.width, request.height);
+    let snapback = request
+        .resolved_advanced
+        .as_ref()
+        .and_then(|options| options.ideogram46.as_ref())
+        .and_then(|option| option.value.snapback)
+        .unwrap_or(true);
+    crate::load_progress::spawn_blocking(move || {
+        let store = ProjectStore::new(data_dir.clone(), "worker");
+        let sizes = ids
+            .iter()
+            .map(|id| {
+                let path = store.resolve_asset_media_path(&project_id, id).map_err(|error| {
+                    WorkerError::InvalidPayload(format!("Reference {id}: {error}"))
+                })?;
+                sceneworks_core::media_convert::raster_dimensions(&path).ok_or_else(|| {
+                    WorkerError::InvalidPayload(format!("Cannot read dimensions of reference {id}"))
+                })
+            })
+            .collect::<WorkerResult<Vec<_>>>()?;
+        let geometry = sceneworks_core::memory_anchor::ideogram46::RequestGeometry::from_request(
+            requested_size,
+            &sizes,
+            snapback,
+        )
+        .map_err(WorkerError::InvalidPayload)?;
+        let images = ids.into_iter().zip(sizes).map(|(id, expected)| {
+            let image = load_reference_image(&data_dir, &project_id, &id, &project_path)?;
+            if (image.width, image.height) != expected {
+                return Err(WorkerError::InvalidPayload(format!(
+                    "Ideogram 4.6 reference {id} changed during preparation. Reselect it before retrying."
+                )));
+            }
+            Ok(image)
+        }).collect::<WorkerResult<Vec<_>>>()?;
+        Ok(Some(Ideogram46Inputs { images, geometry }))
+    })
+    .await
+    .map_err(|error| WorkerError::Engine(format!("Ideogram 4.6 reference preparation failed: {error}")))?
+}
+
 /// The ordered, first-occurrence-deduped reference list of [`qwen_image_2_1_reference_ids`] for
 /// any model: `sourceAssetId`, `maskAssetId`, every `referenceAssetIds` entry, `referenceAssetId`.
 /// The worker twin of `sceneworks_core::jobs_store::qwen_image_2_1_reference_ids`, which the API's
@@ -1142,7 +1212,7 @@ pub(super) fn resolve_qwen_image_2_1_edit_images(
                 return Err(WorkerError::InvalidPayload(format!(
                     "qwen_image_2_1: the ordered conditioning list may carry only strength-less \
                      reference images, but the builder produced {other:?}"
-                )))
+                )));
             }
         }
     }

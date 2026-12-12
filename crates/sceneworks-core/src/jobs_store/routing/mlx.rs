@@ -168,6 +168,14 @@ fn image_request_mlx_eligible_with_context(
             flux3_mlx_eligible_with_facts(payload, context.options)
         }
         "supra2_img" => supra2_mlx_eligible_with_facts(payload, context.options),
+        "ideogram_4_6_dev" => {
+            let named = payload
+                .get("variant")
+                .or_else(|| payload.get("advanced")?.get("quantTier"))
+                .and_then(Value::as_str);
+            !matches!(named, Some("fp8" | "nf4" | "int8-convrot"))
+                && crate::image_request::ideogram46::validate(payload).is_ok()
+        }
         "minimax_h3_image" => minimax_h3_image_mlx_eligible(payload),
         // Every model in MLX_ROUTED_MODELS must have an arm — enforced by
         // `every_mlx_routed_model_has_a_dispatch_arm` below, not just by this comment.
@@ -1254,7 +1262,14 @@ pub(crate) fn training_job_is_mlx_eligible_with_facts(
             super::catalog::moss_training_plan_is_supported_with_facts(plan, route)
         });
     }
-    if crate::training::flux3::KERNELS.contains(&kernel) {
+    if crate::training::flux3::KERNELS.contains(&kernel)
+        || crate::training::ideogram::KERNELS.contains(&kernel)
+    {
+        let expected_base = if crate::training::ideogram::KERNELS.contains(&kernel) {
+            crate::training::ideogram::BASE_ID
+        } else {
+            crate::training::flux3::BASE_ID
+        };
         let network_is_lora = match route.map(|route| &route.network_type) {
             Some(crate::resolved_options::RouteField::Absent) => true,
             Some(crate::resolved_options::RouteField::Valid(value)) => value == "lora",
@@ -1264,7 +1279,7 @@ pub(crate) fn training_job_is_mlx_eligible_with_facts(
             .get("target")
             .and_then(|t| t.get("baseModel"))
             .and_then(Value::as_str)
-            == Some(crate::training::flux3::BASE_ID)
+            == Some(expected_base)
             && network_is_lora;
     }
     // LoKr-on-Wan is refused (no Kronecker merge in the mlx Wan path).

@@ -29,16 +29,17 @@ export function imageDatasetSourceSettings(assetId) {
 // only its request inputs, never a closure over the studio's React fiber/media.
 export function createPromptComposer({
   generalStack, selectedPreset, resolutionOptions, mossEdit, mossPromptBatchCount,
-  activeStyleText, appearance, selectedModel,
+  activeStyleText, appearance, selectedModel, structuredDev = false,
 }) {
   return (overrides = {}) => {
     const isStructured = overrides.sendStructured ?? false;
-    const foldPrompt = (generalStack.length > 0 || (mossEdit && mossPromptBatchCount > 0)) && !isStructured;
+    const foldPrompt = (generalStack.length > 0 || (mossEdit && mossPromptBatchCount > 0)) && !isStructured && !structuredDev;
     const promptToSend = foldPrompt && overrides.promptToSend != null
       ? composePreset({ base: selectedPreset, generalStack, userText: overrides.promptToSend, resolutionOptions }).prompt
       : overrides.promptToSend;
     const { prompt: composedPrompt } = composeImageJobPrompt({
-      promptToSend, sendStructured: isStructured, styleText: activeStyleText, appearance, model: selectedModel,
+      promptToSend, sendStructured: isStructured, styleText: structuredDev ? null : activeStyleText,
+      appearance: structuredDev ? null : appearance, model: selectedModel,
     });
     return { composedPrompt, foldPrompt, isStructured, promptToSend };
   };

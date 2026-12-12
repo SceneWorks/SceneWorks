@@ -80,7 +80,7 @@ import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
-import { readFile, writeFile, mkdir, cp, rm, realpath, stat, lstat, readlink, readdir, open } from "node:fs/promises";
+import { readFile, writeFile, mkdir, mkdtemp, cp, rm, realpath, stat, lstat, readlink, readdir, open } from "node:fs/promises";
 
 import { stripJsoncComments } from "./lib/jsonc.mjs";
 import { stripTestOnlyItems } from "./rung4-contract-prerequisites.mjs";
@@ -91,7 +91,7 @@ import { createHash } from "node:crypto";
 // ONE spelling of the refusal signature, shared with the arm that records it (sc-22738). The runner
 // classifies a failure by it and the harness re-checks the same stderr before writing a bound, so a
 // second transcription here would be a way for the two to disagree about what a refusal even is.
-import { metalSubmissionsIgnored, plannedAnchorStrategy } from "./memory-calibration-harness.mjs";
+import { metalSubmissionsIgnored, parseAnchorKey, plannedAnchorStrategy } from "./memory-calibration-harness.mjs";
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const PLAN_PATH = "config/memory-calibration-plan.json";
@@ -1947,7 +1947,11 @@ export const PROVIDER_FAMILIES = Object.freeze({
   // The engine id equals the catalog model id for all five, so the family key, the plan row's
   // `provider` and the anchor key's modelId are the same token.
   kolors: { env: "KOLORS", repo: "SceneWorks/kolors-mlx", arms: ["mlx", "candle"] },
-  // Ideogram is the only shipped family whose tiers do NOT all come from one repository, which is
+  ideogram_4_6_dev: {
+    env: "IDEOGRAM46", repo: "ideogram-ai/Ideogram-4.6-dev", arms: ["mlx", "candle"],
+    ideogram46: true,
+  },
+  // The original Ideogram family whose tiers do NOT all come from one repository, which is
   // what `tiers` exists for: `q4`/`q8` are the packed `SceneWorks/ideogram-4-mlx` turnkey, and
   // `bf16` is the separate `SceneWorks/ideogram-4` repo at a separate revision (worker
   // `image_jobs/base.rs` `IDEOGRAM_BF16_REPO`, and the manifest's own third `downloads[]` entry).
@@ -2230,11 +2234,11 @@ export function providerFamily(provider, modelId, families = PROVIDER_FAMILIES) 
 }
 
 export function anchorParts(key) {
-  // SW-F363: the optional fourth segment names one of the cell's regime anchors (`resident`,
-  // `optimized`, `lora`); see `parseAnchorKey` in memory-calibration-harness.mjs.
-  const match = /^([a-z][a-z0-9_]*):(q4|q8|bf16|fp8r|nvfp4):(mlx|candle)(?::(resident|optimized|lora|resident_large))?$/.exec(key);
-  if (!match) fail(`not an anchor key: ${key}`);
-  return { modelId: match[1], tier: match[2], backend: match[3], regime: match[4] ?? null };
+  try {
+    return parseAnchorKey(key);
+  } catch {
+    fail(`not an anchor key: ${key}`);
+  }
 }
 
 /**
@@ -3097,9 +3101,128 @@ async function classifyFlux3Anchor(row, parts, models, hubs) {
   return row;
 }
 
+const IDEOGRAM46_NAMED_COMPONENTS = {
+  fp8: "IDEOGRAM_4_6_FP8_SNAPSHOT",
+  nf4: "IDEOGRAM_4_6_NF4_SNAPSHOT",
+  "int8-convrot": "IDEOGRAM_4_6_CONVROT_SNAPSHOT",
+};
+
+// Resolve only actual shipped primary rows, with the original BF16 root supplying the stock
+// tokenizer and shared components. A colocated component is not a second calibration cell.
+function ideogram46Source(modelEntries, row) {
+  const matchesPlatform = entry => !entry.platforms
+    || entry.platforms.includes(row.backend === "mlx" ? "macos" : "windows")
+    || (row.backend === "candle" && entry.platforms.includes("linux"));
+  const entries = modelEntries.find(model => model.id === "ideogram_4_6_dev")?.downloads
+    ?.filter(matchesPlatform) ?? [];
+  const primary = entries.filter(entry => !entry.coRequisite);
+  const exact = tier => {
+    const candidates = primary.filter(entry => entry.variant === tier
+      && typeof entry.repo === "string" && /^[0-9a-f]{40}$/.test(entry.revision ?? ""));
+    return candidates.length === 1 ? candidates[0] : null;
+  };
+  const original = exact("bf16");
+  const companion = entries.filter(entry => entry.coRequisite && entry.variant === row.tier
+    && entry.repo === original?.repo && entry.revision === original?.revision);
+  return {
+    original: Object.hasOwn(IDEOGRAM46_NAMED_COMPONENTS, row.tier)
+      ? (companion.length === 1 ? companion[0] : null)
+      : original,
+    selected: exact(row.tier),
+  };
+}
+
+async function classifyIdeogram46Anchor(row, models, hubs, affineRoots) {
+  const { original, selected } = ideogram46Source(models, row);
+  if (!original || !selected || row.provider !== row.modelId) {
+    return { ...row, status: "harness_unsupported", reason: "no exact primary Ideogram 4.6 tier for this backend" };
+  }
+  const snapshot = async (entry, label) => {
+    const expected = snapshotPath(hubs[0], entry.repo, entry.revision);
+    const root = await firstExistingDirectory(hubs.map(hub => snapshotPath(hub, entry.repo, entry.revision)));
+    row.roots.push({ label, path: root ?? expected });
+    if (!root || !Array.isArray(entry.files) || entry.files.length === 0) return null;
+    for (const name of entry.files) {
+      if (!(await isFile(path.join(root, name)))) return null;
+    }
+    return { label, root, files: entry.files, trustedRoot: path.dirname(path.dirname(root)) };
+  };
+
+  const base = await snapshot(original, "bf16-source");
+  if (!base) return { ...row, status: "weights_missing", reason: "the pinned Ideogram 4.6 BF16 source files are incomplete" };
+  row.env.SCENEWORKS_ADAPTER_WEIGHTS_ROOT = base.root;
+  const component = Object.hasOwn(IDEOGRAM46_NAMED_COMPONENTS, row.tier)
+    ? IDEOGRAM46_NAMED_COMPONENTS[row.tier] : null;
+  const sources = [base];
+  if (component) {
+    if (row.backend !== "candle") {
+      return { ...row, status: "harness_unsupported", reason: "Ideogram publisher weight dialects require Candle/CUDA" };
+    }
+    const native = await snapshot(selected, component);
+    if (!native) return { ...row, status: "weights_missing", reason: `the pinned ${row.tier} publisher snapshot is incomplete` };
+    row.env[`SCENEWORKS_ADAPTER_COMPONENT_${component}`] = native.root;
+    sources.push(native);
+  } else if (row.tier === "q4" || row.tier === "q8") {
+    const derivation = selected.localDerivation;
+    if (selected.repo !== original.repo || selected.revision !== original.revision
+        || derivation?.fromVariant !== "bf16"
+        || derivation?.conversion !== `ideogram-4-6-affine-cpu-g64-v1-${row.tier}`
+        || derivation?.weightsFile !== "ideogram-affine-pack.json"
+        || !Number.isSafeInteger(derivation?.weightsBytes) || derivation.weightsBytes < 1
+        || !/^[0-9a-f]{64}$/.test(derivation?.weightsSha256 ?? "")) {
+      return { ...row, status: "harness_unsupported", reason: "no pinned Ideogram affine derivation manifest" };
+    }
+    row.affineProvision = { source: base.root, tier: row.tier };
+    const setting = `SCENEWORKS_IDEOGRAM46_${row.backend.toUpperCase()}_${row.tier.toUpperCase()}_ROOT`;
+    const configured = affineRoots?.get(row.tier) ?? process.env[setting];
+    const root = configured ? await firstExistingDirectory([configured]) : null;
+    row.roots.push({ label: "native affine package", path: root ?? `(${setting} unset)` });
+    if (!root) {
+      return { ...row, status: "weights_missing", reason: `a live campaign derives the package from installed BF16, or set ${setting}` };
+    }
+    const manifest = path.join(root, derivation.weightsFile);
+    const validManifest = await stat(manifest).then(async info => info.isFile()
+      && info.size === derivation.weightsBytes
+      && createHash("sha256").update(await readFile(manifest)).digest("hex") === derivation.weightsSha256
+    ).catch(() => false);
+    if (!validManifest) {
+      return { ...row, status: "weights_missing", reason: "Ideogram affine manifest is missing or differs from its catalog pin" };
+    }
+    for (const name of ["text_encoder", "transformer"]) {
+      const componentRoot = path.join(root, row.tier, name);
+      if (!await firstExistingDirectory([componentRoot])) {
+        return { ...row, status: "weights_missing", reason: `native affine package is missing ${row.tier}/${name}` };
+      }
+      row.env[`SCENEWORKS_ADAPTER_COMPONENT_${name.toUpperCase()}`] = componentRoot;
+    }
+    row.env.SCENEWORKS_ADAPTER_COMPONENT_IDEOGRAM_4_6_AFFINE_PACK = root;
+    sources.push({ label: "native-affine", root });
+  }
+  row.env.SCENEWORKS_ADAPTER_REPOSITORY = selected.repo;
+  row.env.SCENEWORKS_ADAPTER_REVISION = selected.revision;
+  row.tierRoot = sources.at(-1).root;
+  row.ideogram46Inventory = sources;
+  row.artifact = { repository: selected.repo, resolvedRevision: selected.revision, variant: row.tier };
+  return row;
+}
+
 // Existing families keep their byte-for-byte inventory semantics. FLUX3's split
 // packages additionally bind the external components actually opened by the loader.
 export async function hashAnchorInventory(row) {
+  if (row.modelId === "ideogram_4_6_dev" && row.ideogram46Inventory) {
+    const hash = createHash("sha256").update("sceneworks-ideogram46-inventory-v1\0");
+    let bytes = 0;
+    let files = 0;
+    for (const source of row.ideogram46Inventory) {
+      const inventory = await hashArtifactInventory(source.root, {
+        includeFiles: source.files, trustedRoot: source.trustedRoot,
+      });
+      hash.update(`${source.label}\0${inventory.bytes}\0${inventory.files}\0${inventory.sha256}\n`);
+      bytes += inventory.bytes;
+      files += inventory.files;
+    }
+    return { root: row.tierRoot, files, bytes, sha256: hash.digest("hex") };
+  }
   const packageOptions = row.inventoryFiles
     ? { includeFiles: row.inventoryFiles, trustedRoot: path.dirname(path.dirname(row.tierRoot)) }
     : {};
@@ -3144,7 +3267,7 @@ export async function hashAnchorInventory(row) {
   return { root: row.tierRoot, files, bytes, sha256: hash.digest("hex") };
 }
 
-export async function classifyAnchor(key, planned, { models, backend, hubs, current, captured, bounds = new Map(), declaredLanes, declaredProviders, sdxlRoutes = null, wanMlxSealed = null, families = PROVIDER_FAMILIES }) {
+export async function classifyAnchor(key, planned, { models, backend, hubs, current, captured, bounds = new Map(), declaredLanes, declaredProviders, sdxlRoutes = null, wanMlxSealed = null, families = PROVIDER_FAMILIES, affineRoots }) {
   const parts = anchorParts(key);
   const row = {
     key, ...parts, provider: planned.provider, status: "runnable", reason: null, env: {}, roots: [],
@@ -3238,6 +3361,7 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
   }
   if (current.get(key) === true) row.current = true;
 
+  if (family.ideogram46) return classifyIdeogram46Anchor(row, models, hubs, affineRoots);
   if (family.flux3) return classifyFlux3Anchor(row, parts, models, hubs);
 
   if (family.ltx25) {
@@ -3755,6 +3879,20 @@ export function anchorDownloadTargets(row, models, { families = PROVIDER_FAMILIE
   if (!family) return { targets, unfetchable: [`no artifact family declares ${row.modelId} on provider ${row.provider}`] };
 
   const repositories = [];
+  if (family.ideogram46) {
+    const { original, selected } = ideogram46Source(models, row);
+    if (!original || !selected) {
+      return { targets, unfetchable: ["no exact primary Ideogram 4.6 tier for this backend"] };
+    }
+    // The native affine package is derived separately from its pinned HF origin.
+    const entries = selected.repo === original.repo && selected.revision === original.revision
+      ? [original] : [original, selected];
+    for (const entry of entries) {
+      targets.push({ label: entry.variant, repo: entry.repo, revision: entry.revision,
+        include: entry.files, estimatedBytes: entry.estimatedSizeBytes });
+    }
+    return { targets, unfetchable };
+  }
   if (family.ltx25) {
     repositories.push({ label: "ltx25 snapshot", repo: family.repo });
     // SW-7285: a Candle q4/q8 cell's tier tree lives in the twin (see `classifyAnchor`).
@@ -6151,6 +6289,14 @@ export async function measureAnchor(row, context) {
   const sourceRoot = row.sourceCapture ? ["--source-root", rawLogDir] : [];
   try {
     await exec(process.execPath, [HARNESS, "check", "--input", captureOutput, ...sourceRoot], { log });
+    if (row.modelId === "ideogram_4_6_dev") {
+      const { records } = JSON.parse(await readFile(captureOutput, "utf8"));
+      const [record] = records;
+      if (records.length !== 1 || !["runtime_complete", "complete"].includes(record.status)) {
+        const blockers = record?.diagnostics?.blockers?.join("; ");
+        fail(blockers || "Ideogram 4.6 anchor did not complete a measured render");
+      }
+    }
   } catch (error) {
     return finish("check_failed", failureReason(error));
   }
@@ -6207,7 +6353,7 @@ export async function planRun(args, root = ROOT) {
   for (const model of args.models ?? []) {
     if (!keys.some((key) => anchorParts(key).modelId === model)) fail(`--model ${model} matches no plan anchor`);
   }
-  const context = { models, backend: args.backend, hubs, current, captured, bounds, declaredLanes, declaredProviders, sdxlRoutes, wanMlxSealed };
+  const context = { models, backend: args.backend, hubs, current, captured, bounds, declaredLanes, declaredProviders, sdxlRoutes, wanMlxSealed, affineRoots: args.affineRoots };
   // Everything the classifier states about one row AFTER `classifyAnchor` returns it, so a
   // re-classification following a fetch reaches exactly the same status a first pass would have.
   const settle = (row) => {
@@ -6243,7 +6389,7 @@ export async function planRun(args, root = ROOT) {
   // `weights_missing` rows need, then asks the classifier again. Nothing else is touched: a
   // `runnable` row is never re-fetched, and a row refused for any other reason (no adapter arm, an
   // undeclared lane, an exceeded bound) is not a weights problem and gets no download.
-  if (args.downloadMissing) {
+  if (args.downloadMissing && rows.some(row => row.status === "weights_missing" && !row.affineProvision)) {
     // The FIRST --hf-cache root is the destination, because that is the root the operator named
     // for this box; with no --hf-cache at all it is whatever `hubRoots()` puts first, which is the
     // HF env convention and the same place the CLI would write on its own.
@@ -6260,6 +6406,7 @@ export async function planRun(args, root = ROOT) {
     let fetchedAny = false;
     for (const [index, row] of rows.entries()) {
       if (row.status !== "weights_missing") continue;
+      if (row.affineProvision) continue; // The exact BF16 source is already on this host.
       if (!args.dryRun && !cli) {
         row.reason = `${row.reason} (download unavailable: ${DOWNLOAD_UNAVAILABLE_REASON})`;
         continue;
@@ -6316,9 +6463,48 @@ function table(rows, columns) {
   return [line(columns), line(widths.map((width) => "-".repeat(width))), ...rows.map((row) => line(columns.map((column) => row[column])))].join("\n");
 }
 
+/** Derive each required tier once, outside the artifact upload directory. */
+export async function provisionIdeogram46Campaign(rows, args, invoke = run) {
+  if (args.dryRun || args.list) return null;
+  const pending = new Map(rows
+    .filter(row => canProvisionIdeogramAffine(row, args.skipCurrent))
+    .map(row => [row.affineProvision.tier, row.affineProvision.source]));
+  if (!pending.size) return null;
+  const [command, ...argv] = providerCommand(args.adapter);
+  const scratch = await mkdtemp(path.join(path.dirname(await realpath(args.workDir)), "ideogram-affine-"));
+  const roots = new Map();
+  const failures = new Map();
+  for (const [tier, source] of pending) {
+    const destination = path.join(scratch, tier);
+    process.stdout.write(`provision: deriving Ideogram 4.6 ${tier} on CPU in private campaign storage\n`);
+    try {
+      const { stdout } = await invoke(command, argv, {
+        input: JSON.stringify({ action: "provision_ideogram46_affine", tier, source, destination }),
+      });
+      const receipt = JSON.parse(stdout);
+      if (receipt.tier !== tier || receipt.verified !== true) {
+        throw new Error("adapter returned no verified affine pack receipt");
+      }
+      roots.set(tier, destination);
+    } catch (error) {
+      failures.set(tier, failureReason(error));
+    }
+  }
+  return { scratch, roots, failures };
+}
+
+function missingIdeogramAffine(row) {
+  return row.status === "weights_missing" && row.modelId === "ideogram_4_6_dev"
+    && (row.tier === "q4" || row.tier === "q8");
+}
+
+function canProvisionIdeogramAffine(row, skipCurrent) {
+  return missingIdeogramAffine(row) && Boolean(row.affineProvision) && !(skipCurrent && row.current);
+}
+
 export async function main(argv = process.argv.slice(2)) {
   const args = parseArgs(argv);
-  const { rows, campaign, campaignDir, campaignPrefix, hubs } = await planRun(args);
+  let { rows, campaign, campaignDir, campaignPrefix, hubs } = await planRun(args);
 
   if (args.list) {
     process.stdout.write(`${table(rows, ["key", "status", "reason"])}\n`);
@@ -6348,12 +6534,14 @@ export async function main(argv = process.argv.slice(2)) {
 
   process.stdout.write(`campaign ${campaign} → ${campaignDir}\nhub roots: ${hubs.join(", ")}\n`);
   process.stdout.write(`${table(rows, ["key", "status", "reason"])}\n\n`);
-  const runnable = rows.filter((row) => row.status === "runnable");
   if (args.dryRun) {
     // SW-F363: the composition EVERY listed row is captured at — runnable or not — so a regime row
     // reads as a different render of its cell rather than a duplicate key, on any host.
     for (const row of rows) process.stdout.write(`${row.key}: ${dryRunCompositionLine(row)}\n`);
     process.stdout.write("\n");
+    const runnable = rows.filter(row => row.status === "runnable");
+    const affine = new Set(rows.filter(row => canProvisionIdeogramAffine(row, args.skipCurrent)).map(row => row.tier));
+    for (const tier of affine) process.stdout.write(`would derive Ideogram 4.6 ${tier} on CPU from installed BF16 after preflight\n`);
     for (const row of runnable) {
       process.stdout.write(`${row.key}\n  sourceCapture=${row.sourceCapture} physical=${row.physical} ltx25=${Boolean(row.ltx25SnapshotRoot)} budget=${probeBudgetMinutes(row, args.probeBudgetMinutes)}m\n`);
       for (const root of row.roots) process.stdout.write(`  ${root.label}: ${root.path}\n`);
@@ -6364,8 +6552,30 @@ export async function main(argv = process.argv.slice(2)) {
     return;
   }
   if (preflight.length > 0) fail(`preflight:\n- ${preflight.join("\n- ")}`);
+  const provisioned = await provisionIdeogram46Campaign(rows, args);
+  try {
+    if (provisioned) {
+      ({ rows } = await planRun({ ...args, downloadMissing: false, affineRoots: provisioned.roots }));
+    }
+    await executeCampaign(rows, args, { inferencePin, campaign, campaignDir, campaignPrefix, provisioned });
+  } finally {
+    if (provisioned) await rm(provisioned.scratch, { recursive: true, force: true });
+  }
+}
+
+async function executeCampaign(rows, args, { inferencePin, campaign, campaignDir, campaignPrefix, provisioned }) {
+  const provisioningFailures = rows.flatMap(row => {
+    if (args.skipCurrent && row.current) return [];
+    if (!missingIdeogramAffine(row) || (!args.downloadMissing && !row.affineProvision)) return [];
+    const failure = provisioned?.failures.get(row.tier);
+    const reason = failure ?? row.reason;
+    process.stderr.write(`provision: ${row.key} unavailable: ${reason}\n`);
+    return [{ key: row.key, status: "weights_missing", seconds: 0, reason }];
+  });
+  const runnable = rows.filter(row => row.status === "runnable");
   if (runnable.length === 0) {
     process.stdout.write("nothing runnable on this host for this backend\n");
+    if (provisioningFailures.length) process.exitCode = 2;
     return;
   }
 
@@ -6379,7 +6589,7 @@ export async function main(argv = process.argv.slice(2)) {
   process.on("SIGINT", onInterrupt);
   process.on("SIGTERM", onInterrupt);
 
-  const results = [];
+  const results = [...provisioningFailures];
   // sc-22738: the consecutive-contamination discriminator, over ATTEMPTS rather than over the run.
   const contamination = { streak: 0, signature: null, processes: null };
   const summaryPath = path.join(args.workDir, `summary-${stamp()}.json`);

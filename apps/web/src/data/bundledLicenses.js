@@ -92,6 +92,7 @@ import flux1DevFLUX1DevNonCommercialLicense from "../../../desktop/licenses/flux
 import flux1SchnellApache20 from "../../../desktop/licenses/flux1-schnell/Apache-2.0.txt?url&no-inline";
 import flux2DevFLUX2DevNonCommercialLicense from "../../../desktop/licenses/flux2-dev/FLUX.2-dev-Non-Commercial-License.txt?url&no-inline";
 import flux2KleinFLUXNonCommercialLicense from "../../../desktop/licenses/flux2-klein/FLUX-Non-Commercial-License.txt?url&no-inline";
+import ideogram46Terms from "../../../desktop/licenses/ideogram-4-6-dev/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL.txt?url&no-inline";
 import ideogram4IdeogramNonCommercialModelAgreement from "../../../desktop/licenses/ideogram-4/Ideogram-Non-Commercial-Model-Agreement.txt?url&no-inline";
 import illustriousXlV1CreativeMLOpenRAILM from "../../../desktop/licenses/illustrious-xl-v1/CreativeML-Open-RAIL++-M.txt?url&no-inline";
 import illustriousXlV2CreativeMLOpenRAILM from "../../../desktop/licenses/illustrious-xl-v2/CreativeML-Open-RAIL-M.txt?url&no-inline";
@@ -270,6 +271,7 @@ const DOCUMENT_URL = {
   "flux1-schnell-apache": flux1SchnellApache20,
   "flux2-dev-flux-2-dev-non-commercial-license": flux2DevFLUX2DevNonCommercialLicense,
   "flux2-klein-flux-non-commercial-license": flux2KleinFLUXNonCommercialLicense,
+  "ideogram-4-6-dev-non-commercial": ideogram46Terms,
   "ideogram-4-ideogram-non-commercial-model-agreement": ideogram4IdeogramNonCommercialModelAgreement,
   "illustrious-xl-v1-creativeml-open-rail-m": illustriousXlV1CreativeMLOpenRAILM,
   "illustrious-xl-v2-creativeml-open-rail-m": illustriousXlV2CreativeMLOpenRAILM,

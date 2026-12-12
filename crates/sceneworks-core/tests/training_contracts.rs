@@ -241,14 +241,13 @@ fn qwen_image_2_1_target_trains_dense_bf16_under_the_research_licence() {
             "licence notice must state {phrase:?}"
         );
     }
-    // Every other target is unrestricted, so the gate binds 2.1 (its T2I target and, since
-    // sc-24161, its instruction-edit twin on the same base) and MiniMax-H3-Image (SW-7103, whose
-    // community licence binds derivatives too) alone.
-    for other in registry.targets.iter().filter(|other| {
-        other.base_model != target.base_model && other.base_model != "minimax_h3_image"
-    }) {
-        assert!(
-            !sceneworks_core::training::training_target_requires_license_acknowledgment(other),
+    for other in &registry.targets {
+        assert_eq!(
+            sceneworks_core::training::training_target_requires_license_acknowledgment(other),
+            matches!(
+                other.base_model.as_str(),
+                "qwen_image_2_1" | "minimax_h3_image" | "ideogram_4_6_dev"
+            ),
             "{}",
             other.id
         );
@@ -370,6 +369,7 @@ fn qwen_image_2_1_edit_target_mirrors_the_t2i_rules_and_caps_references_at_the_m
         target.id != edit.id
             && target.id != "flux3_klein_edit_lora"
             && target.id != "minimax_h3_image_edit_lora"
+            && target.id != "ideogram_4_6_dev_edit_lora"
     }) {
         assert_eq!(
             training_target_max_reference_images(other),
@@ -735,7 +735,7 @@ fn edit_plans_keep_reference_order_and_refuse_bad_shapes() {
 }
 
 /// sc-24161 review: the kernel-level edit floor the worker and the raw route share. Keyed off the
-/// targets' declared reference caps, so only the 2.1 edit kernel is an edit kernel.
+/// targets' declared reference caps.
 #[test]
 fn kernel_edit_shape_floor_follows_the_targets_reference_caps() {
     use sceneworks_core::training::{
@@ -749,6 +749,7 @@ fn kernel_edit_shape_floor_follows_the_targets_reference_caps() {
             "qwen_image_2_1_edit_lora",
             "flux3_klein_edit_lora",
             "minimax_h3_image_edit_lora",
+            "ideogram_4_6_dev_edit_lora",
         ]
         .contains(&target.kernel.as_str())
         {
@@ -3062,14 +3063,16 @@ fn adapter_noise_is_gated_on_the_target_flags() {
         .iter()
         .filter(|target| target.output_kind != TrainingOutputKind::ControlBranch)
         .filter(|target| {
-            // The Iris-3B trainers declare no epic 2123 technique, so they advertise neither flag.
-            let iris = sceneworks_core::training::iris::is_iris_training_kernel(&target.kernel)
-                || sceneworks_core::training::flux3::KERNELS.contains(&target.kernel.as_str());
-            if iris {
+            let has_no_noise =
+                sceneworks_core::training::iris::is_iris_training_kernel(&target.kernel)
+                    || sceneworks_core::training::flux3::KERNELS.contains(&target.kernel.as_str())
+                    || sceneworks_core::training::ideogram::KERNELS
+                        .contains(&target.kernel.as_str());
+            if has_no_noise {
                 assert!(!target_supports_weight_noise(target), "{}", target.id);
                 assert!(!target_supports_gradient_noise(target), "{}", target.id);
             }
-            !iris
+            !has_no_noise
         })
         .collect();
     assert!(!lora_targets.is_empty());
@@ -3143,6 +3146,8 @@ fn resolution_buckets_are_refused_at_submit_on_targets_that_do_not_advertise_the
         [
             "flux3_klein_lora",
             "flux3_klein_edit_lora",
+            "ideogram_4_6_dev_lora",
+            "ideogram_4_6_dev_edit_lora",
             "ltx_2_5_video_lora",
             "iris_3b_generation",
             "iris_3b_depth",
@@ -3225,6 +3230,8 @@ fn depth_anchoring_is_refused_at_submit_on_targets_that_do_not_advertise_it() {
             "minimax_h3_image_edit_lora",
             "flux3_klein_lora",
             "flux3_klein_edit_lora",
+            "ideogram_4_6_dev_lora",
+            "ideogram_4_6_dev_edit_lora",
             "iris_3b_generation",
             "iris_3b_depth",
             "iris_3b_restore"
@@ -3281,6 +3288,8 @@ fn subject_mask_loss_is_refused_at_submit_on_targets_that_do_not_advertise_it() 
             "minimax_h3_image_edit_lora",
             "flux3_klein_lora",
             "flux3_klein_edit_lora",
+            "ideogram_4_6_dev_lora",
+            "ideogram_4_6_dev_edit_lora",
             "ltx_2_5_video_lora",
             "iris_3b_generation",
             "iris_3b_depth",
@@ -3836,6 +3845,8 @@ fn face_losses_are_refused_at_submit_on_targets_that_do_not_advertise_them() {
                 "minimax_h3_image_edit_lora",
                 "flux3_klein_lora",
                 "flux3_klein_edit_lora",
+                "ideogram_4_6_dev_lora",
+                "ideogram_4_6_dev_edit_lora",
                 "iris_3b_generation",
                 "iris_3b_depth",
                 "iris_3b_restore"
@@ -4900,4 +4911,75 @@ fn pixel_space_aux_losses_default_to_the_low_noise_window() {
             other => panic!("{min_key}: expected a {max_key} field error, got {other:?}"),
         }
     }
+}
+
+#[test]
+fn ideogram_46_training_plans_validate_captioned_and_paired_datasets() {
+    use sceneworks_core::training::ideogram;
+
+    let mut dataset = dataset_fixture();
+    dataset.items.truncate(1);
+    let build = |edit: bool, dataset: &TrainingDataset| {
+        let target = ideogram::target(edit);
+        build_training_plan(BuildTrainingPlan {
+            job_id: "job_ideogram_46",
+            config: target.defaults.clone(),
+            target: &target,
+            dataset,
+            preset: None,
+            lora_id: "ideogram_training",
+            base_model_path: "/data/models/ideogram_4_6_dev".to_owned(),
+            dataset_root: Path::new("/data/training/ideogram"),
+            output_dir: Path::new("/data/loras/ideogram_training"),
+            file_name: "adapter.safetensors".to_owned(),
+            created_at: "2026-12-09T00:00:00Z".to_owned(),
+        })
+    };
+    dataset.items[0].caption.text = "A black cat beside a blue lamp".to_owned();
+    let captioned = build(false, &dataset).expect("captioned target builds");
+    assert_eq!(captioned.target.kernel, ideogram::CAPTIONED_KERNEL);
+    assert!(captioned.dataset.items[0].reference_image_paths.is_empty());
+    assert!(build(true, &dataset)
+        .unwrap_err()
+        .to_string()
+        .contains("at least one"));
+
+    dataset.items[0].references = vec![serde_json::from_value::<TrainingDatasetReference>(json!({
+        "path": "images/reference.png",
+    }))
+    .expect("reference")];
+    dataset.items[0].caption.text = "Change the lamp to blue".to_owned();
+    let edit = build(true, &dataset).expect("edit target builds");
+    assert_eq!(edit.target.kernel, ideogram::EDIT_KERNEL);
+    assert_eq!(edit.target.base_model, ideogram::BASE_ID);
+    let expected = Path::new("/data/training/ideogram")
+        .join("images")
+        .join("reference.png");
+    assert_eq!(
+        edit.dataset.items[0].reference_image_paths,
+        [expected.display().to_string()]
+    );
+    let mut escaped = dataset.clone();
+    escaped.items[0].references[0].path = "../outside.png".to_owned();
+    assert!(build(true, &escaped)
+        .unwrap_err()
+        .to_string()
+        .contains("relative to the dataset root"));
+    assert!(build(false, &dataset)
+        .unwrap_err()
+        .to_string()
+        .contains("captioned images only"));
+
+    dataset.items[0].caption.text.clear();
+    assert!(build(true, &dataset)
+        .unwrap_err()
+        .to_string()
+        .contains("how to edit"));
+    dataset.items[0].caption.text = "Change the lamp to blue".to_owned();
+    let reference = dataset.items[0].references[0].clone();
+    dataset.items[0].references.push(reference);
+    assert!(build(true, &dataset)
+        .unwrap_err()
+        .to_string()
+        .contains("at most 1"));
 }

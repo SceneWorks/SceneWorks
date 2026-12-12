@@ -174,9 +174,180 @@ fn memoized_file_sha256(path: &Path, len: u64) -> std::io::Result<String> {
     Ok(digest)
 }
 
-/// Judge the derived snapshot at `dir` against `derivation`'s pinned weights identity. Only the
-/// weights file is checked here; the engine re-verifies the whole snapshot (every copied file and
-/// its conversion manifest) when it loads it.
+/// Resolve the immutable receipt and all the files the selected Ideogram 4.6 catalog row names.
+/// A derived row consumes the original snapshot, whose receipt records its source variant.
+pub fn ideogram46_snapshot_dir(data_dir: &Path, row: &Value) -> Result<PathBuf, String> {
+    let tier = row
+        .pointer("/localDerivation/fromVariant")
+        .or_else(|| row.get("variant"))
+        .and_then(Value::as_str)
+        .ok_or("Ideogram 4.6 download is missing its variant")?;
+    let repo = row.get("repo").and_then(Value::as_str).unwrap_or("");
+    let revision = row.get("revision").and_then(Value::as_str).unwrap_or("");
+    let dir = crate::produced_artifacts::huggingface_receipt_weights_dir_at_revision(
+        data_dir,
+        repo,
+        revision,
+        Some(crate::image_request::ideogram46::ID),
+        Some(tier),
+    )
+    .ok_or_else(|| {
+        format!("Install Ideogram 4.6 Dev {tier} from pinned {repo}@{revision} in Model Manager")
+    })?;
+    // The catalog uses exact files for these releases. A partial receipt cannot silently re-use
+    // another precision or cause the provider to discover a newer Hub revision.
+    for file in row
+        .get("files")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let name = file
+            .as_str()
+            .ok_or_else(|| "Invalid model member".to_owned())?;
+        let path = dir.join(name);
+        if !path.is_file() {
+            return Err(format!("Reinstall Ideogram 4.6 Dev {tier}; missing {name}"));
+        }
+        crate::produced_artifacts::flux3_snapshot_member(&dir, &path, false)?;
+    }
+    Ok(dir)
+}
+
+/// The pinned affine manifest names every runtime, agreement and notice file. Recheck its
+/// content when any member changes and reuse a successful verification while their stamps match.
+/// The production catalog pin for one locally converted Ideogram 4.6 tier.
+pub fn ideogram46_catalog_pack(
+    tier: crate::image_request::ideogram46_artifacts::AffineTier,
+) -> Option<LocalDerivation> {
+    use crate::image_request::{ideogram46, ideogram46_artifacts as artifacts};
+    crate::registry::builtin_model_spec(ideogram46::ID)?
+        .product
+        .fields
+        .get("downloads")?
+        .as_array()?
+        .iter()
+        .filter(|row| {
+            row["variant"] == tier.label()
+                && row["repo"] == artifacts::BF16_SOURCE_REPO
+                && row["revision"] == artifacts::BF16_SOURCE_REVISION
+                && row["coRequisite"] != true
+        })
+        .filter_map(local_derivation)
+        .find(|derivation| {
+            derivation.from_variant == "bf16"
+                && derivation.conversion == tier.conversion_id()
+                && derivation.weights_file == artifacts::PACK_MANIFEST
+        })
+}
+
+/// Convert the gated BF16 source on CPU, then publish both verified components together.
+/// The caller owns the destination parent and its cleanup.
+pub fn prepare_ideogram46_affine_pack(
+    source: &Path,
+    destination: &Path,
+    tier: crate::image_request::ideogram46_artifacts::AffineTier,
+) -> Result<(), String> {
+    use crate::image_request::ideogram46_artifacts::pack_dev_snapshot;
+    let derivation = ideogram46_catalog_pack(tier).ok_or_else(|| {
+        format!(
+            "Ideogram 4.6 {} requires a qualified conversion manifest",
+            tier.label()
+        )
+    })?;
+    let parent = destination
+        .parent()
+        .ok_or("Ideogram affine package has no destination parent")?;
+    let staging = tempfile::Builder::new()
+        .prefix(".ideogram-pack-")
+        .tempdir_in(parent)
+        .map_err(|error| error.to_string())?;
+    let pack = staging.path().join("pack");
+    pack_dev_snapshot(source, &pack, tier).map_err(|error| error.to_string())?;
+    match derived_snapshot_state(&pack, &derivation) {
+        DerivedSnapshotState::Verified => (),
+        DerivedSnapshotState::Absent => {
+            return Err("Ideogram affine converter produced no package".to_owned())
+        }
+        DerivedSnapshotState::Invalid(reason) => {
+            return Err(format!(
+                "Ideogram 4.6 {} pack does not match the catalog: {reason}",
+                tier.label()
+            ));
+        }
+    }
+    if std::fs::symlink_metadata(destination).is_ok() {
+        return Err("Ideogram affine package destination already exists".to_owned());
+    }
+    std::fs::rename(&pack, destination).map_err(|error| error.to_string())
+}
+
+fn verified_ideogram46_pack(
+    dir: &Path,
+    derivation: &LocalDerivation,
+    tier: crate::image_request::ideogram46_artifacts::AffineTier,
+) -> Result<(), String> {
+    use crate::image_request::ideogram46_artifacts::{verify_dev_pack, PACK_MANIFEST};
+    if derivation.weights_file != PACK_MANIFEST {
+        return Err("Ideogram affine conversion requires its pinned pack manifest".to_owned());
+    }
+    let manifest: Value =
+        serde_json::from_slice(&std::fs::read(dir.join(PACK_MANIFEST)).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+    let files = manifest
+        .get("files")
+        .and_then(Value::as_object)
+        .ok_or("Ideogram affine pack is missing its file inventory")?;
+    // Include each directory so adding a foreign member invalidates the native inventory check.
+    let mut names = std::collections::BTreeSet::from([PACK_MANIFEST]);
+    for name in files.keys() {
+        crate::safe_path::resolve_local_file(dir, name).map_err(|error| error.to_string())?;
+        names.insert(name.as_str());
+        let mut parent = Path::new(name).parent();
+        while let Some(folder) = parent
+            .and_then(Path::to_str)
+            .filter(|path| !path.is_empty())
+        {
+            names.insert(folder);
+            parent = Path::new(folder).parent();
+        }
+    }
+    let names: Vec<_> = names.into_iter().collect();
+    let root_modified = || {
+        std::fs::metadata(dir)
+            .and_then(|md| md.modified())
+            .map_err(|e| e.to_string())
+    };
+    let root_stamp = root_modified()?;
+    let stamp = crate::download_receipt::resolved_files_tree_stamp(dir, &names)
+        .map_err(|e| e.to_string())?;
+    type PackStamp = (String, String, std::time::SystemTime);
+    static VERIFIED: std::sync::OnceLock<std::sync::Mutex<BTreeMap<PathBuf, PackStamp>>> =
+        std::sync::OnceLock::new();
+    let cache = VERIFIED.get_or_init(Default::default);
+    let identity = (derivation.weights_sha256.clone(), stamp, root_stamp);
+    if cache
+        .lock()
+        .ok()
+        .is_some_and(|cache| cache.get(dir) == Some(&identity))
+    {
+        return Ok(());
+    }
+    verify_dev_pack(dir, tier).map_err(|e| e.to_string())?;
+    if crate::download_receipt::resolved_files_tree_stamp(dir, &names).map_err(|e| e.to_string())?
+        != identity.1
+        || root_modified()? != root_stamp
+    {
+        return Err("Ideogram affine package changed during verification".to_owned());
+    }
+    if let Ok(mut cache) = cache.lock() {
+        cache.insert(dir.to_owned(), identity);
+    }
+    Ok(())
+}
+
+/// Verify the catalog-pinned artifact. For an Ideogram affine pack the artifact is a manifest
+/// covering both native components and their license files.
 pub fn derived_snapshot_state(dir: &Path, derivation: &LocalDerivation) -> DerivedSnapshotState {
     let Some(file_name) = safe_path_segment(&derivation.weights_file) else {
         return DerivedSnapshotState::Invalid(format!(
@@ -199,7 +370,15 @@ pub fn derived_snapshot_state(dir: &Path, derivation: &LocalDerivation) -> Deriv
         ));
     }
     match memoized_file_sha256(&weights, metadata.len()) {
-        Ok(digest) if digest == derivation.weights_sha256 => DerivedSnapshotState::Verified,
+        Ok(digest) if digest == derivation.weights_sha256 => {
+            match crate::image_request::ideogram46_affine_conversion(&derivation.conversion) {
+                Some(tier) => verified_ideogram46_pack(dir, derivation, tier)
+                    .map_or_else(DerivedSnapshotState::Invalid, |()| {
+                        DerivedSnapshotState::Verified
+                    }),
+                None => DerivedSnapshotState::Verified,
+            }
+        }
         Ok(digest) => DerivedSnapshotState::Invalid(format!(
             "{file_name} hashes to {digest}, the pinned derivation is {}",
             derivation.weights_sha256

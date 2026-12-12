@@ -3834,6 +3834,609 @@
       }
     },
     {
+      "id": "ideogram_4_6_dev:candle:bf16:base:base:ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-bf16:imc-f9c905ff071e5f1f6fef",
+      "modelQuantId": "ideogram_4_6_dev:candle:bf16",
+      "modelId": "ideogram_4_6_dev",
+      "modelFamily": "ideogram-4-6-dev",
+      "route": "ideogram_4_6_dev",
+      "provider": "ideogram_4_6_dev",
+      "backend": "candle",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "edit_image",
+      "overlay": null,
+      "referenceCount": 1,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-7490/ideogram-4-6-dev-bf16-candle-evidence.json",
+        "sha256": "6e1a74bd3448c5a6e3ee95061ff650958664e9c3d4a73537415fc4bb8006c032",
+        "recordId": "imc-f9c905ff071e5f1f6fef",
+        "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-bf16",
+        "loaderClosureDigest": "4d7829315c597bd502f9a2e1a110768fc6261a6ef4fda54859325e93497d0fe1"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 41629515776,
+        "denoise": 35692478464,
+        "decode": 40725643264
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 41629515776,
+        "denoise": 35692478464,
+        "decode": 40725643264
+      },
+      "overallAllocatorEnvelopeBytes": 41629515776,
+      "componentBytes": {
+        "conditioning": 13230319933,
+        "transformer": 24570594161,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 18,
+        "headDim": 256,
+        "transformerBlocks": 34,
+        "patchSize": 2,
+        "latentChannels": 32,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "ideogram_4_6_dev:candle:fp8:base:base:ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-fp8:imc-c744423a6deed93133a1",
+      "modelQuantId": "ideogram_4_6_dev:candle:fp8",
+      "modelId": "ideogram_4_6_dev",
+      "modelFamily": "ideogram-4-6-dev",
+      "route": "ideogram_4_6_dev",
+      "provider": "ideogram_4_6_dev",
+      "backend": "candle",
+      "tier": "fp8",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "edit_image",
+      "overlay": null,
+      "referenceCount": 1,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-7490/ideogram-4-6-dev-fp8-candle-evidence.json",
+        "sha256": "ce8caa4f2e13d6586c58fdddf71c4124a3d7de175151c537a393f734bab546df",
+        "recordId": "imc-c744423a6deed93133a1",
+        "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-fp8",
+        "loaderClosureDigest": "4d7829315c597bd502f9a2e1a110768fc6261a6ef4fda54859325e93497d0fe1"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 25392316416,
+        "denoise": 19453181952,
+        "decode": 24385683456
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 25392316416,
+        "denoise": 19453181952,
+        "decode": 24385683456
+      },
+      "overallAllocatorEnvelopeBytes": 25392316416,
+      "componentBytes": {
+        "conditioning": 6329203196,
+        "transformer": 11754234506,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 18,
+        "headDim": 256,
+        "transformerBlocks": 34,
+        "patchSize": 2,
+        "latentChannels": 32,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "ideogram_4_6_dev:candle:int8-convrot:base:base:ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-int8-convrot:imc-5a93c30653e429e1d441",
+      "modelQuantId": "ideogram_4_6_dev:candle:int8-convrot",
+      "modelId": "ideogram_4_6_dev",
+      "modelFamily": "ideogram-4-6-dev",
+      "route": "ideogram_4_6_dev",
+      "provider": "ideogram_4_6_dev",
+      "backend": "candle",
+      "tier": "int8-convrot",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "edit_image",
+      "overlay": null,
+      "referenceCount": 1,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-7490/ideogram-4-6-dev-int8-convrot-candle-evidence.json",
+        "sha256": "1bc365e377f39b55be33eacd9a9b3ca82999179030e3c0e39237ccf04643892a",
+        "recordId": "imc-5a93c30653e429e1d441",
+        "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-int8-convrot",
+        "loaderClosureDigest": "4d7829315c597bd502f9a2e1a110768fc6261a6ef4fda54859325e93497d0fe1"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 25231884288,
+        "denoise": 19250806784,
+        "decode": 24250417152
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 25231884288,
+        "denoise": 19250806784,
+        "decode": 24250417152
+      },
+      "overallAllocatorEnvelopeBytes": 25231884288,
+      "componentBytes": {
+        "conditioning": 6687616389,
+        "transformer": 12419859007,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 18,
+        "headDim": 256,
+        "transformerBlocks": 34,
+        "patchSize": 2,
+        "latentChannels": 32,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "ideogram_4_6_dev:candle:nf4:base:base:ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-nf4:imc-28f6486047b5c02be469",
+      "modelQuantId": "ideogram_4_6_dev:candle:nf4",
+      "modelId": "ideogram_4_6_dev",
+      "modelFamily": "ideogram-4-6-dev",
+      "route": "ideogram_4_6_dev",
+      "provider": "ideogram_4_6_dev",
+      "backend": "candle",
+      "tier": "nf4",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "edit_image",
+      "overlay": null,
+      "referenceCount": 1,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-7490/ideogram-4-6-dev-nf4-candle-evidence.json",
+        "sha256": "b4c0b01dd0dfbf3423d5e91937ff44e101264e6e4a75d779e8576cbaec85ce2a",
+        "recordId": "imc-28f6486047b5c02be469",
+        "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-nf4",
+        "loaderClosureDigest": "4d7829315c597bd502f9a2e1a110768fc6261a6ef4fda54859325e93497d0fe1"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 18743296000,
+        "denoise": 12805210112,
+        "decode": 17804820480
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 18743296000,
+        "denoise": 12805210112,
+        "decode": 17804820480
+      },
+      "overallAllocatorEnvelopeBytes": 18743296000,
+      "componentBytes": {
+        "conditioning": 3913054871,
+        "transformer": 7267101903,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 18,
+        "headDim": 256,
+        "transformerBlocks": 34,
+        "patchSize": 2,
+        "latentChannels": 32,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "ideogram_4_6_dev:candle:q4:base:base:ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-q4:imc-7d28a6f01b2bf2754b6e",
+      "modelQuantId": "ideogram_4_6_dev:candle:q4",
+      "modelId": "ideogram_4_6_dev",
+      "modelFamily": "ideogram-4-6-dev",
+      "route": "ideogram_4_6_dev",
+      "provider": "ideogram_4_6_dev",
+      "backend": "candle",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "edit_image",
+      "overlay": null,
+      "referenceCount": 1,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-7490/ideogram-4-6-dev-q4-candle-evidence.json",
+        "sha256": "029fca73b1b5161ad33a84c7132a118e0bf8acaa11f6370547b38cd960914321",
+        "recordId": "imc-7d28a6f01b2bf2754b6e",
+        "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-q4",
+        "loaderClosureDigest": "4d7829315c597bd502f9a2e1a110768fc6261a6ef4fda54859325e93497d0fe1"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 19651362816,
+        "denoise": 13851688960,
+        "decode": 18278776832
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 19651362816,
+        "denoise": 13851688960,
+        "decode": 18278776832
+      },
+      "overallAllocatorEnvelopeBytes": 19651362816,
+      "componentBytes": {
+        "conditioning": 13230319933,
+        "transformer": 24570594161,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 18,
+        "headDim": 256,
+        "transformerBlocks": 34,
+        "patchSize": 2,
+        "latentChannels": 32,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "ideogram_4_6_dev:candle:q8:base:base:ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-q8:imc-e1cdb40f7064c5a372ea",
+      "modelQuantId": "ideogram_4_6_dev:candle:q8",
+      "modelId": "ideogram_4_6_dev",
+      "modelFamily": "ideogram-4-6-dev",
+      "route": "ideogram_4_6_dev",
+      "provider": "ideogram_4_6_dev",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "edit_image",
+      "overlay": null,
+      "referenceCount": 1,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-7490/ideogram-4-6-dev-q8-candle-evidence.json",
+        "sha256": "483a6c16c63eac1b6013ba5b6e12f78b952043ae29aaa2a80de03b61d4ec2f84",
+        "recordId": "imc-e1cdb40f7064c5a372ea",
+        "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-q8",
+        "loaderClosureDigest": "4d7829315c597bd502f9a2e1a110768fc6261a6ef4fda54859325e93497d0fe1"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 27877441536,
+        "denoise": 22109224960,
+        "decode": 26571964416
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 27877441536,
+        "denoise": 22109224960,
+        "decode": 26571964416
+      },
+      "overallAllocatorEnvelopeBytes": 27877441536,
+      "componentBytes": {
+        "conditioning": 13230319933,
+        "transformer": 24570594161,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 18,
+        "headDim": 256,
+        "transformerBlocks": 34,
+        "patchSize": 2,
+        "latentChannels": 32,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "ideogram_4_6_dev:mlx:bf16:base:base:ideogram-4-6-dev-bf16-mlx-shared-ladder-v1:imc-f0a6845bc60c78c03923",
+      "modelQuantId": "ideogram_4_6_dev:mlx:bf16",
+      "modelId": "ideogram_4_6_dev",
+      "modelFamily": "ideogram-4-6-dev",
+      "route": "ideogram_4_6_dev",
+      "provider": "ideogram_4_6_dev",
+      "backend": "mlx",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "edit_image",
+      "overlay": null,
+      "referenceCount": 1,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-7490/ideogram-4-6-dev-bf16-mlx-evidence.json",
+        "sha256": "044baf4d7650421273f2fa0e3053b117c2df53916e27f1400f4be26e4ceba01a",
+        "recordId": "imc-f0a6845bc60c78c03923",
+        "calibrationFingerprint": "ideogram-4-6-dev-bf16-mlx-shared-ladder-v1",
+        "loaderClosureDigest": "4e1201614d335200c285d0ea795481380f08a5b250fdfeda2793d67093f11c97"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 40267464282,
+        "denoise": 36345392732,
+        "decode": 43339611752
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 56610619288,
+        "denoise": 36345392732,
+        "decode": 43339611752
+      },
+      "overallAllocatorEnvelopeBytes": 59682766758,
+      "componentBytes": {
+        "conditioning": 13230319933,
+        "transformer": 24570594161,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 18,
+        "headDim": 256,
+        "transformerBlocks": 34,
+        "patchSize": 2,
+        "latentChannels": 32,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "ideogram_4_6_dev:mlx:q4:base:base:ideogram4-mlx-registry-behavior-v1-dev-bf16-q4-affine-g64:imc-fa00e00a09b73a7ee85b",
+      "modelQuantId": "ideogram_4_6_dev:mlx:q4",
+      "modelId": "ideogram_4_6_dev",
+      "modelFamily": "ideogram-4-6-dev",
+      "route": "ideogram_4_6_dev",
+      "provider": "ideogram_4_6_dev",
+      "backend": "mlx",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "edit_image",
+      "overlay": null,
+      "referenceCount": 1,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-7490/ideogram-4-6-dev-q4-mlx-evidence.json",
+        "sha256": "adbc76b5aa18b4d1d344269128c59e49f8270c303af1821090daac01140b4766",
+        "recordId": "imc-fa00e00a09b73a7ee85b",
+        "calibrationFingerprint": "ideogram4-mlx-registry-behavior-v1-dev-bf16-q4-affine-g64",
+        "loaderClosureDigest": "4e1201614d335200c285d0ea795481380f08a5b250fdfeda2793d67093f11c97"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 16944650842,
+        "denoise": 12753996380,
+        "decode": 20016798312
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 32602932120,
+        "denoise": 12753996380,
+        "decode": 20016798312
+      },
+      "overallAllocatorEnvelopeBytes": 35675079590,
+      "componentBytes": {
+        "conditioning": 13230319933,
+        "transformer": 24570594161,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 18,
+        "headDim": 256,
+        "transformerBlocks": 34,
+        "patchSize": 2,
+        "latentChannels": 32,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "ideogram_4_6_dev:mlx:q8:base:base:ideogram4-mlx-registry-behavior-v1-dev-bf16-q8-affine-g64:imc-26af60d0f751ee3455b8",
+      "modelQuantId": "ideogram_4_6_dev:mlx:q8",
+      "modelId": "ideogram_4_6_dev",
+      "modelFamily": "ideogram-4-6-dev",
+      "route": "ideogram_4_6_dev",
+      "provider": "ideogram_4_6_dev",
+      "backend": "mlx",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "edit_image",
+      "overlay": null,
+      "referenceCount": 1,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-7490/ideogram-4-6-dev-q8-mlx-evidence.json",
+        "sha256": "e6a16ba3142f14a9720803725250f5235c8b63a5e2b619285978584f32a13322",
+        "recordId": "imc-26af60d0f751ee3455b8",
+        "calibrationFingerprint": "ideogram4-mlx-registry-behavior-v1-dev-bf16-q8-affine-g64",
+        "loaderClosureDigest": "4e1201614d335200c285d0ea795481380f08a5b250fdfeda2793d67093f11c97"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 25057679962,
+        "denoise": 20694436444,
+        "decode": 28129827432
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 40621245336,
+        "denoise": 20694436444,
+        "decode": 28129827432
+      },
+      "overallAllocatorEnvelopeBytes": 43693392806,
+      "componentBytes": {
+        "conditioning": 13230319933,
+        "transformer": 24570594161,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 18,
+        "headDim": 256,
+        "transformerBlocks": 34,
+        "patchSize": 2,
+        "latentChannels": 32,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "ideogram_4_turbo:candle:bf16:base:base:ideogram4-candle-request-scoped-staged-residency-v1-turbo-bf16:imc-809dfa79cda8fb5d3938",
       "modelQuantId": "ideogram_4_turbo:candle:bf16",
       "modelId": "ideogram_4_turbo",
@@ -24296,6 +24899,621 @@
       "modeComponentBytes": {
         "edit_image": 167772160,
         "image_inpaint": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 18,
+        "headDim": 256,
+        "transformerBlocks": 34,
+        "patchSize": 2,
+        "latentChannels": 32,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:ideogram_4_6_dev:candle:bf16:base:base:optimized:ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-bf16:imc-f57efeb16f9cf9a4db15",
+      "modelQuantId": "ideogram_4_6_dev:candle:bf16",
+      "modelId": "ideogram_4_6_dev",
+      "modelFamily": "ideogram-4-6-dev",
+      "route": "ideogram_4_6_dev",
+      "provider": "ideogram_4_6_dev",
+      "backend": "candle",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "edit_image",
+      "overlay": null,
+      "referenceCount": 1,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-7490/ideogram-4-6-dev-bf16-candle-optimized-evidence.json",
+        "sha256": "1134039dee4d145b366e0c3dec2d68a10bb4c54d259dff66d803252dd208aa43",
+        "recordId": "imc-f57efeb16f9cf9a4db15",
+        "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-bf16",
+        "loaderClosureDigest": "4d7829315c597bd502f9a2e1a110768fc6261a6ef4fda54859325e93497d0fe1"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 36853252096,
+        "denoise": 33866907648,
+        "decode": 32222740480
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 36853252096,
+        "denoise": 33866907648,
+        "decode": 32222740480
+      },
+      "overallAllocatorEnvelopeBytes": 36853252096,
+      "componentBytes": {
+        "conditioning": 13230319933,
+        "transformer": 24570594161,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 18,
+        "headDim": 256,
+        "transformerBlocks": 34,
+        "patchSize": 2,
+        "latentChannels": 32,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:ideogram_4_6_dev:candle:fp8:base:base:optimized:ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-fp8:imc-683c922555bb858f283e",
+      "modelQuantId": "ideogram_4_6_dev:candle:fp8",
+      "modelId": "ideogram_4_6_dev",
+      "modelFamily": "ideogram-4-6-dev",
+      "route": "ideogram_4_6_dev",
+      "provider": "ideogram_4_6_dev",
+      "backend": "candle",
+      "tier": "fp8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "edit_image",
+      "overlay": null,
+      "referenceCount": 1,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-7490/ideogram-4-6-dev-fp8-candle-optimized-evidence.json",
+        "sha256": "2c3c6bb25243a5add3c183058ee9098ddacc23b0aa59af3022f54a274374da04",
+        "recordId": "imc-683c922555bb858f283e",
+        "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-fp8",
+        "loaderClosureDigest": "4d7829315c597bd502f9a2e1a110768fc6261a6ef4fda54859325e93497d0fe1"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 8914993152,
+        "denoise": 3548381184,
+        "decode": 4051697664
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 8914993152,
+        "denoise": 3548381184,
+        "decode": 4051697664
+      },
+      "overallAllocatorEnvelopeBytes": 8914993152,
+      "componentBytes": {
+        "conditioning": 6329203196,
+        "transformer": 11754234506,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 18,
+        "headDim": 256,
+        "transformerBlocks": 34,
+        "patchSize": 2,
+        "latentChannels": 32,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:ideogram_4_6_dev:candle:int8-convrot:base:base:optimized:ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-int8-convrot:imc-fb638923a02f0041e792",
+      "modelQuantId": "ideogram_4_6_dev:candle:int8-convrot",
+      "modelId": "ideogram_4_6_dev",
+      "modelFamily": "ideogram-4-6-dev",
+      "route": "ideogram_4_6_dev",
+      "provider": "ideogram_4_6_dev",
+      "backend": "candle",
+      "tier": "int8-convrot",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "edit_image",
+      "overlay": null,
+      "referenceCount": 1,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-7490/ideogram-4-6-dev-int8-convrot-candle-optimized-evidence.json",
+        "sha256": "e7dd1e93f21bf525ca44a8d7328a5aaf0ccc8b1eb0a363f6494477d4670c0645",
+        "recordId": "imc-fb638923a02f0041e792",
+        "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-int8-convrot",
+        "loaderClosureDigest": "4d7829315c597bd502f9a2e1a110768fc6261a6ef4fda54859325e93497d0fe1"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 8293187584,
+        "denoise": 3798990848,
+        "decode": 4134535168
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 8293187584,
+        "denoise": 3798990848,
+        "decode": 4134535168
+      },
+      "overallAllocatorEnvelopeBytes": 8293187584,
+      "componentBytes": {
+        "conditioning": 6687616389,
+        "transformer": 12419859007,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 18,
+        "headDim": 256,
+        "transformerBlocks": 34,
+        "patchSize": 2,
+        "latentChannels": 32,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:ideogram_4_6_dev:candle:nf4:base:base:optimized:ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-nf4:imc-bf99acd1cbbd844b0ce6",
+      "modelQuantId": "ideogram_4_6_dev:candle:nf4",
+      "modelId": "ideogram_4_6_dev",
+      "modelFamily": "ideogram-4-6-dev",
+      "route": "ideogram_4_6_dev",
+      "provider": "ideogram_4_6_dev",
+      "backend": "candle",
+      "tier": "nf4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "edit_image",
+      "overlay": null,
+      "referenceCount": 1,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-7490/ideogram-4-6-dev-nf4-candle-optimized-evidence.json",
+        "sha256": "d4ab4446144ace76826beacbce234cdb24d3a261558b6550b4307aa19f1d0523",
+        "recordId": "imc-bf99acd1cbbd844b0ce6",
+        "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-nf4",
+        "loaderClosureDigest": "4d7829315c597bd502f9a2e1a110768fc6261a6ef4fda54859325e93497d0fe1"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 8007974912,
+        "denoise": 2943352832,
+        "decode": 4017094656
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 8007974912,
+        "denoise": 2943352832,
+        "decode": 4017094656
+      },
+      "overallAllocatorEnvelopeBytes": 8007974912,
+      "componentBytes": {
+        "conditioning": 3913054871,
+        "transformer": 7267101903,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 18,
+        "headDim": 256,
+        "transformerBlocks": 34,
+        "patchSize": 2,
+        "latentChannels": 32,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:ideogram_4_6_dev:candle:q4:base:base:optimized:ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-q4:imc-2a35ad5e89fecf0ae848",
+      "modelQuantId": "ideogram_4_6_dev:candle:q4",
+      "modelId": "ideogram_4_6_dev",
+      "modelFamily": "ideogram-4-6-dev",
+      "route": "ideogram_4_6_dev",
+      "provider": "ideogram_4_6_dev",
+      "backend": "candle",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "edit_image",
+      "overlay": null,
+      "referenceCount": 1,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-7490/ideogram-4-6-dev-q4-candle-optimized-evidence.json",
+        "sha256": "594fd283445cf7a83cf8055409292f46663806fc6e286978dda118eac55ca49a",
+        "recordId": "imc-2a35ad5e89fecf0ae848",
+        "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-q4",
+        "loaderClosureDigest": "4d7829315c597bd502f9a2e1a110768fc6261a6ef4fda54859325e93497d0fe1"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 6699352064,
+        "denoise": 3715104768,
+        "decode": 3446669312
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 6699352064,
+        "denoise": 3715104768,
+        "decode": 3446669312
+      },
+      "overallAllocatorEnvelopeBytes": 6699352064,
+      "componentBytes": {
+        "conditioning": 13230319933,
+        "transformer": 24570594161,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 18,
+        "headDim": 256,
+        "transformerBlocks": 34,
+        "patchSize": 2,
+        "latentChannels": 32,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:ideogram_4_6_dev:candle:q8:base:base:optimized:ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-q8:imc-11cbd1e3d1a57b96e39a",
+      "modelQuantId": "ideogram_4_6_dev:candle:q8",
+      "modelId": "ideogram_4_6_dev",
+      "modelFamily": "ideogram-4-6-dev",
+      "route": "ideogram_4_6_dev",
+      "provider": "ideogram_4_6_dev",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "edit_image",
+      "overlay": null,
+      "referenceCount": 1,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-7490/ideogram-4-6-dev-q8-candle-optimized-evidence.json",
+        "sha256": "0f4471705f47e2778273401e3455805a03487dc08ffd9d36fc6fce85bf2b257e",
+        "recordId": "imc-11cbd1e3d1a57b96e39a",
+        "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-q8",
+        "loaderClosureDigest": "4d7829315c597bd502f9a2e1a110768fc6261a6ef4fda54859325e93497d0fe1"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 10055843840,
+        "denoise": 4521459712,
+        "decode": 3917479936
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 10055843840,
+        "denoise": 4521459712,
+        "decode": 3917479936
+      },
+      "overallAllocatorEnvelopeBytes": 10055843840,
+      "componentBytes": {
+        "conditioning": 13230319933,
+        "transformer": 24570594161,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 18,
+        "headDim": 256,
+        "transformerBlocks": 34,
+        "patchSize": 2,
+        "latentChannels": 32,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:ideogram_4_6_dev:mlx:bf16:base:base:optimized:ideogram-4-6-dev-bf16-mlx-shared-ladder-v1:imc-21ee8e763c198de1ede1",
+      "modelQuantId": "ideogram_4_6_dev:mlx:bf16",
+      "modelId": "ideogram_4_6_dev",
+      "modelFamily": "ideogram-4-6-dev",
+      "route": "ideogram_4_6_dev",
+      "provider": "ideogram_4_6_dev",
+      "backend": "mlx",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "edit_image",
+      "overlay": null,
+      "referenceCount": 1,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-7490/ideogram-4-6-dev-bf16-mlx-optimized-evidence.json",
+        "sha256": "7029a6eb2b141227bc855f2506de7f8a9416934f61804f71e9b7d3d75dd5b2ed",
+        "recordId": "imc-21ee8e763c198de1ede1",
+        "calibrationFingerprint": "ideogram-4-6-dev-bf16-mlx-shared-ladder-v1",
+        "loaderClosureDigest": "4e1201614d335200c285d0ea795481380f08a5b250fdfeda2793d67093f11c97"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 15142879000,
+        "denoise": 7159063386,
+        "decode": 6900991822
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 15142879000,
+        "denoise": 7159063386,
+        "decode": 6900991822
+      },
+      "overallAllocatorEnvelopeBytes": 15142879000,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 13230319933,
+        "transformer": 24570594161,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 18,
+        "headDim": 256,
+        "transformerBlocks": 34,
+        "patchSize": 2,
+        "latentChannels": 32,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:ideogram_4_6_dev:mlx:q4:base:base:optimized:ideogram4-mlx-registry-behavior-v1-dev-bf16-q4-affine-g64:imc-38718b5f5f82e3bbfa71",
+      "modelQuantId": "ideogram_4_6_dev:mlx:q4",
+      "modelId": "ideogram_4_6_dev",
+      "modelFamily": "ideogram-4-6-dev",
+      "route": "ideogram_4_6_dev",
+      "provider": "ideogram_4_6_dev",
+      "backend": "mlx",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "edit_image",
+      "overlay": null,
+      "referenceCount": 1,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-7490/ideogram-4-6-dev-q4-mlx-optimized-evidence.json",
+        "sha256": "d417fd9dadadc46d91123676c6fbe57e8bd642d76b99504435f65acfe4cbc88d",
+        "recordId": "imc-38718b5f5f82e3bbfa71",
+        "calibrationFingerprint": "ideogram4-mlx-registry-behavior-v1-dev-bf16-q4-affine-g64",
+        "loaderClosureDigest": "4e1201614d335200c285d0ea795481380f08a5b250fdfeda2793d67093f11c97"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 5160107800,
+        "denoise": 6733563738,
+        "decode": 6475492174
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 5160107800,
+        "denoise": 6733563738,
+        "decode": 6475492174
+      },
+      "overallAllocatorEnvelopeBytes": 6733563738,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 13230319933,
+        "transformer": 24570594161,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 18,
+        "headDim": 256,
+        "transformerBlocks": 34,
+        "patchSize": 2,
+        "latentChannels": 32,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:ideogram_4_6_dev:mlx:q8:base:base:optimized:ideogram4-mlx-registry-behavior-v1-dev-bf16-q8-affine-g64:imc-5208350cc4e9861aed72",
+      "modelQuantId": "ideogram_4_6_dev:mlx:q8",
+      "modelId": "ideogram_4_6_dev",
+      "modelFamily": "ideogram-4-6-dev",
+      "route": "ideogram_4_6_dev",
+      "provider": "ideogram_4_6_dev",
+      "backend": "mlx",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "edit_image",
+      "overlay": null,
+      "referenceCount": 1,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-7490/ideogram-4-6-dev-q8-mlx-optimized-evidence.json",
+        "sha256": "a747c8b3b47ba380c8031cb467ace210c67e586fdd772c5314d30f0d8c65d52d",
+        "recordId": "imc-5208350cc4e9861aed72",
+        "calibrationFingerprint": "ideogram4-mlx-registry-behavior-v1-dev-bf16-q8-affine-g64",
+        "loaderClosureDigest": "4e1201614d335200c285d0ea795481380f08a5b250fdfeda2793d67093f11c97"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 8632991512,
+        "denoise": 6881609562,
+        "decode": 6623537998
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 8632991512,
+        "denoise": 6881609562,
+        "decode": 6623537998
+      },
+      "overallAllocatorEnvelopeBytes": 8632991512,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 13230319933,
+        "transformer": 24570594161,
+        "decoder": 167772160
       },
       "architectureFacts": {
         "attentionHeads": 18,

@@ -189,7 +189,13 @@ pub fn validate_image_job<A: Serialize, M: Serialize>(
             .source_asset_id
             .as_deref()
             .is_some_and(|id| !id.trim().is_empty());
-    let shape_floor = if has_reference
+    let auto_dev_size = payload.model == crate::image_request::ideogram46::ID
+        && has_reference
+        && payload.width == Some(0)
+        && payload.height == Some(0);
+    let shape_floor = if auto_dev_size {
+        0
+    } else if has_reference
         && (matches!(payload.model.as_str(), "flux3_klein" | "flux3_klein_base")
             || payload.recipe_preset_id.is_some())
     {

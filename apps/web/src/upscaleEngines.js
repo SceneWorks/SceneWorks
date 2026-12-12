@@ -13,7 +13,7 @@
 // helpers so its React/Konva-free contract (and existing importers) are
 // unchanged.
 import { useEffect } from "react";
-import { UPSCALE_ENGINES, upscaleFactorsForEngine } from "./imageJobs.js";
+import { UPSCALE_ENGINES, upscaleFactorsForEngine } from "./upscaleEngineCatalog.js";
 import { IRIS_RESTORE_ENGINE, irisRestoreRunnable } from "./irisRestore.js";
 import { upscaleEngineBlocked } from "./modelEligibility.js";
 
@@ -22,7 +22,7 @@ export {
   upscaleFactorsForEngine,
   upscaleEngineHasSoftness,
   upscaleEngineIsRestoration,
-} from "./imageJobs.js";
+} from "./upscaleEngineCatalog.js";
 
 // The guaranteed-available cross-platform upscaler; the fallback target when a
 // saved/selected engine is gated out on this platform.

@@ -559,6 +559,12 @@ async fn generate_candle_registry_stream_using(
         .as_ref()
         .map_or(0, |references| references.conditioning.len());
     let mut resolved_request = plan.request.clone();
+    let mut dev_inputs =
+        super::conditioning::ideogram46_inputs(settings, job, &resolved_request, project_path)
+            .await?;
+    if let Some(inputs) = &dev_inputs {
+        (resolved_request.width, resolved_request.height) = inputs.geometry.canvas;
+    }
     if let Some(references) = &flux3_references {
         (resolved_request.width, resolved_request.height) = references.plan.output.canvas;
         // Only numeric admission geometry is normalized. Preserve the authored UI mode and the
@@ -670,13 +676,16 @@ async fn generate_candle_registry_stream_using(
     };
     let use_pid = pid_weights.is_some();
     let negative_prompt = resolve_negative_prompt(request, &model);
-    let lane_controls = lane_controls::resolve_lane_request_controls_with_pid(
+    let mut lane_controls = lane_controls::resolve_lane_request_controls_with_pid(
         request,
         &model.descriptor.capabilities,
         guidance,
         negative_prompt.as_deref(),
         use_pid,
     )?;
+    if dev_inputs.is_some() {
+        lane_controls.ideogram46_size = Some((plan.request.width, plan.request.height));
+    }
 
     // Flash attention (sc-3674, SW-7276): the UI Advanced toggle sends `advanced.flashAttn` (default
     // on). The shared candle FlashAttention-2 toggle is process-wide and is set ONCE per job, for
@@ -722,8 +731,10 @@ async fn generate_candle_registry_stream_using(
     let total = work.len();
     // The single-reference + mask slots and the registry editors' ordered `edit_refs`, resolved once
     // — see `resolve_candle_lane_inputs`, which is also what the sc-24110 live-path test drives.
-    let (edit_reference, edit_mask, edit_refs, edit_ref_alpha) =
-        resolve_candle_lane_inputs(request, settings, project_path, is_ideogram)?;
+    let (edit_reference, edit_mask, mut edit_refs, edit_ref_alpha) = match &mut dev_inputs {
+        Some(inputs) => (None, None, std::mem::take(&mut inputs.images), Vec::new()),
+        None => resolve_candle_lane_inputs(request, settings, project_path, is_ideogram)?,
+    };
     // The RefMods and composition a MiniMax-H3-Image request conditions on (SW-7367, SW-7368), read
     // and checked against the reference slots the native references leave before anything loads.
     let (ref_mods, ref_mod_workspace_bytes) = crate::ref_mod_conditioning::load_image_ref_mods(
@@ -948,6 +959,9 @@ async fn generate_candle_registry_stream_using(
     if let Some(plan) = flux3_plan.as_ref() {
         tier = plan.tier.key();
     }
+    if request.model == sceneworks_core::image_request::ideogram46::ID {
+        tier = super::ideogram46::tier(request)?;
+    }
     validate_candle_tier_memory_evidence(&request.model, &request.model_manifest_entry, tier)?;
     let requested_tier = tier;
     // sc-12130: derive Candle residency support from the provider's weights-free descriptor instead of
@@ -1142,7 +1156,8 @@ async fn generate_candle_registry_stream_using(
     // `Keep`. Downtiering NVFP4 to q4/q8 would silently swap the numerics of an explicitly-picked tier —
     // exactly the creative-choice violation SC#5 forbids. Pinned by
     // `nvfp4_tier_is_never_downtiered_by_the_capability_clamp`.
-    let explicit_pick = candle_resolved_tier_pick_is_exact(request);
+    let explicit_pick = request.model == sceneworks_core::image_request::ideogram46::ID
+        || candle_resolved_tier_pick_is_exact(request);
     // FLUX 3's package is request-named and is gated as named: rejected before load if it does
     // not fit, never downtiered to a package the request did not choose.
     if convrot.is_none() && w4a8.is_none() && !explicit_pick && flux3_plan.is_none() {
@@ -1487,6 +1502,11 @@ async fn generate_candle_registry_stream_using(
         // FP8R/NVFP4 are tier identities with no honest bit count on the q4/q8 ladder, so the
         // recipe's `mlxQuantize` bits stay empty and the load quant alone carries the format.
         Some(plan) => plan.quant_and_bits(),
+        None if request.model == sceneworks_core::image_request::ideogram46::ID
+            && matches!(tier, "fp8" | "nf4" | "int8-convrot") =>
+        {
+            (None, None)
+        }
         None => candle_quant_for_resolved_tier(
             request,
             tier,
@@ -1614,6 +1634,7 @@ async fn generate_candle_registry_stream_using(
     )?;
     shared_contract_spec =
         attach_prompt_upsampler(shared_contract_spec, engine_id, request, settings)?;
+    shared_contract_spec = super::ideogram46::attach_tier(shared_contract_spec, request, settings)?;
     if let Some(plan) = flux3_plan.as_ref() {
         shared_contract_spec = plan.attach_components(shared_contract_spec);
     }
@@ -1638,7 +1659,11 @@ async fn generate_candle_registry_stream_using(
     let mut shared_contract_spec = attached_shared_contract_spec.into_load_spec();
     let shared_request_mode = candle_base_memory_request_mode(
         engine_id,
-        if flux3_references.is_some() {
+        if flux3_references.is_some()
+            || dev_inputs
+                .as_ref()
+                .is_some_and(|v| !v.geometry.references.is_empty())
+        {
             "edit_image"
         } else {
             &request.mode
@@ -1721,21 +1746,25 @@ async fn generate_candle_registry_stream_using(
         hires_fix.is_none() && native_batch.is_none(),
     );
     let exact_replay_pin = request.exact_replay_memory_pin();
-    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
-        &request.model,
-        &request.model_manifest_entry,
-        "candle",
-        tier,
-        memory_width,
-        memory_height,
-        native_batch
-            .as_ref()
-            .map_or(1, lane_controls::NativePromptBatch::images),
-        reference_count,
-        legacy_gate_overlay_bytes,
-        shared_admission_mode,
-        exact_replay_pin.is_some(),
-    );
+    let cell_minimum = if dev_inputs.is_none() {
+        crate::admission::image::image_cell_minimum_for_manifest(
+            &request.model,
+            &request.model_manifest_entry,
+            "candle",
+            tier,
+            memory_width,
+            memory_height,
+            native_batch
+                .as_ref()
+                .map_or(1, lane_controls::NativePromptBatch::images),
+            reference_count,
+            legacy_gate_overlay_bytes,
+            shared_admission_mode,
+            exact_replay_pin.is_some(),
+        )
+    } else {
+        None
+    };
     let request_cell_minimum = cell_minimum
         .as_ref()
         .filter(|min| candle_allowed_strategies.allows_minimum(min));
@@ -1753,8 +1782,58 @@ async fn generate_candle_registry_stream_using(
         exact_replay_pin.is_some(),
         candle_allowed_strategies,
     );
-    let shared_memory = if let Some(references) = flux3_references.as_ref() {
-        crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag_and_minimum(
+    let dev_reference_resources = dev_inputs
+        .as_ref()
+        .and_then(|inputs| inputs.reference_resources());
+    let reference_resources = flux3_references
+        .as_ref()
+        .map(|r| &r.resources)
+        .or(dev_reference_resources.as_ref());
+    let ideogram_demand = if let Some(inputs) = &dev_inputs {
+        use crate::memory_strategy::ideogram46::{magic_edit_peak, Demand};
+        let magic_edit = enhance.enabled
+            && !edit_refs.is_empty()
+            && !sceneworks_core::image_request::ideogram46_authored_caption(&prompt);
+        let mut demand = Demand::new(
+            &inputs.geometry,
+            super::ideogram46::tier(request)?,
+            &prompt,
+            enhance.enabled && !magic_edit,
+            native_batch
+                .as_ref()
+                .map_or(1, lane_controls::NativePromptBatch::images),
+        );
+        if let Some(estimate) = demand.as_mut().filter(|_| magic_edit) {
+            let mut caption_request = gen_core::GenerationRequest {
+                prompt: prompt.clone(),
+                width: inputs.geometry.canvas.0,
+                height: inputs.geometry.canvas.1,
+                conditioning: vec![gen_core::Conditioning::MultiReference {
+                    images: std::mem::take(&mut edit_refs),
+                }],
+                ..Default::default()
+            };
+            enhance.apply(
+                &mut caption_request,
+                gen_core::PromptEnhancementSink::default(),
+            );
+            let peak = magic_edit_peak(&weights_dir, &caption_request);
+            let Some(gen_core::Conditioning::MultiReference { images }) =
+                caption_request.conditioning.pop()
+            else {
+                unreachable!("the caption request owns the edit references");
+            };
+            edit_refs = images;
+            estimate.set_magic_peak(peak.map_err(|error| {
+                crate::generation_error("Ideogram 4.6 Magic Prompt admission failed", error)
+            })?);
+        }
+        demand
+    } else {
+        None
+    };
+    let shared_memory = if reference_resources.is_some() || ideogram_demand.is_some() {
+        crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag(
             engine_id,
             &request.model,
             &shared_contract_spec,
@@ -1792,8 +1871,9 @@ async fn generate_candle_registry_stream_using(
                 gen_core::MemoryCacheState::Cold
             },
             prefix_kv_cache_surcharge,
-            Some(&references.resources),
+            reference_resources,
             pag_workspace_bytes,
+            ideogram_demand.as_ref(),
             sdxl_endpoints,
             request_cell_minimum,
         )
@@ -1842,10 +1922,11 @@ async fn generate_candle_registry_stream_using(
             request_cell_minimum,
         )
     }?;
-    if flux3_references.is_some() && shared_memory.is_none() {
-        return Err(WorkerError::InvalidPayload(
-            "FLUX.3 references require a matching provider memory contract and an available device budget; this request cannot use legacy unpriced admission".to_owned(),
-        ));
+    if reference_resources.is_some() && shared_memory.is_none() {
+        return Err(WorkerError::InvalidPayload(format!(
+            "{} references require a matching provider memory contract and an available device budget",
+            request.model
+        )));
     }
     let first_pass_shared_memory = if hires_fix.is_some()
         && matches!(
@@ -1895,6 +1976,7 @@ async fn generate_candle_registry_stream_using(
     // answer "did the receipt price this request?" — and that is exactly the question the executed
     // load policy has to agree with.
     let mut receipt_priced_selection: Option<gen_core::MemoryStrategy> = None;
+    let mut ideogram46_receipt = None;
     // What the admission decided about the prefix KV cache, recorded with each image (epic 25899).
     let mut prefix_kv_cache_plan: Option<crate::execution_planner::PrefixKvCachePlan> = None;
     // Whether the peak carried into the shared admission pipeline already embeds the structural
@@ -1914,7 +1996,8 @@ async fn generate_candle_registry_stream_using(
         crate::admission::image::CandleEquivalentCandidate,
     > = Vec::new();
     if let Some(evaluation) = shared_memory {
-        if receipt_priced_route {
+        ideogram46_receipt.clone_from(&evaluation.ideogram46_receipt);
+        if receipt_priced_route || ideogram46_receipt.is_some() {
             receipt_priced_selection = Some(evaluation.context.selection.strategy);
         } else {
             // sc-22664 (epic 22657 E7): the shared ladder's selection, with the rung the selector
@@ -1975,11 +2058,12 @@ async fn generate_candle_registry_stream_using(
         // Resident is the selector's conservative sentinel, not authority to reconfigure a request.
         // In particular, a later legacy low-VRAM decision may choose sequential residency; carrying a
         // Resident scope would then overwrite that request memory back to resident in configure_request.
-        selected_memory_strategy_context = if sdxl_request_tier_admission {
-            Some(evaluation.context)
-        } else {
-            optimized_shared_memory_context(engine_id, evaluation.context)
-        };
+        selected_memory_strategy_context =
+            if sdxl_request_tier_admission || ideogram46_receipt.is_some() {
+                Some(evaluation.context)
+            } else {
+                optimized_shared_memory_context(engine_id, evaluation.context)
+            };
     }
     if let Some(evaluation) = first_pass_shared_memory {
         has_independent_hires_first_pass = true;
@@ -2970,7 +3054,7 @@ async fn generate_candle_registry_stream_using(
                 // actually priced the request (`receipt_selector_authoritative`); an uncertified
                 // import legitimately produced no receipt and keeps the historical resident path
                 // through the `else` arm below.
-                if is_ideogram {
+                if is_ideogram || ideogram46_receipt.is_some() {
                     let context = memory_strategy_context.as_mut().ok_or_else(|| {
                         WorkerError::InvalidPayload(format!(
                             "{engine_id} cache access is missing its exact pre-load memory context"
@@ -3022,8 +3106,9 @@ async fn generate_candle_registry_stream_using(
                         .as_ref()
                         .map(|context| context.selection.strategy)
                         .unwrap_or(selected_strategy);
-                    let selected_staged = effective_strategy
-                        == gen_core::MemoryStrategy::StagedResidency
+                    let selected_staged = (ideogram46_receipt.is_some()
+                        && generation_memory.is_some_and(|memory| memory.stage_residency))
+                        || effective_strategy == gen_core::MemoryStrategy::StagedResidency
                         || generator
                             .memory_strategy_contract()
                             .is_some_and(|contract| {
@@ -3055,12 +3140,23 @@ async fn generate_candle_registry_stream_using(
                         "{engine_id} loaded provider omitted its sealed memory contract"
                     ))
                 })?;
+                if let Some(expected) = &ideogram46_receipt {
+                    let loaded = crate::candle_memory_strategy::ideogram_physical_receipt_identity(
+                        contract,
+                    )?;
+                    if &loaded != expected {
+                        return Err(WorkerError::InvalidPayload(
+                            "Ideogram 4.6 cached weights differ from the admitted native receipt"
+                                .into(),
+                        ));
+                    }
+                }
                 let facts = contract.asset_facts;
                 // Only these three families expose a singular canonical physical receipt to name in
                 // the disclosure. Chroma and Kolors seal their identity as an ordered overlay
                 // receipt instead, already bound into the selection above; they take the policy
                 // guard without minting a second, weaker receipt here.
-                if is_ideogram || is_sana || is_sd35 {
+                if is_ideogram || is_sana || is_sd35 || ideogram46_receipt.is_some() {
                     let physical_receipt = if is_sana {
                         crate::candle_memory_strategy::sana_physical_receipt_identity(
                             engine_id, contract,

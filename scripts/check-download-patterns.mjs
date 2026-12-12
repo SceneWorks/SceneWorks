@@ -96,8 +96,8 @@
 // `SceneWorks/ltx-2.3-ic-loras` rehost, then repointing both manifest entries. The gate now proves
 // those replacements are ungated instead of carrying either historical waiver.
 //
-// So `gated` is now RECORDED per key and `evidence-gated` is a HARD FAILURE by default, waivable
-// through `KNOWN_REPO_CONDITIONS` on the same terms as a zero-match.
+// The evidence records gating per repo and revision. A gated source needs a catalog entry
+// that explicitly requires the Hugging Face credential and agreement acknowledgment.
 //
 // The same body also carries `id` — the repo HF ACTUALLY served. `fetch` follows the 307 a renamed
 // repo issues, so an entry naming a dead repo resolves silently; `evidence-repo-id-mismatch`
@@ -385,6 +385,11 @@ function indexWaivers({ waivers, keyOf, describe, malformedKind, duplicateKind, 
 export function collectClaims({ models, loras }) {
   const claims = [];
   for (const model of models.models ?? []) {
+    const handlesGatedDownload = model.gated === true &&
+      model.credentialHost === "huggingface.co" &&
+      model.requiresLicenseAcknowledgment === true &&
+      typeof model.licenseNotice === "string" &&
+      model.licenseNotice.trim().length > 0;
     for (const download of model.downloads ?? []) {
       if (download.provider !== "huggingface") continue;
       if (download.pendingArtifact === true) continue;
@@ -396,6 +401,7 @@ export function collectClaims({ models, loras }) {
         repo: download.repo,
         revision: download.revision ?? null,
         declared,
+        handlesGatedDownload,
       });
     }
   }
@@ -550,7 +556,7 @@ export function gradeRecordedEvidence({ claims, evidence, waivers, repoCondition
     // field is the whole correction described in this file's header. `gated:"auto"` is not open
     // access — terms are auto-approved ON ACCEPTANCE, so it still needs a token whose account has
     // accepted the licence, and the worker's token is optional.
-    if (entry.gated) {
+    if (entry.gated && !claim.handlesGatedDownload) {
       noteRepoCondition({
         kind: "evidence-gated",
         claim,
@@ -1313,6 +1319,32 @@ export function runSelfTest({ log = console.log } = {}) {
     );
   } else {
     log("  ok  a well-formed repo waiver absorbs its gated condition");
+  }
+
+  const declaredGate = selfTestBaseline();
+  declaredGate.evidence.repos[0].gated = "auto";
+  const model = {
+    id: declaredGate.claims[0].id,
+    gated: true,
+    credentialHost: "huggingface.co",
+    requiresLicenseAcknowledgment: true,
+    licenseNotice: "Review the checkpoint's agreement before downloading.",
+    downloads: [{
+      provider: "huggingface",
+      variant: "bf16",
+      repo: declaredGate.claims[0].repo,
+      revision: declaredGate.claims[0].revision,
+      files: declaredGate.claims[0].declared,
+    }],
+  };
+  [declaredGate.claims[0]] = collectClaims({ models: { models: [model] }, loras: {} });
+  if (gradeRecordedEvidence(declaredGate).problems.length !== 0) {
+    failures.push("a disclosed publisher gate must retain the pattern checks");
+  }
+  model.requiresLicenseAcknowledgment = false;
+  [declaredGate.claims[0]] = collectClaims({ models: { models: [model] }, loras: {} });
+  if (!gradeRecordedEvidence(declaredGate).problems.some(({ kind }) => kind === "evidence-gated")) {
+    failures.push("missing license acknowledgment must fail a gated claim");
   }
 
   for (const testCase of SELF_TEST_CASES) {

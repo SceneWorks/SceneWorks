@@ -101,6 +101,30 @@ pub fn request_from_stdin() -> Result<Value, String> {
     serde_json::from_str(&input).map_err(|error| format!("parse provider request JSON: {error}"))
 }
 
+/// CPU-only campaign provisioning. Run before constructing a runtime catalog or probing a device.
+pub fn provision_ideogram46_affine(request: &Value) -> Result<Value, String> {
+    use sceneworks_core::image_request::ideogram46_artifacts::AffineTier;
+    use sceneworks_core::model_artifacts::artifact_selection::prepare_ideogram46_affine_pack;
+    let tier = match request.get("tier").and_then(Value::as_str) {
+        Some("q4") => AffineTier::Q4,
+        Some("q8") => AffineTier::Q8,
+        _ => return Err("Ideogram affine provisioning requires q4 or q8".to_owned()),
+    };
+    let directory = |field: &str| {
+        let path = request
+            .get(field)
+            .and_then(Value::as_str)
+            .map(std::path::Path::new)
+            .filter(|path| path.is_absolute())
+            .ok_or_else(|| {
+                format!("Ideogram affine provisioning requires an absolute {field} path")
+            })?;
+        Ok::<_, String>(path)
+    };
+    prepare_ideogram46_affine_pack(directory("source")?, directory("destination")?, tier)?;
+    Ok(json!({ "tier": tier.label(), "verified": true }))
+}
+
 /// Every scalar quality metric a record can carry, in the order the harness names them.
 const QUALITY_METRICS: [&str; 6] = [
     "maximumError",

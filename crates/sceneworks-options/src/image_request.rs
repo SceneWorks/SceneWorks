@@ -1,5 +1,6 @@
 //! Pure image request bounds and ordered reference policy.
 pub mod flux3;
+pub mod ideogram46;
 use crate::contracts::{ImageUpscaleRequest, JsonObject};
 use crate::payload_util::declared_resolution;
 use serde_json::Value;
@@ -62,7 +63,23 @@ pub fn validate_image_request_payload(
         .get("model")
         .and_then(Value::as_str)
         .unwrap_or(DEFAULT_MODEL);
-    let reference_derived = flux3::is_model(model) && !flux3::parse(payload)?.asset_ids.is_empty();
+    if model != ideogram46::ID
+        && payload
+            .get("advanced")
+            .and_then(|advanced| advanced.get("ideogram46"))
+            .is_some_and(|v| !v.is_null())
+    {
+        return Err(format!(
+            "{model}: advanced.ideogram46 requires Ideogram 4.6 Dev"
+        ));
+    }
+    let reference_derived = if model == ideogram46::ID {
+        ideogram46::validate(payload)?;
+        !ideogram46::reference_ids(payload)?.is_empty()
+            && ideogram46::requested_size(payload)?.is_none()
+    } else {
+        flux3::is_model(model) && !flux3::parse(payload)?.asset_ids.is_empty()
+    };
     if !reference_derived {
         let (width, height) =
             default_resolution(entry).unwrap_or((DEFAULT_DIMENSION, DEFAULT_DIMENSION));
@@ -85,11 +102,59 @@ pub fn validate_image_request_payload(
     upscale.validate()
 }
 
+/// Preserve every attachment instance, including repeated pictures.
+pub(super) fn ordered_reference_slots(
+    label: &str,
+    payload: &JsonObject,
+) -> Result<Vec<String>, String> {
+    fn scalar(label: &str, payload: &JsonObject, key: &str) -> Result<Option<String>, String> {
+        match payload.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(id)) if !id.trim().is_empty() => Ok(Some(id.trim().to_owned())),
+            _ => Err(format!(
+                "{label} `{key}` must be a non-blank owned image asset id."
+            )),
+        }
+    }
+    if payload
+        .get("maskAssetId")
+        .is_some_and(|value| !value.is_null())
+    {
+        return Err(format!("{label} reference editing has no mask tensor. Remove maskAssetId; include an annotated image as an ordinary reference instead."));
+    }
+    let mut ids = Vec::new();
+    if let Some(id) = scalar(label, payload, "sourceAssetId")? {
+        ids.push(id);
+    }
+    match payload.get("referenceAssetIds") {
+        None | Some(Value::Null) => {}
+        Some(Value::Array(values)) => {
+            for value in values {
+                let id = value.as_str().filter(|id| !id.trim().is_empty()).ok_or_else(|| {
+                    format!("{label} referenceAssetIds must contain only non-blank owned image asset ids.")
+                })?;
+                ids.push(id.trim().to_owned());
+            }
+        }
+        _ => {
+            return Err(format!(
+                "{label} referenceAssetIds must be an ordered array of owned image asset ids."
+            ))
+        }
+    }
+    if let Some(id) = scalar(label, payload, "referenceAssetId")? {
+        ids.push(id);
+    }
+    Ok(ids)
+}
+
 pub fn ordered_image_reference_ids_for_model(
     model: &str,
     payload: &JsonObject,
 ) -> Option<Vec<String>> {
-    if flux3::is_model(model) {
+    if model == ideogram46::ID {
+        ideogram46::reference_ids(payload).ok()
+    } else if flux3::is_model(model) {
         flux3::reference_ids(payload).ok()
     } else {
         ordered_image_reference_ids(payload)
@@ -101,6 +166,9 @@ pub fn ordered_image_reference_error(
     payload: &JsonObject,
     model_manifest_entry: &JsonObject,
 ) -> Option<String> {
+    if model == ideogram46::ID {
+        return ideogram46::validate(payload).err();
+    }
     if flux3::is_model(model) {
         return flux3::parse(payload).err();
     }

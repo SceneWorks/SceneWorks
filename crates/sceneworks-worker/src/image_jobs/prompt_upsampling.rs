@@ -227,6 +227,16 @@ pub(crate) fn prompt_enhancement_fact_for_model(
                 })?;
             ("fallback", Some(reason.to_owned()))
         }
+        gen_core::PromptEnhancementOutcome::Absent
+            if model == sceneworks_core::image_request::ideogram46::ID
+                && report.effective_prompt == report.original_prompt
+                && report.original_prompt.trim_start().starts_with('{')
+                && report.fallback_reason.is_none()
+                && report.mode.is_none()
+                && report.locked_annotations.is_none() =>
+        {
+            ("absent", None)
+        }
         gen_core::PromptEnhancementOutcome::Absent => {
             return Err(WorkerError::Engine(
                 "enabled prompt enhancement reported an absent outcome".to_owned(),
@@ -240,7 +250,12 @@ pub(crate) fn prompt_enhancement_fact_for_model(
         "fallbackReason": fallback_reason,
     });
     if let Some(mode) = report.mode {
-        if !matches!(mode.as_str(), "t2i" | "i2i" | "t2i_bbox" | "i2i_bbox") {
+        let allowed = if model == sceneworks_core::image_request::ideogram46::ID {
+            matches!(mode.as_str(), "text_to_image" | "image_to_image")
+        } else {
+            matches!(mode.as_str(), "t2i" | "i2i" | "t2i_bbox" | "i2i_bbox")
+        };
+        if !allowed {
             return Err(WorkerError::Engine(
                 "prompt-enhancement report carried an unknown mode".to_owned(),
             ));

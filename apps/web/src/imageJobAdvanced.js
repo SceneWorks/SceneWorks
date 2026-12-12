@@ -1,3 +1,4 @@
+import { isIdeogram46, ideogram46Advanced } from "./ideogram46.js";
 import { isMossImage, isMossEdit, mossWireOptions, mossAccelerated, mossFourStep, mossFlowSampling, buildMossEditJobAdvanced } from "./mossImage.js";
 import { buildStructuredPromptRecipe } from "./ideogramCaption.js";
 import { tierQuantize, isConvRotTier, isNvfp4Tier, isFp8rTier, isW4a8Tier, sourcePrecisionLabel } from "./quantTier.js";
@@ -130,6 +131,8 @@ export function buildImageJobAdvanced(state) {
     phases,
   } = state;
   const selectablePrecision = !sourcePrecisionLabel(selectedModel);
+  const { enhancePrompt: ideogramEnhancePrompt, enhanceMaxTokens, enhanceTemperature, ideogram46 } =
+    isIdeogram46(selectedModel ?? state.model) ? ideogram46Advanced(state.ideogram46) : {};
 
   const moss = isMossImage(selectedModel ?? state.model);
   const mossEdit = isMossEdit(selectedModel ?? state.model, mode);
@@ -228,7 +231,11 @@ export function buildImageJobAdvanced(state) {
     ...(lossyAttention ? { lossyAttention } : {}),
     // FLUX.2-dev caption upsampling (sc-6135): emitted only when the model declares the
     // toggle AND it's on (off-by-default; the worker/engine ignore it for other models).
-    ...(promptEnhance && enhancePrompt ? { enhancePrompt: true } : {}),
+    ...(ideogram46 ? { enhancePrompt: ideogramEnhancePrompt } : promptEnhance && enhancePrompt ? { enhancePrompt: true } : {}),
+    // Keep the authored keys visible to the workflow-share allow-list audit.
+    ...(enhanceMaxTokens !== undefined ? { enhanceMaxTokens } : {}),
+    ...(enhanceTemperature !== undefined ? { enhanceTemperature } : {}),
+    ...(ideogram46 ? { ideogram46 } : {}),
     // Transparency (sc-24113). Emits `transparentBackground: true` ONLY for a genuine request on
     // an alpha-capable model; an opaque render puts nothing new on the wire, so every existing
     // lane's payload stays byte-identical.
@@ -266,7 +273,7 @@ export function buildImageJobAdvanced(state) {
     // Instead send a distinct `convRot: true` the worker maps to the ConvRot LoadSpec construction
     // (weights = Dir(bf16 snapshot) + text_encoder = File(convrot DiT)). Emitted only when the picker
     // is shown AND the picked tier is int8-convrot — disjoint from the mlxQuantize spread above.
-    ...(selectablePrecision && showTierPicker && isConvRotTier(quantTier) ? { convRot: true } : {}),
+    ...(selectablePrecision && !isIdeogram46(selectedModel ?? state.model) && showTierPicker && isConvRotTier(quantTier) ? { convRot: true } : {}),
     // NVFP4 tier (sc-11042, epic 11037): like int8-convrot, NVFP4 is NOT a bits-based quant — E2M1
     // elements + FP8-E4M3 block scales, ~4.5 effective bits/weight — so it can't ride `mlxQuantize`
     // (its `tierQuantize` is null, so the spread above omits it and mlxQuantize stays out of the
@@ -281,7 +288,7 @@ export function buildImageJobAdvanced(state) {
     // FP8R and W4A8 (SW-6135) must identify even a single installed tier (including Simple's hidden
     // picker). Unlike the legacy NVFP4 opt-in, omitting either would request a different format.
     ...(selectablePrecision &&
-      (isFp8rTier(quantTier) || isW4a8Tier(quantTier) ||
+      ((isIdeogram46(selectedModel ?? state.model) && ["fp8","nf4","int8-convrot"].includes(quantTier)) || isFp8rTier(quantTier) || isW4a8Tier(quantTier) ||
         ((showTierPicker || tierExplicit) && isNvfp4Tier(quantTier)))
       ? { quantTier } : {}),
     // PiD decoder (epic 7840, sc-7851): emit usePid:true only when the toggle is shown

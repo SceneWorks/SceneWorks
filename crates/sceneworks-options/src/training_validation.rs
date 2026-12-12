@@ -352,7 +352,9 @@ pub const RESOLUTION_BUCKETS_SUPPORT_LIMIT: &str = "supportsResolutionBuckets";
 /// they bucket by their own `shape_policy` / `aspect_ratio_bucket` options instead. Every other
 /// builtin target advertises [`RESOLUTION_BUCKETS_SUPPORT_LIMIT`].
 #[doc(hidden)]
-pub const RESOLUTION_BUCKETS_UNSUPPORTED_TARGETS: [&str; 6] = [
+pub const RESOLUTION_BUCKETS_UNSUPPORTED_TARGETS: [&str; 8] = [
+    "ideogram_4_6_dev_lora",
+    "ideogram_4_6_dev_edit_lora",
     "flux3_klein_lora",
     "flux3_klein_edit_lora",
     "ltx_2_5_video_lora",

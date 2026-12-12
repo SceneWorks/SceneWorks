@@ -820,22 +820,38 @@ pub fn flux3_derived_tier_dir(
     tier: crate::image_request::Flux3Tier,
     platform: &str,
 ) -> Result<PathBuf, String> {
+    let model_id = manifest_entry
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or("flux3_klein");
+    verified_derived_tier_dir(
+        data_dir,
+        manifest_entry.get("downloads"),
+        model_id,
+        tier.key(),
+        platform,
+    )
+}
+
+/// Return a locally derived tier only if its installed identity matches the selected catalog row.
+pub fn verified_derived_tier_dir(
+    data_dir: &Path,
+    downloads: Option<&Value>,
+    model_id: &str,
+    tier: &str,
+    platform: &str,
+) -> Result<PathBuf, String> {
     use crate::model_artifacts::artifact_selection::{
         derived_snapshot_state, local_derivation, local_derivation_snapshot_dir,
         DerivedSnapshotState,
     };
 
-    let model_id = manifest_entry
-        .get("id")
-        .and_then(Value::as_str)
-        .unwrap_or("flux3_klein");
-    let rows: Vec<&Value> = manifest_entry
-        .get("downloads")
+    let rows: Vec<&Value> = downloads
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter(|row| {
-            row.get("variant").and_then(Value::as_str) == Some(tier.key())
+            row.get("variant").and_then(Value::as_str) == Some(tier)
                 && row.get("localDerivation").is_some()
                 && row
                     .get("platforms")
@@ -849,38 +865,31 @@ pub fn flux3_derived_tier_dir(
                 "{model_id}: the {} package is unavailable without verified base conversion \
                  output size and SHA-256 catalog pins. \
                  Distilled pins and dense fallback are not accepted.",
-                tier.key()
+                tier
             ));
         }
         return Err(format!(
             "{model_id}: the catalog declares {} {} derivations for {platform}; exactly one \
              is required",
             rows.len(),
-            tier.key()
+            tier
         ));
     };
     let derivation = local_derivation(row)
-        .ok_or_else(|| format!("{model_id}: the {} derivation row is malformed", tier.key()))?;
-    let dir = local_derivation_snapshot_dir(data_dir, model_id, tier.key(), &derivation)
-        .ok_or_else(|| {
-            format!(
-                "{model_id}: the {} derivation names no plain path",
-                tier.key()
-            )
-        })?;
+        .ok_or_else(|| format!("{model_id}: the {} derivation row is malformed", tier))?;
+    let dir = local_derivation_snapshot_dir(data_dir, model_id, tier, &derivation)
+        .ok_or_else(|| format!("{model_id}: the {} derivation names no plain path", tier))?;
     match derived_snapshot_state(&dir, &derivation) {
         DerivedSnapshotState::Verified => Ok(dir),
         DerivedSnapshotState::Absent => Err(format!(
             "{model_id}: the {} package is not installed; install the {} tier (it is \
              converted on this machine from the pinned original)",
-            tier.key(),
-            tier.key()
+            tier, tier
         )),
         DerivedSnapshotState::Invalid(why) => Err(format!(
             "{model_id}: the installed {} package does not match its pinned conversion \
              ({why}); reinstall the {} tier",
-            tier.key(),
-            tier.key()
+            tier, tier
         )),
     }
 }

@@ -32,6 +32,7 @@ pub const SD1_5: &str = "sd1.5";
 pub const Z_IMAGE: &str = "z-image";
 pub const ANIMA: &str = "anima";
 pub const IDEOGRAM: &str = "ideogram";
+pub const IDEOGRAM_4_6_DEV: &str = "ideogram-4-6-dev";
 pub const IRIS: &str = "iris";
 pub const LENS: &str = "lens";
 pub const KOLORS: &str = "kolors";
@@ -137,6 +138,10 @@ pub fn exact_identity(value: &str) -> Option<&'static str> {
         "zimage" | "z-image" => Some(Z_IMAGE),
         "anima" => Some(ANIMA),
         "ideogram" => Some(IDEOGRAM),
+        "ideogram-4-6-dev"
+        | "ideogram-4.6-dev"
+        | "ideogram4.6-dev"
+        | "ideogram-ai/ideogram-4.6-dev" => Some(IDEOGRAM_4_6_DEV),
         "iris" => Some(IRIS),
         "lens" => Some(LENS),
         "kolors" => Some(KOLORS),

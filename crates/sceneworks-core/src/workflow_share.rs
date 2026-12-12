@@ -670,6 +670,8 @@ pub enum AdvancedShape {
     /// MiniMax-H3-Image's sampler block (SW-7106), kept as the exact wire object after the shared
     /// validator ([`crate::image_sampling_controls::requested_h3_image_sampler`]) accepts it.
     H3ImageSampler,
+    /// Ideogram 4.6 sampler and Snapback request controls.
+    Ideogram46,
     /// Perturbed-Attention Guidance request options (`{ scale, layers?, start?, stop?, adaptiveScale? }`),
     /// validated through `sceneworks_options::pag`.
     Pag,
@@ -834,6 +836,7 @@ pub const ADVANCED_KEY_RULES: &[AdvancedKeyRule] = &[
         "Authored classifier-free-guidance interval [start, end] in model time (sc-25681, \
          Iris-3B): which denoise steps guidance runs on — changes the picture, names nothing local.",
     ),
+    allow("ideogram46", AdvancedShape::Ideogram46, "Ideogram 4.6 sampler and Snapback settings."),
     allow(
         "h3ImageSampler",
         AdvancedShape::H3ImageSampler,
@@ -906,6 +909,8 @@ pub const ADVANCED_KEY_RULES: &[AdvancedKeyRule] = &[
         AdvancedShape::Scalar,
         "Authored caption-upsampling opt-in — changes the prompt the model sees.",
     ),
+    allow("enhanceMaxTokens", AdvancedShape::Scalar, "Authored Magic Prompt output token limit."),
+    allow("enhanceTemperature", AdvancedShape::Scalar, "Authored Magic Prompt sampling temperature."),
     allow(
         "transparentBackground",
         AdvancedShape::Scalar,
@@ -1792,6 +1797,15 @@ fn build_share_of_kind(
         .filter(|intent| !intent.asset_ids.is_empty());
     let (width, height) = match reference_output {
         Some(intent) => (intent.width, intent.height),
+        None if model == crate::image_request::ideogram46::ID
+            && crate::image_request::ideogram46::reference_ids(job_payload)
+                .is_ok_and(|ids| !ids.is_empty()) =>
+        {
+            crate::image_request::ideogram46::requested_size(job_payload)
+                .ok()
+                .flatten()
+                .map_or((None, None), |(w, h)| (Some(w), Some(h)))
+        }
         None => (
             u32_field("width").or(facts.width),
             u32_field("height").or(facts.height),
@@ -1803,7 +1817,11 @@ fn build_share_of_kind(
             .is_ok_and(|ids| ids.is_empty() || ids.len() > 4);
     let invalid_moss_references = invalid_moss_references
         || (moss_edit && crate::moss_image::edit_reference_slots(job_payload).is_err());
-    let inputs = describe_inputs(job_payload, moss_edit);
+    let inputs = describe_inputs(
+        job_payload,
+        moss_edit,
+        model == crate::image_request::ideogram46::ID,
+    );
     // SW-6062: a `refModIds` entry the run's typed parse could not read is not carried silently
     // as a shorter list; the share says RefMods were omitted.
     let unreadable_ref_mods = crate::refmod::ref_mod_ids_payload_error(job_payload).is_some();
@@ -1900,7 +1918,11 @@ pub fn embeddable_video_workflow_share(
 }
 
 /// Input images by shape. Reads the ids only to count them; no id ever reaches the envelope.
-fn describe_inputs(job_payload: &JsonObject, moss_edit: bool) -> Vec<WorkflowInput> {
+fn describe_inputs(
+    job_payload: &JsonObject,
+    moss_edit: bool,
+    ideogram46: bool,
+) -> Vec<WorkflowInput> {
     let has_id = |key: &str| {
         job_payload
             .get(key)
@@ -1924,7 +1946,7 @@ fn describe_inputs(job_payload: &JsonObject, moss_edit: bool) -> Vec<WorkflowInp
     // `lastFrameAssetId` is the video lane's end-frame target: a STILL, like `sourceAssetId`, so it
     // counts here rather than as a clip. An image payload never carries it, so this is a no-op for
     // the image lane.
-    let sources = usize::from(!moss_edit && has_id("sourceAssetId"))
+    let sources = usize::from(!moss_edit && !ideogram46 && has_id("sourceAssetId"))
         + usize::from(has_id("lastFrameAssetId"));
     if sources > 0 {
         inputs.push(WorkflowInput {
@@ -1933,7 +1955,9 @@ fn describe_inputs(job_payload: &JsonObject, moss_edit: bool) -> Vec<WorkflowInp
             control_mode: None,
         });
     }
-    let references = if moss_edit {
+    let references = if ideogram46 {
+        crate::image_request::ideogram46::reference_ids(job_payload).map_or(0, |ids| ids.len())
+    } else if moss_edit {
         crate::moss_image::edit_reference_slots(job_payload).map_or(0, |ids| ids.len())
     } else {
         usize::from(has_id("referenceAssetId")) + id_list_len("referenceAssetIds")
@@ -2757,6 +2781,11 @@ pub fn sanitize_advanced(advanced: &JsonObject) -> JsonObject {
             AdvancedShape::Poses => sanitize_poses(value),
             AdvancedShape::Phases => sanitize_phases(value),
             AdvancedShape::H3VedaSettings => sanitize_h3_veda_settings(value),
+            AdvancedShape::Ideogram46 => {
+                serde_json::from_value::<gen_core::Ideogram46Extension>(value.clone())
+                    .ok()
+                    .map(|_| value.clone())
+            }
             AdvancedShape::H3ImageSampler => sanitize_h3_image_sampler(value),
             AdvancedShape::Pag => sceneworks_options::pag::sanitize_share_pag(value),
             AdvancedShape::PagReport => sceneworks_options::pag::sanitize_share_pag_report(value),

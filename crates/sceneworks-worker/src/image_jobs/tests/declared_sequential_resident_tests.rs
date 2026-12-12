@@ -132,7 +132,7 @@ fn every_lane_that_binds_a_declared_policy_offers_the_resident_release() {
     assert!(base[..prepared].contains("let pre_policy_spec = spec.clone();"));
     assert!(prepared < alternative);
     assert!(
-        base.contains("prepare(dir, true)"),
+        base.contains("prepare(dir.clone(), true, false)"),
         "base tier chooser never re-prepares Resident"
     );
 }

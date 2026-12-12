@@ -7497,6 +7497,7 @@ dependencies = [
  "same-file",
  "sceneworks-gen-core",
  "sceneworks-gen-core-checkpoint",
+ "sceneworks-gen-core-family",
  "sceneworks-gen-core-flux3",
  "sceneworks-gen-core-h3",
  "sceneworks-gen-core-iris",

@@ -2,7 +2,7 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeEventSource, response, settle } from "./main.testSupport.jsx";
-import { click } from "./testUtils/dom.js";
+import { click, settle as settleEffects } from "./testUtils/dom.js";
 import { resetStartupTimingForTests } from "./startupTiming.js";
 import { resetAccessTokenForTests } from "./accessToken.js";
 
@@ -252,12 +252,12 @@ describe("App - the one-time embedded-workflow choice (sc-16390)", () => {
     await startGeneration();
     await click(buttonNamed("Go to settings"));
     await settle();
-    expect(document.activeElement?.textContent).toBe("Sharing");
+    await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("Sharing"));
     const navItem = (label) => [...document.querySelectorAll(".su-nav-item")].find((item) => item.textContent.includes(label));
 
     await click(navItem("Queue"));
     await click(navItem("Settings"));
-    await settle();
+    await settleEffects({ lazy: true, delayMs: 1 });
     expect(document.body.textContent).toContain("Include the recipe in generated images");
     expect(document.activeElement?.textContent).not.toBe("Sharing");
   });

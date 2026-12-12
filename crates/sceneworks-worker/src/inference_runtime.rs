@@ -973,10 +973,30 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
             "fp8r" => Some(gen_core::Quant::Fp8Rowwise),
             "nvfp4" => Some(gen_core::Quant::Nvfp4),
             "bf16" => None,
+            "fp8" | "nf4" | "int8-convrot"
+                if provider == "ideogram_4_6_dev" && lane == "candle" =>
+            {
+                None
+            }
             other => panic!("planned {lane} lane {provider}/{mode} names unknown tier {other}"),
         };
         if let Some(quant) = quant {
             base_spec = base_spec.with_quant(quant);
+        }
+        if provider == "ideogram_4_6_dev" {
+            let components: &[&str] = match tier {
+                "q4" | "q8" => &["text_encoder", "transformer"],
+                "fp8" => &["ideogram_4_6_fp8_snapshot"],
+                "nf4" => &["ideogram_4_6_nf4_snapshot"],
+                "int8-convrot" => &["ideogram_4_6_convrot_snapshot"],
+                _ => &[],
+            };
+            for component in components {
+                base_spec = base_spec.with_component(
+                    *component,
+                    WeightsSource::Dir(std::path::PathBuf::from("fixture").join(component)),
+                );
+            }
         }
         match overlay {
             "none" => {}
@@ -1213,7 +1233,22 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
             checked += 1;
             continue;
         }
-        // An override is DERIVED, never picked (sc-22734, sc-22736): a row may move off the lane
+        // Ideogram 4.6 Dev explicitly measures the resident and fully optimized compositions.
+        // The optimized row has its own contract check above.
+        if provider == sceneworks_core::image_request::ideogram46::ID {
+            assert_eq!(
+                planned_rung, "resident",
+                "{key}: the Dev base measures resident"
+            );
+            assert!(
+                anchors.contains_key(&format!("{key}:optimized")),
+                "{key}: the Dev base requires its paired optimized endpoint"
+            );
+            checked += 1;
+            overridden += usize::from(override_rung.is_some());
+            continue;
+        }
+        // For other base rows an override is derived (sc-22734, sc-22736): a row may move off the lane
         // default only because the contract refuses that default — SenseNova classifies
         // `StagedResidency` structurally not applicable, Candle SCAIL-2 implements `Resident`
         // alone — so an override that names a rung other than the default is legitimate exactly

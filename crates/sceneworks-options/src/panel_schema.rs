@@ -219,6 +219,7 @@ fn predicate_mentions_image_only(predicate: Predicate) -> bool {
     match predicate {
         Predicate::Modality("image")
         | Predicate::Family("moss_image")
+        | Predicate::Family("ideogram-4-6-dev")
         | Predicate::Family("ideogram")
         | Predicate::Family("flux3")
         | Predicate::Family("sdxl")

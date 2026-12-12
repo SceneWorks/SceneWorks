@@ -2151,14 +2151,7 @@ fn manifest_tier_weights_bytes(
 }
 
 fn empty_phase_facts() -> MemoryPhaseFacts {
-    MemoryPhaseFacts {
-        staged_weights: StagedWeightSchedule::ThreeStage,
-        architecture: None,
-        transformer_stream: None,
-        autoencoder: None,
-        decoder_workspace: None,
-        native_quant: None,
-    }
+    MemoryPhaseFacts::staged(StagedWeightSchedule::ThreeStage)
 }
 
 fn hydrate_contract_facts(
@@ -3069,6 +3062,7 @@ fn adm7_candle_evaluate_shared_image_dispatch_decision_diff_across_routes_tiers_
                         0,
                         0,
                         None,
+                        None,
                     )
                     .expect("evaluate_shared_image_inner_priced_with_resources must not fail")
                 };
@@ -3100,6 +3094,7 @@ fn adm7_candle_evaluate_shared_image_dispatch_decision_diff_across_routes_tiers_
                     None,
                     0,
                     0,
+                    None,
                     None,
                     None,
                 )
@@ -3284,6 +3279,7 @@ fn adm7_candle_evaluate_shared_image_dispatch_decision_diff_across_routes_tiers_
                         None,
                         0,
                         0,
+                        None,
                         None,
                     )
                     .expect("evaluate_shared_image_inner_priced_with_resources")

@@ -267,7 +267,7 @@ test("current and legacy Illustrious download selectors fail closed independentl
   // SW-F392 replaces SceneWorks/qwen3.8-27b-dflash2 with SceneWorks/qwen3.8-27b-dflash2-domain (192 keys).
   // Qwen4 DFlash2 follow-up replaces RadixArk/Qwen4-35B-A3B-Dflash2 with SceneWorks/qwen4-35b-a3b-dflash2-domain (192 keys).
   assert.equal(current.downloadEvidenceSha256,
-    "d7414c7e54a368a2cd14e1bcb9afbd3db231d4a8ec0fb4bba4a39b97d0d19f68");
+    "c087274d9758e0ea7f9b987f494eb27cfe3cad76bd6dea38a946f746377c638d");
   assert.equal(current.artifactExpectedFiles["illustrious-v1-q4"].length, 19);
   assert.equal(current.artifactExpectedFiles["illustrious-v2-q4"].length, 19);
 

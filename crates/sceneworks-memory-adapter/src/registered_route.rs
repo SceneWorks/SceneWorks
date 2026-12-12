@@ -830,7 +830,21 @@ pub fn resolve_planned_route_with_env_keys<'a>(
     let memory_evidence = builtin_memory_evidence(&target.model_id);
 
     let (route_record, dispatch) = resolve_dispatch(catalog, &target.provider, &target.model_id)?;
-    let (precision, quant) = parse_tier_precision_quant(&target.tier)?;
+    let ideogram_source = match target.tier.as_str() {
+        "fp8" => Some("ideogram_4_6_fp8_snapshot"),
+        "nf4" => Some("ideogram_4_6_nf4_snapshot"),
+        "int8-convrot" => Some("ideogram_4_6_convrot_snapshot"),
+        _ => None,
+    }
+    .filter(|_| target.model_id == "ideogram_4_6_dev" && target.provider == target.model_id);
+    let (precision, quant) = if ideogram_source.is_some() {
+        if catalog.backend != "candle" {
+            return Err("Ideogram 4.6 publisher weight dialects require Candle/CUDA.".into());
+        }
+        (Precision::Bf16, None)
+    } else {
+        parse_tier_precision_quant(&target.tier)?
+    };
 
     // Reject platform-disallowed quants before constructing specs or touching weights.
     if let Some(quant) = quant {
@@ -872,6 +886,15 @@ pub fn resolve_planned_route_with_env_keys<'a>(
         env,
         env_keys,
     )?;
+    if let Some(component) = ideogram_source {
+        if !matches!(artifact.components.as_slice(), [(name, WeightsSource::Dir(_))] if name == component)
+        {
+            return Err(format!(
+                "Ideogram 4.6 tier {:?} requires exactly the {component} snapshot component.",
+                target.tier
+            ));
+        }
+    }
 
     let resource_case = if let Some(case_value) = request.get("resourceCase") {
         let descriptor = dispatch.model_descriptor().ok_or_else(|| {
@@ -915,7 +938,8 @@ pub fn resolve_planned_route_with_env_keys<'a>(
     };
 
     let selection = build_memory_selection(&target, &dispatch, precision, quant)?;
-    let load_spec = build_load_spec(
+    #[allow(unused_mut)]
+    let mut load_spec = build_load_spec(
         &target,
         route_record,
         &dispatch,
@@ -924,6 +948,22 @@ pub fn resolve_planned_route_with_env_keys<'a>(
         precision,
         quant,
     );
+    #[cfg(all(target_os = "macos", feature = "mlx"))]
+    if target.model_id == sceneworks_core::image_request::ideogram46::ID
+        && target.provider == target.model_id
+        && artifact.weights_exist()
+    {
+        let paths = runtime_macos::memory_helpers::ideogram::memory_admission_files(&load_spec)
+            .map_err(|error| format!("resolve Ideogram 4.6 capture inventory: {error}"))?;
+        let pins = paths
+            .iter()
+            .map(gen_core::PinnedWeightsFile::pin)
+            .collect::<gen_core::Result<Vec<_>>>()
+            .map_err(|error| format!("pin Ideogram 4.6 capture inventory: {error}"))?;
+        load_spec
+            .prepare_with_file_pins(pins)
+            .map_err(|error| format!("seal Ideogram 4.6 capture inventory: {error}"))?;
+    }
 
     let memory_contract = resolve_memory_contract(catalog, &dispatch, &load_spec)?;
     let resource_anchor =
@@ -1705,7 +1745,15 @@ fn resolve_memory_contract(
         // tests; fall back to `memory_strategy_contract` when a route has not adopted
         // `structure.memory_contract` yet.
         match registry.weights_free_memory_contract(id, spec) {
-            Ok(Some(contract)) => return Ok(Some(contract)),
+            Ok(Some(mut contract)) => {
+                if catalog.backend == "mlx" && id == sceneworks_core::image_request::ideogram46::ID
+                {
+                    // Dev's weights-free identity describes registry behavior. The loaded
+                    // generator checks the production calibration after authenticating its files.
+                    contract.calibration = None;
+                }
+                return Ok(Some(contract));
+            }
             Ok(None) => {}
             Err(error) => {
                 // If the route has no generator/composed registration under this id (e.g. a
@@ -2136,8 +2184,11 @@ fn attach_mode_conditioning(
     match target.mode.as_str() {
         "image_to_image" | "edit_image" | "edit" | "upscale" | "character_image" => {
             let image = synthetic_image(w, h);
-            let strength =
-                default_strength.or_else(|| (target.mode == "character_image").then_some(1.0));
+            let strength = if target.provider == "ideogram_4_6_dev" {
+                None
+            } else {
+                default_strength.or_else(|| (target.mode == "character_image").then_some(1.0))
+            };
             if accepts(ConditioningKind::Reference) {
                 req.conditioning
                     .push(Conditioning::Reference { image, strength });

@@ -2252,6 +2252,206 @@
       }
     },
     {
+      "id": "ideogram_4_6_dev_lora",
+      "name": "Ideogram 4.6 Dev LoRA",
+      "modality": "image",
+      "outputKind": "lora",
+      "family": "ideogram-4-6-dev",
+      "baseModel": "ideogram_4_6_dev",
+      "baseModelRepo": "ideogram-ai/Ideogram-4.6-dev",
+      "kernel": "ideogram_4_6_dev_lora",
+      "defaults": {
+        "rank": 16,
+        "alpha": 16,
+        "learningRate": 1e-05,
+        "steps": 2500,
+        "batchSize": 1,
+        "gradientAccumulation": 1,
+        "resolution": 1024,
+        "saveEvery": 500,
+        "seed": 0,
+        "optimizer": "adamw",
+        "advanced": {
+          "mixedPrecision": "bf16",
+          "cacheLatents": true,
+          "cacheTextEmbeddings": true,
+          "gradientCheckpointing": true,
+          "networkType": "lora",
+          "timestepType": "sigmoid",
+          "timestepBias": "balanced",
+          "lossType": "mse",
+          "weightDecay": 0.0,
+          "lrScheduler": "constant",
+          "outputScope": "project",
+          "requestedGpu": "auto"
+        }
+      },
+      "limits": {
+        "rank": [
+          1,
+          256
+        ],
+        "alpha": [
+          1,
+          256
+        ],
+        "steps": [
+          1,
+          10000
+        ],
+        "resolutions": [
+          256,
+          512,
+          768,
+          1024,
+          1536,
+          2048
+        ],
+        "batchSize": [
+          1,
+          1
+        ],
+        "optimizers": [
+          "adamw"
+        ],
+        "networkTypes": [
+          "lora"
+        ],
+        "lrSchedulers": [
+          "constant"
+        ],
+        "timestepTypes": [
+          "sigmoid"
+        ],
+        "timestepBiases": [
+          "balanced"
+        ],
+        "lossTypes": [
+          "mse"
+        ],
+        "mixedPrecisions": [
+          "bf16"
+        ],
+        "outputScopes": [
+          "project",
+          "global"
+        ]
+      },
+      "ui": {
+        "label": "Ideogram 4.6 Dev LoRA",
+        "description": "Train from captioned target images for text-to-image generation.",
+        "datasetModality": "image",
+        "recommendedFor": [
+          "character",
+          "style"
+        ],
+        "license": "Ideogram 4.6 Model License",
+        "licenseUrl": "https://huggingface.co/ideogram-ai/Ideogram-4.6-dev/blob/3293483fef40536b15b2edbb9696ecb870432493/model_licenses/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL",
+        "licenseNotice": "The Ideogram 4.6 Model License applies to trained adapters.",
+        "requiresLicenseAcknowledgment": true
+      }
+    },
+    {
+      "id": "ideogram_4_6_dev_edit_lora",
+      "name": "Ideogram 4.6 Dev Edit LoRA",
+      "modality": "image",
+      "outputKind": "lora",
+      "family": "ideogram-4-6-dev",
+      "baseModel": "ideogram_4_6_dev",
+      "baseModelRepo": "ideogram-ai/Ideogram-4.6-dev",
+      "kernel": "ideogram_4_6_dev_edit_lora",
+      "defaults": {
+        "rank": 16,
+        "alpha": 16,
+        "learningRate": 1e-05,
+        "steps": 2500,
+        "batchSize": 1,
+        "gradientAccumulation": 1,
+        "resolution": 1024,
+        "saveEvery": 500,
+        "seed": 0,
+        "optimizer": "adamw",
+        "advanced": {
+          "mixedPrecision": "bf16",
+          "cacheLatents": true,
+          "cacheTextEmbeddings": true,
+          "gradientCheckpointing": true,
+          "networkType": "lora",
+          "timestepType": "sigmoid",
+          "timestepBias": "balanced",
+          "lossType": "mse",
+          "weightDecay": 0.0,
+          "lrScheduler": "constant",
+          "outputScope": "project",
+          "requestedGpu": "auto"
+        }
+      },
+      "limits": {
+        "rank": [
+          1,
+          256
+        ],
+        "alpha": [
+          1,
+          256
+        ],
+        "steps": [
+          1,
+          10000
+        ],
+        "resolutions": [
+          256,
+          512,
+          768,
+          1024,
+          1536,
+          2048
+        ],
+        "batchSize": [
+          1,
+          1
+        ],
+        "optimizers": [
+          "adamw"
+        ],
+        "networkTypes": [
+          "lora"
+        ],
+        "lrSchedulers": [
+          "constant"
+        ],
+        "timestepTypes": [
+          "sigmoid"
+        ],
+        "timestepBiases": [
+          "balanced"
+        ],
+        "lossTypes": [
+          "mse"
+        ],
+        "mixedPrecisions": [
+          "bf16"
+        ],
+        "outputScopes": [
+          "project",
+          "global"
+        ],
+        "maxReferenceImages": 1
+      },
+      "ui": {
+        "label": "Ideogram 4.6 Dev Edit LoRA",
+        "description": "Train from a target image, one reference image, and a caption describing the edit.",
+        "datasetModality": "image",
+        "recommendedFor": [
+          "edit"
+        ],
+        "license": "Ideogram 4.6 Model License",
+        "licenseUrl": "https://huggingface.co/ideogram-ai/Ideogram-4.6-dev/blob/3293483fef40536b15b2edbb9696ecb870432493/model_licenses/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL",
+        "licenseNotice": "The Ideogram 4.6 Model License applies to trained adapters.",
+        "requiresLicenseAcknowledgment": true
+      }
+    },
+    {
       "id": "ltx_video_lora",
       "name": "LTX-2.3 Video LoRA",
       "modality": "video",

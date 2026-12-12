@@ -187,6 +187,7 @@ pub(crate) fn minimum_override_candle_evaluation(
         }
     };
     CandleMemoryEvaluation {
+        ideogram46_receipt: None,
         memory,
         context: MemoryRunContext {
             selection,
@@ -234,6 +235,7 @@ pub(crate) fn minimum_override_candle_evaluation(
 
 pub(crate) struct CandleMemoryEvaluation {
     pub memory: Option<GenerationMemory>,
+    pub ideogram46_receipt: Option<String>,
     pub context: MemoryRunContext,
     pub predicted_peak_gb: f64,
     /// A literal endpoint's observed whole-run peak. Admission uncertainty and reserve are

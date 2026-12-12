@@ -24,6 +24,7 @@
 
 // `status` values of `POST /api/v1/workflows/inspect`. Both keys are always present in the body,
 // so a reader branches on `status` rather than on the absence of `workflow`.
+import { isIdeogram46 } from "./ideogram46.js";
 import { isFlux3ImageModel } from "./modelEligibility.js";
 import { reacquireMossTensors } from "./mossImageAdvanced.js";
 import { outgoingRefModComposition } from "./refModComposition.js";
@@ -944,6 +945,9 @@ export const ADVANCED_PREFILL = {
   guidanceScale: { label: "Guidance", prefill: PREFILL_CONTROL },
   guidanceMethod: { label: "Guidance method", prefill: PREFILL_CONTROL },
   enhancePrompt: { label: "Prompt upsampling", prefill: PREFILL_CONTROL },
+  ideogram46: { label: "Ideogram 4.6 sampler and Snapback", prefill: PREFILL_CONTROL },
+  enhanceMaxTokens: { label: "Magic Prompt maximum new tokens", prefill: PREFILL_CONTROL },
+  enhanceTemperature: { label: "Magic Prompt temperature", prefill: PREFILL_CONTROL },
   flux3_layout: { label: "Layout guidance", prefill: PREFILL_CONTROL },
   flux3_reference_ids: { label: "Layout reference attachments", prefill: PREFILL_CONTROL },
   // sc-24113. Restores the toggle, which is the whole of what SceneWorks controls: it keeps the
@@ -1102,6 +1106,8 @@ function prefillDisposition(key, share, report = null, options = null) {
   if (key === "chainedDenoisePasses") {
     return canRestoreChainedDenoisePasses(share, report, options) ? PREFILL_CONTROL : PREFILL_NONE;
   }
+  if (["ideogram46", "enhanceMaxTokens", "enhanceTemperature"].includes(key) &&
+      (share.sceneworksWorkflow !== "image" || !isIdeogram46(share.model))) return PREFILL_NONE;
   if ((key === "flux3_layout" || key === "flux3_reference_ids") &&
       (share.sceneworksWorkflow !== "image" || !/^flux3(?:_|$)/.test(share.model ?? ""))) return PREFILL_NONE;
   if (key === "nag" && share.sceneworksWorkflow !== "image") return PREFILL_NONE;
@@ -1114,6 +1120,7 @@ function prefillDisposition(key, share, report = null, options = null) {
 // studio. Keep the list beside the prefill registry: these are the control values that may safely
 // be coerced to a finite number, while every other scalar retains its own meaning and shape.
 const NUMERIC_ADVANCED_PREFILL_KEYS = new Set([
+  "enhanceMaxTokens", "enhanceTemperature",
   "schedulerShift",
   "steps",
   "guidanceScale",
@@ -1311,9 +1318,9 @@ export function recipeFromWorkflowShare(
   // A model the local list has not delivered yet keeps the authored intent; Image Studio applies
   // it only while the live selected model is a FLUX.3 image model.
   const resolvedTarget = models.find((entry) => entry.id === modelId);
-  const targetMayBeFlux3 = resolvedTarget ? isFlux3ImageModel(resolvedTarget) : Boolean(modelId);
+  const supportsReferenceSize = resolvedTarget ? isFlux3ImageModel(resolvedTarget) || isIdeogram46(resolvedTarget) : Boolean(modelId);
   if (share.sceneworksWorkflow === "image" && share.inputs?.some(({ kind }) =>
-    targetMayBeFlux3 && (kind === "reference" ? references : kind === "source" ? [sourceAssetId] : [])
+    supportsReferenceSize && (kind === "reference" ? references : kind === "source" ? [sourceAssetId] : [])
       .some((id) => typeof id === "string" && id.trim()))) {
     recipe.uiDimensionIntent = {
       width: Number.isInteger(width) && width > 0 ? width : null,

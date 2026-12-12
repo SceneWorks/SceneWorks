@@ -469,7 +469,7 @@
     },
     "quantVariantKey": {
       "type": "string",
-      "enum": ["bf16", "q8", "q4", "int8-convrot", "w4a8", "nvfp4", "fp8r", "training"],
+      "enum": ["bf16", "q8", "q4", "int8-convrot", "w4a8", "nvfp4", "fp8r", "fp8", "nf4", "training"],
       "description": "Download variant identifier. bf16/q8/q4 are standard quant-matrix tiers; int8-convrot is Krea's hosted ConvRot tier; w4a8 is Krea's hosted int4-weight / int8-activation tier (CUDA sm_80+); nvfp4/fp8r are publisher NVFP4 / FP8-rowwise packages a provider loads as shipped on CUDA (sc-26241: FLUX 3 Image Klein's `variants/<tier>`); training selects the dedicated Lens training artifact."
     },
     "variantFootprint": {
@@ -2541,6 +2541,7 @@
                     "flux_schnell",
                     "hybrik_resnet34",
                     "ideogram_4",
+                    "ideogram_4_6_dev",
                     "ideogram_4_turbo",
                     "illustrious_xl_v1",
                     "illustrious_xl_v2",

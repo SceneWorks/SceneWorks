@@ -45,6 +45,8 @@ pub(crate) use super::{whole_job_work_limits_for_manifest, CHAINED_DENOISE_PASSE
 pub(crate) struct LaneRequestControls {
     pub(crate) cfg_interval: Option<(f32, f32)>,
     pub(crate) caption_overflow: Option<CaptionOverflowPolicy>,
+    pub(crate) ideogram46: Option<gen_core::Ideogram46Extension>,
+    pub(crate) ideogram46_size: Option<(u32, u32)>,
     /// MiniMax-H3-Image's sampler block (SW-7106), from `advanced.h3ImageSampler`.
     pub(crate) h3_image_sampler: Option<gen_core::h3_image::H3ImageSampler>,
     /// Perturbed-Attention Guidance policy (SW-7180), from `advanced.pag`.
@@ -686,6 +688,12 @@ pub(crate) fn resolve_lane_request_controls_with_pid(
     Ok(LaneRequestControls {
         cfg_interval,
         caption_overflow: caption_overflow.map(engine_policy),
+        ideogram46: request
+            .resolved_advanced
+            .as_ref()
+            .and_then(|o| o.ideogram46.as_ref())
+            .map(|bound| bound.value),
+        ideogram46_size: None,
         h3_image_sampler,
         pag,
         nag,
@@ -1107,6 +1115,8 @@ mod tests {
             LaneRequestControls {
                 cfg_interval: Some((0.25, 0.75)),
                 caption_overflow: Some(CaptionOverflowPolicy::Error),
+                ideogram46: None,
+                ideogram46_size: None,
                 h3_image_sampler: None,
                 pag: None,
                 nag: None,

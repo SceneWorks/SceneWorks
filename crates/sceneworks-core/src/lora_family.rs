@@ -215,15 +215,18 @@ pub fn resolve_adapter_in_dir(dir: &Path, declared: Option<&str>) -> Option<Path
     first_safetensors_path(dir)
 }
 
-/// Exact FLUX3 file selection shared by API inspection and worker loading. Other families keep
-/// their existing selector. A selected file may stay in its adapter directory or its own HF
+/// Exact file selection for families that bind an inspected file between API and worker.
+/// Other families retain their existing selector. A selected file may stay in its adapter directory or its own HF
 /// repository blob store, never a sibling repository or arbitrary symlink destination.
 pub fn resolve_adapter_for_model(
     path: &Path,
     declared: Option<&str>,
     model: &str,
 ) -> Option<PathBuf> {
-    if !matches!(model, "flux3_klein" | "flux3_klein_base") {
+    if !matches!(
+        model,
+        "flux3_klein" | "flux3_klein_base" | crate::training::ideogram::BASE_ID
+    ) {
         return if path.is_dir() {
             resolve_adapter_in_dir(path, declared)
         } else {
@@ -2503,6 +2506,17 @@ fn detect_metadata_family(header: &Value) -> Option<MetadataFamily> {
         "modelspec.architecture",
         "modelspec.implementation",
     ];
+    // Diffusers may carry the exact base in component metadata. Its default trainer leaves this
+    // unset, so structurally identical 4.0/4.6 files still require explicit family selection.
+    if ideogram_46_peft_metadata(metadata).is_some_and(|peft| {
+        peft_adapter_bases(&peft)
+            .filter_map(crate::model_family::exact_identity)
+            .any(|base| base == crate::model_family::IDEOGRAM_4_6_DEV)
+    }) {
+        return Some(MetadataFamily::exact(
+            crate::model_family::IDEOGRAM_4_6_DEV.to_owned(),
+        ));
+    }
     // Keep the established field order; canonical aliases apply within each value.
     for key in keys {
         let Some(value) = metadata.get(key).and_then(Value::as_str) else {
@@ -2516,6 +2530,77 @@ fn detect_metadata_family(header: &Value) -> Option<MetadataFamily> {
         }
     }
     None
+}
+
+fn ideogram_46_peft_metadata(metadata: &Map<String, Value>) -> Option<Value> {
+    serde_json::from_str(metadata.get("lora_adapter_metadata")?.as_str()?).ok()
+}
+
+fn peft_adapter_bases(peft: &Value) -> impl Iterator<Item = &str> {
+    [
+        "transformer.base_model_name_or_path",
+        "base_model_name_or_path",
+    ]
+    .into_iter()
+    .filter_map(|key| peft.get(key).and_then(Value::as_str))
+}
+
+/// Rejects evidence that contradicts an explicit Ideogram 4.6 Dev import or attachment.
+/// Shared split PEFT projections permit an explicit family declaration, while legacy native
+/// projections, conflicting provenance, and text-encoder files cannot serve the Dev DiT.
+pub fn validate_ideogram_46_adapter_header(header: &Value) -> Result<(), String> {
+    let Some(tensors) = header.as_object() else {
+        return Err("Ideogram 4.6 Dev requires a transformer LoRA safetensors file.".to_owned());
+    };
+    if detect_lora_family(header)
+        .is_some_and(|family| family != crate::model_family::IDEOGRAM_4_6_DEV)
+    {
+        return Err("The adapter identifies a different family from Ideogram 4.6 Dev.".to_owned());
+    }
+    if let Some(metadata) = tensors.get("__metadata__").and_then(Value::as_object) {
+        let peft = ideogram_46_peft_metadata(metadata);
+        if [
+            "family",
+            "baseModel",
+            "base_model",
+            "ss_base_model_version",
+            "modelspec.architecture",
+            "modelspec.implementation",
+        ]
+        .into_iter()
+        .filter_map(|key| metadata.get(key).and_then(Value::as_str))
+        .chain(peft.iter().flat_map(peft_adapter_bases))
+        .filter_map(metadata_value_to_family)
+        .any(|family| family != crate::model_family::IDEOGRAM_4_6_DEV)
+        {
+            return Err(
+                "The adapter carries base provenance incompatible with Ideogram 4.6 Dev."
+                    .to_owned(),
+            );
+        }
+    }
+    let keys = tensors.keys().filter(|key| key.as_str() != "__metadata__");
+    if keys
+        .clone()
+        .any(|key| key.contains(".attention.qkv.") || key.contains(".attention.o."))
+    {
+        return Err(
+            "This adapter has legacy fused Ideogram projections. Choose its original base model."
+                .to_owned(),
+        );
+    }
+    if !keys
+        .clone()
+        .any(|key| key.contains("layers.") && key.contains(".lora_A."))
+        || keys
+            .clone()
+            .any(|key| key.contains("language_model.") || key.contains("text_encoder."))
+    {
+        return Err(
+            "Ideogram 4.6 Dev needs a transformer LoRA, not a text encoder adapter.".to_owned(),
+        );
+    }
+    Ok(())
 }
 
 /// Whether `haystack` contains `needle` starting at a **token boundary** — at the very start of
@@ -2817,6 +2902,8 @@ pub struct AdapterFileMetadata {
     /// `ss_base_model_version` (epic 27933). Recorded provenance only, never inferred — and no
     /// longer a gate: both MOSS checkpoints accept either parent's adapters.
     pub moss_base_model: Option<String>,
+    /// The dataset mode declared by a native Ideogram 4.6 Dev adapter.
+    pub ideogram_46_training_mode: Option<String>,
     /// Header-declared training repository (raw `base_model`), never guessed from source.repo.
     pub base_model: Option<String>,
     /// Header-declared training-base commit (raw `base_revision`), not adapter source.revision.
@@ -2831,6 +2918,7 @@ impl AdapterFileMetadata {
             && self.iris_task.is_none()
             && self.iris_base_model.is_none()
             && self.moss_base_model.is_none()
+            && self.ideogram_46_training_mode.is_none()
             && self.base_model.is_none()
             && self.base_revision.is_none()
     }
@@ -2928,6 +3016,9 @@ pub fn apply_adapter_metadata_to_manifest_entry(
             entry.insert("alpha".into(), json!(alpha));
         }
     }
+    if let Some(mode) = &metadata.ideogram_46_training_mode {
+        entry.insert("trainingMode".to_owned(), json!(mode));
+    }
     // The Iris task identity (sc-25681): what Image Studio's picker and the API's compatibility
     // gate match against a model's `loraCompatibility.irisTask`.
     if let Some(task) = &metadata.iris_task {
@@ -2983,7 +3074,10 @@ pub fn read_adapter_metadata(header: &Value) -> AdapterFileMetadata {
         }
         let blob = peft_blob.as_ref()?;
         for key in keys {
-            if let Some(value) = blob.get(*key) {
+            if let Some(value) = blob
+                .get(*key)
+                .or_else(|| blob.get(&format!("transformer.{key}")))
+            {
                 return Some(value.clone());
             }
         }
@@ -3087,8 +3181,16 @@ pub fn read_adapter_metadata(header: &Value) -> AdapterFileMetadata {
             network_type = Some("lora".into());
         }
     }
+    let ideogram_46_training_mode = if detect_metadata_family(header)
+        .is_some_and(|stamp| stamp.family == crate::model_family::IDEOGRAM_4_6_DEV)
+    {
+        stamp("trainingMode").filter(|mode| matches!(mode.as_str(), "captioned" | "edit"))
+    } else {
+        None
+    };
     AdapterFileMetadata {
         moss_base_model,
+        ideogram_46_training_mode,
         network_type,
         rank,
         alpha,
@@ -6243,6 +6345,32 @@ mod tests {
         assert_eq!(meta.network_type.as_deref(), Some("lokr"));
         assert_eq!(meta.rank, Some(16));
         assert_eq!(meta.alpha, Some(32.0));
+    }
+
+    #[test]
+    fn ideogram_46_refuses_conflicting_packed_peft_base_provenance() {
+        let header = |packed: Value| {
+            json!({
+                "__metadata__": {
+                    "family": "ideogram-4-6-dev",
+                    "lora_adapter_metadata": packed.to_string()
+                },
+                "transformer.layers.0.attention.to_q.lora_A.weight": {"shape": [4, 4608]},
+                "transformer.layers.0.attention.to_q.lora_B.weight": {"shape": [4608, 4]}
+            })
+        };
+        let exact = "ideogram-ai/Ideogram-4.6-dev";
+        assert!(validate_ideogram_46_adapter_header(&header(json!({
+            "transformer.base_model_name_or_path": exact
+        })))
+        .is_ok());
+        for provenance in [
+            json!({"transformer.base_model_name_or_path": "ideogram"}),
+            json!({"base_model_name_or_path": "Qwen/Qwen-Image"}),
+            json!({"transformer.base_model_name_or_path": exact, "base_model_name_or_path": "ideogram"}),
+        ] {
+            assert!(validate_ideogram_46_adapter_header(&header(provenance)).is_err());
+        }
     }
 
     #[test]

@@ -7,6 +7,8 @@ import { styleTextForId } from "../data/styleCatalog.js";
 import { mossAdvancedIssue } from "../mossImageAdvancedValidation.js";
 import { isMossEdit, mossEditDefaults, mossComponentState, mossEditWireOptions, mossEditReferenceIds, mossEditControlsError } from "../mossImage.js";
 import { MossImageEditControls } from "../components/MossImageEditControls.jsx";
+import { isIdeogram46, ideogram46Defaults } from "../ideogram46.js";
+import { Ideogram46Controls } from "../components/lazyIdeogram46Controls.js";
 import { MossReferencePicker } from "../components/MossReferencePicker.jsx";
 import { assetCanRenderAsImage } from "../components/assetMedia.jsx";
 import { EditPromptTemplates } from "../components/EditPromptTemplates.jsx";
@@ -176,6 +178,7 @@ export function SimpleImageStudio() {
   // set stays set. `submitting` stays local: it belongs to an in-flight submit, not to the
   // form, and a studio that remounted mid-request must not come back looking busy.
   const [mode, setMode] = useStudioState("image", "mode", "text_to_image");
+  const [ideogram46, setIdeogram46] = useStudioState("image", "ideogram46", ideogram46Defaults);
   const [prompt, setPrompt] = useStudioState("image", "prompt", "");
   // SW-7101: "Insert <Picture N>" lands at the prompt's caret, not always at the end.
   const promptTokenInsertion = usePromptTokenInsertion(prompt, setPrompt);
@@ -397,7 +400,8 @@ export function SimpleImageStudio() {
   // reduced to a single image in this shell. The plural list is kept ALONGSIDE the existing single
   // tile rather than replacing it: every other edit model in Simple takes one source image, and the
   // tile is how the design surfaces it.
-  const maxSimpleReferences = maxReferencesForModel(selectedModel, 1);
+  const dev = isIdeogram46(selectedModel);
+  const maxSimpleReferences = dev ? Infinity : maxReferencesForModel(selectedModel, 1);
   const supportsOrderedReferences = maxSimpleReferences > 1 && Boolean(selectedModel?.ui?.multiReference);
   // Drop extras when the model cannot use them, so the rail never shows what will not be sent.
   useEffect(() => {
@@ -438,10 +442,11 @@ export function SimpleImageStudio() {
 
   // The ORDERED list the render conditions on: the armed reference first (it is the one the tile
   // shows), then the extras in the order the user arranged them.
-  const orderedReferenceIds = useMemo(
-    () => ((mossEdit ? referenceAssetId != null : Boolean(referenceAssetId)) ? [referenceAssetId, ...extraReferenceIds] : [...extraReferenceIds]),
-    [referenceAssetId, extraReferenceIds, mossEdit],
-  );
+  const usesReferenceSlots = mossEdit || (dev && mode === "edit_image");
+  const orderedReferenceIds = useMemo(() => {
+    const hasFirstSlot = usesReferenceSlots ? referenceAssetId != null : Boolean(referenceAssetId);
+    return hasFirstSlot ? [referenceAssetId, ...extraReferenceIds] : [...extraReferenceIds];
+  }, [referenceAssetId, extraReferenceIds, usesReferenceSlots]);
   // The tile owns the first slot, so a reorder or removal writes back through BOTH pieces of state
   // rather than letting them drift apart.
   const writeOrderedReferences = (next) => {
@@ -591,6 +596,7 @@ export function SimpleImageStudio() {
   // Everything a request carries from this studio's settings except its prompt and negative prompt,
   // shared by Generate and a Batch Roulette run.
   const requestSettings = {
+    ideogram46,
     mode,
     model,
     resolution,
@@ -629,11 +635,12 @@ export function SimpleImageStudio() {
     ...tier,
   };
   let portableDraft = null;
+  let draftError = "";
   try { portableDraft = buildSimpleImageRequest({
     ...requestSettings,
-    prompt: mossEdit ? prompt : prompt.trim(),
+    prompt: (mossEdit || dev) ? prompt : prompt.trim(),
     negativePrompt: sendsNegative ? negativePrompt : "",
-  }); } catch { /* Draft syntax errors are already shown by the form; submit rechecks. */ }
+  }); } catch (error) { draftError = error.message; }
   // Pure option feedback still belongs beside its fields when another input is incomplete.
   const portableFeedback = usePortableFeedback("image", portableDraft, selectedModel, Boolean(prompt.trim() || (mossEdit && mossImageAdvanced.positive)));
   const portableRefusal = portableFeedback?.state === "invalid" ? portableFeedback.refusal : null;
@@ -656,7 +663,7 @@ export function SimpleImageStudio() {
         for (const entry of prompts) {
           const request = buildSimpleImageRequest({
             ...requestSettings,
-            prompt: entry.prompt.trim(),
+            prompt: dev ? entry.prompt : entry.prompt.trim(),
             negativePrompt: sendsNegative ? mergeNegativePhrases(negativePrompt, entry.negativePrompt) : "",
           });
           if (!request) return { error: "that resolution isn’t valid." };
@@ -682,13 +689,15 @@ export function SimpleImageStudio() {
     try {
       const request = portableDraft;
       if (!request) {
-        toast("That resolution isn’t valid");
+        toast(draftError || "That resolution isn’t valid");
         return;
       }
       const job = await createImageJob(request);
       if (job) {
         rememberLocalGenerationJob?.("image", job);
       }
+    } catch (error) {
+      toast(error?.message || "Couldn’t submit this image job.");
     } finally {
       setSubmitting(false);
     }
@@ -884,7 +893,7 @@ export function SimpleImageStudio() {
     },
     {
       key: "ordered-references",
-      visible: !mossEdit && supportsOrderedReferences,
+      visible: !mossEdit && !dev && supportsOrderedReferences,
       render: () => (
         <div className="su-field">
           <label htmlFor="su-image-add-reference">
@@ -1146,6 +1155,8 @@ export function SimpleImageStudio() {
         ) : null}
       </div>
 
+      {dev && <Ideogram46Controls edit={mode === "edit_image"} options={ideogram46} onChange={setIdeogram46} />}
+      {dev && mode === "edit_image" && <MossReferencePicker legend="Ordered reference images" assets={assets} characters={characters} projectId={activeProject?.id} importAsset={importAsset} max={Infinity} assetIds={orderedReferenceIds} onChange={writeOrderedReferences} />}
       {mossEdit ? <MossReferencePicker assets={assets} characters={characters} projectId={activeProject?.id} importAsset={importAsset} max={maxSimpleReferences} assetIds={orderedReferenceIds} onChange={([first, ...rest]) => { setReferenceAssetId(first ?? null); setExtraReferenceIds(rest); }} /> : null}
 
       {mossEdit ? (
@@ -1278,14 +1289,14 @@ export function SimpleImageStudio() {
 
       <button
         className={busy ? "su-generate busy" : "su-generate"}
-        disabled={!canGenerate || portableFeedbackBlocks(portableFeedback)}
+        disabled={!canGenerate || Boolean(draftError) || portableFeedbackBlocks(portableFeedback)}
         onClick={generate}
         type="button"
       >
         {busy ? <span aria-hidden="true" className="su-spinner" /> : null}
         {busy ? "Generating…" : `Generate ${variations} image${variations > 1 ? "s" : ""}`}
       </button>
-      {dimensionAdvice || portableRefusal ? <p className="su-error" role="alert">{dimensionAdvice ?? portableRefusal.detail}</p> : null}
+      {draftError || dimensionAdvice || portableRefusal ? <p className="su-error" role="alert">{draftError || dimensionAdvice || portableRefusal.detail}</p> : null}
       {portableFeedbackStatus(portableFeedback) ? <p role="status">{portableFeedbackStatus(portableFeedback)}</p> : null}
       <PromptBatchStatus batch={promptBatch} noun="images" />
       {needsSource ? (

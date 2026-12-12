@@ -220,6 +220,14 @@ pub(crate) const MODEL_TABLE: &[ModelRow] = &[
         default_guidance: 3.0,
         adapter_label: "mlx_supra2",
     },
+    ModelRow {
+        sceneworks_id: "ideogram_4_6_dev",
+        engine_id: "ideogram_4_6_dev",
+        default_repo: "ideogram-ai/Ideogram-4.6-dev",
+        default_steps: 12,
+        default_guidance: 1.0,
+        adapter_label: "mlx_ideogram_4_6_dev",
+    },
     // MiniMax-H3-Image (SW-7100, feature SW-F363) — `mlx-gen-minimax-h3` and
     // `candle-gen-minimax-h3` register `minimax_h3_image`. The weights dir is the resolved TIER
     // directory, re-rooted on the upstream snapshot with the tier's DiT and MiniMax-H3's text encoder
@@ -1813,6 +1821,7 @@ mod tests {
             // Supra2-IMG (sc-24213) renders exactly one 256x256 geometry (min = max =
             // gen_core_checkpoint::supra2::IMAGE_SIZE), so its only legal stride is the whole edge.
             "supra2_img" => 256,
+            "ideogram_4_6_dev" => 16,
             // MiniMax-H3-Image (SW-7100) accepts ANY positive size: it generates on its own 32 px
             // canvas and resizes back (`gen_core::h3_image::generation_canvas`), so the request
             // carries no lattice.

@@ -12,6 +12,18 @@
 //! The engine remains authoritative for geometry beyond the declared product envelope.
 
 pub mod flux3;
+pub use gen_core_family::ideogram_4_6 as ideogram46_native;
+pub use gen_core_family::ideogram_4_6::artifacts as ideogram46_artifacts;
+pub use gen_core_family::ideogram_4_6::caption::is_authored_json as ideogram46_authored_caption;
+pub use gen_core_family::ideogram_4_6::plan_geometry as ideogram46_geometry;
+
+pub fn ideogram46_affine_conversion(id: &str) -> Option<ideogram46_artifacts::AffineTier> {
+    use ideogram46_artifacts::AffineTier;
+    [AffineTier::Q4, AffineTier::Q8]
+        .into_iter()
+        .find(|tier| tier.conversion_id() == id)
+}
+pub use sceneworks_options::image_request::ideogram46;
 
 use serde_json::Value;
 
@@ -294,6 +306,7 @@ pub struct ImageAdvanced {
     pub text_encoder_model: Option<Bound<String>>,
     pub transparent_background: Option<Bound<bool>>,
     pub structured_prompt: Option<Bound<JsonObject>>,
+    pub ideogram46: Option<Bound<gen_core::Ideogram46Extension>>,
     pub flux3_layout: Option<Bound<JsonObject>>,
     pub flux3_reference_ids: Option<Bound<Vec<String>>>,
     pub moss_image: Option<Bound<gen_core::moss_image::MossImageOptions>>,
@@ -435,6 +448,7 @@ impl ImageAdvanced {
         put!(transparent_background, "transparentBackground");
         put!(structured_prompt, "structuredPrompt");
         put!(flux3_layout, "flux3_layout");
+        put!(ideogram46, "ideogram46");
         put!(flux3_reference_ids, "flux3_reference_ids");
         put!(moss_image, "mossImage");
         put!(moss_image_edit, "mossImageEdit");
@@ -520,6 +534,7 @@ impl ImageAdvanced {
             transparent_background: input.boolean("advanced", "transparentBackground")?,
             structured_prompt: input.structured("advanced", "structuredPrompt")?,
             flux3_layout: input.structured("advanced", "flux3_layout")?,
+            ideogram46: input.structured("advanced", "ideogram46")?,
             flux3_reference_ids: input.structured("advanced", "flux3_reference_ids")?,
             moss_image: input.structured("advanced", "mossImage")?,
             moss_image_edit: input.structured("advanced", "mossImageEdit")?,
@@ -1520,6 +1535,14 @@ impl ImageRequest {
         let model_manifest_entry = object_or_empty(payload, "modelManifestEntry");
         let (default_width, default_height) = default_resolution(&model_manifest_entry)
             .unwrap_or((DEFAULT_DIMENSION, DEFAULT_DIMENSION));
+        let (default_width, default_height) = if payload.get("model").and_then(Value::as_str)
+            == Some(ideogram46::ID)
+            && ideogram46::reference_ids(payload).is_ok_and(|ids| !ids.is_empty())
+        {
+            (0, 0)
+        } else {
+            (default_width, default_height)
+        };
         let default_count = default_count(&model_manifest_entry).unwrap_or(DEFAULT_COUNT);
         Self {
             project_id: string_or(payload, "projectId", ""),
@@ -2954,9 +2977,20 @@ mod tests {
     }
 }
 
-pub use sceneworks_options::image_request::{
-    image_count_error, unsigned_or, validate_image_request_payload,
-};
+pub use sceneworks_options::image_request::{image_count_error, unsigned_or};
+
+pub fn validate_image_request_payload(
+    payload: &JsonObject,
+    entry: &JsonObject,
+) -> Result<(), String> {
+    sceneworks_options::image_request::validate_image_request_payload(payload, entry)?;
+    if payload.get("model").and_then(Value::as_str) == Some(ideogram46::ID) {
+        use gen_core_family::ideogram_4_6::caption::{verify_prompts, CaptionIssuePolicy};
+        let prompt = payload.get("prompt").and_then(Value::as_str).unwrap_or("");
+        verify_prompts(&[prompt], CaptionIssuePolicy::Reject).map_err(|err| err.to_string())?;
+    }
+    Ok(())
+}
 
 #[cfg(test)]
 mod request_validation_tests {

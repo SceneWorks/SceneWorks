@@ -4515,6 +4515,43 @@ fn converted_edit_image_job_still_reaches_the_flux2_edit_lane() {
 }
 
 #[test]
+fn ideogram46_edit_fact_keeps_requested_and_delivered_geometry_and_ordered_slots() {
+    let project = tempfile::tempdir().unwrap();
+    let request = request(json!({
+        "projectId": "p",
+        "model": "ideogram_4_6_dev",
+        "mode": "edit_image",
+        "prompt": "Place the object from reference 2 into reference 1",
+        "width": 0,
+        "height": 0,
+        "sourceAssetId": "first",
+        "referenceAssetIds": ["second", "first"],
+        "referenceAssetId": "last",
+    }));
+    let plan = ImagePlan::new(&request);
+    let fact = write_image_asset(
+        &plan,
+        0,
+        17,
+        320,
+        288,
+        vec![21; 320 * 288 * 3],
+        "mlx_ideogram",
+        JsonObject::new(),
+        project.path(),
+    )
+    .unwrap();
+    let refs = json!(["first", "second", "first", "last"]);
+    assert_eq!(fact["normalizedWidth"], 320);
+    assert_eq!(fact["normalizedHeight"], 288);
+    assert_eq!(fact["referenceAssetIds"], refs);
+    assert_eq!(fact["sourceAssetId"], "first");
+    let settings = &fact["rawAdapterSettings"];
+    assert_eq!(settings["referenceAssetIds"], refs);
+    assert_eq!(settings["ideogram46RequestedSize"], json!([0, 0]));
+}
+
+#[test]
 fn render_and_save_writes_png_and_contract_fact() {
     let dir = tempfile::tempdir().unwrap();
     let project_path = dir.path();
@@ -21256,7 +21293,9 @@ fn candle_sana_routes_pin_dense_artifacts_and_admit_both_hires_contexts() {
         .0;
     assert!(final_mode.contains("sana_1600m") && final_mode.contains("image_to_image"));
     let final_selector = source
-        .split_once("let shared_memory = if let Some(references) = flux3_references.as_ref() {")
+        .split_once(
+            "let shared_memory = if reference_resources.is_some() || ideogram_demand.is_some() {",
+        )
         .expect("final-pass selector")
         .1
         .split_once("let first_pass_shared_memory")
@@ -21270,10 +21309,11 @@ fn candle_sana_routes_pin_dense_artifacts_and_admit_both_hires_contexts() {
         final_selector.contains("hires_fix.is_some(), hires_fix.is_some(),"),
         "SANA Hires final pass must carry worker multipass and typed hasPhases authority"
     );
+    assert!(final_selector.contains("evaluate_shared_image_priced_with_resources_and_pag("));
     assert!(
         final_selector.contains("evaluate_shared_image_priced_with_resources_and_pag_and_minimum(")
     );
-    assert!(final_selector.contains("Some(&references.resources)"));
+    assert!(final_selector.contains("reference_resources,"));
     let first_mode = source
         .split_once("let first_pass_shared_memory = if hires_fix.is_some()")
         .expect("first-pass admission")
@@ -23985,6 +24025,8 @@ fn every_candle_conditioning_route_is_admitted_through_a_gate() {
         "MinimaxH3ImageEdit",
         // FLUX.3 references use the base autoencoder, not an additional conditioning network.
         "Flux3Reference",
+        // Ideogram 4.6 also encodes its references inside the base pipeline.
+        "Ideogram46Reference",
         "KreaEdit",
         // SenseNova references are consumed by the unified MoT base's built-in vision/VAE path; no
         // separately loaded conditioning network is overlaid. The route then uses the generic
@@ -24032,6 +24074,12 @@ fn every_candle_conditioning_route_is_admitted_through_a_gate() {
             "candle.rs",
             include_str!("candle.rs"),
             "evaluate_shared_image_priced_with_resources_and_pag_and_minimum(",
+        ),
+        (
+            "Ideogram46Reference",
+            "candle.rs",
+            include_str!("candle.rs"),
+            "evaluate_shared_image_priced_with_resources_and_pag(",
         ),
         (
             "MossImageEdit",
@@ -30206,20 +30254,31 @@ fn sdxl_bespoke_routes_preserve_ordered_adapters_and_hires_context_identity() {
         .1
         .split_once(");")
         .expect("shared mode mapper call must terminate")
-        .0;
+        .0
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .replace(" .", ".");
     // rustfmt may wrap this call without changing its executed family/reference identity.
     // Keep the complete argument/branch contract, not independent tokens from unrelated code.
     let reference_mode_contract = |call: &str| {
-        call.split_whitespace().collect::<Vec<_>>().join(" ")
-            == "engine_id, if flux3_references.is_some() { \"edit_image\" } else { &request.mode },"
+        call == concat!(
+            "engine_id, if flux3_references.is_some() || ",
+            "dev_inputs.as_ref().is_some_and(|v| !v.geometry.references.is_empty()) ",
+            "{ \"edit_image\" } else { &request.mode },"
+        )
     };
     assert!(
-        reference_mode_contract(mode_call),
-        "actual FLUX3 references select edit_image; every other family preserves authored mode"
+        reference_mode_contract(&mode_call),
+        "FLUX3 and Ideogram references select edit_image; other requests preserve authored mode"
     );
     for (required, mutation) in [
         ("engine_id,", "\"sdxl\","),
         ("flux3_references.is_some()", "false"),
+        (
+            "dev_inputs.as_ref().is_some_and(|v| !v.geometry.references.is_empty())",
+            "false",
+        ),
         ("\"edit_image\"", "\"text_to_image\""),
         ("&request.mode", "\"edit_image\""),
     ] {
@@ -30230,7 +30289,6 @@ fn sdxl_bespoke_routes_preserve_ordered_adapters_and_hires_context_identity() {
             "the actual normalized guard must reject changing {required}"
         );
     }
-    assert!(reference_mode_contract(mode_call));
     assert!(base.contains("let shared_admission_mode = if hires_fix.is_some()"));
     assert!(base.contains("let first_pass_shared_memory = if hires_fix.is_some()"));
     assert!(base.contains("| \"sdxl\""));
@@ -30563,10 +30621,10 @@ fn candle_stream_emits_the_ladder_selection_and_charges_the_reserve_from_the_raw
         .find("emit_event(\"image_memory_strategy_selected\"")
         .expect("emission");
     let receipt_branch = selection_block
-        .find("if receipt_priced_route {")
+        .find("if receipt_priced_route || ideogram46_receipt.is_some() {")
         .expect("receipt-priced branch");
     assert!(
-        receipt_branch < emit_at,
+        receipt_branch < emit_at && selection_block[receipt_branch..emit_at].contains("} else {"),
         "the emission belongs to the non-receipt-priced else-branch: receipt-priced families \
          emit their own exact-receipt event after the load"
     );
@@ -30593,8 +30651,9 @@ fn candle_stream_emits_the_ladder_selection_and_charges_the_reserve_from_the_raw
     );
     // Exactly one final-pass branch runs: the legacy priced twin for no references, or the
     // reference-aware twin. The optional hires first pass remains the plain selection.
-    assert!(stream
-        .contains("let shared_memory = if let Some(references) = flux3_references.as_ref() {"));
+    assert!(stream.contains(
+        "let shared_memory = if reference_resources.is_some() || ideogram_demand.is_some() {"
+    ));
     // Per-tier preflight also uses the shared selector before generation-memory construction.
     // This guard concerns the final render pass and its independent Hires first pass.
     let render_selectors = stream

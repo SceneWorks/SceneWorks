@@ -2146,6 +2146,8 @@ const TRAINING_KERNEL_PRESENTATION_ORDER: &[(&str, u8, u8)] = &[
     // both backends (SW-7097 MLX, SW-7098 Candle). Appended after the frozen public order.
     ("minimax_h3_image_lora", 17, 18),
     ("minimax_h3_image_edit_lora", 18, 19),
+    (crate::training::ideogram::CAPTIONED_KERNEL, 19, 20),
+    (crate::training::ideogram::EDIT_KERNEL, 20, 21),
 ];
 
 fn ordered_training_kernels(kernels: &BTreeSet<String>, backend: &str) -> Vec<String> {
@@ -2220,6 +2222,8 @@ pub(crate) const MLX_ONLY_TRAINING_KERNELS: &[&str] = &[
     "minimax_h3_image_edit_lora",
     "flux3_klein_lora",
     "flux3_klein_edit_lora",
+    crate::training::ideogram::CAPTIONED_KERNEL,
+    crate::training::ideogram::EDIT_KERNEL,
 ];
 
 #[cfg(test)]

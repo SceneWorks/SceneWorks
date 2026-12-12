@@ -413,6 +413,7 @@ smuggled under a scalar key.
 | `schedulerShift` | `Scalar` | Time-shift (mu) for the curated schedule. |
 | `cfgInterval` | `NumberPair` | Classifier-free-guidance interval `[start, end]` in model time (Iris-3B). Any other shape is dropped. |
 | `captionOverflow` | `Scalar` | Caption-overflow policy (`warn` / `error` / `silent`) for an over-long prompt (Iris-3B). |
+| `ideogram46` | `Ideogram46` | Ideogram 4.6 Dev Snapback and logit-normal sampler overrides. |
 | `h3ImageSampler` | `H3ImageSampler` | MiniMax-H3-Image's sampler: `{"sampler": "lcm", "sNoise", "sNoiseEnd", "noiseClipStd"}` (or `{"sampler": "euler"}`), validated as one closed object; a malformed or unknown member drops the block. New MiniMax-H3-Image jobs send LCM `1.1 / 0.9 / 0` explicitly (the default since 2026-11-12). A shared job recorded without the block ran Euler, so it applies as Euler. |
 | `pag` | `Pag` | Perturbed-Attention Guidance controls: `{"scale", "layers"?, "start"?, "stop"?, "adaptiveScale"?}`, validated as one closed object; malformed or unknown members drop the block. |
 | `pagExecutionReport` | `PagReport` | Completed provider Perturbed-Attention Guidance execution receipt (`{"scale", "adaptiveScale", "layers", "start", "stop", "activeSteps", "totalSteps"}`). Imported receipts are display provenance only; replay discards them and computes a new receipt. |
@@ -424,6 +425,8 @@ smuggled under a scalar key.
 | `guidanceScale` | `Scalar` | Guidance override. |
 | `guidanceMethod` | `Scalar` | Guidance method (CFG / CFG++). |
 | `enhancePrompt` | `Scalar` | Caption-upsampling opt-in — it changes the prompt the model sees. |
+| `enhanceMaxTokens` | `Scalar` | Maximum output tokens for local Magic Prompt. |
+| `enhanceTemperature` | `Scalar` | Sampling temperature for local Magic Prompt. |
 | `transparentBackground` | `Scalar` | Transparency: the model decodes four channels and the render carries a real alpha channel instead of being composited onto white. A cut-out is the picture the author asked for, so replaying their recipe onto an opaque render would produce a different image. Only models that advertise alpha output emit it; a replay onto one that does not is refused by name rather than downgraded. |
 | `usePid` | `Scalar` | PiD decoder opt-in. Changes the produced image, and is its non-commercial marker. |
 | `decoder` | `Scalar` | Experimental alternate terminal decoder id. Native is omitted. |

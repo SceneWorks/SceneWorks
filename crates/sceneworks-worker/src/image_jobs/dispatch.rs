@@ -523,6 +523,7 @@ pub(super) async fn execute_candle_image_route(
                 CandleImageRoute::ZimageEdit
                     | CandleImageRoute::MossImageEdit
                     | CandleImageRoute::QwenImage21Edit
+                    | CandleImageRoute::Ideogram46Reference
                     | CandleImageRoute::MinimaxH3ImageEdit
                     | CandleImageRoute::Flux3Reference
                     | CandleImageRoute::SenseNovaEdit
@@ -995,6 +996,7 @@ pub(super) async fn execute_candle_image_route(
                 }
                 CandleImageRoute::MossImageEdit
                 | CandleImageRoute::QwenImage21Edit
+                | CandleImageRoute::Ideogram46Reference
                 | CandleImageRoute::MinimaxH3ImageEdit
                 | CandleImageRoute::Flux3Reference
                 | CandleImageRoute::SenseNovaEdit
