@@ -19533,7 +19533,7 @@
       }
     },
     {
-      "id": "exceeded:wan_2_2_i2v_14b:mlx:bf16:base:base:sc-22736-wan2-2-i2v-a14b-mlx-dense-v1:exc-8071db4312d55971c74b",
+      "id": "exceeded:wan_2_2_i2v_14b:mlx:bf16:base:base:sc-22736-wan2-2-i2v-a14b-mlx-dense-v1:exc-4c4cfb96e417c53b3fc7",
       "modelId": "wan_2_2_i2v_14b",
       "modelFamily": "wan-video",
       "route": "wan2_2_i2v_14b",
@@ -19552,16 +19552,16 @@
         "frames": 77,
         "fps": null
       },
-      "observedFootprintBytes": 106174403704,
+      "observedFootprintBytes": 95863837928,
       "ceilingBytes": 94822600832,
       "hostMemoryBytes": 137438953472,
-      "reason": "physical_footprint_at_or_above_94822600832:observed_106174403704",
+      "reason": "physical_footprint_at_or_above_94822600832:observed_95863837928",
       "source": {
-        "path": "docs/calibration/sc-22738/wan-2-2-i2v-14b-bf16-mlx-exceeded-evidence.json",
-        "sha256": "faeee6a3503e3586f1895862f050ea8ac8f92b68f04fa42bb6d76c133e344d97",
-        "recordId": "exc-8071db4312d55971c74b",
+        "path": "docs/calibration/sw-f398/wan-2-2-i2v-14b-bf16-mlx-exceeded-evidence.json",
+        "sha256": "c355ec34c68e56592105f76a0dd862f34e8154ad1366baa04ab8ee539ef87596",
+        "recordId": "exc-4c4cfb96e417c53b3fc7",
         "calibrationFingerprint": "sc-22736-wan2-2-i2v-a14b-mlx-dense-v1",
-        "loaderClosureDigest": "c344ac5cf322fe884fa0227ffa45e31c48af31118d3a8c41f599ab61b27e8095"
+        "loaderClosureDigest": "63f02a8dc5904369d40a849c9233cff8db3e735a046fa1df82f2f31770982c30"
       }
     },
     {
