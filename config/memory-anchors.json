@@ -24967,6 +24967,74 @@
       }
     },
     {
+      "id": "regime:ideogram_4_6_dev:candle:q8:base:base:optimized:ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-q8:imc-11cbd1e3d1a57b96e39a",
+      "modelQuantId": "ideogram_4_6_dev:candle:q8",
+      "modelId": "ideogram_4_6_dev",
+      "modelFamily": "ideogram-4-6-dev",
+      "route": "ideogram_4_6_dev",
+      "provider": "ideogram_4_6_dev",
+      "backend": "candle",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "edit_image",
+      "overlay": null,
+      "referenceCount": 1,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/calibration/sw-7490/ideogram-4-6-dev-q8-candle-optimized-evidence.json",
+        "sha256": "0f4471705f47e2778273401e3455805a03487dc08ffd9d36fc6fce85bf2b257e",
+        "recordId": "imc-11cbd1e3d1a57b96e39a",
+        "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-q8",
+        "loaderClosureDigest": "4d7829315c597bd502f9a2e1a110768fc6261a6ef4fda54859325e93497d0fe1"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 10055843840,
+        "denoise": 4521459712,
+        "decode": 3917479936
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 10055843840,
+        "denoise": 4521459712,
+        "decode": 3917479936
+      },
+      "overallAllocatorEnvelopeBytes": 10055843840,
+      "componentBytes": {
+        "conditioning": 13230319933,
+        "transformer": 24570594161,
+        "decoder": 167772160
+      },
+      "architectureFacts": {
+        "attentionHeads": 18,
+        "headDim": 256,
+        "transformerBlocks": 34,
+        "patchSize": 2,
+        "latentChannels": 32,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:ideogram_4_6_dev:mlx:bf16:base:base:optimized:ideogram-4-6-dev-bf16-mlx-shared-ladder-v1:imc-21ee8e763c198de1ede1",
       "modelQuantId": "ideogram_4_6_dev:mlx:bf16",
       "modelId": "ideogram_4_6_dev",

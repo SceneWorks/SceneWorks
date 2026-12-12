@@ -1,0 +1,355 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "ideogram-ai/Ideogram-4.6-dev",
+        "resolvedRevision": "3293483fef40536b15b2edbb9696ecb870432493",
+        "variant": "q8"
+      },
+      "backend": "candle",
+      "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-q8",
+      "capturedAt": "2026-12-12T00:13:30Z",
+      "coTenantCensus": {
+        "admission": "fits",
+        "coTenants": [],
+        "freeBytes": 102171148288,
+        "gpu": "0",
+        "observedAt": "2026-12-11T23:23:06.220Z",
+        "requirementBytes": 27877441536,
+        "requirementSource": "packaged ideogram_4_6_dev:q8:candle:optimized anchor envelope",
+        "reserveBytes": 2147483648,
+        "schemaVersion": 1,
+        "totalBytes": 102641958912,
+        "usedBytes": 0,
+        "utilizationPercent": 0
+      },
+      "diagnostics": {
+        "adapter": "memory-candle-adapter",
+        "blockers": [
+          "registered-route runtime capture measures live memory and replay without synthetic fault injection"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "conditioningDevicePeakDelta",
+            "unit": "bytes",
+            "value": 10055843840
+          },
+          {
+            "name": "denoiseDevicePeakDelta",
+            "unit": "bytes",
+            "value": 4521459712
+          },
+          {
+            "name": "decodeDevicePeakDelta",
+            "unit": "bytes",
+            "value": 3917479936
+          },
+          {
+            "name": "overallAllocatorEnvelope",
+            "unit": "bytes",
+            "value": 10055843840
+          },
+          {
+            "name": "registeredRouteExecuted",
+            "unit": "count",
+            "value": 1
+          },
+          {
+            "name": "ideogram46CanvasWidth",
+            "unit": "pixels",
+            "value": 1024
+          },
+          {
+            "name": "ideogram46CanvasHeight",
+            "unit": "pixels",
+            "value": 1024
+          },
+          {
+            "name": "ideogram46DeliveredWidth",
+            "unit": "pixels",
+            "value": 1024
+          },
+          {
+            "name": "ideogram46DeliveredHeight",
+            "unit": "pixels",
+            "value": 1024
+          },
+          {
+            "name": "ideogram46Reference0OriginalWidth",
+            "unit": "pixels",
+            "value": 1024
+          },
+          {
+            "name": "ideogram46Reference0OriginalHeight",
+            "unit": "pixels",
+            "value": 1024
+          },
+          {
+            "name": "ideogram46Reference0SnappedWidth",
+            "unit": "pixels",
+            "value": 1024
+          },
+          {
+            "name": "ideogram46Reference0SnappedHeight",
+            "unit": "pixels",
+            "value": 1024
+          },
+          {
+            "name": "ideogram46Images",
+            "unit": "count",
+            "value": 1
+          },
+          {
+            "name": "ideogram46Snapback",
+            "unit": "count",
+            "value": 1
+          },
+          {
+            "name": "ideogram46FramedTextTokens",
+            "unit": "count",
+            "value": 18
+          },
+          {
+            "name": "ideogram46NativeDigest0",
+            "unit": "count",
+            "value": 1251767906
+          },
+          {
+            "name": "ideogram46NativeDigest1",
+            "unit": "count",
+            "value": 4140620099
+          },
+          {
+            "name": "ideogram46NativeDigest2",
+            "unit": "count",
+            "value": 399610222
+          },
+          {
+            "name": "ideogram46NativeDigest3",
+            "unit": "count",
+            "value": 1498864349
+          },
+          {
+            "name": "ideogram46NativeDigest4",
+            "unit": "count",
+            "value": 3957845821
+          },
+          {
+            "name": "ideogram46NativeDigest5",
+            "unit": "count",
+            "value": 1989074638
+          },
+          {
+            "name": "ideogram46NativeDigest6",
+            "unit": "count",
+            "value": 1489926253
+          },
+          {
+            "name": "ideogram46NativeDigest7",
+            "unit": "count",
+            "value": 297896013
+          },
+          {
+            "name": "ideogram46LoadPeak",
+            "unit": "bytes",
+            "value": 513802240
+          }
+        ]
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "sw-7490-candle-q8-1024-seed16402-step12",
+      "hardware": {
+        "computeCapability": "12.0",
+        "deviceId": "0",
+        "driverVersion": "621.47",
+        "memoryBytes": 102641958912,
+        "name": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+        "probe": "C:\\WINDOWS\\System32\\nvidia-smi.exe selected through CUDA_VISIBLE_DEVICES",
+        "runtimeVersion": "12.9"
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-11cbd1e3d1a57b96e39a",
+      "loadShape": "deferred_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "ideogram-ai/Ideogram-4.6-dev@3293483fef40536b15b2edbb9696ecb870432493:q8",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-8dff7a89310d7617367f",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 10055843840,
+          "allocatorBytes": 10055843840,
+          "reclaimableBytes": 0
+        },
+        "decode": {
+          "activeBytes": 3917479936,
+          "allocatorBytes": 3917479936,
+          "reclaimableBytes": 0
+        },
+        "denoise": {
+          "activeBytes": 4521459712,
+          "allocatorBytes": 4521459712,
+          "reclaimableBytes": 0
+        },
+        "overall": {
+          "activeBytes": 10055843840,
+          "allocatorBytes": 10055843840,
+          "reclaimableBytes": 0
+        }
+      },
+      "predictedPeakBytes": {
+        "conditioning": 10603200512,
+        "decode": 4160749568,
+        "denoise": 4764729344,
+        "overall": 10603200512
+      },
+      "quality": {
+        "contract": "registered route deterministic RGB comparison against warm repeat",
+        "identicalInputs": true,
+        "maximumError": 0,
+        "maximumErrorThreshold": 0.011764705882352941,
+        "meanError": 0,
+        "meanErrorThreshold": 0.00392156862745098,
+        "result": "passed",
+        "rootMeanSquareError": 0,
+        "rootMeanSquareErrorThreshold": 0.0058823529411764705,
+        "warmPasses": 2
+      },
+      "repositories": {
+        "inference": {
+          "closureDigest": "8c3dda0d8a7e034261e0cc9ed2fb362e31832b6c8552d9ce9609172b551eb940",
+          "dirty": false,
+          "revision": "ebf7a81e35e8c360f48915cda9ef4528a2f760cf"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:e2c49bdb6008cec84f3c8072b03c5ee6c2c7ac0c",
+          "revision": "4aec209864fd54590e38495d7fdd3e6823fe6ea1"
+        }
+      },
+      "scenarios": [
+        {
+          "effectiveBudgetBytes": 10603200512,
+          "name": "exact_fit",
+          "predictedBytes": 10603200512,
+          "reason": "the loaded provider accepted exact-fit equality between predicted peak and effective budget",
+          "result": "passed"
+        },
+        {
+          "name": "unknown_budget",
+          "reason": "the loaded provider rejected a zero/unknown budget",
+          "result": "passed"
+        },
+        {
+          "name": "stale_evidence",
+          "reason": "the loaded provider rejected a mutated calibration fingerprint",
+          "result": "passed"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "identical-input warm repeat matched measured RGB output within determinism thresholds",
+          "result": "passed"
+        },
+        {
+          "name": "cancel",
+          "reason": "registered-route runtime capture measures live memory and replay without synthetic fault injection",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "registered-route runtime capture measures live memory and replay without synthetic fault injection",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "result": "passed"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; registered media generator route ideogram_4_6_dev (edit_image) executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "runtime_complete",
+      "strategy": {
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_attention",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "attentionChunkSize": 67108864,
+          "decodeOverlap": 64,
+          "decodeTileEdge": 512,
+          "stageResidency": true,
+          "transformerWindowComponent": "dit",
+          "transformerWindowSize": 4
+        },
+        "rung": "bounded_transformer_residency"
+      },
+      "sweep": {
+        "axes": [
+          {
+            "parameter": "attentionChunkSize",
+            "testedValues": [
+              67108864
+            ]
+          },
+          {
+            "parameter": "decodeOverlap",
+            "testedValues": [
+              64
+            ]
+          },
+          {
+            "parameter": "decodeTileEdge",
+            "testedValues": [
+              512
+            ]
+          },
+          {
+            "parameter": "transformerWindowSize",
+            "testedValues": [
+              4
+            ]
+          }
+        ],
+        "cases": [
+          {
+            "parameters": {
+              "attentionChunkSize": 67108864,
+              "decodeOverlap": 64,
+              "decodeTileEdge": 512,
+              "stageResidency": true,
+              "transformerWindowComponent": "dit",
+              "transformerWindowSize": 4
+            },
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": true
+      },
+      "target": {
+        "anchorRegime": "optimized",
+        "geometry": {
+          "batch": 1,
+          "frames": 1,
+          "height": 1024,
+          "width": 1024
+        },
+        "mode": "edit_image",
+        "modelId": "ideogram_4_6_dev",
+        "overlay": "none",
+        "provider": "ideogram_4_6_dev",
+        "referenceCount": 1,
+        "tier": "q8"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}
