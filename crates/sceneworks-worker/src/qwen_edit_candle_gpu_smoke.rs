@@ -94,7 +94,8 @@ fn qwen_edit_worker_lane_gpu_smoke() {
         "height": h,
         "advanced": { "mlxQuantize": 4 },
     });
-    let request = ImageRequest::from_payload(payload.as_object().unwrap());
+    let payload = payload.as_object().unwrap();
+    let request = ImageRequest::from_resolved(payload, payload).expect("smoke options bind");
 
     // THE worker resolver (the sc-13534 change): edit lane → the q4 tier subdir of the packed turnkey.
     let dir = resolve_qwen_edit_candle_base(&request, &settings)
@@ -432,7 +433,8 @@ fn qwen_edit_warm_reclaim_gpu_smoke() {
         "height": h,
         "advanced": { "mlxQuantize": 4 },
     });
-    let request = ImageRequest::from_payload(payload.as_object().unwrap());
+    let payload = payload.as_object().unwrap();
+    let request = ImageRequest::from_resolved(payload, payload).expect("smoke options bind");
     let dir = resolve_qwen_edit_candle_base(&request, &settings)
         .expect("resolve_qwen_edit_candle_base")
         .unwrap_or_else(|| {
