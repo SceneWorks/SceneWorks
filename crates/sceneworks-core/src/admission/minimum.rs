@@ -21,10 +21,11 @@ use crate::image_request::ordered_image_reference_ids_for_model;
 use crate::loop_utility;
 use crate::memory_anchor::{
     gib_to_bytes, inference_canvas, windowed_transformer_bytes, AnchorBackend, AnchorDerivedPhases,
-    ArchitectureFacts, AudioAnchorKey, ComponentBytes, MemoryAnchorStore, ModelQuantKey,
-    OptimizedAudioScaleRequest, OptimizedImageScaleRequest, OptimizedLlmVlmScaleRequest,
-    OptimizedTrainingScaleRequest, OptimizedVideoScaleRequest, RequestRegime, TrainingAnchorKey,
-    TrainingAnchorMode, DEDICATED_VRAM_ALLOCATOR_SLACK_GB, MLX_OS_APP_RESERVE_GB,
+    ArchitectureFacts, AudioAnchorKey, ComponentBytes, MemoryAnchorStore, ModelQuantAnchors,
+    ModelQuantKey, OptimizedAudioScaleRequest, OptimizedImageScaleRequest,
+    OptimizedLlmVlmScaleRequest, OptimizedTrainingScaleRequest, OptimizedVideoScaleRequest,
+    RequestRegime, TrainingAnchorKey, TrainingAnchorMode, DEDICATED_VRAM_ALLOCATOR_SLACK_GB,
+    MLX_OS_APP_RESERVE_GB,
 };
 use crate::memory_calibration::{Ltx25Decoder, Ltx25TransformerVariant};
 use crate::model_artifacts::artifact_selection::requested_runtime_variant_typed;
@@ -485,6 +486,57 @@ fn adjust_phases_by_import_weight_delta(
     }
 }
 
+/// The measured fully resident peak for this request, used as an upper bound on its derived minimum.
+///
+/// A minimum is the most optimized composition's peak, so it can never exceed what the same cell
+/// measures fully resident. The single-anchor laws can: they assume a full `heads x tokens²` score
+/// tensor and a decode working set linear in pixels, which the engines' fused or budget-chunked
+/// attention and bounded decode never allocate. Where the model carries a two-size resident pair
+/// (`resident_large`), [`ResidentGrowth::price`] replaces that assumption with the measured slope.
+///
+/// `None` (no bound) without a pair, for a mode or reference count the resident anchor did not
+/// measure, and past the larger measured size: the store does not carry the engine's attention
+/// score cap, so nothing here proves the line still holds there.
+///
+/// [`ResidentGrowth::price`]: crate::memory_anchor::ResidentGrowth::price
+fn measured_resident_ceiling(
+    request: &ImageCellMinimumRequest<'_>,
+    anchors: &ModelQuantAnchors<'_>,
+    imported_from_family: bool,
+    store: &MemoryAnchorStore,
+) -> Option<(u64, String)> {
+    let resident = anchors.resident?;
+    if request.mode != resident.mode || request.reference_count != resident.reference_count {
+        return None;
+    }
+    let mut phases = store
+        .resident_growth(&resident.model_id, resident.backend)?
+        .price(
+            resident,
+            request.width,
+            request.height,
+            request.batch.max(1),
+            None,
+            false,
+        )?;
+    if imported_from_family {
+        if let Some(import_bytes) = request.imported_weight_bytes {
+            phases = adjust_phases_by_import_weight_delta(
+                phases,
+                import_bytes,
+                resident.resolved_component_bytes()?,
+                request.imported_transformer_only,
+                RequestRegime::default(),
+                resident.resolved_architecture_facts().unwrap_or_default(),
+            );
+        }
+    }
+    Some((
+        phases.peak_bytes().saturating_add(request.overlay_bytes),
+        resident.id.clone(),
+    ))
+}
+
 /// Compute an image cell's minimum directly from the packaged anchor store with zero file reads
 /// (`SW-7419` / `MMA-3`, `E1`, `E2`, `D5`, `E7`).
 ///
@@ -562,6 +614,19 @@ pub fn compute_image_cell_minimum(
     scale_req.overlay_bytes = request.overlay_bytes;
     scale_req.mode = Some(request.mode.to_owned());
 
+    let resident_ceiling =
+        measured_resident_ceiling(request, &anchors, imported_from_family, store);
+    // A measured minimum stands as measured; only a derived one is bounded.
+    let bounded_minimum =
+        |derived: u64, anchor_id: &str, basis: EvidenceBasis| match &resident_ceiling {
+            Some((ceiling, resident_id))
+                if basis == EvidenceBasis::AnchorDerived && *ceiling < derived =>
+            {
+                (*ceiling, resident_id.clone())
+            }
+            _ => (derived, anchor_id.to_owned()),
+        };
+
     // 1. Measured optimized anchor (preferred; E1 + E2).
     if let Some(opt) = anchors.optimized {
         let facts = opt.resolved_architecture_facts().unwrap_or_default();
@@ -606,7 +671,8 @@ pub fn compute_image_cell_minimum(
                 );
             }
         }
-        let minimum_bytes = phases.peak_bytes();
+        let (minimum_bytes, source_anchor_id) =
+            bounded_minimum(phases.peak_bytes(), &opt.id, basis);
         return MinimumResolution::Resolved(ComputedMinimum {
             job_kind: MinimumJobKind::Image,
             model_id: request.model_id.to_owned(),
@@ -615,7 +681,7 @@ pub fn compute_image_cell_minimum(
             domain,
             minimum_bytes,
             basis,
-            source_anchor_id: Some(opt.id.clone()),
+            source_anchor_id: Some(source_anchor_id),
             reserve_rule: MinimumReserveRule::BackendDefault,
             exact_replay_pinned: request.exact_replay_pinned,
             unpriced_overlay: request.unpriced_overlay,
@@ -650,7 +716,8 @@ pub fn compute_image_cell_minimum(
                         );
                     }
                 }
-                let minimum_bytes = phases.peak_bytes();
+                let (minimum_bytes, source_anchor_id) =
+                    bounded_minimum(phases.peak_bytes(), &base.id, EvidenceBasis::AnchorDerived);
                 return MinimumResolution::Resolved(ComputedMinimum {
                     job_kind: MinimumJobKind::Image,
                     model_id: request.model_id.to_owned(),
@@ -659,7 +726,7 @@ pub fn compute_image_cell_minimum(
                     domain,
                     minimum_bytes,
                     basis: EvidenceBasis::AnchorDerived,
-                    source_anchor_id: Some(base.id.clone()),
+                    source_anchor_id: Some(source_anchor_id),
                     reserve_rule: MinimumReserveRule::BackendDefault,
                     exact_replay_pinned: request.exact_replay_pinned,
                     unpriced_overlay: request.unpriced_overlay,
@@ -7172,5 +7239,80 @@ mod tests {
             native_count_min > single_min,
             "nativeCountBatch=true count=3 must price batch 3 above single-image minimum ({native_count_min} vs {single_min})"
         );
+    }
+
+    /// Krea 2 fine-tunes price off the Raw cell, which has no optimized anchor. Its interim
+    /// derivation put a 1664x2496 render at 71 GiB (185 GiB when the worker multiplied by the image
+    /// count), so every job warned on a 96 GB card that renders it at ~40 GiB.
+    #[test]
+    fn a_derived_image_minimum_never_exceeds_the_measured_resident_price() {
+        let store = packaged_memory_anchors().expect("packaged anchors");
+        let resident = store
+            .anchors_for_model_quant(&ModelQuantKey::image(
+                "krea_2_raw",
+                AnchorBackend::Candle,
+                "bf16",
+            ))
+            .resident
+            .expect("krea_2_raw bf16 resident anchor");
+        let growth = store
+            .resident_growth("krea_2_raw", AnchorBackend::Candle)
+            .expect("krea_2_raw resident pair");
+        let transformer = resident
+            .resolved_component_bytes()
+            .expect("component bytes")
+            .transformer;
+        let minimum = |width, height, reference_count, overlay_bytes, import: Option<u64>| {
+            compute_image_cell_minimum(
+                &ImageCellMinimumRequest {
+                    model_id: "my_fine_tune",
+                    imported_family: Some("krea_2"),
+                    imported_weight_bytes: import,
+                    imported_transformer_only: true,
+                    backend: "candle",
+                    tier: "bf16",
+                    width,
+                    height,
+                    batch: 1,
+                    reference_count,
+                    overlay_bytes,
+                    mode: "text_to_image",
+                    exact_replay_pinned: false,
+                    unpriced_overlay: false,
+                },
+                store,
+            )
+            .resolved()
+            .expect("imported krea minimum")
+            .clone()
+        };
+        let measured = growth
+            .price(resident, 1664, 2496, 1, None, false)
+            .expect("inside the measured pair")
+            .peak_bytes();
+
+        let plain = minimum(1664, 2496, 0, 0, None);
+        assert_eq!(plain.minimum_bytes, measured);
+        assert_eq!(plain.basis, EvidenceBasis::AnchorDerived);
+        assert_eq!(
+            plain.source_anchor_id.as_deref(),
+            Some(resident.id.as_str())
+        );
+        assert!(plain.minimum_bytes < gib_to_bytes(45.0));
+
+        // Adapters and a heavier checkpoint still charge in full.
+        let gib = gib_to_bytes(1.0);
+        assert_eq!(
+            minimum(1664, 2496, 0, 2 * gib, None).minimum_bytes,
+            measured + 2 * gib
+        );
+        assert_eq!(
+            minimum(1664, 2496, 0, 0, Some(transformer + gib)).minimum_bytes,
+            measured + gib
+        );
+
+        // Neither an unmeasured shape nor a size past the pair is bounded by it.
+        assert!(minimum(1664, 2496, 1, 0, None).minimum_bytes > measured);
+        assert!(minimum(4096, 4096, 0, 0, None).minimum_bytes > gib_to_bytes(100.0));
     }
 }

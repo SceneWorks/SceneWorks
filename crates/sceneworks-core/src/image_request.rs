@@ -624,6 +624,17 @@ pub struct ImageRequest {
 }
 
 impl ImageRequest {
+    /// Images ONE engine call renders together: the batch memory is priced at. `count` images of an
+    /// ordinary request render one after another, so they are one image at a time however many are
+    /// asked for. The submit check prices the same number.
+    pub fn execution_batch(&self) -> u32 {
+        crate::image_sampling_controls::effective_execution_batch(
+            self.prompts.len(),
+            self.count,
+            Some(&self.model_manifest_entry),
+        )
+    }
+
     /// The bound base owns sampling policy; the imported id remains the selected model identity.
     pub fn policy_model(&self) -> &str {
         self.model_manifest_entry
@@ -1924,6 +1935,25 @@ mod tests {
 
     fn payload(value: Value) -> JsonObject {
         value.as_object().cloned().unwrap()
+    }
+
+    /// Memory is priced at the images one engine call holds, not at how many the job asks for.
+    #[test]
+    fn execution_batch_counts_images_rendered_together() {
+        let batch = |value| ImageRequest::from_payload(&payload(value)).execution_batch();
+        assert_eq!(batch(json!({"projectId": "p", "count": 4})), 1);
+        assert_eq!(
+            batch(json!({"projectId": "p", "prompt": "a", "prompts": ["a", "b"], "count": 2})),
+            4
+        );
+        assert_eq!(
+            batch(json!({
+                "projectId": "p",
+                "count": 3,
+                "modelManifestEntry": {"image": {"nativeCountBatch": true}}
+            })),
+            3
+        );
     }
 
     /// SW-7166: execution keeps the AUTHORED top-level `variant` — the field admission ranks

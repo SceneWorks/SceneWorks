@@ -304,7 +304,7 @@ pub(super) async fn run_candle_strict_control<P: CandleStrictControl>(
                 tier_key,
                 request.width,
                 request.height,
-                request.count.max(1),
+                request.execution_batch(),
                 1,
                 overlay_bytes,
                 &request.mode,

@@ -480,7 +480,7 @@ pub(super) async fn generate_krea_turbo_on_raw_stream(
         resolved_tier.unwrap_or("bf16"),
         width,
         height,
-        request.count.max(1),
+        request.execution_batch(),
         0,
         overlay_bytes,
         &request.mode,
