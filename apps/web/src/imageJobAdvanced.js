@@ -131,6 +131,8 @@ export function buildImageJobAdvanced(state) {
     phases,
   } = state;
   const selectablePrecision = !sourcePrecisionLabel(selectedModel);
+  const { enhancePrompt: ideogramEnhancePrompt, enhanceMaxTokens, enhanceTemperature, ideogram46 } =
+    isIdeogram46(selectedModel ?? state.model) ? ideogram46Advanced(state.ideogram46) : {};
 
   const moss = isMossImage(selectedModel ?? state.model);
   const mossEdit = isMossEdit(selectedModel ?? state.model, mode);
@@ -229,7 +231,11 @@ export function buildImageJobAdvanced(state) {
     ...(lossyAttention ? { lossyAttention } : {}),
     // FLUX.2-dev caption upsampling (sc-6135): emitted only when the model declares the
     // toggle AND it's on (off-by-default; the worker/engine ignore it for other models).
-    ...(isIdeogram46(selectedModel ?? state.model) ? ideogram46Advanced(state.ideogram46) : promptEnhance && enhancePrompt ? { enhancePrompt: true } : {}),
+    ...(ideogram46 ? { enhancePrompt: ideogramEnhancePrompt } : promptEnhance && enhancePrompt ? { enhancePrompt: true } : {}),
+    // Keep the authored keys visible to the workflow-share allow-list audit.
+    ...(enhanceMaxTokens !== undefined ? { enhanceMaxTokens } : {}),
+    ...(enhanceTemperature !== undefined ? { enhanceTemperature } : {}),
+    ...(ideogram46 ? { ideogram46 } : {}),
     // Transparency (sc-24113). Emits `transparentBackground: true` ONLY for a genuine request on
     // an alpha-capable model; an opaque render puts nothing new on the wire, so every existing
     // lane's payload stays byte-identical.
