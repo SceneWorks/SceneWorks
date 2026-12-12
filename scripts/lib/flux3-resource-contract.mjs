@@ -71,7 +71,7 @@ export function validateFlux3AnchorPrerequisites({ models, calibrationPlan, arti
   for (const key of Object.keys(calibrationPlan.anchors)) {
     if (!key.startsWith("flux3_")) continue;
     const parts = key.split(":");
-    if (parts.length === 4 && ["resident", "optimized", "lora"].includes(parts[3])) {
+    if (parts.length === 4 && ["resident", "optimized", "lora", "resident_large"].includes(parts[3])) {
       const base = parts.slice(0, 3).join(":");
       if (!required.has(base)) throw new Error(`BLOCKED: unknown FLUX3 regime anchor base ${key}`);
     } else if (parts.length !== 3) {

@@ -32,6 +32,9 @@ Standing rules this design keeps:
   measure the lowest- and highest-memory fits, estimate between) and in the SW-F363 regime rows, but the
   runtime store and derivation code still follow the one-anchor design (§3.3). `AGENTS.md` states it only for a new model's
   fit matrix; PR #3618 rewrites that bullet as the general rule.
+- A still-image model quant may add one optional `resident_large` measurement: the fully resident composition
+  at a strictly larger size. It only prices larger resident requests from the measured per-pixel growth and is
+  never a resident, optimized or minimum anchor (`AGENTS.md`, two-anchor memory rule).
 - **No new refusals** (D8). The minimum never refuses a job that today's admission runs; such a job runs
   and the user is warned it may run out of memory. Where today's refusal rule reads only catalog data, the
   refusal moves in front of any model file; where it reads model files, the user is warned at submit and the

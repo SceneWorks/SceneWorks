@@ -41,9 +41,17 @@
   every request geometry and every job mode from those two anchors with the
   established estimator. Never derive from one anchor alone and never execute
   the Cartesian grid. Where an engine implements no optimization, one capture
-  is both anchors. Record exact settings/device and measured provenance; label
-  estimates and uncertainty explicitly. This sampling exception does not reduce
-  implementation scope, meaningful correctness tests, or required CI.
+  is both anchors. One optional supplement: a still-image model quant may carry
+  a `resident_large` measurement, the same fully resident composition rendered
+  at a strictly larger size, because two anchors measured at one size say
+  nothing about how memory grows with the canvas. It only prices larger resident
+  requests (the resident anchor plus the measured per-pixel growth, extended past
+  the larger size only where the provider publishes a saturated attention score
+  cap); it is never a resident, optimized or minimum anchor, never required, and
+  a model quant without one prices exactly as before. Record exact
+  settings/device and measured provenance; label estimates and uncertainty
+  explicitly. This sampling exception does not reduce implementation scope,
+  meaningful correctness tests, or required CI.
 - Follow [FEATURE_DEVELOPMENT.md](FEATURE_DEVELOPMENT.md) for epic integration
   branches, story PR targets, mirrored inference work, final merge ordering, and
   the CI protections required before using this workflow.

@@ -563,6 +563,82 @@ impl CandleLadderAnchors<'static> {
     }
 }
 
+/// Whether a measured resident growth line may be extended past the LARGER of its two measured
+/// sizes ([`ResidentGrowth::price`]'s `extrapolate`). Sound only when every attention call's
+/// score workspace had already stopped growing at that size: the contract publishes its
+/// per-call score cap (`attention_score_budget_elements`), and at the larger measured canvas both
+/// the denoiser's `heads x tokens²` and the autoencoder's `latent_tokens²` reach it. Below the cap
+/// scores still grow quadratically, and a line through two unsaturated sizes under-prices a larger
+/// request. Missing facts refuse.
+///
+/// [`ResidentGrowth::price`]: sceneworks_core::memory_anchor::ResidentGrowth::price
+pub(crate) fn resident_growth_extrapolates(
+    contract: &gen_core::MemoryProviderContract,
+    growth: &sceneworks_core::memory_anchor::ResidentGrowth,
+) -> bool {
+    let facts = &contract.architecture_facts;
+    let (Some(budget), Some(heads), Some(patch), Some(vae_scale)) = (
+        facts.attention_score_budget_elements,
+        facts.attention_heads,
+        facts.patch_size,
+        facts.vae_spatial_scale,
+    ) else {
+        return false;
+    };
+    if budget == 0 || heads == 0 || patch == 0 || vae_scale == 0 {
+        return false;
+    }
+    let latent_tokens = growth.large_pixels / u64::from(vae_scale).pow(2);
+    let dit_tokens = latent_tokens / u64::from(patch).pow(2);
+    let dit_scores = u64::from(heads)
+        .saturating_mul(dit_tokens)
+        .saturating_mul(dit_tokens);
+    let vae_scores = latent_tokens.saturating_mul(latent_tokens);
+    dit_scores >= budget && vae_scores >= budget
+}
+
+/// The RESIDENT peak a request prices at from the model's measured resident growth: the request
+/// tier's own resident anchor grown by the two-size resident slope (`resident_large`). `None` when
+/// the model has no measured pair, the tier no resident anchor, the request does not match the
+/// anchor's mode shape (reference count, overlay), or the request lies past the larger measured
+/// size where the contract's attention had not yet reached its published score cap.
+///
+/// This is what lets a large resident request be priced honestly: the manifest `vramGbByTier`
+/// scalar is one 1024² measurement, so without it a 16 MP resident request is priced as a 1 MP one.
+pub(crate) fn grown_resident_peak_bytes(
+    store: &sceneworks_core::memory_anchor::MemoryAnchorStore,
+    model_id: &str,
+    tier_key: &str,
+    contract: &gen_core::MemoryProviderContract,
+    geometry: gen_core::MemoryGeometry,
+) -> Option<u64> {
+    use sceneworks_core::memory_anchor::{AnchorBackend, ModelQuantKey};
+    if geometry.frames != 1 {
+        return None;
+    }
+    let growth = store.resident_growth(model_id, AnchorBackend::Candle)?;
+    let base = store
+        .anchors_for_model_quant(&ModelQuantKey::image(
+            model_id,
+            AnchorBackend::Candle,
+            tier_key,
+        ))
+        .resident?;
+    if base.reference_count != geometry.reference_count || base.overlay.is_some() {
+        return None;
+    }
+    growth
+        .price(
+            base,
+            geometry.width,
+            geometry.height,
+            geometry.batch,
+            None,
+            resident_growth_extrapolates(contract, &growth),
+        )
+        .map(|phases| phases.peak_bytes())
+}
+
 /// The [`RequestRegime`] one ladder rung executes in: its engaged composition plus the parameters
 /// [`estimate_floor_parameters`] selected for it. `None` when an engaged rung's parameter is
 /// absent (the selection would already have failed `validate_selection`).

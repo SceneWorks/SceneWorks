@@ -1890,6 +1890,8 @@ export const PROVIDER_FAMILIES = Object.freeze({
     upstream: {
       env: "MINIMAX_H3_IMAGE_UPSTREAM", repo: "MiniMaxAI/MiniMax-H3-Image",
       requiredFiles: ["vae_diffusers/config.json", "tokenizer/tokenizer.json"],
+      // The engine loads from this snapshot root; a q8/q4 tier contributes its DiT as a component.
+      rootsLoad: "transformer_diffusers",
     },
     components: [
       {
@@ -3636,7 +3638,14 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
     row.env[`SCENEWORKS_${family.upstream.env}_REPOSITORY`] = family.upstream.repo;
     row.env[`SCENEWORKS_${family.upstream.env}_REVISION`] = upstream.revision;
     row.env[`SCENEWORKS_${family.upstream.env}_ROOT`] = upstreamRoot;
-    row.env.SCENEWORKS_ADAPTER_COMPONENT_UPSTREAM = upstreamRoot;
+    // A family whose engine loads FROM the upstream snapshot and takes the tier's DiT as a staged
+    // component (MiniMax-H3-Image, as the worker's `image_jobs::minimax_h3_image` re-roots it):
+    // the load root is the upstream snapshot and the tier directory's DiT is the component.
+    if (family.upstream.rootsLoad && row.tierRoot && path.resolve(row.tierRoot) !== path.resolve(upstreamRoot)) {
+      row.env.SCENEWORKS_ADAPTER_WEIGHTS_ROOT = upstreamRoot;
+      const ditComponent = family.upstream.rootsLoad;
+      row.env[`SCENEWORKS_ADAPTER_COMPONENT_${ditComponent.toUpperCase()}`] = path.join(row.tierRoot, ditComponent);
+    }
   }
   // sc-22729: the caller-staged SDXL components. Their revisions come from the model's own
   // corequisite downloads, which are exactly the revisions `candle-gen-sdxl` validates against.
@@ -4593,7 +4602,9 @@ export function stopProcessTree(child, signal, { detached = false, platform = pr
  */
 export function run(command, args, { cwd = ROOT, env = process.env, log = null, detached = false, input = null, timeoutMs = null } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, metalLeaseChildOptions({ cwd, env, stdio: [input === null ? "ignore" : "pipe", "pipe", "pipe"], detached }));
+    // windowsHide: on Windows a `detached` child gets its own console, which Windows Terminal
+    // opens as a visible window for every capture attempt; the capture needs no console window.
+    const child = spawn(command, args, metalLeaseChildOptions({ cwd, env, stdio: [input === null ? "ignore" : "pipe", "pipe", "pipe"], detached, windowsHide: true }));
     if (input !== null) child.stdin.end(input);
     let stdout = "";
     let stderr = "";
@@ -5742,11 +5753,21 @@ export function captureRequirement(row, { store, models }) {
   const matching = parts.regime
     ? allAnchors.filter((anchor) => matchesRegime(anchor, parts.regime))
     : allAnchors.filter((anchor) => !anchor.regime && anchor.anchorRole !== "resident");
+  // A second resident size has no anchor of its own until measured; its nearest measurement is the
+  // cell's resident anchor (the same composition at a smaller size), not the cell's other regimes.
+  const residentForLarge = parts.regime === "resident_large" && matching.length === 0
+    ? allAnchors.filter((anchor) => matchesRegime(anchor, "resident"))
+    : [];
   // Never block an `:optimized` capture with a much larger resident/interim envelope when no
   // optimized anchor has been measured yet; fall through to the manifest minimum instead.
-  const anchors = matching.length > 0 ? matching : (parts.regime === "optimized" ? [] : allAnchors);
+  const anchors = matching.length > 0
+    ? matching
+    : residentForLarge.length > 0 ? residentForLarge : (parts.regime === "optimized" ? [] : allAnchors);
   const envelope = Math.max(0, ...anchors.map((anchor) => anchor.overallAllocatorEnvelopeBytes ?? 0));
-  if (envelope > 0) return { bytes: envelope, source: `packaged ${row.key} anchor envelope` };
+  // `remeasure`: the figure is this cell's own earlier measurement of the composition being
+  // captured, so an implausible value must not block the capture that replaces it.
+  const remeasure = matching.length > 0 || residentForLarge.length > 0;
+  if (envelope > 0) return { bytes: envelope, source: `packaged ${row.key} anchor envelope`, remeasure };
   const lane = (models ?? []).find((entry) => entry.id === parts.modelId)?.[parts.backend];
   const tierGb = parts.regime === "optimized" ? null : lane?.vramGbByTier?.[parts.tier];
   if (Number.isFinite(tierGb) && tierGb > 0) return { bytes: Math.round(tierGb * 1e9), source: `manifest ${parts.backend}.vramGbByTier.${parts.tier}` };
@@ -5764,13 +5785,22 @@ export function coTenantAdmission(census, requirement, { reserveMiB = CO_TENANT_
     reasons.push(`card busy: utilization ${census.utilizationPercent}% > ${CO_TENANT_MAX_UTILIZATION_PERCENT}%`);
   }
   let requiredMiB = null;
-  if (requirement?.bytes) {
-    requiredMiB = Math.ceil(requirement.bytes / 2 ** 20) + reserveMiB;
+  const estimateMiB = requirement?.bytes ? Math.ceil(requirement.bytes / 2 ** 20) + reserveMiB : null;
+  // A cell's OWN earlier measurement that exceeds the whole card cannot be met by waiting for
+  // co-tenants, and it is the very figure this capture replaces: fit is then unknown, so it is
+  // admitted exactly as a cell with no estimate is, only on a near-empty card. Any other estimate
+  // above the card still refuses (a cell that can never fit is not attempted).
+  const unattainable = requirement?.remeasure === true && estimateMiB !== null && Number.isFinite(census.totalMiB) && estimateMiB > census.totalMiB;
+  if (estimateMiB !== null && !unattainable) {
+    requiredMiB = estimateMiB;
     if (census.freeMiB < requiredMiB) {
       reasons.push(`does not fit: free ${census.freeMiB} MiB < required ${requiredMiB} MiB (${requirement.source} + ${reserveMiB} MiB reserve)`);
     }
   } else if (census.usedMiB > CO_TENANT_UNKNOWN_REQUIREMENT_MAX_USED_MIB) {
-    reasons.push(`no requirement estimate (${requirement?.source ?? "none"}), so the card must be near empty: ${census.usedMiB} MiB used > ${CO_TENANT_UNKNOWN_REQUIREMENT_MAX_USED_MIB} MiB`);
+    const why = unattainable
+      ? `the ${estimateMiB} MiB estimate (${requirement.source} + ${reserveMiB} MiB reserve) exceeds the ${census.totalMiB} MiB card`
+      : `no requirement estimate (${requirement?.source ?? "none"})`;
+    reasons.push(`${why}, so the card must be near empty: ${census.usedMiB} MiB used > ${CO_TENANT_UNKNOWN_REQUIREMENT_MAX_USED_MIB} MiB`);
   }
   return { admitted: reasons.length === 0, reasons, requiredMiB };
 }

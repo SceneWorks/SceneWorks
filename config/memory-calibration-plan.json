@@ -590,6 +590,27 @@
       "calibrationFingerprint": "flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3",
       "fixture": "fresh-five-rung-flux2-dev-q8-1024-seed16402-step2"
     },
+    "flux2_dev:q8:candle:resident_large": {
+      "provider": "flux2_dev",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 2048,
+        "height": 2048,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3",
+      "fixture": "fresh-five-rung-flux2-dev-q8-1024-seed16402-step2-resident_large",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
+    },
     "flux2_dev:q8:mlx": {
       "provider": "flux2_dev",
       "mode": "text_to_image",
@@ -679,6 +700,27 @@
       "loadShape": "deferred_materialization",
       "calibrationFingerprint": "flux2-klein-cuda-shared-ladder-provider-abi-v2",
       "fixture": "fresh-five-rung-flux2-klein-9b-q8-1024-seed16402-step2"
+    },
+    "flux2_klein_9b:q8:candle:resident_large": {
+      "provider": "flux2_klein_9b",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 2048,
+        "height": 2048,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "flux2-klein-cuda-shared-ladder-provider-abi-v2",
+      "fixture": "fresh-five-rung-flux2-klein-9b-q8-1024-seed16402-step2-resident_large",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
     },
     "flux2_klein_9b:q8:mlx": {
       "provider": "flux2_klein_9b",
@@ -860,6 +902,27 @@
       "calibrationFingerprint": "flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1",
       "fixture": "fresh-five-rung-flux1-dev-q8-1024-seed16402-step2"
     },
+    "flux_dev:q8:candle:resident_large": {
+      "provider": "flux1_dev",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 2048,
+        "height": 2048,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1",
+      "fixture": "fresh-five-rung-flux1-dev-q8-1024-seed16402-step2-resident_large",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
+    },
     "flux_dev:q8:mlx": {
       "provider": "flux1_dev",
       "mode": "text_to_image",
@@ -949,6 +1012,27 @@
       "loadShape": "deferred_materialization",
       "calibrationFingerprint": "flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1",
       "fixture": "fresh-five-rung-flux1-schnell-q8-1024-seed16402-step2"
+    },
+    "flux_schnell:q8:candle:resident_large": {
+      "provider": "flux1_schnell",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 2048,
+        "height": 2048,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "flux1-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v1",
+      "fixture": "fresh-five-rung-flux1-schnell-q8-1024-seed16402-step2-resident_large",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
     },
     "flux_schnell:q8:mlx": {
       "provider": "flux1_schnell",
@@ -1412,6 +1496,27 @@
       "calibrationFingerprint": "krea-2-raw-q8-cuda-staged-residency-v1",
       "fixture": "fresh-five-rung-krea-raw-q8-768-seed22735-step2"
     },
+    "krea_2_raw:q8:candle:resident_large": {
+      "provider": "krea_2_raw",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 2048,
+        "height": 2048,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "krea-2-raw-q8-cuda-staged-residency-v1",
+      "fixture": "fresh-five-rung-krea-raw-q8-768-seed22735-step2-resident_large",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
+    },
     "krea_2_raw:q8:mlx": {
       "provider": "krea_2_raw",
       "mode": "text_to_image",
@@ -1501,6 +1606,27 @@
       "loadShape": "deferred_materialization",
       "calibrationFingerprint": "krea-2-turbo-q8-cuda-phase-curves-v1",
       "fixture": "fresh-five-rung-krea-q8-768-seed16402-step2"
+    },
+    "krea_2_turbo:q8:candle:resident_large": {
+      "provider": "krea_2_turbo",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 2048,
+        "height": 2048,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "krea-2-turbo-q8-cuda-phase-curves-v1",
+      "fixture": "fresh-five-rung-krea-q8-768-seed16402-step2-resident_large",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
     },
     "krea_2_turbo:q8:mlx": {
       "provider": "krea_2_turbo",
@@ -2063,6 +2189,27 @@
       "calibrationFingerprint": "qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
       "fixture": "qwen-image-candle-q8-seed15817-step2"
     },
+    "qwen_image:q8:candle:resident_large": {
+      "provider": "qwen_image",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 2048,
+        "height": 2048,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
+      "fixture": "qwen-image-candle-q8-seed15817-step2-resident_large",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
+    },
     "qwen_image:q8:mlx": {
       "provider": "qwen_image",
       "mode": "text_to_image",
@@ -2332,6 +2479,27 @@
       "loadShape": "deferred_materialization",
       "calibrationFingerprint": "qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
       "fixture": "qwen-edit-candle-q8-seed15817-step2"
+    },
+    "qwen_image_edit_2511:q8:candle:resident_large": {
+      "provider": "qwen_image_edit",
+      "mode": "edit_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 2048,
+        "height": 2048,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "candidate",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
+      "fixture": "qwen-edit-candle-q8-seed15817-step2-resident_large",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
     },
     "qwen_image_edit_2511:q8:mlx": {
       "provider": "qwen_image_edit",
@@ -2858,6 +3026,27 @@
       "calibrationFingerprint": "sensenova-u1-quality-q8-candle-request-memory-ladder-v1",
       "fixture": "quality-candle-q8-1024-seed22734-step2"
     },
+    "sensenova_u1_8b:q8:candle:resident_large": {
+      "provider": "sensenova_u1_8b",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 2048,
+        "height": 2048,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "eager_materialization",
+      "calibrationFingerprint": "sensenova-u1-quality-q8-candle-request-memory-ladder-v1",
+      "fixture": "quality-candle-q8-1024-seed22734-step2-resident_large",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
+    },
     "sensenova_u1_8b:q8:mlx": {
       "provider": "sensenova_u1_8b",
       "mode": "text_to_image",
@@ -2983,6 +3172,27 @@
       },
       "calibrationFingerprint": "sensenova-u1-fast-q8-candle-request-memory-ladder-v1",
       "fixture": "fast-candle-q8-1024-seed22734-step2"
+    },
+    "sensenova_u1_8b_fast:q8:candle:resident_large": {
+      "provider": "sensenova_u1_8b_fast",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 2048,
+        "height": 2048,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "eager_materialization",
+      "calibrationFingerprint": "sensenova-u1-fast-q8-candle-request-memory-ladder-v1",
+      "fixture": "fast-candle-q8-1024-seed22734-step2-resident_large",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
     },
     "sensenova_u1_8b_fast:q8:mlx": {
       "provider": "sensenova_u1_8b_fast",
@@ -3944,6 +4154,27 @@
       "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
       "fixture": "sc-16170-z-image-q8-1024-text_to_image-none-seed16170"
     },
+    "z_image:q8:candle:resident_large": {
+      "provider": "z_image",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 2048,
+        "height": 2048,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
+      "fixture": "sc-16170-z-image-q8-1024-text_to_image-none-seed16170-resident_large",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
+    },
     "z_image:q8:mlx": {
       "provider": "z_image",
       "mode": "text_to_image",
@@ -4034,6 +4265,27 @@
       "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
       "fixture": "fresh-five-rung-z-image-edit-q8-1024-seed16402-step4"
     },
+    "z_image_edit:q8:candle:resident_large": {
+      "provider": "z_image_turbo",
+      "mode": "edit_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 2048,
+        "height": 2048,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
+      "fixture": "fresh-five-rung-z-image-edit-q8-1024-seed16402-step4-resident_large",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
+    },
     "z_image_edit:q8:mlx": {
       "provider": "z_image_turbo",
       "mode": "edit_image",
@@ -4123,6 +4375,27 @@
       "loadShape": "deferred_materialization",
       "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
       "fixture": "fresh-five-rung-z-image-turbo-q8-1024-seed16402-step2"
+    },
+    "z_image_turbo:q8:candle:resident_large": {
+      "provider": "z_image_turbo",
+      "mode": "text_to_image",
+      "overlay": "none",
+      "geometry": {
+        "width": 2048,
+        "height": 2048,
+        "batch": 1,
+        "frames": 1
+      },
+      "evidenceScope": "authoritative",
+      "loadShape": "deferred_materialization",
+      "calibrationFingerprint": "z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
+      "fixture": "fresh-five-rung-z-image-turbo-q8-1024-seed16402-step2-resident_large",
+      "strategy": {
+        "rung": "resident",
+        "engagedRungs": [
+          "resident"
+        ]
+      }
     },
     "z_image_turbo:q8:mlx": {
       "provider": "z_image_turbo",

@@ -1610,13 +1610,17 @@ export const ENGINES_THAT_ALWAYS_STAGE = loadEnginesThatAlwaysStage();
  * - `optimized` — every optimization the provider contract implements, engaged at once, with the
  *   one exact parameter tuple each bounded rung executes at.
  * - `lora`      — the base row's composition with one LoRA installed through `LoadSpec::adapters`.
+ * - `resident_large` — the resident composition again, at a STRICTLY LARGER geometry than the base
+ *   row's. The one regime whose request differs from its cell's: with the `resident` (or resident
+ *   base) anchor it gives the image law a second measured size, so resident activation growth is
+ *   measured rather than extrapolated from one point.
  *
  * Together with the base row that is the AGENTS.md two-anchor rule (the lowest- and highest-memory
  * fits are measured, everything between is derived) plus one overlay witness. The enum is closed,
  * so a regime grid is as unwritable as a rung grid.
  */
-export const ANCHOR_REGIMES = Object.freeze(["resident", "optimized", "lora"]);
-const ANCHOR_KEY = /^([a-z][a-z0-9_]*):(q4|q8|bf16|fp8r|nvfp4|fp8|nf4|int8-convrot):(mlx|candle)(?::(resident|optimized|lora))?$/;
+export const ANCHOR_REGIMES = Object.freeze(["resident", "optimized", "lora", "resident_large"]);
+const ANCHOR_KEY = /^([a-z][a-z0-9_]*):(q4|q8|bf16|fp8r|nvfp4|fp8|nf4|int8-convrot):(mlx|candle)(?::(resident|optimized|lora|resident_large))?$/;
 
 export function parseAnchorKey(key) {
   const match = ANCHOR_KEY.exec(typeof key === "string" ? key : "");
@@ -1700,6 +1704,7 @@ function validateRegimeRow(plan, key, regime, backend) {
   const base = plan.anchors[baseKey];
   if (!base) fail(`anchor plan is invalid: ${key}: a regime row needs its base row ${baseKey}`);
   for (const field of REGIME_SHARED_FIELDS) {
+    if (regime === "resident_large" && field === "geometry") continue;
     if (!equal(anchor[field], base[field])) {
       fail(`anchor plan is invalid: ${key}: ${field} must equal the base row ${baseKey}'s — a regime changes the composition, never the request`);
     }
@@ -1719,6 +1724,23 @@ function validateRegimeRow(plan, key, regime, backend) {
     fail(`anchor plan is invalid: ${key}: overlay must equal the base row ${baseKey}'s`);
   }
   if (!anchor.strategy) fail(`anchor plan is invalid: ${key}: a ${regime} regime row states its strategy`);
+  if (regime === "resident_large") {
+    const g = anchor.geometry ?? {};
+    const b = base.geometry ?? {};
+    if (g.batch !== b.batch || g.frames !== b.frames || g.frames !== 1) {
+      fail(`anchor plan is invalid: ${key}: a resident_large row is a still image at the base row ${baseKey}'s batch`);
+    }
+    if (!(g.width * g.height > b.width * b.height)) {
+      fail(`anchor plan is invalid: ${key}: a resident_large row renders strictly more pixels than the base row ${baseKey}`);
+    }
+    if (ENGINES_THAT_ALWAYS_STAGE[backend].has(anchor.provider)) {
+      fail(`anchor plan is invalid: ${key}: ${anchor.provider} stages every request on ${backend}, so a resident render cannot be captured`);
+    }
+    if (!equal(strategy, { rung: "resident", engagedRungs: ["resident"], parameters: {} })) {
+      fail(`anchor plan is invalid: ${key}: the resident_large regime engages the resident rung alone`);
+    }
+    return;
+  }
   if (regime === "resident") {
     if (ENGINES_THAT_ALWAYS_STAGE[backend].has(anchor.provider)) {
       fail(

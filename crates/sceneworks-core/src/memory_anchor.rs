@@ -3455,6 +3455,90 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         include_str!("../../../docs/calibration/sw-f398/z-image-turbo-q8-mlx-optimized-evidence.json"),
     ),
     (
+        "docs/calibration/sw-resident-large/flux-dev-q8-candle-resident-large-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-resident-large/flux-dev-q8-candle-resident-large-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-resident-large/flux-schnell-q8-candle-resident-large-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-resident-large/flux-schnell-q8-candle-resident-large-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-resident-large/flux2-dev-q8-candle-resident-large-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-resident-large/flux2-dev-q8-candle-resident-large-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-resident-large/flux2-klein-9b-q8-candle-resident-large-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-resident-large/flux2-klein-9b-q8-candle-resident-large-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-resident-large/krea-2-raw-q8-candle-resident-large-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-resident-large/krea-2-raw-q8-candle-resident-large-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-resident-large/krea-2-turbo-q8-candle-resident-large-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-resident-large/krea-2-turbo-q8-candle-resident-large-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-resident-large/qwen-image-edit-2511-q8-candle-resident-large-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-resident-large/qwen-image-edit-2511-q8-candle-resident-large-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-resident-large/qwen-image-q8-candle-resident-large-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-resident-large/qwen-image-q8-candle-resident-large-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-resident-large/sensenova-u1-8b-fast-q8-candle-resident-large-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-resident-large/sensenova-u1-8b-fast-q8-candle-resident-large-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-resident-large/sensenova-u1-8b-q8-candle-resident-large-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-resident-large/sensenova-u1-8b-q8-candle-resident-large-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-resident-large/z-image-edit-q8-candle-resident-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-resident-large/z-image-edit-q8-candle-resident-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-resident-large/z-image-edit-q8-candle-resident-large-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-resident-large/z-image-edit-q8-candle-resident-large-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-resident-large/z-image-q8-candle-resident-large-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-resident-large/z-image-q8-candle-resident-large-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-resident-large/z-image-turbo-q8-candle-resident-large-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-resident-large/z-image-turbo-q8-candle-resident-large-evidence.json"
+        ),
+    ),
+    (
         "docs/generated/krea-candle-five-rung-sc-11045.json",
         include_str!("../../../docs/generated/krea-candle-five-rung-sc-11045.json"),
     ),
@@ -5553,6 +5637,17 @@ fn validate_anchor_with_sources(
                 anchor.id, anchor.source.record_id
             ));
         }
+        // A second resident size is a resident render: no bounded rung may have run.
+        if anchor.regime == Some(AnchorRegime::ResidentLarge)
+            && (anchor.measured_regime.decode_tiled
+                || anchor.measured_regime.attention_chunked
+                || anchor.measured_regime.transformer_windowed)
+        {
+            return Err(format!(
+                "memory anchor {} is a resident_large anchor measured under a bounded rung",
+                anchor.id
+            ));
+        }
     } else if let Some(promoted_regime) = anchor.regime {
         if !anchor.id.starts_with("regime:") {
             return Err(format!(
@@ -5587,7 +5682,9 @@ fn validate_anchor_with_sources(
                     ));
                 }
             }
-            AnchorRegime::Lora => {
+            // Never promoted: an overlay witness and a second resident size are only ever explicit
+            // `target.anchorRegime` captures.
+            AnchorRegime::Lora | AnchorRegime::ResidentLarge => {
                 return Err(format!(
                     "memory anchor {} identity disagrees with its source record {}",
                     anchor.id, anchor.source.record_id
@@ -6169,6 +6266,9 @@ impl MemoryAnchorStore {
                 && anchor.decoder == key.decoder
                 && anchor.overlay.is_none()
                 && anchor.regime != Some(AnchorRegime::Lora)
+                // A second resident SIZE is never the cell's resident or optimized anchor: it
+                // was rendered at a different geometry and only scales the resident anchor.
+                && anchor.regime != Some(AnchorRegime::ResidentLarge)
         };
 
         let is_fully_optimized = |anchor: &MemoryAnchor| match anchor.anchor_role {
@@ -6226,11 +6326,53 @@ impl MemoryAnchorStore {
                 }
         });
 
+        let resident_large = self.regime_anchors.iter().find(|anchor| {
+            anchor.model_id == key.model_id
+                && anchor.backend == key.backend
+                && anchor.tier == key.tier
+                && anchor.transformer_variant == key.transformer_variant
+                && anchor.decoder == key.decoder
+                && anchor.overlay.is_none()
+                && anchor.regime == Some(AnchorRegime::ResidentLarge)
+        });
+
         ModelQuantAnchors {
             resident,
             optimized,
             interim_source,
+            resident_large,
         }
+    }
+
+    /// The measured resident growth of one image model on one backend: its `resident_large`
+    /// regime anchor paired with the SAME tier's resident anchor (the pair a campaign captured).
+    ///
+    /// Resident activation growth is a property of the architecture and the activation dtype, not
+    /// of the weights' storage tier, so one measured pair prices every tier's resident anchor:
+    /// the request tier contributes its own measured intercept ([`ResidentGrowth::price`]'s
+    /// `base`) and the pair contributes only the per-pixel slope. `None` when no tier of the model
+    /// carries a complete pair.
+    pub fn resident_growth(
+        &self,
+        model_id: &str,
+        backend: AnchorBackend,
+    ) -> Option<ResidentGrowth> {
+        self.regime_anchors
+            .iter()
+            .filter(|anchor| {
+                anchor.model_id == model_id
+                    && anchor.backend == backend
+                    && anchor.transformer_variant.is_none()
+                    && anchor.decoder.is_none()
+                    && anchor.overlay.is_none()
+                    && anchor.regime == Some(AnchorRegime::ResidentLarge)
+            })
+            .find_map(|large| {
+                let small = self
+                    .anchors_for_model_quant(&ModelQuantKey::image(model_id, backend, &large.tier))
+                    .resident?;
+                ResidentGrowth::from_pair(small, large)
+            })
     }
 
     /// Compute the canonical anchor-geometry minimum summary for one model quant (`SW-7418`,
@@ -6373,6 +6515,142 @@ pub struct ModelQuantAnchors<'a> {
     /// Lane-default derivation row (e.g. Candle staged row) usable for D5 interim derivation when
     /// `optimized` is not yet captured.
     pub interim_source: Option<&'a MemoryAnchor>,
+    /// The resident composition measured again at a strictly larger geometry (`regime:
+    /// resident_large`). Never a minimum anchor; see [`MemoryAnchorStore::resident_growth`].
+    pub resident_large: Option<&'a MemoryAnchor>,
+}
+
+/// Resident activation growth measured between two resident renders of one model at two sizes
+/// (the cell's resident anchor and its `resident_large` regime anchor).
+///
+/// Why two points: the single-point image law ([`MemoryAnchor::derive_phase_peaks`]) has to
+/// assume how activations grow — the full `heads x tokens²` score tensor in denoise and a decode
+/// residue linear in pixels. Every Candle engine runs fused or budget-chunked attention and decodes
+/// with a mostly fixed working set, so that assumption prices a 4 MP resident render at roughly
+/// twice what it measures. Two measured sizes replace the assumption with the measured slope.
+///
+/// The slope is per inference-canvas pixel and per phase, clamped at zero: a smaller second
+/// measurement (allocator noise) never credits a larger request below a measured peak.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResidentGrowth {
+    /// Canvas pixels of the small (resident anchor) render.
+    pub small_pixels: u64,
+    /// Canvas pixels of the large (`resident_large`) render.
+    pub large_pixels: u64,
+    /// Per-phase peak bytes the large render measured above the small one, floored at zero.
+    pub growth: AnchorPhaseBytes,
+}
+
+impl ResidentGrowth {
+    /// Pair a cell's resident anchor with its `resident_large` anchor. Refuses a pair that is not
+    /// one model, backend and tier; that is not two unbounded, equally staged still renders; or
+    /// whose large render is not strictly larger.
+    pub fn from_pair(small: &MemoryAnchor, large: &MemoryAnchor) -> Option<Self> {
+        if large.regime != Some(AnchorRegime::ResidentLarge)
+            || small.regime == Some(AnchorRegime::ResidentLarge)
+            || small.model_id != large.model_id
+            || small.backend != large.backend
+            || small.tier != large.tier
+            || small.underived_reason.is_some()
+            || large.underived_reason.is_some()
+            || small.geometry.frames != 1
+            || large.geometry.frames != 1
+            || small.measured_regime != large.measured_regime
+            || large.measured_regime.decode_tiled
+            || large.measured_regime.attention_chunked
+            || large.measured_regime.transformer_windowed
+        {
+            return None;
+        }
+        let small_pixels =
+            canvas_pixels(&small.provider, small.geometry.width, small.geometry.height);
+        let large_pixels =
+            canvas_pixels(&large.provider, large.geometry.width, large.geometry.height);
+        if large_pixels <= small_pixels || small_pixels == 0 {
+            return None;
+        }
+        let rise = |large: u64, small: u64| large.saturating_sub(small);
+        let (l, s) = (large.phase_active_peak_bytes, small.phase_active_peak_bytes);
+        Some(Self {
+            small_pixels,
+            large_pixels,
+            growth: AnchorPhaseBytes {
+                conditioning: rise(l.conditioning, s.conditioning),
+                denoise: rise(l.denoise, s.denoise),
+                decode: rise(l.decode, s.decode),
+            },
+        })
+    }
+
+    /// Price a RESIDENT request of `batch` x `width` x `height` from `base` — the request tier's
+    /// own resident anchor, which must be the same model and backend as the pair and itself an
+    /// unbounded still render — by adding the measured per-pixel growth for the canvas pixels the
+    /// request renders beyond `base`'s.
+    ///
+    /// A request at or below `base`'s size prices at `base`'s measured peaks (never credited
+    /// below a measurement). Between the two measured sizes the line is an upper bound of any
+    /// convex growth. Past the large measured size the line is only sound when attention cannot
+    /// grow quadratically, so `extrapolate` (the provider's declared bounded attention) must be
+    /// set or the request is refused. A prompt above [`DEFAULT_CONDITIONING_TOKENS`] is refused:
+    /// the pair measured neither prompt length.
+    pub fn price(
+        &self,
+        base: &MemoryAnchor,
+        width: u32,
+        height: u32,
+        batch: u32,
+        conditioning_tokens: Option<u32>,
+        extrapolate: bool,
+    ) -> Option<AnchorDerivedPhases> {
+        if width == 0
+            || height == 0
+            || batch == 0
+            || base.regime == Some(AnchorRegime::ResidentLarge)
+            || base.underived_reason.is_some()
+            || base.geometry.frames != 1
+            || base.measured_regime.decode_tiled
+            || base.measured_regime.attention_chunked
+            || base.measured_regime.transformer_windowed
+            || conditioning_tokens.is_some_and(|tokens| tokens > DEFAULT_CONDITIONING_TOKENS)
+        {
+            return None;
+        }
+        let request_pixels =
+            u128::from(canvas_pixels(&base.provider, width, height)) * u128::from(batch);
+        if request_pixels > u128::from(self.large_pixels) && !extrapolate {
+            return None;
+        }
+        let base_pixels = u128::from(canvas_pixels(
+            &base.provider,
+            base.geometry.width,
+            base.geometry.height,
+        ));
+        let extra = request_pixels.saturating_sub(base_pixels);
+        let span = u128::from(self.large_pixels - self.small_pixels);
+        let grow = |peak: u64, rise: u64| -> Option<u64> {
+            let added = (u128::from(rise) * extra).div_ceil(span);
+            u64::try_from(u128::from(peak) + added).ok()
+        };
+        let peaks = base.phase_active_peak_bytes;
+        Some(AnchorDerivedPhases {
+            conditioning: positive_u64(grow(peaks.conditioning, self.growth.conditioning)?)?,
+            denoise: positive_u64(grow(peaks.denoise, self.growth.denoise)?)?,
+            decode: positive_u64(grow(peaks.decode, self.growth.decode)?)?,
+        })
+    }
+}
+
+fn canvas_pixels(provider: &str, width: u32, height: u32) -> u64 {
+    let (width, height) = inference_canvas(provider, width, height);
+    u64::from(width) * u64::from(height)
+}
+
+const fn positive_u64(bytes: u64) -> Option<u64> {
+    if bytes == 0 {
+        None
+    } else {
+        Some(bytes)
+    }
 }
 
 impl<'a> ModelQuantAnchors<'a> {
