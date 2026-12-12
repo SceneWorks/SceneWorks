@@ -661,7 +661,7 @@ jobs:
       backend: ${{ inputs.backend == 'candle' && 'cuda' || 'mlx' }}
       options_json: ${{ inputs.moss_options_json }}
   mlx:
-    if: ${{ needs.moss-selector-preflight.outputs.enabled != 'true' && (inputs.profile == '' || inputs.profile == 'catalog') && inputs.backend == 'mlx' }}
+    if: ${{ needs.moss-selector-preflight.outputs.enabled != 'true' && inputs.campaign != 'sw-f403-edit-check' && (inputs.profile == '' || inputs.profile == 'catalog') && inputs.backend == 'mlx' }}
     needs: moss-selector-preflight
     name: mlx catalog campaign
     # Legacy input labels identify provisioning roles shared by both real-weight Macs.
@@ -1158,3 +1158,87 @@ jobs:
         if: ${{ always() && steps.campaign_artifact.outcome == 'success' }}
         shell: powershell
         run: '"DEV_HOST_WORK_UPLOADS_COMPLETE=true" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append'
+
+  ideogram-reference-edit-check:
+    name: One offline Ideogram reference edit with Snapback off
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'SceneWorks/SceneWorks' && inputs.profile == 'catalog' && inputs.backend == 'mlx' && inputs.campaign == 'sw-f403-edit-check' && !inputs.download_missing }}
+    runs-on: [self-hosted, macOS, ARM64, cv-validation]
+    timeout-minutes: 105
+    permissions:
+      contents: read
+    env:
+      APP_SOURCE: 7efab7196788c0e9b42e60ef32dd663b22a31e4f
+      EDIT_PROOF_HUB: /Volumes/Models/huggingface/hub
+      SW_SMOKE_EDIT_ONLY: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 7efab7196788c0e9b42e60ef32dd663b22a31e4f
+          path: app-proof
+          persist-credentials: false
+      - name: Verify the assigned Mac, local weight cache and exact app checkout
+        shell: bash
+        run: |
+          test "$RUNNER_NAME" = nax-macos-2
+          test "$(git -C app-proof rev-parse HEAD)" = "$APP_SOURCE"
+          if [ ! -r "$EDIT_PROOF_HUB/models--ideogram-ai--Ideogram-4.6-dev/snapshots/3293483fef40536b15b2edbb9696ecb870432493/model_index.json" ]; then
+            EDIT_PROOF_HUB="${HF_HUB_CACHE:-$HOME/.cache/huggingface/hub}"
+            test -r "$EDIT_PROOF_HUB/models--ideogram-ai--Ideogram-4.6-dev/snapshots/3293483fef40536b15b2edbb9696ecb870432493/model_index.json"
+            echo "EDIT_PROOF_HUB=$EDIT_PROOF_HUB" >> "$GITHUB_ENV"
+          fi
+          proof_root="${DEV_HOST_ROOT:-$RUNNER_TEMP}/t/sw-f403-edit-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          mkdir -p "$proof_root"
+          echo "EDIT_PROOF_STATE=$proof_root" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_DIR=$proof_root/target" >> "$GITHUB_ENV"
+          echo "EDIT_PROOF_BIN=$proof_root/target/debug/sceneworks-rust-api" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30
+        with:
+          toolchain: '1.98.0'
+      - name: Build the merged application
+        working-directory: app-proof
+        shell: bash
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          CARGO_INCREMENTAL: '0'
+        run: |
+          scripts/fetch-prebuilt-mlx.sh --github-env || test "$?" -eq 1
+          while IFS= read -r line; do
+            case "$line" in
+              PMETAL_MLX_PREBUILT_DIR=*|PMETAL_METALLIB_PATH=*) export "$line" ;;
+            esac
+          done < "$GITHUB_ENV"
+          cargo fetch --locked
+          cargo build --offline --locked -p sceneworks-rust-api --bin sceneworks-rust-api
+      - name: Run one installed-weight edit through the local API and Metal worker
+        working-directory: app-proof
+        shell: bash
+        timeout-minutes: 55
+        run: |
+          driver="$GITHUB_WORKSPACE/.diagnostics/ideogram-reference-edit"
+          source scripts/ci/metal_execution_entry.sh
+          metal_execution_entry 600 /usr/bin/sandbox-exec -f "$driver/loopback-only.sb" node "$driver/run.mjs"
+      - name: Retain only the output image and diagnostic receipt
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ideogram-reference-edit-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .diagnostics/ideogram-reference-edit/whole-trip-evidence/
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Remove the attempt-owned build and temporary app state
+        if: always() && env.EDIT_PROOF_STATE != ''
+        shell: bash
+        run: |
+          case "$EDIT_PROOF_STATE" in
+            "${DEV_HOST_ROOT:-$RUNNER_TEMP}/t/sw-f403-edit-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}")
+              rm -rf -- "$EDIT_PROOF_STATE"
+              ;;
+            *) exit 1 ;;
+          esac
