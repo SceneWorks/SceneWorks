@@ -8,7 +8,7 @@ import { mossAdvancedIssue } from "../mossImageAdvancedValidation.js";
 import { isMossEdit, mossEditDefaults, mossComponentState, mossEditWireOptions, mossEditReferenceIds, mossEditControlsError } from "../mossImage.js";
 import { MossImageEditControls } from "../components/MossImageEditControls.jsx";
 import { isIdeogram46, ideogram46Defaults } from "../ideogram46.js";
-import { Ideogram46Controls } from "../components/Ideogram46Controls.jsx";
+import { Ideogram46Controls } from "../components/lazyIdeogram46Controls.js";
 import { MossReferencePicker } from "../components/MossReferencePicker.jsx";
 import { assetCanRenderAsImage } from "../components/assetMedia.jsx";
 import { EditPromptTemplates } from "../components/EditPromptTemplates.jsx";

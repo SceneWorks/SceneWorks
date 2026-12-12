@@ -11,9 +11,6 @@ import { useSamplerControls } from "../hooks/useSamplerControls.js";
 import { preferredOption, preferredResolution } from "../studioDefaults.js";
 import { ImagePromptComposer } from "./imageStudio/ImagePromptComposer.jsx";
 import { ImageModelSettings } from "./imageStudio/ImageModelSettings.jsx";
-import { ImageLoraSettings, ImageStyleSettings } from "./imageStudio/ImageLookSettings.jsx";
-import { ImageSamplingSettings } from "./imageStudio/ImageSamplingSettings.jsx";
-import { ImageFinishSettings } from "./imageStudio/ImageFinishSettings.jsx";
 import { imageSettingsTabFromSnapshot, imageSettingsTabSummaries } from "./imageStudio/imageSettingsTabs.js";
 import { StudioSettingsTabs } from "../components/StudioSettingsTabs.jsx";
 import {
@@ -35,11 +32,11 @@ import { useDatasetBatchState } from "./imageStudio/useDatasetBatchState.js";
 
 import { mossAdvancedIssue, mossPositivePromptIssue } from "../mossImageAdvancedValidation.js";
 import { isMossImage, mossDefaults, mossEightStep, mossFlowSampling, mossWireOptions, mossPresetWithOrdinarySettings, mossEditWireOptions, mossEditReferenceIds, mossEditControlsError } from "../mossImage.js";
-import { Ideogram46Controls } from "../components/Ideogram46Controls.jsx";
+import { Ideogram46Controls } from "../components/lazyIdeogram46Controls.js";
 import { isIdeogram46, ideogram46Defaults } from "../ideogram46.js";
 import { MossReferencePicker } from "../components/MossReferencePicker.jsx";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { trackedLazy } from "../components/LazyScreen.jsx";
+import { lazyInteraction, trackedLazy } from "../components/LazyScreen.jsx";
 import { ImageEditSourcePickerField } from "../components/AssetPicker.jsx";
 
 import { AssetMedia, assetUrl } from "../components/assetMedia.jsx";
@@ -223,6 +220,20 @@ import { fixedStepsForModel, guidanceDefaultFromModel, guidanceMethodDefaultFrom
 
 // Fetched when its settings tab is first opened (SW-7367): only MiniMax-H3-Image shows it.
 const ImageRefModSettings = trackedLazy(() => import("./imageStudio/ImageRefModSettings.jsx"));
+
+// Load secondary settings when their tab mounts. An active Iris plan still mounts its tab while hidden.
+const ImageFinishSettings = lazyInteraction(
+  () => import("./imageStudio/ImageFinishSettings.jsx"), "ImageFinishSettings", "Upscale & finish settings",
+);
+const ImageSamplingSettings = lazyInteraction(
+  () => import("./imageStudio/ImageSamplingSettings.jsx"), "ImageSamplingSettings", "Sampling settings",
+);
+const ImageLoraSettings = lazyInteraction(
+  () => import("./imageStudio/ImageLookSettings.jsx"), "ImageLoraSettings", "LoRA settings",
+);
+const ImageStyleSettings = lazyInteraction(
+  () => import("./imageStudio/ImageLookSettings.jsx"), "ImageStyleSettings", "Style & look settings",
+);
 // Fetched when the Structure prompt tool first opens: the pose library picker and the control
 // overlay picker come with it, and most models never offer the tool (SW-F404 route budget).
 const ControlPanel = trackedLazy(() => import("../components/ControlPanel.jsx"), "ControlPanel");

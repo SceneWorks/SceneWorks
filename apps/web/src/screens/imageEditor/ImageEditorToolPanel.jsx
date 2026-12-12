@@ -2,7 +2,7 @@ import { useMediaTicket } from "../../hooks/useMediaTicket.js";
 import React from "react";
 import { MossImageEditControls } from "../../components/MossImageEditControls.jsx";
 import { isIdeogram46 } from "../../ideogram46.js";
-import { Ideogram46Controls } from "../../components/Ideogram46Controls.jsx";
+import { Ideogram46Controls } from "../../components/lazyIdeogram46Controls.js";
 import { MossReferencePicker } from "../../components/MossReferencePicker.jsx";
 import { EditPromptTemplates } from "../../components/EditPromptTemplates.jsx";
 import { assetDisplayUrl } from "../../components/assetMedia.jsx";

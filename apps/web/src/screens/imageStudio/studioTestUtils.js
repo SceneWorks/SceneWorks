@@ -1,4 +1,5 @@
 import { act } from "react";
+import { settleLazyImports } from "../../testUtils/dom.js";
 
 // Test helpers for the Image Studio compose panel (studio layout simplification): the settings
 // tab strip replaced the Advanced disclosure, and the Structure control became a prompt tool.
@@ -19,6 +20,7 @@ export async function openSettingsTab(label, root = document.body) {
       tab.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
   }
+  await settleLazyImports();
   return tab;
 }
 

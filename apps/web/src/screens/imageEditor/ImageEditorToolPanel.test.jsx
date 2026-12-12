@@ -3,7 +3,7 @@ import { useEditorPanelActions } from "./useEditorPanelActions.js";
 import React, { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { mountRoot, unmountRoot } from "../../testUtils/dom.js";
+import { mountRoot, settleLazyImports, unmountRoot } from "../../testUtils/dom.js";
 import {
   ImageEditorEditPanel,
   ImageEditorToolPanel,
@@ -386,6 +386,7 @@ describe("ImageEditorEditPanel quick edit instructions", () => {
       imageAssets: [{ id: "a", displayName: "Portrait" }], multiRefCapable: true });
     function Editor() { return <ImageEditorEditPanel {...useEditToolPanel(scope)} />; }
     await act(async () => root.render(<Editor />));
+    await settleLazyImports();
     const mode = [...container.querySelectorAll("select")].find((select) => select.value === "magic");
     await act(async () => { mode.value = "raw"; mode.dispatchEvent(new Event("change", { bubbles: true })); });
     expect(setIdeogram46).toHaveBeenCalledWith({ ...options, promptMode: "raw" });
