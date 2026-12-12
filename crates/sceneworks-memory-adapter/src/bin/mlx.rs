@@ -20,7 +20,8 @@ use mlx_rs::memory::{
     reset_peak_memory,
 };
 use runtime_macos::gen_core::{
-    AudioTrack, GenerationRequest, Image, LoadSpec, MemoryPhase, MemoryRunContext, Progress,
+    AudioTrack, GenerationRequest, Image, LoadSpec, MemoryPhase, MemoryRunContext,
+    MemoryStructuralResidentEvidence, Progress,
 };
 use sceneworks_memory_adapter as protocol;
 use sceneworks_memory_adapter::generic_runner::{
@@ -285,6 +286,7 @@ impl BackendAdapterHooks for MlxAdapterHooks<'_> {
     fn prepare_load_spec(&self, route_id: &str, spec: &mut LoadSpec) -> Result<(), String> {
         match route_id {
             "wan2_2_t2v_14b" | "wan2_2_i2v_14b" => {
+                spec.resolved_route = Some(route_id.to_owned());
                 runtime_macos::calibration::wan::i2v_memory_strategy::prepare_load_spec(
                     spec, route_id,
                 )
@@ -298,6 +300,7 @@ impl BackendAdapterHooks for MlxAdapterHooks<'_> {
         &self,
         route_id: &str,
         spec: &LoadSpec,
+        structural_evidence: Option<&MemoryStructuralResidentEvidence>,
         request: &mut GenerationRequest,
         context: &mut MemoryRunContext,
     ) -> Result<(), String> {
@@ -326,14 +329,21 @@ impl BackendAdapterHooks for MlxAdapterHooks<'_> {
                 Ok(())
             }
             "scail2_14b" => {
-                let evidence =
-                    runtime_macos::calibration::scail2::memory_strategy::structural_resident_evidence(
-                        spec,
-                    )
-                    .map_err(|error| format!("seal the {route_id} receipt: {error}"))?;
+                let fallback_evidence;
+                let evidence = match structural_evidence {
+                    Some(evidence) => evidence,
+                    None => {
+                        fallback_evidence =
+                            runtime_macos::calibration::scail2::memory_strategy::structural_resident_evidence(
+                                spec,
+                            )
+                            .map_err(|error| format!("seal the {route_id} receipt: {error}"))?;
+                        &fallback_evidence
+                    }
+                };
                 let revision =
                     runtime_macos::calibration::scail2::memory_strategy::request_evidence_revision(
-                        &evidence,
+                        evidence,
                         request,
                         context.selection,
                     )

@@ -239,6 +239,7 @@ pub trait BackendAdapterHooks {
         &self,
         _route_id: &str,
         _spec: &LoadSpec,
+        _structural_evidence: Option<&gen_core::MemoryStructuralResidentEvidence>,
         _request: &mut GenerationRequest,
         _context: &mut MemoryRunContext,
     ) -> Result<(), String> {
@@ -1707,7 +1708,13 @@ fn execute_loaded_generator(
                 context.has_reference = !geometry.references.is_empty();
                 context.reference_resources = geometry.reference_resources();
             }
-            hooks.project_loaded_memory_context(plan_route_id, loaded_spec, req, &mut context)?;
+            hooks.project_loaded_memory_context(
+                plan_route_id,
+                loaded_spec,
+                generator.structural_resident_evidence(),
+                req,
+                &mut context,
+            )?;
             Ok(context)
         };
     let cold_context = memory_context(MemoryCacheState::Cold, &mut base_request)?;
