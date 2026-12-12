@@ -200,6 +200,9 @@ export const WORKFLOW_FIELDS_IN_FILE = Object.freeze([
   ["advanced.textStyleGain", L_SETTINGS],
   ["advanced.imageGuidanceScale", L_SETTINGS],
   ["advanced.enhancePrompt", L_PASSES],
+  ["advanced.enhanceMaxTokens", L_SETTINGS],
+  ["advanced.enhanceTemperature", L_SETTINGS],
+  ["advanced.ideogram46", L_SETTINGS],
   // sc-24113. Grouped with the PASSES rather than the settings: like the PiD decoder beside it, it
   // selects what comes out of the decode — the model's alpha channel kept rather than composited
   // over white — not a sampling parameter.
