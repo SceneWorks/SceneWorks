@@ -19,7 +19,9 @@ use mlx_rs::memory::{
     clear_cache, get_active_memory, get_cache_memory, get_memory_limit, get_peak_memory,
     reset_peak_memory,
 };
-use runtime_macos::gen_core::{AudioTrack, Image, MemoryPhase, Progress};
+use runtime_macos::gen_core::{
+    AudioTrack, GenerationRequest, Image, LoadSpec, MemoryPhase, MemoryRunContext, Progress,
+};
 use sceneworks_memory_adapter as protocol;
 use sceneworks_memory_adapter::generic_runner::{
     assess_registered_batch, next_telemetry_phase, run_probe, run_registered_batch,
@@ -278,6 +280,69 @@ impl BackendAdapterHooks for MlxAdapterHooks<'_> {
             return Ok(None);
         }
         Ok(Some(summarize_watched_video_output(frames, fps, audio)))
+    }
+
+    fn prepare_load_spec(&self, route_id: &str, spec: &mut LoadSpec) -> Result<(), String> {
+        match route_id {
+            "wan2_2_t2v_14b" | "wan2_2_i2v_14b" => {
+                runtime_macos::calibration::wan::i2v_memory_strategy::prepare_load_spec(
+                    spec, route_id,
+                )
+                .map_err(|error| format!("prepare the {route_id} load spec: {error}"))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn project_loaded_memory_context(
+        &self,
+        route_id: &str,
+        spec: &LoadSpec,
+        request: &mut GenerationRequest,
+        context: &mut MemoryRunContext,
+    ) -> Result<(), String> {
+        match route_id {
+            "wan2_2_t2v_14b" | "wan2_2_i2v_14b" => {
+                let prepared =
+                    runtime_macos::calibration::wan::i2v_memory_strategy::prepare(spec, route_id)
+                        .map_err(|error| format!("seal the {route_id} receipt: {error}"))?;
+                let contract =
+                    runtime_macos::calibration::wan::i2v_memory_strategy::request_contract_for_mode(
+                        &prepared,
+                        context.mode.as_key(),
+                    )
+                    .map_err(|error| format!("resolve the {route_id} request contract: {error}"))?;
+                contract
+                    .validate_selection(&context.selection)
+                    .map_err(|error| format!("select the {route_id} request memory: {error}"))?;
+                request.memory = contract.generation_memory(&context.selection);
+                let revision =
+                    runtime_macos::calibration::wan::i2v_memory_strategy::request_evidence_revision(
+                        &prepared, request,
+                    )
+                    .map_err(|error| format!("mint the {route_id} request receipt: {error}"))?;
+                context.overlay = Some(prepared.adapter_identity);
+                context.evidence_revision = revision;
+                Ok(())
+            }
+            "scail2_14b" => {
+                let evidence =
+                    runtime_macos::calibration::scail2::memory_strategy::structural_resident_evidence(
+                        spec,
+                    )
+                    .map_err(|error| format!("seal the {route_id} receipt: {error}"))?;
+                let revision =
+                    runtime_macos::calibration::scail2::memory_strategy::request_evidence_revision(
+                        &evidence,
+                        request,
+                        context.selection,
+                    )
+                    .map_err(|error| format!("mint the {route_id} request receipt: {error}"))?;
+                context.evidence_revision = revision;
+                Ok(())
+            }
+            _ => Ok(()),
+        }
     }
 }
 

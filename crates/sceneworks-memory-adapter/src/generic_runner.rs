@@ -226,6 +226,24 @@ pub trait BackendAdapterHooks {
     ) -> Result<Option<Value>, String> {
         Ok(None)
     }
+    /// Optional backend hook to seal provider-specific `LoadSpec` file pins before `registry.load`
+    /// (e.g. Wan 2.2 A14B, whose loaded generator seals its production memory receipt only when
+    /// `spec.prepared_file_pins().is_prepared()`).
+    fn prepare_load_spec(&self, _route_id: &str, _spec: &mut LoadSpec) -> Result<(), String> {
+        Ok(())
+    }
+    /// Optional backend hook to project a loaded provider's sealed `MemoryRunContext` (overlay +
+    /// `evidence_revision`) and derive explicit `request.memory` before `memory_strategy_safety_check`
+    /// and `prepare_memory_execution` (e.g. Wan 2.2 A14B and SCAIL-2 14B).
+    fn project_loaded_memory_context(
+        &self,
+        _route_id: &str,
+        _spec: &LoadSpec,
+        _request: &mut GenerationRequest,
+        _context: &mut MemoryRunContext,
+    ) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// Inputs for assembling a generic endpoint capture receipt (`endpointMeasurement`) after a
@@ -1199,7 +1217,8 @@ fn run_registered_batch_with_env_keys(
         ));
     }
 
-    let batch_load_spec = batch_load_spec_for_plans(&rung_plans);
+    let mut batch_load_spec = batch_load_spec_for_plans(&rung_plans);
+    hooks.prepare_load_spec(load_id, &mut batch_load_spec)?;
     let registry = catalog
         .registry(lane)
         .ok_or_else(|| format!("catalog missing {:?} lane", lane))?;
@@ -1369,18 +1388,20 @@ fn execute_loaded_plan(
 
     match &plan.dispatch {
         ResolvedDispatch::Generator { route_id, .. } => {
+            let mut load_spec = plan.load_spec.clone();
+            hooks.prepare_load_spec(route_id, &mut load_spec)?;
             let actual_load_spec = if needs_load_spec_snapshot {
                 Some(native_boundary::actual_load_spec_observation(
                     hooks.backend_name(),
                     &plan.target.provider,
                     &plan.target.tier,
-                    &plan.load_spec,
+                    &load_spec,
                 )?)
             } else {
                 None
             };
             telemetry.begin_load_window()?;
-            let generator = match registry.load(route_id, &plan.load_spec) {
+            let generator = match registry.load(route_id, &load_spec) {
                 Ok(generator) => generator,
                 Err(error) => {
                     let _ = telemetry.end_load_window();
@@ -1393,7 +1414,7 @@ fn execute_loaded_plan(
                 registry,
                 route_id,
                 generator.as_ref(),
-                &plan.load_spec,
+                &load_spec,
                 request,
                 plan,
                 telemetry,
@@ -1409,18 +1430,20 @@ fn execute_loaded_plan(
             base_route_id,
             ..
         } => {
+            let mut load_spec = plan.load_spec.clone();
+            hooks.prepare_load_spec(base_route_id, &mut load_spec)?;
             let actual_load_spec = if needs_load_spec_snapshot {
                 Some(native_boundary::actual_load_spec_observation(
                     hooks.backend_name(),
                     &plan.target.provider,
                     &plan.target.tier,
-                    &plan.load_spec,
+                    &load_spec,
                 )?)
             } else {
                 None
             };
             telemetry.begin_load_window()?;
-            let generator = match registry.load(base_route_id, &plan.load_spec) {
+            let generator = match registry.load(base_route_id, &load_spec) {
                 Ok(generator) => generator,
                 Err(error) => {
                     let _ = telemetry.end_load_window();
@@ -1435,7 +1458,7 @@ fn execute_loaded_plan(
                 registry,
                 route_id,
                 generator.as_ref(),
-                &plan.load_spec,
+                &load_spec,
                 request,
                 plan,
                 telemetry,
@@ -1644,7 +1667,7 @@ fn execute_loaded_generator(
         .map(|c| c.load_shape)
         .unwrap_or(plan.target.load_shape);
 
-    let base_request = match &plan.request {
+    let mut base_request = match &plan.request {
         Some(SynthesizedRequest::Generation(req)) => (**req).clone(),
         _ => {
             return Err(format!(
@@ -1674,18 +1697,20 @@ fn execute_loaded_generator(
         && plan.target.model_id == plan.target.provider)
         .then(|| ideogram46_request_geometry(&base_request))
         .transpose()?;
-    let memory_context = |cache_state| {
-        let mut context =
-            plan.build_memory_run_context(total_bytes, cache_state, loaded_contract.as_ref());
-        if let Some(geometry) = &dev_geometry {
-            (context.geometry.width, context.geometry.height) = geometry.canvas;
-            context.geometry.reference_count = geometry.references.len() as u32;
-            context.has_reference = !geometry.references.is_empty();
-            context.reference_resources = geometry.reference_resources();
-        }
-        context
-    };
-    let cold_context = memory_context(MemoryCacheState::Cold);
+    let memory_context =
+        |cache_state, req: &mut GenerationRequest| -> Result<MemoryRunContext, String> {
+            let mut context =
+                plan.build_memory_run_context(total_bytes, cache_state, loaded_contract.as_ref());
+            if let Some(geometry) = &dev_geometry {
+                (context.geometry.width, context.geometry.height) = geometry.canvas;
+                context.geometry.reference_count = geometry.references.len() as u32;
+                context.has_reference = !geometry.references.is_empty();
+                context.reference_resources = geometry.reference_resources();
+            }
+            hooks.project_loaded_memory_context(plan_route_id, loaded_spec, req, &mut context)?;
+            Ok(context)
+        };
+    let cold_context = memory_context(MemoryCacheState::Cold, &mut base_request)?;
     if let MemorySafetyDecision::Reject { reason } =
         generator.memory_strategy_safety_check(&cold_context)
     {
@@ -1753,12 +1778,13 @@ fn execute_loaded_generator(
     let mut warm_outputs = Vec::new();
     if policy.warm_passes > 0 {
         telemetry.on_execution_boundary("lifecycle_warm_repeat")?;
-        let warm_context = memory_context(MemoryCacheState::Warm);
+        let mut warm_request = base_request.clone();
+        let warm_context = memory_context(MemoryCacheState::Warm, &mut warm_request)?;
         for _ in 0..policy.warm_passes {
             let (warm, _) = run_one_generator_pass(
                 generator,
                 loaded_spec,
-                base_request.clone(),
+                warm_request.clone(),
                 &warm_context,
                 video_plan.as_ref(),
                 render_plan.as_ref(),
