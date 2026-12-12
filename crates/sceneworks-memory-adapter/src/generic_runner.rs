@@ -516,31 +516,70 @@ impl PreflightContractRejection {
     }
 }
 
-/// Shared preflight + post-load contract validator checking calibration fingerprint equality and
-/// selection validity for both single-route runs and multi-rung batches.
-fn validate_plan_against_contract(
-    plan: &ResolvedRoutePlan<'_>,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ContractValidationStage {
+    /// Weights-free preflight before touching disk or loading model weights.
+    ///
+    /// Providers whose real production calibration fingerprint is sealed from weight headers
+    /// intentionally mint a `-weights-free-conformance-` sentinel on their weights-free contract
+    /// (sc-22736: Wan 2.2 A14B, SCAIL2 14B, SANA, SenseNova). That sentinel is disjoint from
+    /// every production fingerprint by design, so preflight defers fingerprint equality to the
+    /// post-load `Loaded` check while still validating strategy selection parameters up front.
+    WeightsFreePreflight,
+    /// Post-load validation against the loaded provider's real contract before running inference.
+    Loaded,
+}
+
+fn is_weights_free_conformance_fingerprint(fingerprint: &str) -> bool {
+    fingerprint.contains("-weights-free-conformance-")
+}
+
+fn validate_contract_fields(
+    plan_fingerprint: &str,
+    selection: &MemorySelection,
     contract: Option<&MemoryProviderContract>,
+    stage: ContractValidationStage,
 ) -> Result<(), PreflightContractRejection> {
     let Some(contract) = contract else {
         return Ok(());
     };
     if let Some(calibration) = &contract.calibration {
-        if plan.target.calibration_fingerprint != calibration.fingerprint {
+        let is_conformance_sentinel =
+            is_weights_free_conformance_fingerprint(&calibration.fingerprint);
+        let defer_to_post_load =
+            stage == ContractValidationStage::WeightsFreePreflight && is_conformance_sentinel;
+        if !defer_to_post_load
+            && (is_conformance_sentinel || plan_fingerprint != calibration.fingerprint)
+        {
             return Err(PreflightContractRejection::FingerprintMismatch(format!(
                 "plan/provider calibration mismatch: plan={}, pinned provider={} at {}",
-                plan.target.calibration_fingerprint,
+                plan_fingerprint,
                 calibration.fingerprint,
                 crate::INFERENCE_PIN
             )));
         }
     }
-    if let Err(reason) = contract.validate_selection(&plan.selection) {
+    if let Err(reason) = contract.validate_selection(selection) {
         return Err(PreflightContractRejection::ParameterRejection(format!(
             "pinned provider rejected planned parameters before load: {reason}"
         )));
     }
     Ok(())
+}
+
+/// Shared preflight + post-load contract validator checking calibration fingerprint equality and
+/// selection validity for both single-route runs and multi-rung batches.
+fn validate_plan_against_contract(
+    plan: &ResolvedRoutePlan<'_>,
+    contract: Option<&MemoryProviderContract>,
+    stage: ContractValidationStage,
+) -> Result<(), PreflightContractRejection> {
+    validate_contract_fields(
+        &plan.target.calibration_fingerprint,
+        &plan.selection,
+        contract,
+        stage,
+    )
 }
 
 #[derive(Clone, Debug)]
@@ -973,7 +1012,11 @@ pub fn run_registered_route_with_env_keys_and_reserve(
         .unwrap_or(plan.target.load_shape);
 
     // Preflight contract validation (weights-free) before touching disk or loading weights.
-    if let Err(rejection) = validate_plan_against_contract(&plan, plan.memory_contract.as_ref()) {
+    if let Err(rejection) = validate_plan_against_contract(
+        &plan,
+        plan.memory_contract.as_ref(),
+        ContractValidationStage::WeightsFreePreflight,
+    ) {
         let (reason, measurement_name) = rejection.into_parts();
         return build_preflight_gated_fragment(
             hooks,
@@ -1123,8 +1166,12 @@ fn run_registered_batch_with_env_keys(
             &rung_plan.selection,
             rung_plan.memory_contract.as_ref(),
         )?;
-        validate_plan_against_contract(&rung_plan, rung_plan.memory_contract.as_ref())
-            .map_err(PreflightContractRejection::into_reason)?;
+        validate_plan_against_contract(
+            &rung_plan,
+            rung_plan.memory_contract.as_ref(),
+            ContractValidationStage::WeightsFreePreflight,
+        )
+        .map_err(PreflightContractRejection::into_reason)?;
         per_rung_requests.push(per_rung_request);
         rung_plans.push(rung_plan);
     }
@@ -1583,8 +1630,12 @@ fn execute_loaded_generator(
 
     // Re-validate calibration fingerprint & selection against the loaded provider contract
     // BEFORE opening telemetry or calling `Generator::generate*`.
-    validate_plan_against_contract(plan, loaded_contract.as_ref())
-        .map_err(PreflightContractRejection::into_reason)?;
+    validate_plan_against_contract(
+        plan,
+        loaded_contract.as_ref(),
+        ContractValidationStage::Loaded,
+    )
+    .map_err(PreflightContractRejection::into_reason)?;
 
     let strategy_json = attested_strategy(request, &plan.selection, loaded_contract.as_ref())?;
     let effective_load_shape = loaded_contract
@@ -5378,6 +5429,105 @@ mod tests {
             0,
             "registry.load must never be invoked when any batch rung has a stale calibrationFingerprint"
         );
+    }
+
+    #[test]
+    fn weights_free_conformance_fingerprint_defers_to_post_load_and_stays_rejected_after_load() {
+        let mut wf_contract = MemoryProviderContract::compatibility_default(
+            "wan2_2_t2v_14b",
+            MemoryBackendRealization::MlxMetal {
+                bounded_wired_residency: true,
+                lazy_or_mmap_materialization: true,
+                explicit_evaluation_and_synchronization: true,
+                cache_eviction: true,
+            },
+        );
+        wf_contract.calibration = Some(MemoryCalibrationIdentity::new(
+            "sc-22736-wan2-2-t2v-a14b-mlx-q8-weights-free-conformance-v1",
+            LoadShape::EagerMaterialization,
+        ));
+
+        let mut loaded_prod = wf_contract.clone();
+        loaded_prod.calibration = Some(MemoryCalibrationIdentity::new(
+            "sc-22736-wan2-2-t2v-a14b-mlx-q8-v1",
+            LoadShape::EagerMaterialization,
+        ));
+
+        let mut loaded_stale = wf_contract.clone();
+        loaded_stale.calibration = Some(MemoryCalibrationIdentity::new(
+            "sc-22736-wan2-2-t2v-a14b-mlx-q8-v2",
+            LoadShape::EagerMaterialization,
+        ));
+
+        let selection = MemorySelection {
+            strategy: MemoryStrategy::Resident,
+            parameters: MemoryStrategyParameters::default(),
+            tier: MemoryNumericTier {
+                precision: Precision::Bf16,
+                quant: Some(gen_core::Quant::Q8),
+                component_precision_floors: &[],
+            },
+        };
+        let prod_fp = "sc-22736-wan2-2-t2v-a14b-mlx-q8-v1";
+        let wf_fp = "sc-22736-wan2-2-t2v-a14b-mlx-q8-weights-free-conformance-v1";
+
+        // Preflight accepts a `-weights-free-conformance-` sentinel when selection is valid.
+        validate_contract_fields(
+            prod_fp,
+            &selection,
+            Some(&wf_contract),
+            ContractValidationStage::WeightsFreePreflight,
+        )
+        .expect("weights-free conformance sentinel must defer fingerprint equality to post-load");
+
+        // Post-load accepts the matching real production fingerprint.
+        validate_contract_fields(
+            prod_fp,
+            &selection,
+            Some(&loaded_prod),
+            ContractValidationStage::Loaded,
+        )
+        .expect("loaded production fingerprint matching the plan must pass");
+
+        // Post-load rejects a mismatched real production fingerprint.
+        let stale_err = validate_contract_fields(
+            prod_fp,
+            &selection,
+            Some(&loaded_stale),
+            ContractValidationStage::Loaded,
+        )
+        .expect_err("loaded mismatched production fingerprint must fail");
+        assert!(matches!(
+            stale_err,
+            PreflightContractRejection::FingerprintMismatch(_)
+        ));
+
+        // Post-load NEVER accepts a `-weights-free-conformance-` sentinel, even if the plan
+        // carries the identical sentinel string.
+        let sentinel_err = validate_contract_fields(
+            wf_fp,
+            &selection,
+            Some(&wf_contract),
+            ContractValidationStage::Loaded,
+        )
+        .expect_err("weights-free conformance sentinel must never pass post-load validation");
+        assert!(matches!(
+            sentinel_err,
+            PreflightContractRejection::FingerprintMismatch(_)
+        ));
+
+        // Non-conformance fingerprints remain strictly checked during weights-free preflight.
+        let preflight_mismatch = validate_contract_fields(
+            prod_fp,
+            &selection,
+            Some(&loaded_stale),
+            ContractValidationStage::WeightsFreePreflight,
+        )
+        .expect_err("non-conformance mismatch must still fail during weights-free preflight");
+        assert!(matches!(
+            preflight_mismatch,
+            PreflightContractRejection::FingerprintMismatch(_)
+        ));
     }
 
     #[test]
